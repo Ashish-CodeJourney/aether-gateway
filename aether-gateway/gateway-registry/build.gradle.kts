@@ -2,6 +2,7 @@
 
 dependencies {
     api(project(":gateway-core"))
+    implementation(project(":gateway-sqlite"))
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("tools.jackson.core:jackson-databind")
     runtimeOnly("org.postgresql:postgresql")

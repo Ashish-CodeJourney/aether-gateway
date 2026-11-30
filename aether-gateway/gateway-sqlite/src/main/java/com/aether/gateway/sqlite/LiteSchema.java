@@ -1,0 +1,36 @@
+package com.aether.gateway.sqlite;
+
+import java.nio.file.Path;
+import java.util.List;
+
+public final class LiteSchema {
+
+    public static final List<SqliteMigration> MIGRATIONS = List.of(
+            new SqliteMigration(1, """
+                    CREATE TABLE api_key (
+                        id                   TEXT PRIMARY KEY,
+                        name                 TEXT NOT NULL,
+                        key_prefix           TEXT NOT NULL,
+                        key_hash             TEXT NOT NULL UNIQUE,
+                        rps_limit            INTEGER,
+                        concurrency_limit    INTEGER,
+                        monthly_token_budget INTEGER,
+                        enabled              INTEGER NOT NULL,
+                        created_at           TEXT NOT NULL,
+                        sequence             INTEGER NOT NULL
+                    );
+                    CREATE TABLE api_key_tag (
+                        api_key_id TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
+                        position   INTEGER NOT NULL,
+                        tag        TEXT NOT NULL,
+                        PRIMARY KEY (api_key_id, position)
+                    );
+                    """));
+
+    private LiteSchema() {
+    }
+
+    public static SqliteDatabase open(Path dataDir) {
+        return SqliteDatabase.open(dataDir, MIGRATIONS);
+    }
+}
