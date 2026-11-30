@@ -101,6 +101,32 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget for the attached API key |
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
+| `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, whose cost is only known once the stream ends |
+
+## Agent sessions and runaway guards
+
+An agent that makes many calls for one task can mark them all with the same session id:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $AETHER_KEY" \
+  -H "X-Aether-Session-Id: support-ticket-4711" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "mock", "messages": [{"role": "user", "content": "next step?"}]}'
+```
+
+The id is 1-128 characters of letters, digits, `.`, `_`, `:` or `-`; anything else is rejected with `400 invalid_session_id` before any quota is reserved. Each request is recorded in the request log with its session id and the names of the tool calls in its incoming messages, and the response carries `X-Aether-Session-Cost-USD`, the session's running total.
+
+Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/session-limits`, body `{"max_spend_usd": 2.5, "max_turns": 40, "max_tokens": 200000, "tool_loop_threshold": 4}`; omit a field, or send `null`, for no cap). A turn is refused once the session has already reached a cap, so the turn that crosses the spend or token cap still completes and the next one is refused:
+
+| Rejection (HTTP 429, `title` in the body) | When |
+|---|---|
+| `session_budget_exceeded` | The session's spend has reached `max_spend_usd`, or its tokens have reached `max_tokens` |
+| `session_turn_limit` | The session has already made `max_turns` turns |
+| `tool_loop_detected` | The incoming messages contain the same tool call (same function name and the same arguments, compared with key order and whitespace ignored) `tool_loop_threshold` or more times. The default is `AETHER_SESSION_TOOL_LOOP_THRESHOLD` (5); `0` turns detection off |
+| `session_store_unavailable` | The session store (Redis) cannot be reached. Like quotas, session guards fail closed (ADR-005) |
+
+The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted. A turn that passed the session check but was then refused by the key's own quota is still counted. Requests without an API key can carry a session id for tracing, but no caps or loop detection apply to them. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
 
 ## Controlling the cache per request
 
@@ -136,6 +162,9 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
 | `GET /admin/usage` | Aggregated token/cost usage |
 | `GET /admin/requests` | Request log explorer (provider, cache outcome, cost, latency per request) |
+| `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
+| `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
+| `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400) |
 
 ## Observability
 
