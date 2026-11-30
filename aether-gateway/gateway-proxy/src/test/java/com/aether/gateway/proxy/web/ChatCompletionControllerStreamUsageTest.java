@@ -93,6 +93,7 @@ class ChatCompletionControllerStreamUsageTest {
                 requestLogPort,
                 costModelPort,
                 mock(PromptRegistryPort.class),
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 false,
