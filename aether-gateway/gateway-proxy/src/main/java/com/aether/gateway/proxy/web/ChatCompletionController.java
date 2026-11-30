@@ -23,6 +23,8 @@ import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.RouteCacheConfig;
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.SessionId;
+import com.aether.gateway.core.domain.SessionTotals;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.ToolsNotSupportedException;
@@ -100,6 +102,7 @@ public class ChatCompletionController {
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
     private static final String COST_HEADER = "X-Aether-Cost-USD";
+    private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -124,6 +127,7 @@ public class ChatCompletionController {
     private final Scheduler virtualThreadScheduler;
     private final boolean allowAnonymous;
     private final double defaultCacheThreshold;
+    private final SessionGate sessionGate;
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -141,7 +145,8 @@ public class ChatCompletionController {
             ChatCompletionDtoMapper mapper,
             Scheduler virtualThreadScheduler,
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous,
-            @Value("${aether.cache.default-threshold:0.94}") double defaultCacheThreshold) {
+            @Value("${aether.cache.default-threshold:0.94}") double defaultCacheThreshold,
+            SessionGate sessionGate) {
         this.chatCompletionUseCase = chatCompletionUseCase;
         this.chatStreamUseCase = chatStreamUseCase;
         this.apiKeyLookupPort = apiKeyLookupPort;
@@ -158,6 +163,7 @@ public class ChatCompletionController {
         this.virtualThreadScheduler = virtualThreadScheduler;
         this.allowAnonymous = allowAnonymous;
         this.defaultCacheThreshold = defaultCacheThreshold;
+        this.sessionGate = sessionGate;
     }
 
     /**
@@ -175,6 +181,7 @@ public class ChatCompletionController {
             @RequestHeader(value = "X-Aether-No-Cache", required = false) String noCacheHeader,
             @RequestHeader(value = "X-Aether-Cache-Threshold", required = false) String thresholdHeader,
             @RequestHeader(value = "X-Aether-Prompt", required = false) String promptReferenceHeader,
+            @RequestHeader(value = "X-Aether-Session-Id", required = false) String sessionIdHeader,
             @RequestBody ChatCompletionRequestDto requestDto,
             ServerHttpRequest httpRequest) {
         String clientIp = clientIp(httpRequest);
@@ -191,12 +198,13 @@ public class ChatCompletionController {
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
                     ChatCompletionRequest domainRequest = mapper.toDomain(effectiveDto);
+                    Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     // Validated before any quota is reserved, so a rejected
                     // header never leaves a reservation behind.
                     RouteCacheConfig routeCache = routeCacheFor(domainRequest);
                     CacheMatching cacheMatching = CacheMatching.forRoute(
                             routeCache, CacheThresholdGate.effectiveThreshold(routeCache, defaultCacheThreshold, thresholdHeader));
-                    return Mono.fromCallable(() -> checkQuota(authorization, clientIp, domainRequest))
+                    return Mono.fromCallable(() -> checkQuota(authorization, clientIp, domainRequest, sessionId))
                             .subscribeOn(virtualThreadScheduler)
                             .flatMap(quotaOutcome -> Mono
                                     .fromCallable(() -> checkCache(quotaOutcome, domainRequest, noCachePresent, routeCache, cacheMatching))
@@ -204,6 +212,8 @@ public class ChatCompletionController {
                                     .flatMap(cacheLookup -> dispatch(quotaOutcome, domainRequest, cacheLookup, requestStartNanos)));
                 })
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
+                .onErrorResume(InvalidSessionIdException.class,
+                        e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_session_id", e.getMessage())))
                 .onErrorResume(PromptNotFoundException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.NOT_FOUND, "prompt_not_found", e.getMessage())))
                 .onErrorResume(ToolsNotSupportedException.class,
@@ -217,6 +227,20 @@ public class ChatCompletionController {
                 // a client error all along.
                 .onErrorResume(IllegalArgumentException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_request", e.getMessage())));
+    }
+
+    private static final class InvalidSessionIdException extends RuntimeException {
+        InvalidSessionIdException(String message) {
+            super(message);
+        }
+    }
+
+    private static Optional<SessionId> parseSessionId(String header) {
+        try {
+            return SessionId.fromHeader(header);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidSessionIdException(e.getMessage());
+        }
     }
 
     private ResponseEntity<Object> attachPromptVersionHeader(ResponseEntity<Object> response, PromptVersion version) {
@@ -267,16 +291,19 @@ public class ChatCompletionController {
     }
 
     private sealed interface QuotaOutcome {
-        record Unmetered() implements QuotaOutcome {
+        record Unmetered(SessionGate.Check session) implements QuotaOutcome {
         }
 
-        record Proceed(ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens) implements QuotaOutcome {
+        record Proceed(ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens, SessionGate.Check session) implements QuotaOutcome {
         }
 
-        record Rejected(QuotaDecision.Rejected rejected) implements QuotaOutcome {
+        record Rejected(QuotaDecision.Rejected rejected, SessionGate.Check session) implements QuotaOutcome {
         }
 
         /** F9.5: the anonymous path only - a real API key is already covered by {@link Rejected}'s per-key quota. */
+        record SessionRejected(ApiKeyContext key, SessionGate.Check.Rejected rejection) implements QuotaOutcome {
+        }
+
         record IpRateLimited() implements QuotaOutcome {
         }
 
@@ -301,16 +328,16 @@ public class ChatCompletionController {
                 ? remoteAddress.getAddress().getHostAddress() : "unknown";
     }
 
-    private QuotaOutcome checkQuota(String authorization, String clientIp, ChatCompletionRequest domainRequest) {
+    private QuotaOutcome checkQuota(String authorization, String clientIp, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId) {
         if (authorization == null || authorization.isBlank()) {
-            return anonymousOutcome(clientIp);
+            return anonymousOutcome(clientIp, sessionId);
         }
         String rawKey = authorization.startsWith("Bearer ") ? authorization.substring(7) : authorization;
         ApiKeyContext key = apiKeyLookupPort.findByRawKey(rawKey).orElse(null);
         if (key == null) {
-            return anonymousOutcome(clientIp);
+            return anonymousOutcome(clientIp, sessionId);
         }
-        return checkQuotaForKey(key, domainRequest);
+        return checkQuotaForKey(key, domainRequest, sessionId);
     }
 
     /**
@@ -324,20 +351,24 @@ public class ChatCompletionController {
      * at all: leaking "that key exists but is wrong" versus "that key
      * does not exist" would turn this endpoint into a key oracle.
      */
-    private QuotaOutcome anonymousOutcome(String clientIp) {
+    private QuotaOutcome anonymousOutcome(String clientIp, Optional<SessionId> sessionId) {
         if (!allowAnonymous) {
             return new QuotaOutcome.Unauthenticated();
         }
-        return ipRateLimitPort.tryConsume(clientIp) ? new QuotaOutcome.Unmetered() : new QuotaOutcome.IpRateLimited();
+        return ipRateLimitPort.tryConsume(clientIp) ? new QuotaOutcome.Unmetered(sessionGate.check(null, sessionId, List.of())) : new QuotaOutcome.IpRateLimited();
     }
 
-    private QuotaOutcome checkQuotaForKey(ApiKeyContext key, ChatCompletionRequest domainRequest) {
+    private QuotaOutcome checkQuotaForKey(ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId) {
+        SessionGate.Check session = sessionGate.check(key.keyId(), sessionId, domainRequest.messages());
+        if (session instanceof SessionGate.Check.Rejected rejection) {
+            return new QuotaOutcome.SessionRejected(key, rejection);
+        }
         long estimatedTokens = tokenEstimator.estimatePessimisticTotal(domainRequest);
         String requestId = UUID.randomUUID().toString();
         QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
         return switch (decision) {
-            case QuotaDecision.Allowed allowed -> new QuotaOutcome.Proceed(key, allowed, estimatedTokens);
-            case QuotaDecision.Rejected rejected -> new QuotaOutcome.Rejected(rejected);
+            case QuotaDecision.Allowed allowed -> new QuotaOutcome.Proceed(key, allowed, estimatedTokens, session);
+            case QuotaDecision.Rejected rejected -> new QuotaOutcome.Rejected(rejected, session);
         };
     }
 
@@ -347,6 +378,9 @@ public class ChatCompletionController {
             RouteCacheConfig routeCache, CacheMatching matching) {
         if (quotaOutcome instanceof QuotaOutcome.Rejected) {
             return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("quota_rejected"), RouteCacheConfig.DISABLED, matching);
+        }
+        if (quotaOutcome instanceof QuotaOutcome.SessionRejected) {
+            return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("session_rejected"), RouteCacheConfig.DISABLED, matching);
         }
         if (quotaOutcome instanceof QuotaOutcome.IpRateLimited) {
             return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("ip_rate_limited"), RouteCacheConfig.DISABLED, matching);
@@ -371,7 +405,10 @@ public class ChatCompletionController {
     private Mono<ResponseEntity<Object>> dispatch(
             QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos) {
         if (quotaOutcome instanceof QuotaOutcome.Rejected rejected) {
-            return Mono.just(quotaRejectedResponse(rejected.rejected(), domainRequest, requestStartNanos));
+            return Mono.just(quotaRejectedResponse(rejected.rejected(), rejected.session(), domainRequest, requestStartNanos));
+        }
+        if (quotaOutcome instanceof QuotaOutcome.SessionRejected rejected) {
+            return Mono.just(sessionRejectedResponse(rejected, domainRequest, requestStartNanos));
         }
         if (quotaOutcome instanceof QuotaOutcome.IpRateLimited) {
             return Mono.just(ipRateLimitedResponse(domainRequest, requestStartNanos));
@@ -382,20 +419,41 @@ public class ChatCompletionController {
         ApiKeyContext key = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.key() : null;
         QuotaDecision.Allowed allowed = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.allowed() : null;
         long estimatedTokens = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.estimatedTokens() : 0;
+        SessionGate.Check session = switch (quotaOutcome) {
+            case QuotaOutcome.Proceed proceed -> proceed.session();
+            case QuotaOutcome.Unmetered unmetered -> unmetered.session();
+            default -> new SessionGate.Check.NoSession();
+        };
 
         if (cacheLookup.decision() instanceof CacheDecision.ExactHit hit) {
-            return cacheHitResponse(hit.responseBodyJson(), null, key, allowed, domainRequest, cacheLookup, requestStartNanos);
+            return cacheHitResponse(session, hit.responseBodyJson(), null, key, allowed, domainRequest, cacheLookup, requestStartNanos);
         }
         if (cacheLookup.decision() instanceof CacheDecision.SemanticHit hit) {
-            return cacheHitResponse(hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos);
+            return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos);
         }
         // Miss or Bypass: no cached response available, dispatch to the provider normally.
         return domainRequest.stream()
-                ? streamingResponse(domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos)
-                : nonStreamingResponse(domainRequest, key, allowed, cacheLookup, requestStartNanos);
+                ? streamingResponse(session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos)
+                : nonStreamingResponse(session, domainRequest, key, allowed, cacheLookup, requestStartNanos);
     }
 
-    private ResponseEntity<Object> quotaRejectedResponse(QuotaDecision.Rejected rejected, ChatCompletionRequest domainRequest, long requestStartNanos) {
+    private ResponseEntity<Object> sessionRejectedResponse(
+            QuotaOutcome.SessionRejected rejected, ChatCompletionRequest domainRequest, long requestStartNanos) {
+        String errorCode = rejected.rejection().reason().errorCode();
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/" + errorCode,
+                errorCode,
+                HttpStatus.TOO_MANY_REQUESTS.value(),
+                "Session rejected: " + errorCode,
+                "/v1/chat/completions");
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(rejected.rejection(), domainRequest, rejected.key(), null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), "SESSION_REJECTED", errorCode);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
+    }
+
+    private ResponseEntity<Object> quotaRejectedResponse(
+            QuotaDecision.Rejected rejected, SessionGate.Check session, ChatCompletionRequest domainRequest, long requestStartNanos) {
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/quota_exceeded",
                 rejected.reason(),
@@ -403,7 +461,7 @@ public class ChatCompletionController {
                 "Quota exceeded: " + rejected.reason(),
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(domainRequest, null, null, "BYPASS", false, null,
+        recordObservability(session, domainRequest, null, null, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "QUOTA_EXCEEDED", rejected.reason());
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(QUOTA_REMAINING_HEADER, String.valueOf(rejected.remainingMonthlyTokens()))
@@ -419,7 +477,7 @@ public class ChatCompletionController {
                 "Too many unauthenticated requests from this address",
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(domainRequest, null, null, "BYPASS", false, null,
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, null, null, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "IP_RATE_LIMITED", "ip_rate_limited");
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
     }
@@ -438,7 +496,7 @@ public class ChatCompletionController {
                 "A valid API key is required. Send it as 'Authorization: Bearer <key>'.",
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(domainRequest, null, null, "BYPASS", false, null,
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, null, null, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "UNAUTHENTICATED", "unauthenticated");
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .header("WWW-Authenticate", "Bearer realm=\"aether-gateway\"")
@@ -448,7 +506,7 @@ public class ChatCompletionController {
     // ---- Cache hits: F4.8 replay for streaming requests, direct body otherwise ----
 
     private Mono<ResponseEntity<Object>> cacheHitResponse(
-            String responseBodyJson, Double similarity, ApiKeyContext key, QuotaDecision.Allowed allowed,
+            SessionGate.Check session, String responseBodyJson, Double similarity, ApiKeyContext key, QuotaDecision.Allowed allowed,
             ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos) {
         boolean streaming = domainRequest.stream();
         // F4: a cache hit consumed no real provider tokens; reconcile the
@@ -464,7 +522,7 @@ public class ChatCompletionController {
         long outputTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
         long totalMs = elapsedMillis(requestStartNanos);
         CostOutcome cost = recordObservability(
-                domainRequest, key, null, cacheHeaderValue, true, similarity,
+                session, domainRequest, key, null, cacheHeaderValue, true, similarity,
                 inputTokens, outputTokens, totalMs, totalMs, 1, List.of(),
                 "OK", null);
 
@@ -476,6 +534,7 @@ public class ChatCompletionController {
                 builder.header(SIMILARITY_HEADER, String.valueOf(similarity));
             }
             quotaHeader(builder, allowed);
+            sessionCostHeader(builder, cost);
             return Mono.just(builder.body((Object) dto));
         }
 
@@ -497,6 +556,7 @@ public class ChatCompletionController {
             builder.header(SIMILARITY_HEADER, String.valueOf(similarity));
         }
         quotaHeader(builder, allowed);
+        sessionCostHeader(builder, cost);
         return Mono.just(builder.body((Object) body));
     }
 
@@ -510,7 +570,7 @@ public class ChatCompletionController {
     // ---- Cache miss / bypass: normal dispatch to the provider, storing on a genuine Miss only ----
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(
-            ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos) {
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos) {
         return Mono.fromCallable(() -> chatCompletionUseCase.complete(domainRequest))
                 .subscribeOn(virtualThreadScheduler)
                 .doOnNext(response -> {
@@ -518,7 +578,7 @@ public class ChatCompletionController {
                     maybeStore(cacheLookup, domainRequest, response);
                 })
                 .doOnError(error -> reconcileAndReleaseOnFailure(key, allowed))
-                .map(response -> toResponseEntity(response, allowed, domainRequest, key, cacheLookup, requestStartNanos));
+                .map(response -> toResponseEntity(session, response, allowed, domainRequest, key, cacheLookup, requestStartNanos));
     }
 
     /**
@@ -568,14 +628,14 @@ public class ChatCompletionController {
     }
 
     private ResponseEntity<Object> toResponseEntity(
-            ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
+            SessionGate.Check session, ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
             ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos) {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
             case ProviderResponse.Completion completion -> {
                 CostOutcome cost = recordObservability(
-                        domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
+                        session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
                         completion.response().usage().promptTokens(), completion.response().usage().completionTokens(),
                         totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null);
                 var builder = ResponseEntity.ok()
@@ -587,6 +647,7 @@ public class ChatCompletionController {
                     builder.header(PROVIDER_HEADER, completion.servedByProvider());
                 }
                 quotaHeader(builder, allowed);
+                sessionCostHeader(builder, cost);
                 yield builder.body((Object) mapper.toDto(completion.response()));
             }
             case ProviderResponse.ProviderError error -> {
@@ -597,13 +658,14 @@ public class ChatCompletionController {
                         error.httpStatus(),
                         error.message(),
                         "/v1/chat/completions");
-                recordObservability(domainRequest, key, null, cacheHeaderValue, false, null,
+                CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
                         0, 0, totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode());
                 var builder = ResponseEntity.status(status)
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(error.failoverChain()));
                 quotaHeader(builder, allowed);
+                sessionCostHeader(builder, cost);
                 yield builder.body((Object) body);
             }
             case ProviderResponse.StreamChunk chunk ->
@@ -620,6 +682,10 @@ public class ChatCompletionController {
         return failoverChain.isEmpty() ? new String[0] : new String[] {String.join(",", failoverChain)};
     }
 
+    private static void sessionCostHeader(ResponseEntity.BodyBuilder builder, CostOutcome cost) {
+        cost.sessionTotals().ifPresent(totals -> builder.header(SESSION_COST_HEADER, totals.costUsd().toPlainString()));
+    }
+
     private ResponseEntity.BodyBuilder quotaHeader(ResponseEntity.BodyBuilder builder, QuotaDecision.Allowed allowed) {
         if (allowed != null) {
             builder.header(QUOTA_REMAINING_HEADER, String.valueOf(allowed.remainingMonthlyTokens()));
@@ -628,7 +694,7 @@ public class ChatCompletionController {
     }
 
     private Mono<ResponseEntity<Object>> streamingResponse(
-            ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens,
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens,
             CacheLookup cacheLookup, long requestStartNanos) {
         Flow.Publisher<ProviderResponse.StreamChunk> upstream;
         try {
@@ -651,10 +717,10 @@ public class ChatCompletionController {
                     StreamAttribution attribution = attributionOf(upstream);
                     if (first.isOnError() && first.getThrowable() instanceof ProviderStreamException failure) {
                         return Mono.just(streamFailedBeforeFirstChunk(
-                                failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos));
+                                session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos));
                     }
                     return Mono.just(streamingBody(
-                            chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos));
+                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos));
                 }, false)
                 .single();
     }
@@ -670,12 +736,12 @@ public class ChatCompletionController {
     }
 
     private ResponseEntity<Object> streamFailedBeforeFirstChunk(
-            ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos) {
         reconcileAndReleaseOnFailure(key, allowed);
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
-        recordObservability(domainRequest, key, null, cacheHeaderValue, false, null,
+        CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
                 0, 0, totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
@@ -689,11 +755,12 @@ public class ChatCompletionController {
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(attribution.failoverChain()))
                 .contentType(MediaType.APPLICATION_JSON);
         quotaHeader(builder, allowed);
+        sessionCostHeader(builder, cost);
         return builder.body((Object) body);
     }
 
     private ResponseEntity<Object> streamingBody(
-            Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            SessionGate.Check session, Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos) {
         AtomicInteger chunksSent = new AtomicInteger(0);
         StringBuilder accumulated = new StringBuilder();
@@ -752,7 +819,7 @@ public class ChatCompletionController {
                     String status = cancelled.get() ? "CANCELLED" : sawError.get() ? "FAILED" : "OK";
                     long totalMs = elapsedMillis(requestStartNanos);
                     long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
-                    recordObservability(domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
+                    recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
                             tokens.input(), tokens.output(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null);
                 });
 
@@ -805,7 +872,7 @@ public class ChatCompletionController {
 
     // ---- F6.1/F6.2/F6.3/F6.4: metrics + async request log, shared by every terminal outcome above ----
 
-    private record CostOutcome(BigDecimal costUsd, BigDecimal savedUsd) {
+    private record CostOutcome(BigDecimal costUsd, BigDecimal savedUsd, Optional<SessionTotals> sessionTotals) {
     }
 
     /**
@@ -817,7 +884,7 @@ public class ChatCompletionController {
      * without recomputing it.
      */
     private CostOutcome recordObservability(
-            ChatCompletionRequest domainRequest, ApiKeyContext key, String servedByProvider,
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, String servedByProvider,
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             long inputTokens, long outputTokens, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
@@ -843,13 +910,15 @@ public class ChatCompletionController {
                 null, null, domainRequest.stream(), cacheOutcomeLabel, similarity,
                 (int) inputTokens, (int) outputTokens, costUsd, savedUsd,
                 (int) ttfbMs, (int) totalMs, attemptCount, failoverChain,
-                status, errorCode, Instant.now()));
+                status, errorCode, Instant.now(),
+                session.sessionIdIfAny().map(SessionId::value).orElse(null),
+                SessionGate.toolCallNames(domainRequest.messages())));
 
         metricsPort.recordRequest(new RequestMetrics(
                 attributedProvider, upstreamModel, domainRequest.model(), apiKeyTag,
                 cacheOutcomeLabel, status, totalMs, inputTokens, outputTokens, costUsd.doubleValue(), savedUsd.doubleValue()));
 
-        return new CostOutcome(costUsd, savedUsd);
+        return new CostOutcome(costUsd, savedUsd, sessionGate.record(session, inputTokens + outputTokens, costUsd));
     }
 
     /**

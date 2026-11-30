@@ -1,5 +1,9 @@
 package com.aether.gateway.proxy.config;
 
+import com.aether.gateway.core.port.SessionGuardPort;
+import com.aether.gateway.core.port.SessionLimitsPort;
+import com.aether.gateway.proxy.web.SessionGate;
+import com.aether.gateway.proxy.web.ToolArgumentsCanonicalizer;
 import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.port.BreakerStatusUseCase;
@@ -79,6 +83,15 @@ public class GatewayConfig {
                 .permittedNumberOfCallsInHalfOpenState(2)
                 .build();
         return CircuitBreakerRegistry.of(config);
+    }
+
+    @Bean
+    public SessionGate sessionGate(
+            SessionGuardPort sessionGuardPort,
+            SessionLimitsPort sessionLimitsPort,
+            MetricsPort metricsPort,
+            @Value("${aether.session.tool-loop-threshold:5}") int toolLoopThreshold) {
+        return new SessionGate(sessionGuardPort, sessionLimitsPort, new ToolArgumentsCanonicalizer(), metricsPort, toolLoopThreshold);
     }
 
     @Bean

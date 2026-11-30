@@ -70,7 +70,8 @@ class ChatCompletionControllerAnonymousAccessTest {
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 allowAnonymous,
-                0.94);
+                0.94,
+                TestSessionGates.unguarded());
         return WebTestClient.bindToController(controller).build();
     }
 
