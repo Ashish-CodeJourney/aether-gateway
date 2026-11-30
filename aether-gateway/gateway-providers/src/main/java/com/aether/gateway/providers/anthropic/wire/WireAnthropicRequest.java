@@ -11,11 +11,17 @@ import java.util.List;
  * e.g. {@code "system": null}, which the API rejects.
  */
 public record WireAnthropicRequest(
+        String anthropicVersion,
         String model,
         List<WireAnthropicMessage> messages,
         Integer maxTokens,
         String system,
-        boolean stream,
+        Boolean stream,
         List<WireAnthropicTool> tools,
         JsonNode toolChoice) {
+
+    public WireAnthropicRequest forHostedPlatform(String platformVersion, boolean sendStreamFlag) {
+        return new WireAnthropicRequest(
+                platformVersion, null, messages, maxTokens, system, sendStreamFlag ? stream : null, tools, toolChoice);
+    }
 }
