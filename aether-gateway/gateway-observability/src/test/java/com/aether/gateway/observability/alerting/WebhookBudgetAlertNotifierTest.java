@@ -124,6 +124,17 @@ class WebhookBudgetAlertNotifierTest {
     }
 
     @Test
+    void doublesTheBackoffOnEveryRetry() {
+        var transport = new ScriptedTransport(500, 500, 500, 500);
+        var sleeper = new RecordingSleeper();
+
+        new WebhookBudgetAlertNotifier(List.of(new WebhookTarget(GENERIC_URL, WebhookTarget.Format.GENERIC)), transport, url -> { },
+                4, Duration.ofMillis(100), sleeper).deliver(alert());
+
+        assertThat(sleeper.sleeps).containsExactly(Duration.ofMillis(100), Duration.ofMillis(200), Duration.ofMillis(400));
+    }
+
+    @Test
     void givesUpAfterTheMaximumAttemptsAndReportsFailureWithoutThrowing() {
         var transport = new ScriptedTransport(500, 502, 503, 200);
         var sleeper = new RecordingSleeper();
