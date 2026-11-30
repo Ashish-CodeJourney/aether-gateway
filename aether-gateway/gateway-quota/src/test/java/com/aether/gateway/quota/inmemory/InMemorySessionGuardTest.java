@@ -43,4 +43,15 @@ class InMemorySessionGuardTest extends SessionGuardContract {
 
         assertThat(guard.admit("k", sessionId, cap)).isInstanceOf(SessionAdmission.Rejected.class);
     }
+
+    @Test
+    void aSessionIdleForExactlyItsTtlHasExpired() {
+        var sessionId = new SessionId("boundary");
+        var cap = new SessionLimits(null, 1L, null, null);
+        guard.admit("k", sessionId, cap);
+
+        clock.advance(InMemorySessionGuard.IDLE_TTL);
+
+        assertThat(guard.admit("k", sessionId, cap)).isInstanceOf(SessionAdmission.Admitted.class);
+    }
 }

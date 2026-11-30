@@ -148,4 +148,15 @@ class SessionAdminControllerTest {
 
         assertThat(limits.limitsFor(KEY.toString())).isEqualTo(SessionLimits.NONE);
     }
+
+    @Test
+    void zeroIsAValidCapThatStopsEverySession() {
+        client().put().uri("/admin/api-keys/{id}/session-limits", KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("maxTurns", 0))
+                .exchange()
+                .expectStatus().isOk();
+
+        assertThat(limits.limitsFor(KEY.toString()).maxTurns()).isZero();
+    }
 }
