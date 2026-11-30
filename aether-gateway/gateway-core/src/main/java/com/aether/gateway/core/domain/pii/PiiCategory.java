@@ -7,5 +7,13 @@ public enum PiiCategory {
     CREDIT_CARD,
     SSN,
     IP_ADDRESS,
-    PHONE
+    PHONE;
+
+    public static PiiCategory parse(String raw) {
+        try {
+            return valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("unknown pii category '" + raw + "'", e);
+        }
+    }
 }
