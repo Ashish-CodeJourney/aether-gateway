@@ -14,7 +14,7 @@ public record WireAnthropicRequest(
         String model,
         List<WireAnthropicMessage> messages,
         Integer maxTokens,
-        String system,
+        Object system,
         boolean stream,
         List<WireAnthropicTool> tools,
         JsonNode toolChoice) {

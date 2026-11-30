@@ -1,16 +1,20 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicMessage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequestBlock;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicTool;
+import com.aether.gateway.providers.anthropic.wire.WireCacheControl;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -45,12 +49,16 @@ final class AnthropicRequestTranslation {
         }
         return openAiTools.stream()
                 .map(RAW_JSON::readTree)
-                .map(tool -> tool.path("function"))
-                .map(function -> new WireAnthropicTool(
+                .map(tool -> toWireTool(tool, tool.path("function")))
+                .toList();
+    }
+
+    private static WireAnthropicTool toWireTool(JsonNode tool, JsonNode function) {
+        return new WireAnthropicTool(
                         function.path("name").asString(),
                         function.hasNonNull("description") ? function.get("description").asString() : null,
-                        function.hasNonNull("parameters") ? function.get("parameters") : emptyObjectSchema()))
-                .toList();
+                        function.hasNonNull("parameters") ? function.get("parameters") : emptyObjectSchema(),
+                        tool.hasNonNull("cache_control") ? tool.get("cache_control") : null);
     }
 
     private static JsonNode emptyObjectSchema() {
@@ -88,10 +96,11 @@ final class AnthropicRequestTranslation {
                 continue;
             }
             if ("tool".equals(message.role())) {
-                appendToolResult(translated, WireAnthropicRequestBlock.toolResult(message.toolCallId(), message.content()));
+                appendToolResult(translated, WireAnthropicRequestBlock.toolResult(message.toolCallId(), message.content())
+                        .withCacheControl(WireCacheControl.from(message.cacheControl())));
                 continue;
             }
-            translated.add(toWireMessage(message));
+            translated.add(markLastBlock(toWireMessage(message), WireCacheControl.from(message.cacheControl())));
         }
         return List.copyOf(translated);
     }
@@ -116,6 +125,37 @@ final class AnthropicRequestTranslation {
         return ((List<?>) message.content()).stream()
                 .map(WireAnthropicRequestBlock.class::cast)
                 .toList();
+    }
+
+    static Object system(List<ChatMessage> conversation, int autoCacheMinChars) {
+        List<ChatMessage> systemMessages = conversation.stream().filter(m -> "system".equals(m.role())).toList();
+        String text = systemMessages.stream().map(ChatMessage::content).collect(Collectors.joining("\n"));
+        if (text.isBlank()) {
+            return null;
+        }
+        WireCacheControl marker = systemMessages.stream()
+                .map(ChatMessage::cacheControl)
+                .filter(Objects::nonNull)
+                .reduce((first, second) -> second)
+                .map(WireCacheControl::from)
+                .orElse(autoCacheMinChars > 0 && text.length() >= autoCacheMinChars ? WireCacheControl.from(CacheControl.EPHEMERAL) : null);
+        if (marker == null) {
+            return text;
+        }
+        return List.of(WireAnthropicRequestBlock.text(text).withCacheControl(marker));
+    }
+
+    private static WireAnthropicMessage markLastBlock(WireAnthropicMessage message, WireCacheControl marker) {
+        if (marker == null) {
+            return message;
+        }
+        List<WireAnthropicRequestBlock> blocks = message.content() instanceof String text
+                ? List.of(WireAnthropicRequestBlock.text(text))
+                : blocksOf(message);
+        List<WireAnthropicRequestBlock> marked = Stream.concat(
+                blocks.stream().limit(blocks.size() - 1L),
+                Stream.of(blocks.getLast().withCacheControl(marker))).toList();
+        return new WireAnthropicMessage(message.role(), marked);
     }
 
     private static WireAnthropicMessage toWireMessage(ChatMessage message) {
