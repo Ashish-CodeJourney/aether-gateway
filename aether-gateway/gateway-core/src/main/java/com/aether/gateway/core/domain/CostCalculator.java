@@ -18,12 +18,22 @@ public final class CostCalculator {
     }
 
     public static BigDecimal costUsd(ModelPricing pricing, long inputTokens, long outputTokens) {
-        BigDecimal inputCost = pricing.inputPricePerMillion()
-                .multiply(BigDecimal.valueOf(inputTokens), MathContext.DECIMAL64)
+        return priced(pricing.inputPricePerMillion(), inputTokens).add(priced(pricing.outputPricePerMillion(), outputTokens));
+    }
+
+    public static BigDecimal costUsd(ModelPricing pricing, Usage usage) {
+        return costUsd(pricing, usage.uncachedInputTokens(), usage.completionTokens())
+                .add(priced(pricing.cacheWritePricePerMillion(), usage.cacheWriteTokens()))
+                .add(priced(pricing.cacheReadPricePerMillion(), usage.cacheReadTokens()));
+    }
+
+    public static BigDecimal providerCacheSavingsUsd(ModelPricing pricing, Usage usage) {
+        return priced(pricing.inputPricePerMillion().subtract(pricing.cacheReadPricePerMillion()), usage.cacheReadTokens());
+    }
+
+    private static BigDecimal priced(BigDecimal pricePerMillion, long tokens) {
+        return pricePerMillion
+                .multiply(BigDecimal.valueOf(tokens), MathContext.DECIMAL64)
                 .divide(ONE_MILLION, MathContext.DECIMAL64);
-        BigDecimal outputCost = pricing.outputPricePerMillion()
-                .multiply(BigDecimal.valueOf(outputTokens), MathContext.DECIMAL64)
-                .divide(ONE_MILLION, MathContext.DECIMAL64);
-        return inputCost.add(outputCost);
     }
 }
