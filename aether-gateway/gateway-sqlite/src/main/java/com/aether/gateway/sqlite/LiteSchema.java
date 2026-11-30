@@ -40,6 +40,27 @@ public final class LiteSchema {
                         expires_at INTEGER NOT NULL,
                         PRIMARY KEY (key_id, request_id)
                     );
+                    """),
+            new SqliteMigration(3, """
+                    CREATE TABLE prompt (
+                        id   TEXT PRIMARY KEY,
+                        name TEXT NOT NULL UNIQUE
+                    );
+                    CREATE TABLE prompt_version (
+                        prompt_id      TEXT NOT NULL REFERENCES prompt (id),
+                        version        INTEGER NOT NULL,
+                        template       TEXT NOT NULL,
+                        variables      TEXT NOT NULL,
+                        model_defaults TEXT,
+                        created_at     TEXT NOT NULL,
+                        PRIMARY KEY (prompt_id, version)
+                    );
+                    CREATE TABLE prompt_alias (
+                        prompt_id TEXT NOT NULL REFERENCES prompt (id),
+                        alias     TEXT NOT NULL,
+                        version   INTEGER NOT NULL,
+                        PRIMARY KEY (prompt_id, alias)
+                    );
                     """));
 
     private LiteSchema() {
