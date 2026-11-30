@@ -7,11 +7,13 @@ dependencies {
     api(project(":gateway-core"))
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("io.micrometer:micrometer-core")
+    implementation("io.micrometer:micrometer-tracing")
     implementation("org.yaml:snakeyaml")
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
+    testImplementation("io.micrometer:micrometer-tracing-test")
     testImplementation(libs.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
