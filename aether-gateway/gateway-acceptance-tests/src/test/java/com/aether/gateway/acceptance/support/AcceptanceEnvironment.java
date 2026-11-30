@@ -223,11 +223,15 @@ public final class AcceptanceEnvironment {
      * never reaches into the gateway's own store, so it runs unchanged
      * against whichever store the gateway is configured with.
      */
-    public static String createApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
-        return createIdentifiedApiKey(rpsLimit, concurrencyLimit, monthlyTokenBudget).rawKey();
+    public record CreatedKey(String id, String rawKey) {
     }
 
-    public record CreatedKey(String id, String rawKey) {
+    public static CreatedKey createApiKeyWithId(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+        return createIdentifiedApiKey(rpsLimit, concurrencyLimit, monthlyTokenBudget);
+    }
+
+    public static String createApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+        return createIdentifiedApiKey(rpsLimit, concurrencyLimit, monthlyTokenBudget).rawKey();
     }
 
     public static CreatedKey createIdentifiedApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {

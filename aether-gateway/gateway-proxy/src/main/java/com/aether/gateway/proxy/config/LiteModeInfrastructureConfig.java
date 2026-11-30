@@ -7,6 +7,7 @@ import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
 import com.aether.gateway.quota.inmemory.InMemorySessionGuard;
 import com.aether.gateway.quota.inmemory.InMemorySessionLimits;
+import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.registry.inmemory.InMemoryPromptRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -44,6 +45,11 @@ public class LiteModeInfrastructureConfig {
             store.registerBootstrapKey("bootstrap (AETHER_LITE_BOOTSTRAP_API_KEY)", bootstrapApiKey);
         }
         return store;
+    }
+
+    @Bean
+    public InMemoryBudgetAlertDedupe inMemoryBudgetAlertDedupe() {
+        return new InMemoryBudgetAlertDedupe();
     }
 
     @Bean

@@ -10,6 +10,8 @@ import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.core.port.BudgetAlertDedupePort;
+import com.aether.gateway.quota.RedisBudgetAlertDedupe;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.JdbcRequestLogQueryRepository;
@@ -82,6 +84,11 @@ public class FullModeInfrastructureConfig {
     @Bean
     public SessionLimitsPort sessionLimitsPort(JdbcClient jdbcClient) {
         return new JdbcSessionLimits(jdbcClient);
+    }
+
+    @Bean
+    public BudgetAlertDedupePort budgetAlertDedupePort(StringRedisTemplate redisTemplate) {
+        return new RedisBudgetAlertDedupe(redisTemplate);
     }
 
     @Bean
