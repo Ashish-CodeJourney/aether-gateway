@@ -90,6 +90,19 @@ public final class LiteSchema {
                         created_at_nanos INTEGER NOT NULL
                     );
                     CREATE INDEX request_log_created_at ON request_log (created_at_nanos);
+                    """),
+            new SqliteMigration(5, """
+                    CREATE TABLE cache_entry (
+                        namespace      TEXT NOT NULL,
+                        exact_hash     TEXT NOT NULL,
+                        model          TEXT NOT NULL,
+                        response_body  TEXT NOT NULL,
+                        bytes          INTEGER NOT NULL,
+                        expires_at     INTEGER NOT NULL,
+                        last_used      INTEGER NOT NULL,
+                        PRIMARY KEY (namespace, exact_hash)
+                    );
+                    CREATE INDEX cache_entry_last_used ON cache_entry (last_used);
                     """));
 
     private LiteSchema() {
