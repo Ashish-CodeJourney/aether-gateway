@@ -43,10 +43,19 @@ public sealed interface ProviderResponse permits
      * its pre-request estimate.
      */
     record StreamChunk(String id, int index, String deltaContent, boolean last, List<ToolCallDelta> toolCallDeltas, String finishReason,
-                       Usage usage)
+                       Usage usage, ThinkingBlock thinkingDelta)
             implements ProviderResponse {
         public StreamChunk {
             toolCallDeltas = toolCallDeltas == null ? List.of() : List.copyOf(toolCallDeltas);
+        }
+
+        public StreamChunk(String id, int index, String deltaContent, boolean last, List<ToolCallDelta> toolCallDeltas, String finishReason,
+                           Usage usage) {
+            this(id, index, deltaContent, last, toolCallDeltas, finishReason, usage, null);
+        }
+
+        public static StreamChunk thinking(String id, int index, ThinkingBlock thinkingDelta) {
+            return new StreamChunk(id, index, "", false, List.of(), null, null, thinkingDelta);
         }
 
         public StreamChunk(String id, int index, String deltaContent, boolean last, List<ToolCallDelta> toolCallDeltas, String finishReason) {

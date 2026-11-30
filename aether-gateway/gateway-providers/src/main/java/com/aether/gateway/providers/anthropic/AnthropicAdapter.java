@@ -6,6 +6,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
@@ -16,6 +17,7 @@ import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
+import com.aether.gateway.providers.anthropic.wire.WireThinking;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -202,8 +204,10 @@ public class AnthropicAdapter implements ProviderAdapter {
                         }
                         yield null;
                     }
-                    case "content_block_start" -> toolUseStart(event, toolOrdinalByBlockIndex)
-                            .map(delta -> new ProviderResponse.StreamChunk(responseId, index.getAndIncrement(), "", false, List.of(delta), null))
+                    case "content_block_start" -> redactedThinkingStart(event)
+                            .map(block -> ProviderResponse.StreamChunk.thinking(responseId, index.getAndIncrement(), block))
+                            .or(() -> toolUseStart(event, toolOrdinalByBlockIndex)
+                                    .map(delta -> new ProviderResponse.StreamChunk(responseId, index.getAndIncrement(), "", false, List.of(delta), null)))
                             .orElse(null);
                     case "content_block_delta" -> contentDelta(event, toolOrdinalByBlockIndex, responseId, index.getAndIncrement());
                     case "message_delta" -> {
@@ -224,6 +228,14 @@ public class AnthropicAdapter implements ProviderAdapter {
         return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
     }
 
+    private static Optional<ThinkingBlock> redactedThinkingStart(WireAnthropicStreamEvent event) {
+        WireAnthropicContentBlock block = event.contentBlock();
+        if (block == null || !"redacted_thinking".equals(block.type())) {
+            return Optional.empty();
+        }
+        return Optional.of(ThinkingBlock.redacted(block.data()));
+    }
+
     /** Tool calls are numbered among tool_use blocks only, as OpenAI clients expect, not by Anthropic's block index. */
     private Optional<ToolCallDelta> toolUseStart(WireAnthropicStreamEvent event, Map<Integer, Integer> toolOrdinalByBlockIndex) {
         WireAnthropicContentBlock block = event.contentBlock();
@@ -238,6 +250,9 @@ public class AnthropicAdapter implements ProviderAdapter {
     private ProviderResponse.StreamChunk contentDelta(
             WireAnthropicStreamEvent event, Map<Integer, Integer> toolOrdinalByBlockIndex, String responseId, int chunkIndex) {
         var delta = event.delta();
+        if (delta != null && (delta.thinking() != null || delta.signature() != null)) {
+            return ProviderResponse.StreamChunk.thinking(responseId, chunkIndex, ThinkingBlock.thinking(delta.thinking(), delta.signature()));
+        }
         if (delta != null && delta.partialJson() != null && toolOrdinalByBlockIndex.containsKey(event.index())) {
             var fragment = new ToolCallDelta(toolOrdinalByBlockIndex.get(event.index()), null, null, delta.partialJson());
             return new ProviderResponse.StreamChunk(responseId, chunkIndex, "", false, List.of(fragment), null);
@@ -263,11 +278,12 @@ public class AnthropicAdapter implements ProviderAdapter {
         return new WireAnthropicRequest(
                 request.model(),
                 messages,
-                defaultMaxTokens,
+                request.thinking() == null ? defaultMaxTokens : defaultMaxTokens + request.thinking().budgetTokens(),
                 AnthropicRequestTranslation.system(request.messages(), autoCacheSystemMinChars),
                 stream,
                 AnthropicRequestTranslation.tools(request.tools()),
-                AnthropicRequestTranslation.toolChoice(request.toolChoice()));
+                AnthropicRequestTranslation.toolChoice(request.toolChoice()),
+                request.thinking() == null ? null : WireThinking.enabled(request.thinking().budgetTokens()));
     }
 
     private ChatCompletionResponse toDomainResponse(WireAnthropicResponse wire) {
@@ -281,13 +297,25 @@ public class AnthropicAdapter implements ProviderAdapter {
                 .map(block -> new ToolCall(block.id(), "function", block.name(), block.input() == null ? "{}" : block.input().toString()))
                 .toList();
 
+        List<ThinkingBlock> thinking = wire.content() == null ? List.of() : wire.content().stream()
+                .flatMap(block -> toThinkingBlock(block).stream())
+                .toList();
+
         var choice = new ChatCompletionChoice(
-                0, new ChatMessage("assistant", text, toolCalls, null), mapStopReason(wire.stopReason()));
+                0, new ChatMessage("assistant", text, toolCalls, null, null, thinking), mapStopReason(wire.stopReason()));
         Usage usage = (wire.usage() == null ? WireAnthropicUsage.NONE : wire.usage()).toUsage();
 
         return new ChatCompletionResponse(
                 wire.id(), "chat.completion", System.currentTimeMillis() / 1000,
                 wire.model(), List.of(choice), usage);
+    }
+
+    private static Optional<ThinkingBlock> toThinkingBlock(WireAnthropicContentBlock block) {
+        return switch (block.type()) {
+            case "thinking" -> Optional.of(ThinkingBlock.thinking(block.thinking(), block.signature()));
+            case "redacted_thinking" -> Optional.of(ThinkingBlock.redacted(block.data()));
+            default -> Optional.empty();
+        };
     }
 
     /** Anthropic's stop_reason vocabulary differs from the OpenAI-style one the domain model carries. */

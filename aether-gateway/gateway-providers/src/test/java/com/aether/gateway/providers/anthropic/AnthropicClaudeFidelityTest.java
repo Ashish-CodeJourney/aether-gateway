@@ -4,6 +4,8 @@ import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ThinkingBlock;
+import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.Usage;
 import okhttp3.mockwebserver.MockResponse;
@@ -192,5 +194,111 @@ class AnthropicClaudeFidelityTest {
         autoCachingAdapter(0).invoke(request(new ChatMessage("system", "0123456789"), new ChatMessage("user", "hi")));
 
         assertThat(sentBody().get("system").isString()).isTrue();
+    }
+
+    private static ChatCompletionRequest thinkingRequest(int budget, ChatMessage... messages) {
+        return new ChatCompletionRequest("claude-sonnet-4-5", List.of(messages), false, null, null, null, new ThinkingConfig(budget));
+    }
+
+    @Test
+    void sendsAThinkingBudgetAndRaisesMaxTokensAboveIt() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+
+        adapter().invoke(thinkingRequest(2048, new ChatMessage("user", "think")));
+
+        JsonNode body = sentBody();
+        assertThat(body.get("thinking")).isEqualTo(JSON.readTree("{\"type\":\"enabled\",\"budget_tokens\":2048}"));
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(4096 + 2048);
+    }
+
+    @Test
+    void sendsNoThinkingFieldWithoutABudget() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+
+        adapter().invoke(request(new ChatMessage("user", "hi")));
+
+        JsonNode body = sentBody();
+        assertThat(body.has("thinking")).isFalse();
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(4096);
+    }
+
+    @Test
+    void returnsThinkingAndRedactedThinkingBlocksWithTheirSignatures() {
+        server.enqueue(json("""
+                {"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5",
+                 "content":[
+                   {"type":"thinking","thinking":"Let me ","signature":"sig-1"},
+                   {"type":"redacted_thinking","data":"opaque"},
+                   {"type":"thinking","thinking":"see.","signature":"sig-2"},
+                   {"type":"text","text":"42"}],
+                 "stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":50}}
+                """));
+
+        var message = invoke(adapter(), thinkingRequest(2048, new ChatMessage("user", "q"))).response().choices().getFirst().message();
+
+        assertThat(message.content()).isEqualTo("42");
+        assertThat(message.reasoningContent()).isEqualTo("Let me see.");
+        assertThat(message.thinkingBlocks()).containsExactly(
+                ThinkingBlock.thinking("Let me ", "sig-1"), ThinkingBlock.redacted("opaque"), ThinkingBlock.thinking("see.", "sig-2"));
+    }
+
+    @Test
+    void replaysAnAssistantTurnsThinkingBlocksAheadOfItsToolUse() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+        var assistant = new ChatMessage(
+                "assistant", "", List.of(new ToolCall("toolu_1", "function", "get_weather", "{}")), null, null,
+                List.of(ThinkingBlock.thinking("need weather", "sig-1"), ThinkingBlock.redacted("opaque")));
+
+        adapter().invoke(thinkingRequest(2048,
+                new ChatMessage("user", "weather?"), assistant, new ChatMessage("tool", "sunny", List.of(), "toolu_1")));
+
+        assertThat(sentBody().get("messages").get(1).get("content")).isEqualTo(JSON.readTree("""
+                [{"type":"thinking","thinking":"need weather","signature":"sig-1"},
+                 {"type":"redacted_thinking","data":"opaque"},
+                 {"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}]"""));
+    }
+
+    @Test
+    void streamsThinkingAndSignatureDeltasAsReasoningChunks() {
+        server.enqueue(sse("""
+                event: message_start
+                data: {"type":"message_start","message":{"id":"msg_01","usage":{"input_tokens":3,"output_tokens":1}}}
+
+                event: content_block_start
+                data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Hmm."}}
+
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}
+
+                event: content_block_start
+                data: {"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque"}}
+
+                event: content_block_start
+                data: {"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}
+
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"42"}}
+
+                event: message_delta
+                data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":30}}
+
+                event: message_stop
+                data: {"type":"message_stop"}
+
+                """));
+
+        var chunks = stream(adapter(), thinkingRequest(2048, new ChatMessage("user", "q")));
+
+        assertThat(chunks).hasSize(5);
+        assertThat(chunks.get(0).thinkingDelta()).isEqualTo(ThinkingBlock.thinking("Hmm.", null));
+        assertThat(chunks.get(0).deltaContent()).isEmpty();
+        assertThat(chunks.get(1).thinkingDelta()).isEqualTo(ThinkingBlock.thinking(null, "sig-1"));
+        assertThat(chunks.get(2).thinkingDelta()).isEqualTo(ThinkingBlock.redacted("opaque"));
+        assertThat(chunks.get(3).deltaContent()).isEqualTo("42");
+        assertThat(chunks.get(3).thinkingDelta()).isNull();
+        assertThat(chunks.get(4).usage()).isEqualTo(Usage.of(3, 30));
     }
 }

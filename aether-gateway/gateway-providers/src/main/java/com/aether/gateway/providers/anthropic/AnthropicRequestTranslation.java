@@ -159,15 +159,17 @@ final class AnthropicRequestTranslation {
     }
 
     private static WireAnthropicMessage toWireMessage(ChatMessage message) {
-        if (message.toolCalls().isEmpty()) {
+        if (message.toolCalls().isEmpty() && message.thinkingBlocks().isEmpty()) {
             return new WireAnthropicMessage(message.role(), message.content());
         }
+        Stream<WireAnthropicRequestBlock> thinking = message.thinkingBlocks().stream()
+                .map(WireAnthropicRequestBlock::thinking);
         Stream<WireAnthropicRequestBlock> text = message.content().isEmpty()
                 ? Stream.empty()
                 : Stream.of(WireAnthropicRequestBlock.text(message.content()));
         Stream<WireAnthropicRequestBlock> toolUses = message.toolCalls().stream()
                 .map(AnthropicRequestTranslation::toToolUse);
-        return new WireAnthropicMessage(message.role(), Stream.concat(text, toolUses).toList());
+        return new WireAnthropicMessage(message.role(), Stream.of(thinking, text, toolUses).flatMap(blocks -> blocks).toList());
     }
 
     private static WireAnthropicRequestBlock toToolUse(ToolCall call) {

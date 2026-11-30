@@ -17,5 +17,6 @@ public record WireAnthropicRequest(
         Object system,
         boolean stream,
         List<WireAnthropicTool> tools,
-        JsonNode toolChoice) {
+        JsonNode toolChoice,
+        WireThinking thinking) {
 }
