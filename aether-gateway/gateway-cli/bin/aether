@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if [ -n "${AETHER_CLI_JAR:-}" ]; then
+  jar="$AETHER_CLI_JAR"
+elif [ -f "$script_dir/../lib/aether-cli.jar" ]; then
+  jar="$script_dir/../lib/aether-cli.jar"
+else
+  jar="$script_dir/../build/libs/aether-cli.jar"
+fi
+
+if [ ! -f "$jar" ]; then
+  echo "aether: cannot find aether-cli.jar (looked at $jar)" >&2
+  echo "Fix: run ./gradlew :gateway-cli:fatJar from aether-gateway/, or set AETHER_CLI_JAR" >&2
+  exit 78
+fi
+
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+  java_cmd="$JAVA_HOME/bin/java"
+else
+  java_cmd=java
+fi
+
+exec "$java_cmd" -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xshare:auto ${AETHER_JAVA_OPTS:-} -jar "$jar" "$@"

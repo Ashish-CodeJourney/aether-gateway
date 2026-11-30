@@ -83,6 +83,7 @@ export default defineConfig({
         {label: 'Introduction', link: '/docs/'},
         {label: 'Getting Started', link: '/docs/getting-started/'},
         {label: 'Usage Guide', link: '/docs/usage/'},
+        {label: 'CLI (aether)', link: '/docs/cli/'},
         {label: 'Architecture Decisions', items: [{autogenerate: {directory: 'docs/adr'}}]},
         {label: 'Design Docs', items: [{autogenerate: {directory: 'docs/design'}}]},
         {

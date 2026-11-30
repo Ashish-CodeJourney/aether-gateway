@@ -119,6 +119,21 @@ X-Aether-Attempts: 1
 X-Aether-Provider: mock-fallback
 ```
 
+### The `aether` CLI
+
+A command-line client for the admin API (see [docs/cli.md](docs/cli.md)):
+
+```bash
+cd aether-gateway && ./gradlew :gateway-cli:fatJar
+export AETHER_URL=http://localhost:8080 AETHER_ADMIN_TOKEN=your-admin-key
+alias aether="$PWD/gateway-cli/bin/aether"
+
+KEY=$(aether keys create --name claude-code)
+aether claude-code setup --key "$KEY" --dry-run   # route Claude Code through the gateway
+aether cost report --since 7d --group-by model
+aether tail --model claude
+```
+
 ## Features
 
 - **Multi-provider failover.** Each model alias maps to an ordered chain of providers. Circuit breakers, retries and bulkheads (resilience4j) move traffic to the next healthy provider. Failover took 67.92 ms at p99 over 100 independent injected outages.
