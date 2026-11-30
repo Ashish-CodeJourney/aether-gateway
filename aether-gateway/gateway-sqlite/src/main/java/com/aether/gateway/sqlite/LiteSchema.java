@@ -25,6 +25,21 @@ public final class LiteSchema {
                         tag        TEXT NOT NULL,
                         PRIMARY KEY (api_key_id, position)
                     );
+                    """),
+            new SqliteMigration(2, """
+                    CREATE TABLE quota_usage (
+                        key_id TEXT NOT NULL,
+                        month  TEXT NOT NULL,
+                        used   INTEGER NOT NULL,
+                        PRIMARY KEY (key_id, month)
+                    );
+                    CREATE TABLE quota_reservation (
+                        key_id     TEXT NOT NULL,
+                        request_id TEXT NOT NULL,
+                        tokens     INTEGER NOT NULL,
+                        expires_at INTEGER NOT NULL,
+                        PRIMARY KEY (key_id, request_id)
+                    );
                     """));
 
     private LiteSchema() {
