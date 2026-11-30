@@ -12,7 +12,8 @@ import java.util.List;
  * edge.
  */
 public record ChatCompletionRequest(
-        String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice) {
+        String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
+        ThinkingConfig thinking) {
 
     /** F9.4: bounds a conversation's length so an unbounded message array can't be used to exhaust memory/CPU per request. */
     public static final int MAX_MESSAGES = 100;
@@ -31,6 +32,11 @@ public record ChatCompletionRequest(
         tools = tools == null ? List.of() : List.copyOf(tools);
     }
 
+    public ChatCompletionRequest(
+            String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice) {
+        this(model, messages, stream, temperature, tools, toolChoice, null);
+    }
+
     public ChatCompletionRequest(String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools) {
         this(model, messages, stream, temperature, tools, null);
     }
@@ -40,7 +46,7 @@ public record ChatCompletionRequest(
     }
 
     public ChatCompletionRequest withModel(String upstreamModel) {
-        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice);
+        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking);
     }
 
     public boolean usesTools() {
