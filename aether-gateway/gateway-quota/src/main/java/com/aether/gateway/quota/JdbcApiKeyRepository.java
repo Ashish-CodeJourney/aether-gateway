@@ -19,7 +19,7 @@ public class JdbcApiKeyRepository implements ApiKeyLookupPort {
     public Optional<ApiKeyContext> findByRawKey(String rawKey) {
         String hash = ApiKeyHasher.hash(rawKey);
         return jdbcClient.sql("""
-                        SELECT id, rps_limit, concurrency_limit, monthly_token_budget
+                        SELECT id, rps_limit, concurrency_limit, monthly_token_budget, max_thinking_budget_tokens
                         FROM api_key
                         WHERE key_hash = :hash AND enabled = TRUE
                         """)
@@ -28,7 +28,8 @@ public class JdbcApiKeyRepository implements ApiKeyLookupPort {
                         rs.getString("id"),
                         (Integer) rs.getObject("rps_limit"),
                         (Integer) rs.getObject("concurrency_limit"),
-                        (Long) rs.getObject("monthly_token_budget")))
+                        (Long) rs.getObject("monthly_token_budget"),
+                        (Integer) rs.getObject("max_thinking_budget_tokens")))
                 .optional();
     }
 }
