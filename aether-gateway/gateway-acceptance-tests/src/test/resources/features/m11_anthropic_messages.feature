@@ -1,0 +1,35 @@
+Feature: Anthropic SDK clients talk to the gateway through the native Messages API
+
+  @m11 @anthropic-messages
+  Scenario: A non-streaming Messages request authenticated with x-api-key gets an Anthropic-shaped reply
+    Given the mock provider has no configured delay
+    And an Anthropic client holds a valid gateway API key
+    When the Anthropic client sends a Messages request for model "mock"
+    Then the Messages response status is 200
+    And the reply is an assistant message whose first text block starts with "Mock response for model mock"
+    And the reply stopped with reason "end_turn" and reports token usage
+    And the Messages response carries the gateway's cost and cache headers
+
+  @m11 @anthropic-messages
+  Scenario: A streaming Messages request relays Anthropic server-sent events
+    Given the mock provider has no configured delay
+    And an Anthropic client holds a valid gateway API key
+    When the Anthropic client streams a Messages request for model "mock"
+    Then the stream opens with "message_start" then "ping"
+    And the stream's text deltas reassemble to text starting with "Mock response for model mock"
+    And the stream closes with "message_delta" then "message_stop"
+
+  @m11 @anthropic-messages
+  Scenario: A Messages request offering a tool gets a tool_use block back
+    Given the mock provider has no configured delay
+    And an Anthropic client holds a valid gateway API key
+    When the Anthropic client offers the "get_weather" tool in a Messages request
+    Then the Messages response status is 200
+    And the reply stopped with reason "tool_use" and calls "get_weather" with input {"location":"mock-city"}
+
+  @m11 @anthropic-messages
+  Scenario: An invalid Messages request is refused with an Anthropic error
+    Given an Anthropic client holds a valid gateway API key
+    When the Anthropic client sends a Messages request with no messages
+    Then the Messages response status is 400
+    And the Messages error type is "invalid_request_error"
