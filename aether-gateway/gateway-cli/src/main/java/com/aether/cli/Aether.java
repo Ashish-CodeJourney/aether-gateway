@@ -19,7 +19,8 @@ import java.nio.charset.StandardCharsets;
                 KeysCommands.class,
                 RoutesCommands.class,
                 CostCommands.class,
-                TailCommand.class
+                TailCommand.class,
+                ClaudeCodeCommands.class
 },
         footerHeading = "%nConfiguration (flags > environment > config file > defaults):%n",
         footer = {
