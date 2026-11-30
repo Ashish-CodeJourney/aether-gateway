@@ -1,0 +1,83 @@
+package com.aether.cli;
+
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Option;
+import picocli.CommandLine.Parameters;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.List;
+import java.util.stream.StreamSupport;
+
+@Command(name = "keys", description = "Manage gateway API keys.",
+        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class})
+final class KeysCommands {
+
+    static Table table(JsonNode keys) {
+        return Table.of(List.of("ID", "NAME", "PREFIX", "STATUS", "TAGS"),
+                StreamSupport.stream(keys.spliterator(), false).map(KeysCommands::row).toList());
+    }
+
+    private static List<String> row(JsonNode key) {
+        return List.of(
+                Json.text(key, "id"),
+                Json.text(key, "name"),
+                Json.text(key, "keyPrefix"),
+                key.path("enabled").asBoolean(false) ? "enabled" : "disabled",
+                String.join(",", StreamSupport.stream(key.path("tags").spliterator(), false).map(JsonNode::asString).toList()));
+    }
+
+    @Command(name = "list", description = "List API keys.")
+    static final class ListKeys extends Leaf {
+        @Override
+        protected int execute(Context context) {
+            JsonNode keys = context.admin().get("/admin/api-keys");
+            context.output().result(Output.Result.of(keys, table(keys)));
+            return 0;
+        }
+    }
+
+    @Command(name = "create", description = "Create an API key; prints the raw key (shown only once) on stdout.")
+    static final class CreateKey extends Leaf {
+        @Option(names = "--name", required = true, description = "Human-readable key name.")
+        String name;
+
+        @Option(names = "--tag", description = "Tag to attach (repeatable).")
+        List<String> tags = List.of();
+
+        @Option(names = "--rps-limit", description = "Requests per second limit.")
+        Integer rpsLimit;
+
+        @Option(names = "--concurrency-limit", description = "Concurrent request limit.")
+        Integer concurrencyLimit;
+
+        @Option(names = "--monthly-token-budget", description = "Monthly token budget.")
+        Long monthlyTokenBudget;
+
+        @Override
+        protected int execute(Context context) {
+            ObjectNode body = Json.object().put("name", name);
+            tags.forEach(body.putArray("tags")::add);
+            body.put("rpsLimit", rpsLimit).put("concurrencyLimit", concurrencyLimit).put("monthlyTokenBudget", monthlyTokenBudget);
+            JsonNode created = context.admin().post("/admin/api-keys", body);
+            String id = Json.text(created.path("summary"), "id");
+            context.output().result(Output.Result.of(created, Table.single(Json.text(created, "rawKey")))
+                    .withNote("Created API key " + id + " (" + name + "). Store the key now: it will not be shown again."));
+            return 0;
+        }
+    }
+
+    @Command(name = "revoke", description = "Revoke (delete) an API key by id.")
+    static final class RevokeKey extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Override
+        protected int execute(Context context) {
+            context.admin().delete("/admin/api-keys/" + id);
+            context.output().result(Output.Result.of(Json.object().put("id", id).put("revoked", true), Table.single(id))
+                    .withNote("Revoked API key " + id));
+            return 0;
+        }
+    }
+}

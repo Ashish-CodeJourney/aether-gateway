@@ -20,6 +20,7 @@ include(
     "gateway-bench",
     "mock-provider",
     "gateway-acceptance-tests",
+    "gateway-cli",
 )
 
 dependencyResolutionManagement {
