@@ -9,11 +9,13 @@ dependencies {
     implementation("io.micrometer:micrometer-core")
     implementation("io.micrometer:micrometer-tracing")
     implementation("org.yaml:snakeyaml")
+    implementation("tools.jackson.core:jackson-databind")
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
     testImplementation("io.micrometer:micrometer-tracing-test")
+    testImplementation(libs.mockwebserver)
     testImplementation(libs.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
