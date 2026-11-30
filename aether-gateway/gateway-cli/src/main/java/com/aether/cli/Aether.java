@@ -17,7 +17,8 @@ import java.nio.charset.StandardCharsets;
         subcommands = {
                 CommandLine.HelpCommand.class,
                 KeysCommands.class,
-                RoutesCommands.class
+                RoutesCommands.class,
+                CostCommands.class
 },
         footerHeading = "%nConfiguration (flags > environment > config file > defaults):%n",
         footer = {

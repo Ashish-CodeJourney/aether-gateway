@@ -5,19 +5,24 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-public record Table(List<String> header, List<List<String>> rows) {
+public record Table(List<String> header, List<List<String>> rows, List<String> footer) {
 
     public Table {
         header = List.copyOf(header);
         rows = rows.stream().map(List::copyOf).toList();
+        footer = List.copyOf(footer);
     }
 
     public static Table of(List<String> header, List<List<String>> rows) {
-        return new Table(header, rows);
+        return new Table(header, rows, List.of());
+    }
+
+    public Table withFooter(List<String> footer) {
+        return new Table(header, rows, footer);
     }
 
     public static Table single(String value) {
-        return new Table(List.of(), List.of(List.of(value)));
+        return new Table(List.of(), List.of(List.of(value)), List.of());
     }
 
     public String plain() {
@@ -25,7 +30,10 @@ public record Table(List<String> header, List<List<String>> rows) {
     }
 
     public String human() {
-        List<List<String>> all = Stream.concat(header.isEmpty() ? Stream.empty() : Stream.of(header), rows.stream()).toList();
+        List<List<String>> all = Stream.of(Stream.of(header), rows.stream(), Stream.of(footer))
+                .flatMap(part -> part)
+                .filter(row -> !row.isEmpty())
+                .toList();
         int columns = all.stream().mapToInt(List::size).max().orElse(0);
         List<Integer> widths = IntStream.range(0, columns)
                 .mapToObj(column -> all.stream().mapToInt(row -> cell(row, column).length()).max().orElse(0))
