@@ -164,8 +164,7 @@ public class AnthropicAdapter implements ProviderAdapter {
         AtomicInteger index = new AtomicInteger(0);
         Map<Integer, Integer> toolOrdinalByBlockIndex = new ConcurrentHashMap<>();
         AtomicReference<String> stopReason = new AtomicReference<>();
-        AtomicReference<Integer> inputTokens = new AtomicReference<>();
-        AtomicReference<Integer> outputTokens = new AtomicReference<>();
+        AtomicReference<WireAnthropicUsage> usage = new AtomicReference<>(WireAnthropicUsage.NONE);
 
         Flux<ProviderResponse.StreamChunk> flux = webClient.post()
                 .uri("/messages")
@@ -186,7 +185,7 @@ public class AnthropicAdapter implements ProviderAdapter {
                 .mapNotNull(event -> switch (event.type()) {
                     case "message_start" -> {
                         if (event.message() != null && event.message().usage() != null) {
-                            recordUsage(event.message().usage(), inputTokens, outputTokens);
+                            usage.updateAndGet(u -> u.overlaidWith(event.message().usage()));
                         }
                         yield null;
                     }
@@ -199,34 +198,17 @@ public class AnthropicAdapter implements ProviderAdapter {
                             stopReason.set(event.delta().stopReason());
                         }
                         if (event.usage() != null) {
-                            recordUsage(event.usage(), inputTokens, outputTokens);
+                            usage.updateAndGet(u -> u.overlaidWith(event.usage()));
                         }
                         yield null;
                     }
                     case "message_stop" -> new ProviderResponse.StreamChunk(
                             responseId, index.getAndIncrement(), "", true, List.of(), mapStopReason(stopReason.get()),
-                            streamedUsage(inputTokens.get(), outputTokens.get()));
+                            usage.get().isEmpty() ? null : usage.get().toUsage());
                     default -> null;
                 });
 
         return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
-    }
-
-    /** message_delta's counts are cumulative, so the latest one reported wins. */
-    private static void recordUsage(WireAnthropicUsage usage, AtomicReference<Integer> inputTokens, AtomicReference<Integer> outputTokens) {
-        if (usage.inputTokens() != null) {
-            inputTokens.set(usage.inputTokens());
-        }
-        if (usage.outputTokens() != null) {
-            outputTokens.set(usage.outputTokens());
-        }
-    }
-
-    private static Usage streamedUsage(Integer inputTokens, Integer outputTokens) {
-        if (inputTokens == null && outputTokens == null) {
-            return null;
-        }
-        return Usage.of(inputTokens == null ? 0 : inputTokens, outputTokens == null ? 0 : outputTokens);
     }
 
     /** Tool calls are numbered among tool_use blocks only, as OpenAI clients expect, not by Anthropic's block index. */
@@ -293,9 +275,7 @@ public class AnthropicAdapter implements ProviderAdapter {
 
         var choice = new ChatCompletionChoice(
                 0, new ChatMessage("assistant", text, toolCalls, null), mapStopReason(wire.stopReason()));
-        Usage usage = Usage.of(
-                wire.usage() != null && wire.usage().inputTokens() != null ? wire.usage().inputTokens() : 0,
-                wire.usage() != null && wire.usage().outputTokens() != null ? wire.usage().outputTokens() : 0);
+        Usage usage = (wire.usage() == null ? WireAnthropicUsage.NONE : wire.usage()).toUsage();
 
         return new ChatCompletionResponse(
                 wire.id(), "chat.completion", System.currentTimeMillis() / 1000,
