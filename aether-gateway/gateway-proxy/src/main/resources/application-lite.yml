@@ -1,7 +1,8 @@
 # ADR-010 lite mode: SPRING_PROFILES_ACTIVE=lite runs the whole gateway
 # as one process with every store in memory - no Postgres, no Redis, no
-# ONNX embedding model. Single replica only, and nothing survives a
-# restart; see docs/design/lite-mode.md for the support matrix.
+# ONNX embedding model. Single replica only. Stores are in memory unless
+# AETHER_LITE_DATA_DIR is set, which persists them to one SQLite file in
+# that directory; see docs/design/lite-mode.md for the support matrix.
 
 spring:
   autoconfigure:
@@ -28,8 +29,12 @@ spring:
 aether:
   mode: lite
   lite:
-    # Registered at startup as a working API key, since keys created
-    # through the admin API are lost on every restart.
+    # Empty: every store in memory. A directory: durable lite mode, one
+    # SQLite file (aether-lite.db, WAL mode) holding keys, quota usage,
+    # prompts, the request log and the exact-match cache.
+    data-dir: ${AETHER_LITE_DATA_DIR:}
+    # Registered at startup as a working API key (only once in durable
+    # mode, where it is kept in the data file).
     bootstrap-api-key: ${AETHER_LITE_BOOTSTRAP_API_KEY:}
     request-log:
       # The request explorer and /admin/usage only ever see this many of
