@@ -82,8 +82,7 @@ public final class PiiDetector {
     }
 
     private static boolean isCard(String value) {
-        String digits = withoutSeparators(value);
-        return digits.length() >= 13 && digits.length() <= 19 && Checksums.passesLuhn(digits);
+        return Checksums.passesLuhn(withoutSeparators(value));
     }
 
     private static boolean isIban(String value) {
@@ -92,14 +91,10 @@ public final class PiiDetector {
     }
 
     private static boolean hasPhoneDigitCount(String value) {
-        long digits = value.chars().filter(Character::isDigit).count();
-        return digits >= 10 && digits <= 15;
+        return value.chars().filter(Character::isDigit).count() >= 10;
     }
 
     private static boolean isIpv6(String value) {
-        if (value.contains(":::")) {
-            return false;
-        }
         String[] halves = value.split("::", -1);
         if (halves.length > 2) {
             return false;

@@ -70,7 +70,7 @@ class PiiDetectorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"2024-11-30", "version 1.2.3", "order 12345", "1-2-3", "4155550132", "at 12:30:45"})
+    @ValueSource(strings = {"2024-11-30", "version 1.2.3", "order 12345", "1-2-3", "4155550132", "at 12:30:45", "12-345-6789"})
     void ignoresNumbersThatAreNotPhoneNumbers(String text) {
         assertThat(found(text, PiiCategory.PHONE)).isEmpty();
     }
@@ -82,7 +82,7 @@ class PiiDetectorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"4111111111111112", "1234 5678 1234 5678", "123456789012", "41111111111111111111"})
+    @ValueSource(strings = {"4111111111111112", "1234 5678 1234 5678", "123456789012", "100000000008", "41111111111111111111"})
     void ignoresDigitStringsThatAreNotCards(String text) {
         assertThat(found("ref " + text, PiiCategory.CREDIT_CARD)).isEmpty();
     }
@@ -94,7 +94,7 @@ class PiiDetectorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"GB82WEST12345698765433", "XX00 ABCD 1234 5678", "AB12CD"})
+    @ValueSource(strings = {"GB82WEST12345698765433", "XX00 ABCD 1234 5678", "AB12CD", "GB50WEST1234"})
     void ignoresIbanShapedStringsWithBadChecksums(String text) {
         assertThat(found("pay to " + text, PiiCategory.IBAN)).isEmpty();
     }
@@ -158,7 +158,7 @@ class PiiDetectorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"AKIA1234", "sk-short", "ghp_tooShort", "skeleton-key-abcdefghijklmnopqrstuvwxyz", "task-abcdefghijklmnopqrstuvwxyz0123", "eyJhbGciOi"})
+    @ValueSource(strings = {"AKIA1234", "sk-short", "ghp_tooShort", "skeleton-key-abcdefghijklmnopqrstuvwxyz", "task-abcdefghijklmnopqrstuvwxyz0123", "eyJhbGciOi", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"})
     void ignoresTokensThatMerelyResembleSecrets(String text) {
         assertThat(found("value " + text + " end", PiiCategory.SECRET)).isEmpty();
     }
@@ -168,6 +168,23 @@ class PiiDetectorTest {
         List<PiiMatch> matches = PiiDetector.detect("card 4111 1111 1111 1111 ok", ALL);
 
         assertThat(matches).extracting(PiiMatch::category).containsExactly(PiiCategory.CREDIT_CARD);
+    }
+
+    @Test
+    void categoryPrecedenceBeatsALongerLowerPriorityMatch() {
+        List<PiiMatch> matches = PiiDetector.detect("sk-abcdefghijklmnopqrstuvwxyz@example.com", ALL);
+
+        assertThat(matches).extracting(PiiMatch::category).containsExactly(PiiCategory.SECRET);
+    }
+
+    @Test
+    void touchingSpansDoNotOverlap() {
+        var first = new PiiMatch(PiiCategory.EMAIL, 0, 5, "a@b.c");
+        var second = new PiiMatch(PiiCategory.SSN, 5, 8, "xyz");
+
+        assertThat(first.overlaps(second)).isFalse();
+        assertThat(second.overlaps(first)).isFalse();
+        assertThat(first.overlaps(new PiiMatch(PiiCategory.SSN, 4, 8, "x"))).isTrue();
     }
 
     @Test
