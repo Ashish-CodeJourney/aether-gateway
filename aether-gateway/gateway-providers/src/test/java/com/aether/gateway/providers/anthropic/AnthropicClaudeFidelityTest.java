@@ -154,6 +154,21 @@ class AnthropicClaudeFidelityTest {
     }
 
     @Test
+    void marksOnlyTheLastBlockOfACacheMarkedAssistantTurn() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+
+        adapter().invoke(request(
+                new ChatMessage("user", "weather?"),
+                new ChatMessage("assistant", "Checking.", List.of(new ToolCall("toolu_1", "function", "get_weather", "{}")), null)
+                        .withCacheControl(CacheControl.EPHEMERAL),
+                new ChatMessage("tool", "sunny", List.of(), "toolu_1")));
+
+        JsonNode content = sentBody().get("messages").get(1).get("content");
+        assertThat(content.get(0).has("cache_control")).isFalse();
+        assertThat(content.get(1).get("cache_control")).isEqualTo(JSON.readTree("{\"type\":\"ephemeral\"}"));
+    }
+
+    @Test
     void passesAToolDefinitionsCacheControlThrough() throws InterruptedException {
         server.enqueue(json(TEXT_RESPONSE));
         String tool = """

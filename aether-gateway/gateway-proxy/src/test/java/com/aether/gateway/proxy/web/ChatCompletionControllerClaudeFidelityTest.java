@@ -124,13 +124,13 @@ class ChatCompletionControllerClaudeFidelityTest {
 
     @Test
     void exposesProviderCacheTokenHeadersAndPricesEachInputKindSeparately() {
-        when(chatCompletionUseCase.complete(any())).thenReturn(completion(Usage.withCache(1_000_000, 0, 1_000_000, 1_000_000)));
+        when(chatCompletionUseCase.complete(any())).thenReturn(completion(Usage.withCache(1_000_000, 0, 2_000_000, 1_000_000)));
 
         post(client(null), request(false, null))
                 .expectStatus().isOk()
                 .expectHeader().valueEquals("X-Aether-Provider-Cache-Read-Tokens", "1000000")
-                .expectHeader().valueEquals("X-Aether-Provider-Cache-Write-Tokens", "1000000")
-                .expectHeader().valueEquals("X-Aether-Cost-USD", "7.05");
+                .expectHeader().valueEquals("X-Aether-Provider-Cache-Write-Tokens", "2000000")
+                .expectHeader().valueEquals("X-Aether-Cost-USD", "10.80");
     }
 
     @Test

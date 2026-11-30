@@ -35,7 +35,7 @@ class ChatCompletionClaudeFidelityMapperTest {
     void flattensTextContentPartsAndKeepsTheirCacheControlMarker() {
         var request = parse("""
                 {"model":"claude","messages":[{"role":"user","content":[
-                  {"type":"text","text":"a long "},
+                  {"type":"text","text":"a long ","cache_control":{"type":"ephemeral"}},
                   {"type":"text","text":"document","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}
                 """);
 
