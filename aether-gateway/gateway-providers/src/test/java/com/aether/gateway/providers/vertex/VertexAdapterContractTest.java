@@ -240,6 +240,13 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void rejectsANonPositiveDefaultMaxTokens() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new VertexSettings("v", "https://x", "p", "r", 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(new VertexSettings("v", "https://x", "p", "r", 1).defaultMaxTokens()).isEqualTo(1);
+    }
+
+    @Test
     void treatsAPermissionDeniedResponseAsTerminal() {
         server.enqueue(jsonResponse(403, """
                 {"error": {"code": 403, "message": "Permission denied", "status": "PERMISSION_DENIED"}}

@@ -13,6 +13,14 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.observability.CostModelRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
+import com.aether.gateway.providers.bedrock.AwsCredentials;
+import com.aether.gateway.providers.bedrock.BedrockAdapter;
+import com.aether.gateway.providers.bedrock.BedrockSettings;
+import com.aether.gateway.providers.vertex.ServiceAccountKey;
+import com.aether.gateway.providers.vertex.ServiceAccountTokenSource;
+import com.aether.gateway.providers.vertex.VertexAdapter;
+import com.aether.gateway.providers.vertex.VertexSettings;
+import com.aether.gateway.router.routing.CloudSettings;
 import com.aether.gateway.providers.echo.EchoProviderAdapter;
 import com.aether.gateway.observability.MicrometerMetricsAdapter;
 import com.aether.gateway.providers.gemini.GeminiAdapter;
@@ -45,6 +53,7 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -130,6 +139,14 @@ public class GatewayConfig {
             case "anthropic" -> new AnthropicAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), apiKey, anthropicDefaultMaxTokens,
                     RestClient.builder(), WebClient.builder());
+            case "bedrock" -> new BedrockAdapter(
+                    new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
+                            awsCredentials(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                    Clock.systemUTC(), RestClient.builder(), WebClient.builder());
+            case "vertex" -> new VertexAdapter(
+                    new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
+                            providerConfig.cloud().region(), anthropicDefaultMaxTokens),
+                    vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
             // "openai" is spelled out alongside the generic type so a
             // routing.yaml can name it directly; OpenAI itself speaks
             // exactly this wire format, as do Groq, LiteLLM, vLLM and
@@ -139,6 +156,28 @@ public class GatewayConfig {
             default -> new MockProviderAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), RestClient.builder(), WebClient.builder());
         };
+    }
+
+    private static AwsCredentials awsCredentials(CloudSettings cloud) {
+        String accessKeyId = envOrNull(cloud.awsAccessKeyIdEnvVar());
+        String secretAccessKey = envOrNull(cloud.awsSecretAccessKeyEnvVar());
+        if (accessKeyId == null || secretAccessKey == null) {
+            return null;
+        }
+        return new AwsCredentials(accessKeyId, secretAccessKey, envOrNull(cloud.awsSessionTokenEnvVar()));
+    }
+
+    private static ServiceAccountTokenSource vertexTokens(CloudSettings cloud) {
+        String serviceAccount = envOrNull(cloud.serviceAccountEnvVar());
+        if (serviceAccount == null) {
+            return null;
+        }
+        return new ServiceAccountTokenSource(ServiceAccountKey.fromEnvValue(serviceAccount), Clock.systemUTC(), RestClient.builder());
+    }
+
+    private static String envOrNull(String envVarName) {
+        String value = envVarName == null ? null : System.getenv(envVarName);
+        return value == null || value.isBlank() ? null : value;
     }
 
     // ADR-004 / ADR-010: the cross-replica breaker hint only exists in
