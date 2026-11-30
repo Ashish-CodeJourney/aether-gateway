@@ -18,7 +18,15 @@ public record ChatCompletionRequestDto(
         Double temperature,
         List<JsonNode> tools,
         Map<String, String> variables,
-        JsonNode toolChoice) {
+        JsonNode toolChoice,
+        JsonNode thinking,
+        String reasoningEffort) {
+
+    public ChatCompletionRequestDto(
+            String model, List<ChatMessageDto> messages, Boolean stream, Double temperature, List<JsonNode> tools, Map<String, String> variables,
+            JsonNode toolChoice) {
+        this(model, messages, stream, temperature, tools, variables, toolChoice, null, null);
+    }
 
     public ChatCompletionRequestDto(
             String model, List<ChatMessageDto> messages, Boolean stream, Double temperature, List<JsonNode> tools, Map<String, String> variables) {

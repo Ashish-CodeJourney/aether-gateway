@@ -1,12 +1,16 @@
 package com.aether.gateway.proxy.web;
 
+import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ThinkingBlock;
+import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
+import com.aether.gateway.core.domain.Usage;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -40,7 +44,26 @@ public class ChatCompletionDtoMapper {
                 .map(JsonNode::toString)
                 .toList();
         String toolChoice = dto.toolChoice() == null || dto.toolChoice().isNull() ? null : dto.toolChoice().toString();
-        return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice);
+        return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice, thinking(dto));
+    }
+
+    private static ThinkingConfig thinking(ChatCompletionRequestDto dto) {
+        if (dto.thinking() != null && "enabled".equals(dto.thinking().path("type").asString(null))) {
+            return new ThinkingConfig(dto.thinking().path("budget_tokens").asInt(0));
+        }
+        return ThinkingConfig.fromReasoningEffort(dto.reasoningEffort()).orElse(null);
+    }
+
+    private static CacheControl toDomain(CacheControlDto dto) {
+        return dto == null ? null : new CacheControl(dto.type(), dto.ttl());
+    }
+
+    private static ThinkingBlock toDomain(ThinkingBlockDto dto) {
+        return new ThinkingBlock(dto.type(), dto.thinking(), dto.signature(), dto.data());
+    }
+
+    private static ThinkingBlockDto toDto(ThinkingBlock block) {
+        return new ThinkingBlockDto(block.type(), block.thinking(), block.signature(), block.data());
     }
 
     private ChatMessage toDomainMessage(ChatMessageDto dto) {
@@ -53,19 +76,28 @@ public class ChatCompletionDtoMapper {
                 .toList();
         // OpenAI sends "content": null on an assistant turn that only calls tools.
         String content = dto.content() == null && !toolCalls.isEmpty() ? "" : dto.content();
-        return new ChatMessage(dto.role(), content, toolCalls, dto.toolCallId());
+        List<ThinkingBlock> thinkingBlocks = dto.thinkingBlocks() == null ? List.of() : dto.thinkingBlocks().stream()
+                .map(ChatCompletionDtoMapper::toDomain)
+                .toList();
+        return new ChatMessage(dto.role(), content, toolCalls, dto.toolCallId(), toDomain(dto.cacheControl()), thinkingBlocks);
     }
 
     public ChatCompletionResponseDto toDto(ChatCompletionResponse response) {
         List<ChoiceDto> choices = response.choices().stream()
                 .map(this::toChoiceDto)
                 .toList();
-        var usage = new UsageDto(
-                response.usage().promptTokens(),
-                response.usage().completionTokens(),
-                response.usage().totalTokens());
+        var usage = toDto(response.usage());
         return new ChatCompletionResponseDto(
                 response.id(), response.object(), response.created(), response.model(), choices, usage);
+    }
+
+    static UsageDto toDto(Usage usage) {
+        if (usage.cacheWriteTokens() == 0 && usage.cacheReadTokens() == 0) {
+            return new UsageDto(usage.promptTokens(), usage.completionTokens(), usage.totalTokens());
+        }
+        return new UsageDto(
+                usage.promptTokens(), usage.completionTokens(), usage.totalTokens(),
+                new UsageDto.PromptTokensDetailsDto(usage.cacheReadTokens()), usage.cacheWriteTokens(), usage.cacheReadTokens());
     }
 
     private ChoiceDto toChoiceDto(ChatCompletionChoice choice) {
@@ -74,7 +106,10 @@ public class ChatCompletionDtoMapper {
                 .map(call -> new ToolCallDto(null, call.id(), call.type(), new FunctionCallDto(call.functionName(), call.argumentsJson())))
                 .toList();
         String content = message.content().isEmpty() && !toolCalls.isEmpty() ? null : message.content();
-        var messageDto = new ChatMessageDto(message.role(), content, toolCalls, message.toolCallId());
+        var messageDto = new ChatMessageDto(
+                message.role(), content, toolCalls, message.toolCallId(), null,
+                message.thinkingBlocks().isEmpty() ? null : message.reasoningContent(),
+                message.thinkingBlocks().isEmpty() ? null : message.thinkingBlocks().stream().map(ChatCompletionDtoMapper::toDto).toList());
         return new ChoiceDto(choice.index(), messageDto, choice.finishReason());
     }
 
@@ -82,12 +117,23 @@ public class ChatCompletionDtoMapper {
         List<ToolCallDto> toolCalls = chunk.toolCallDeltas().stream()
                 .map(this::toToolCallFragment)
                 .toList();
-        String content = chunk.deltaContent().isEmpty() && !toolCalls.isEmpty() ? null : chunk.deltaContent();
-        var delta = new DeltaDto(content, toolCalls);
+        String content = chunk.deltaContent().isEmpty() && (!toolCalls.isEmpty() || chunk.thinkingDelta() != null) ? null : chunk.deltaContent();
+        var delta = new DeltaDto(content, toolCalls, reasoningDelta(chunk.thinkingDelta()), thinkingBlockDelta(chunk.thinkingDelta()));
         String finishReason = chunk.last() ? (chunk.finishReason() != null ? chunk.finishReason() : "stop") : null;
         var choice = new StreamChoiceDto(0, delta, finishReason);
         return new StreamChunkResponseDto(
                 chunk.id(), "chat.completion.chunk", Instant.now().getEpochSecond(), model, List.of(choice));
+    }
+
+    private static String reasoningDelta(ThinkingBlock delta) {
+        return delta == null || delta.isRedacted() ? null : delta.thinking();
+    }
+
+    private static List<ThinkingBlockDto> thinkingBlockDelta(ThinkingBlock delta) {
+        if (delta == null || (!delta.isRedacted() && delta.signature() == null)) {
+            return null;
+        }
+        return List.of(toDto(new ThinkingBlock(delta.type(), null, delta.signature(), delta.data())));
     }
 
     private ToolCallDto toToolCallFragment(ToolCallDelta delta) {
