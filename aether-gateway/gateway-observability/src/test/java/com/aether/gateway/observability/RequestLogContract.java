@@ -1,9 +1,11 @@
 package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.domain.UsageAggregate;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
+import com.aether.gateway.core.port.SessionQueryPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 public abstract class RequestLogContract {
 
-    public record RequestLogStore(RequestLogPort writer, RequestLogQueryPort query, UsageQueryPort usage) {
+    public record RequestLogStore(RequestLogPort writer, RequestLogQueryPort query, UsageQueryPort usage, SessionQueryPort sessions) {
     }
 
     /** A store with no entries in it. */
@@ -92,7 +94,8 @@ public abstract class RequestLogContract {
                 UUID.randomUUID(), registeredApiKeyId(), "trace-1", "mock", "mock-primary", "mock",
                 UUID.randomUUID(), 3, true, "SEMANTIC_HIT", 0.5,
                 12, 34, new BigDecimal("0.000123"), new BigDecimal("0.000045"),
-                7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW);
+                7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW,
+                "agent-run-1", List.of("search", "fetch"));
 
         logAndAwait(List.of(logged));
 
@@ -192,5 +195,83 @@ public abstract class RequestLogContract {
     void anUnknownGroupingIsRejected() {
         assertThatThrownBy(() -> store.usage().query(NOW, NOW.plusSeconds(60), "api_key_id; DROP TABLE request_log"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private RequestLogEntry sessionTurn(UUID apiKeyId, String sessionId, Instant createdAt, String model, String costUsd, List<String> toolCalls) {
+        return new RequestLogEntry(
+                UUID.randomUUID(), apiKeyId, null, "r", "p", model,
+                null, null, false, "MISS", null,
+                10, 5, new BigDecimal(costUsd), BigDecimal.ZERO,
+                10, 20, 1, List.of(), "OK", null, createdAt,
+                sessionId, toolCalls);
+    }
+
+    @Test
+    void anEntryOutsideAnySessionHasNoSessionAndNoToolCalls() {
+        var logged = entryAt(NOW);
+
+        logAndAwait(List.of(logged));
+
+        RequestLogEntry read = store.query().recent(1).getFirst();
+        assertThat(read.sessionId()).isNull();
+        assertThat(read.toolCalls()).isEmpty();
+    }
+
+    @Test
+    void sessionsAreSummarisedPerKeyMostRecentlyActiveFirst() {
+        UUID key = registeredApiKeyId();
+        UUID otherKey = registeredApiKeyId();
+        logAndAwait(List.of(
+                sessionTurn(key, "older", NOW, "m", "0.000100", List.of()),
+                sessionTurn(key, "older", NOW.plusSeconds(30), "m", "0.000200", List.of("search")),
+                sessionTurn(key, "newer", NOW.plusSeconds(40), "m", "0.000050", List.of()),
+                sessionTurn(otherKey, "older", NOW.plusSeconds(50), "m", "1.000000", List.of()),
+                entry(key, NOW.plusSeconds(60), new Usage("p", "m", "r", 1, 1, "9.000000", "0"))));
+
+        List<SessionSummary> sessions = store.sessions().sessions(key, 10);
+
+        assertThat(sessions).extracting(SessionSummary::sessionId).containsExactly("newer", "older");
+        SessionSummary older = sessions.get(1);
+        assertThat(older.turns()).isEqualTo(2);
+        assertThat(older.inputTokens()).isEqualTo(20);
+        assertThat(older.outputTokens()).isEqualTo(10);
+        assertThat(older.costUsd()).isEqualByComparingTo("0.0003");
+        assertThat(older.startedAt()).isEqualTo(NOW);
+        assertThat(older.lastActivityAt()).isEqualTo(NOW.plusSeconds(30));
+        assertThat(older.durationMs()).isEqualTo(30_000);
+    }
+
+    @Test
+    void theSessionListRespectsTheLimit() {
+        UUID key = registeredApiKeyId();
+        logAndAwait(List.of(
+                sessionTurn(key, "a", NOW, "m", "0", List.of()),
+                sessionTurn(key, "b", NOW.plusSeconds(1), "m", "0", List.of()),
+                sessionTurn(key, "c", NOW.plusSeconds(2), "m", "0", List.of())));
+
+        assertThat(store.sessions().sessions(key, 2)).extracting(SessionSummary::sessionId).containsExactly("c", "b");
+    }
+
+    @Test
+    void aSessionTimelineListsItsRequestsOldestFirst() {
+        UUID key = registeredApiKeyId();
+        var second = sessionTurn(key, "run", NOW.plusSeconds(5), "m2", "0.000200", List.of("search"));
+        var first = sessionTurn(key, "run", NOW, "m1", "0.000100", List.of());
+        logAndAwait(List.of(
+                second,
+                first,
+                sessionTurn(key, "other", NOW.plusSeconds(1), "m", "0", List.of()),
+                sessionTurn(registeredApiKeyId(), "run", NOW.plusSeconds(2), "m", "0", List.of())));
+
+        List<RequestLogEntry> timeline = store.sessions().timeline(key, "run");
+
+        assertThat(timeline).extracting(RequestLogEntry::id).containsExactly(first.id(), second.id());
+        assertThat(timeline.get(1).toolCalls()).containsExactly("search");
+        assertThat(timeline.get(1).model()).isEqualTo("m2");
+    }
+
+    @Test
+    void anUnknownSessionHasAnEmptyTimeline() {
+        assertThat(store.sessions().timeline(registeredApiKeyId(), "nope")).isEmpty();
     }
 }

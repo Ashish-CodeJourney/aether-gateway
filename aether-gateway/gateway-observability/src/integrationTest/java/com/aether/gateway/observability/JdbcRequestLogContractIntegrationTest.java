@@ -43,7 +43,8 @@ class JdbcRequestLogContractIntegrationTest extends RequestLogContract {
     @Override
     protected RequestLogStore emptyStore() {
         jdbcClient.sql("TRUNCATE request_log").update();
-        return new RequestLogStore(writer, new JdbcRequestLogQueryRepository(jdbcClient), new JdbcUsageQueryRepository(jdbcClient));
+        return new RequestLogStore(writer, new JdbcRequestLogQueryRepository(jdbcClient), new JdbcUsageQueryRepository(jdbcClient),
+                new JdbcRequestLogQueryRepository(jdbcClient));
     }
 
     @Override

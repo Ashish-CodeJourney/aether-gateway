@@ -1,7 +1,9 @@
 package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.port.RequestLogQueryPort;
+import com.aether.gateway.core.port.SessionQueryPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.sql.ResultSet;
@@ -10,7 +12,7 @@ import java.util.List;
 import java.util.UUID;
 
 /** Read-only counterpart to {@link JdbcRequestLogWriter}; the console's request explorer screen. */
-public class JdbcRequestLogQueryRepository implements RequestLogQueryPort {
+public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, SessionQueryPort {
 
     private final JdbcClient jdbcClient;
 
@@ -25,7 +27,7 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort {
                                prompt_id, prompt_version, streamed, cache_outcome, similarity,
                                input_tokens, output_tokens, cost_usd, saved_usd,
                                ttfb_ms, total_ms, attempt_count, failover_chain,
-                               status, error_code, created_at
+                               status, error_code, created_at, session_id, tool_calls
                         FROM request_log
                         ORDER BY created_at DESC
                         LIMIT :limit
@@ -62,7 +64,56 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort {
                 List.of(failoverChain),
                 rs.getString("status"),
                 rs.getString("error_code"),
-                rs.getTimestamp("created_at").toInstant());
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getString("session_id"),
+                List.of((String[]) rs.getArray("tool_calls").getArray()));
+    }
+
+    @Override
+    public List<SessionSummary> sessions(UUID apiKeyId, int limit) {
+        return jdbcClient.sql("""
+                        SELECT session_id,
+                               COUNT(*) AS turns,
+                               COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                               COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                               COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                               MIN(created_at) AS started_at,
+                               MAX(created_at) AS last_activity_at
+                        FROM request_log
+                        WHERE api_key_id = :apiKeyId AND session_id IS NOT NULL
+                        GROUP BY session_id
+                        ORDER BY last_activity_at DESC
+                        LIMIT :limit
+                        """)
+                .param("apiKeyId", apiKeyId)
+                .param("limit", limit)
+                .query((rs, rowNum) -> new SessionSummary(
+                        rs.getString("session_id"),
+                        rs.getLong("turns"),
+                        rs.getLong("input_tokens"),
+                        rs.getLong("output_tokens"),
+                        rs.getBigDecimal("cost_usd"),
+                        rs.getTimestamp("started_at").toInstant(),
+                        rs.getTimestamp("last_activity_at").toInstant()))
+                .list();
+    }
+
+    @Override
+    public List<RequestLogEntry> timeline(UUID apiKeyId, String sessionId) {
+        return jdbcClient.sql("""
+                        SELECT id, api_key_id, trace_id, route_alias, provider, model,
+                               prompt_id, prompt_version, streamed, cache_outcome, similarity,
+                               input_tokens, output_tokens, cost_usd, saved_usd,
+                               ttfb_ms, total_ms, attempt_count, failover_chain,
+                               status, error_code, created_at, session_id, tool_calls
+                        FROM request_log
+                        WHERE api_key_id = :apiKeyId AND session_id = :sessionId
+                        ORDER BY created_at
+                        """)
+                .param("apiKeyId", apiKeyId)
+                .param("sessionId", sessionId)
+                .query(this::toEntry)
+                .list();
     }
 
     /**
