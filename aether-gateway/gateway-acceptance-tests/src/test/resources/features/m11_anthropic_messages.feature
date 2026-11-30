@@ -16,7 +16,7 @@ Feature: Anthropic SDK clients talk to the gateway through the native Messages A
     And an Anthropic client holds a valid gateway API key
     When the Anthropic client streams a Messages request for model "mock"
     Then the stream opens with "message_start" then "ping"
-    And the stream's text deltas reassemble to text starting with "Mock response for model mock"
+    And the stream's text deltas reassemble to text starting with "Mock streaming response for model mock"
     And the stream closes with "message_delta" then "message_stop"
 
   @m11 @anthropic-messages
