@@ -111,6 +111,15 @@ class ServiceAccountTokenSourceTest {
     }
 
     @Test
+    void readsAServiceAccountKeyFromEitherInlineJsonOrAFilePath(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        String json = ServiceAccountFixtures.json("https://token.example/token");
+        var file = java.nio.file.Files.writeString(dir.resolve("sa.json"), json);
+
+        assertThat(ServiceAccountKey.fromEnvValue("  " + json).tokenUri()).isEqualTo("https://token.example/token");
+        assertThat(ServiceAccountKey.fromEnvValue(file + "\n").tokenUri()).isEqualTo("https://token.example/token");
+    }
+
+    @Test
     void neverExposesThePrivateKeyInTheKeysString() {
         assertThat(key().toString()).doesNotContain("PRIVATE").doesNotContain("RSA");
     }
