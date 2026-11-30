@@ -1,5 +1,6 @@
 package com.aether.gateway.proxy.web.anthropic;
 
+import com.aether.gateway.proxy.web.CacheControlDto;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
@@ -10,6 +11,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -34,14 +36,16 @@ public final class AnthropicRequestTranslation {
                 temperature,
                 request.path("tools").valueStream().map(AnthropicRequestTranslation::toFunctionTool).toList(),
                 null,
-                toolChoice(request.path("tool_choice")));
+                toolChoice(request.path("tool_choice")),
+                request.hasNonNull("thinking") ? request.get("thinking") : null,
+                null);
     }
 
     private static Stream<ChatMessageDto> systemMessage(JsonNode system) {
         if (system.isMissingNode() || system.isNull()) {
             return Stream.empty();
         }
-        return Stream.of(new ChatMessageDto("system", text(system)));
+        return Stream.of(withCacheControl(new ChatMessageDto("system", text(system)), lastMarker(system)));
     }
 
     private static Stream<ChatMessageDto> toChatMessages(JsonNode message) {
@@ -54,11 +58,13 @@ public final class AnthropicRequestTranslation {
             return Stream.of(assistantMessage(content));
         }
         Stream<ChatMessageDto> toolResults = blocksOfType(content, "tool_result")
-                .map(block -> new ChatMessageDto("tool", text(block.path("content")), null, block.path("tool_use_id").asString()));
+                .map(block -> withCacheControl(
+                        new ChatMessageDto("tool", text(block.path("content")), null, block.path("tool_use_id").asString()),
+                        marker(block)));
         List<JsonNode> textBlocks = blocksOfType(content, "text").toList();
         Stream<ChatMessageDto> userText = textBlocks.isEmpty()
                 ? Stream.empty()
-                : Stream.of(new ChatMessageDto(role, joinText(textBlocks.stream())));
+                : Stream.of(withCacheControl(new ChatMessageDto(role, joinText(textBlocks.stream())), lastMarker(content)));
         return Stream.concat(toolResults, userText);
     }
 
@@ -70,6 +76,33 @@ public final class AnthropicRequestTranslation {
         List<JsonNode> textBlocks = blocksOfType(content, "text").toList();
         String text = textBlocks.isEmpty() ? null : joinText(textBlocks.stream());
         return new ChatMessageDto("assistant", text, toolCalls, null);
+    }
+
+    private static ChatMessageDto withCacheControl(ChatMessageDto message, CacheControlDto marker) {
+        if (marker == null) {
+            return message;
+        }
+        return new ChatMessageDto(message.role(), message.content(), message.toolCalls(), message.toolCallId(),
+                marker, message.reasoningContent(), message.thinkingBlocks());
+    }
+
+    private static CacheControlDto lastMarker(JsonNode content) {
+        if (!content.isArray()) {
+            return null;
+        }
+        return content.valueStream()
+                .map(AnthropicRequestTranslation::marker)
+                .filter(Objects::nonNull)
+                .reduce((first, second) -> second)
+                .orElse(null);
+    }
+
+    private static CacheControlDto marker(JsonNode block) {
+        JsonNode marker = block.path("cache_control");
+        if (!marker.isObject()) {
+            return null;
+        }
+        return new CacheControlDto(marker.path("type").asString(null), marker.path("ttl").asString(null));
     }
 
     private static String text(JsonNode content) {
@@ -92,6 +125,9 @@ public final class AnthropicRequestTranslation {
         function.set("parameters", tool.path("input_schema"));
         ObjectNode functionTool = NODES.objectNode().put("type", "function");
         functionTool.set("function", function);
+        if (tool.path("cache_control").isObject()) {
+            functionTool.set("cache_control", tool.get("cache_control"));
+        }
         return functionTool;
     }
 
