@@ -4,7 +4,13 @@ import com.aether.gateway.cache.EmbeddingGenerator;
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.BudgetAlertDedupePort;
+import com.aether.gateway.core.port.BudgetForecastUseCase;
 import com.aether.gateway.core.port.CachePort;
+import com.aether.gateway.core.port.GenAiTelemetryPort;
+import com.aether.gateway.observability.MicrometerGenAiTelemetry;
+import com.aether.gateway.observability.alerting.BudgetForecastService;
+import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
@@ -72,6 +78,20 @@ class LiteModeContextTest {
         assertThat(context.getBeansOfType(EmbeddingGenerator.class)).isEmpty();
         assertThat(context.getBeansOfType(BreakerHintGateway.class)).isEmpty();
         assertThat(context.getBeansOfType(RequestLogPartitionScheduler.class)).isEmpty();
+    }
+
+    @Test
+    void budgetForecastingRunsWithInMemoryAlertDedupe() {
+        assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(InMemoryBudgetAlertDedupe.class);
+        assertThat(context.getBean(BudgetForecastUseCase.class)).isInstanceOf(BudgetForecastService.class);
+        assertThat(context.getBean(BudgetAlertScheduler.class).enabled()).isFalse();
+    }
+
+    @Test
+    void genAiTelemetryIsBackedByARealTracerWithNoOtlpExporterWhenUnconfigured() {
+        assertThat(context.getBean(GenAiTelemetryPort.class)).isInstanceOf(MicrometerGenAiTelemetry.class);
+        assertThat(context.getBean(io.micrometer.tracing.Tracer.class)).isNotSameAs(io.micrometer.tracing.Tracer.NOOP);
+        assertThat(context.getBeansOfType(io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter.class)).isEmpty();
     }
 
     @Test

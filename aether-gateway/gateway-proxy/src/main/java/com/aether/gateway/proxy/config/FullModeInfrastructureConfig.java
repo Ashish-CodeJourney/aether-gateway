@@ -10,6 +10,8 @@ import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.core.port.BudgetAlertDedupePort;
+import com.aether.gateway.quota.RedisBudgetAlertDedupe;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.UsageQueryPort;
@@ -69,6 +71,11 @@ public class FullModeInfrastructureConfig {
                 new RedisTokenBucket(redisTemplate),
                 new RedisConcurrencyCap(redisTemplate),
                 new RedisMonthlyBudget(redisTemplate));
+    }
+
+    @Bean
+    public BudgetAlertDedupePort budgetAlertDedupePort(StringRedisTemplate redisTemplate) {
+        return new RedisBudgetAlertDedupe(redisTemplate);
     }
 
     @Bean

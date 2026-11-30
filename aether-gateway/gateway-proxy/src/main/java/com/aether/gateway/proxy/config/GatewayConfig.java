@@ -36,6 +36,15 @@ import org.springframework.boot.actuate.info.InfoContributor;
 import org.springframework.context.annotation.Bean;
 import io.micrometer.tracing.Tracer;
 import java.time.Clock;
+import com.aether.gateway.core.domain.BudgetAlertPolicy;
+import com.aether.gateway.core.port.ApiKeyAdminPort;
+import com.aether.gateway.core.port.BudgetAlertDedupePort;
+import com.aether.gateway.core.port.BudgetAlertNotifierPort;
+import com.aether.gateway.core.port.UsageQueryPort;
+import com.aether.gateway.observability.alerting.BudgetForecastService;
+import com.aether.gateway.observability.alerting.JdkHttpWebhookTransport;
+import com.aether.gateway.observability.alerting.WebhookBudgetAlertNotifier;
+import com.aether.gateway.observability.alerting.WebhookTarget;
 import com.aether.gateway.core.port.GenAiTelemetryPort;
 import com.aether.gateway.observability.MicrometerGenAiTelemetry;
 import org.springframework.context.annotation.Primary;
@@ -235,6 +244,44 @@ public class GatewayConfig {
             ObjectProvider<Tracer> tracer, MeterRegistry meterRegistry, Clock gatewayClock,
             @Value("${aether.telemetry.genai.capture-content:false}") boolean captureContent) {
         return new MicrometerGenAiTelemetry(tracer.getIfAvailable(() -> Tracer.NOOP), meterRegistry, gatewayClock, captureContent);
+    }
+
+    @Bean
+    public BudgetAlertPolicy budgetAlertPolicy(
+            @Value("${aether.budget-alerts.thresholds:50,80,100}") String thresholds,
+            @Value("${aether.budget-alerts.forecast-alert:true}") boolean forecastAlert) {
+        return new BudgetAlertPolicy(BudgetAlertWiring.thresholds(thresholds), forecastAlert);
+    }
+
+    @Bean
+    public List<WebhookTarget> budgetAlertWebhookTargets(
+            @Value("${aether.budget-alerts.webhook-urls:}") String webhookUrls,
+            @Value("${aether.budget-alerts.slack-webhook-urls:}") String slackWebhookUrls) {
+        return BudgetAlertWiring.targets(webhookUrls, slackWebhookUrls);
+    }
+
+    @Bean
+    public BudgetAlertNotifierPort budgetAlertNotifier(
+            List<WebhookTarget> budgetAlertWebhookTargets,
+            @Value("${aether.budget-alerts.max-attempts:4}") int maxAttempts,
+            @Value("${aether.budget-alerts.backoff:PT1S}") Duration backoff,
+            @Value("${aether.budget-alerts.timeout:PT5S}") Duration timeout) {
+        return new WebhookBudgetAlertNotifier(budgetAlertWebhookTargets, new JdkHttpWebhookTransport(timeout),
+                BudgetAlertWiring.ssrfCheck(), maxAttempts, backoff, d -> Thread.sleep(d));
+    }
+
+    @Bean
+    public BudgetForecastService budgetForecastService(
+            ApiKeyAdminPort apiKeyAdminPort, UsageQueryPort usageQueryPort, BudgetAlertDedupePort budgetAlertDedupePort,
+            BudgetAlertNotifierPort budgetAlertNotifier, BudgetAlertPolicy budgetAlertPolicy, Clock gatewayClock) {
+        return new BudgetForecastService(apiKeyAdminPort, usageQueryPort, budgetAlertDedupePort, budgetAlertNotifier, budgetAlertPolicy, gatewayClock);
+    }
+
+    @Bean
+    public BudgetAlertScheduler budgetAlertScheduler(
+            BudgetForecastService budgetForecastService, List<WebhookTarget> budgetAlertWebhookTargets,
+            @Value("${aether.budget-alerts.enabled:true}") boolean enabled) {
+        return new BudgetAlertScheduler(budgetForecastService, enabled && !budgetAlertWebhookTargets.isEmpty());
     }
 
     // Primary because the same repository also backs the costModelPort
