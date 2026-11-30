@@ -122,6 +122,8 @@ POST   /admin/api-keys
 GET    /admin/api-keys
 PATCH  /admin/api-keys/{id}
 DELETE /admin/api-keys/{id}
+GET    /admin/api-keys/{id}/pii-policy
+PUT    /admin/api-keys/{id}/pii-policy   {"mode": "off|redact|mask|block", "categories": ["EMAIL", ...]}
 
 GET    /admin/routes
 POST   /admin/routes/reload

@@ -234,6 +234,50 @@ value collision, not a missing check. Proven directly by
 `CacheAdapterIntegrationTest.cacheEntriesNeverCrossNamespaces` and the
 `@m4 @F4.4` Cucumber scenario, both against real Postgres.
 
+## PII redaction and the cache
+
+When a key's PII policy is `redact` or `mask` ([ADR-011](../adr/011-reversible-pii-redaction.md)),
+the request is redacted *before* the cache is consulted, and the cache
+only ever sees the redacted form. Concretely:
+
+1. **The key is computed on placeholders.** `CacheKey.exactHash`, the
+   semantic embedding and the entity/numeric guard all run on the
+   redacted messages ("Email [EMAIL_1] about ..."), never on the
+   originals. No original value contributes to a hash, an embedding or
+   a stored prompt.
+2. **The stored body is the placeholder form.** On the non-streaming
+   path the provider's response is stored before restoration; on the
+   streaming path the accumulated content is captured before the
+   restoring transform. A stored entry therefore contains no original
+   from the request that produced it.
+3. **Restoration uses only the current request's vault.** A hit is
+   restored with the mapping built from *this* request. Two requests
+   that differ only in their PII ("reach me at a@x.io" / "reach me at
+   b@y.io") redact to the same text, share one entry, and each caller
+   gets their own value back. The first caller's value cannot reach the
+   second because it was never stored. Proven by the `@m11 @pii` cache
+   scenario and `ChatCompletionControllerPiiTest`.
+4. **Placeholders the vault does not know stay as placeholders.** A
+   semantic hit whose stored response mentions `[EMAIL_2]` when the
+   current request had only one email returns `[EMAIL_2]` verbatim
+   rather than guessing.
+5. **Literal placeholders are not confusable.** The redactor skips any
+   placeholder number the caller already wrote, so user-typed
+   `[EMAIL_1]` and a redacted email can never share a token.
+6. **Mode changes do not need a flush.** `redact` and `mask` store the
+   same placeholder form, so switching between them is safe. An `off`
+   entry is keyed on the raw text; a redacting request with PII hashes
+   differently (it contains placeholders), and one with no PII is
+   byte-identical to the `off` request, so sharing its entry exposes
+   nothing. `block` never reaches the cache.
+
+Namespace isolation (above) still applies on top of this, so these rules
+matter mostly within one key, and for the shared `anonymous` namespace.
+Anonymous traffic has no key and so no policy; it runs with redaction
+off. What this cannot protect: PII the provider generates on its own
+(not taken from the request) is cached like any other response text, and
+values the detectors miss are hashed and stored as before.
+
 ## Chosen threshold: 0.94
 
 Experiment 2 (`benchmark/results/experiment-2-guard-ablation.md`) has
