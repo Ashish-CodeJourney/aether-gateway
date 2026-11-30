@@ -138,4 +138,14 @@ class AnthropicRequestTranslationTest {
                 {"model":"m","messages":[{"role":"user","content":"hi"}],"tool_choice":%s}
                 """.formatted(anthropicChoice)).toolChoice().toString();
     }
+
+    @Test
+    void aUserTurnOfOnlyToolResultsAddsNoEmptyUserMessage() {
+        var request = translate("""
+                {"model":"m","messages":[{"role":"user","content":[
+                  {"type":"tool_result","tool_use_id":"toolu_1","content":"18C"}]}]}
+                """);
+
+        assertThat(request.messages()).containsExactly(new ChatMessageDto("tool", "18C", null, "toolu_1"));
+    }
 }

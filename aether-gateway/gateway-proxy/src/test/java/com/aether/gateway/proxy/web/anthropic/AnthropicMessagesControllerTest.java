@@ -69,6 +69,10 @@ class AnthropicMessagesControllerTest {
     private final RoutingSource routingSource = mock(RoutingSource.class);
 
     private WebTestClient client() {
+        return client(false);
+    }
+
+    private WebTestClient client(boolean allowAnonymous) {
         when(apiKeyLookupPort.findByRawKey(anyString())).thenReturn(Optional.empty());
         when(apiKeyLookupPort.findByRawKey(KNOWN_KEY)).thenReturn(Optional.of(KEY));
         when(quotaPort.checkAndReserve(eq(KEY), anyString(), anyLong())).thenReturn(new QuotaDecision.Allowed("req-1", 999, false));
@@ -80,8 +84,8 @@ class AnthropicMessagesControllerTest {
         var chat = new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class),
                 new TokenEstimator(100), cachePort, routingSource, mock(MetricsPort.class), mock(RequestLogPort.class),
-                mock(CostModelPort.class), mock(PromptRegistryPort.class), mapper, Schedulers.immediate(), false, 0.94);
-        return WebTestClient.bindToController(new AnthropicMessagesController(chat, apiKeyLookupPort, false)).build();
+                mock(CostModelPort.class), mock(PromptRegistryPort.class), mapper, Schedulers.immediate(), allowAnonymous, 0.94);
+        return WebTestClient.bindToController(new AnthropicMessagesController(chat, apiKeyLookupPort, allowAnonymous)).build();
     }
 
     private static String request(boolean stream) {
@@ -261,5 +265,39 @@ class AnthropicMessagesControllerTest {
                 .expectStatus().isUnauthorized()
                 .expectBody()
                 .jsonPath("$.error.type").isEqualTo("authentication_error");
+    }
+
+    @Test
+    void aBlankApiKeyHeaderFallsBackToTheBearerToken() {
+        when(chatCompletionUseCase.complete(any())).thenReturn(completion(new ChatMessage("assistant", "hi"), "stop"));
+
+        client().post().uri("/v1/messages")
+                .header("x-api-key", " ")
+                .header("Authorization", "Bearer " + KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request(false))
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void everyMessageCountsForAtLeastOneToken() {
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"claude-x\",\"system\":\"sixteen chars ok\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .json("{\"input_tokens\":5}");
+    }
+
+    @Test
+    void anAnonymousGatewayCountsTokensWithoutAKey() {
+        client(true).post().uri("/v1/messages/count_tokens")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"claude-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+                .exchange()
+                .expectStatus().isOk();
     }
 }
