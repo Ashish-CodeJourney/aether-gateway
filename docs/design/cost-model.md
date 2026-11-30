@@ -20,6 +20,21 @@ models:
     outputPricePerMillion: 1.50
 ```
 
+Two optional fields price a provider's prompt cache:
+`cacheWritePricePerMillion` (Anthropic `cache_creation_input_tokens`)
+and `cacheReadPricePerMillion` (`cache_read_input_tokens`). Either one
+left out falls back to `inputPricePerMillion`, so existing entries and
+providers with no prompt cache price exactly as before:
+
+```yaml
+  - provider: anthropic-main
+    model: claude-sonnet-4-5
+    inputPricePerMillion: 3.00
+    outputPricePerMillion: 15.00
+    cacheWritePricePerMillion: 3.75
+    cacheReadPricePerMillion: 0.30
+```
+
 Loaded at startup by `CostModelRepository` (`gateway-observability`)
 and hot-reloadable, like `routing.yaml`: edit the file and call
 `POST /admin/cost-model/reload` (admin key required). A missing or
@@ -50,6 +65,22 @@ model with no entry.
 cost_usd = (inputTokens  / 1,000,000) * inputPricePerMillion
          + (outputTokens / 1,000,000) * outputPricePerMillion
 ```
+
+For a provider response that reports prompt-cache usage,
+`CostCalculator.costUsd(pricing, usage)` prices each kind of input
+token at its own rate. `usage.promptTokens` counts every input token,
+so the uncached part is what is left after the cache tokens:
+
+```
+cost_usd = ((promptTokens - cacheWriteTokens - cacheReadTokens) / 1,000,000) * inputPricePerMillion
+         + (cacheWriteTokens / 1,000,000) * cacheWritePricePerMillion
+         + (cacheReadTokens  / 1,000,000) * cacheReadPricePerMillion
+         + (completionTokens / 1,000,000) * outputPricePerMillion
+```
+
+Extended thinking tokens are part of Anthropic's `output_tokens`, so
+they are priced at the output rate and counted against the key's
+monthly token budget like any other completion token.
 
 Token counts come from whichever source is authoritative for that
 response path:
@@ -105,6 +136,24 @@ signal exists. This choice is implemented once, in
 `ChatCompletionController.resolvePricing`, and used identically for
 both the `X-Aether-Cost-USD` response header and the `request_log`/
 metrics values, so the three surfaces never disagree with each other.
+
+## Provider prompt-cache savings
+
+Separate from the gateway's own cache, a provider's prompt cache saves
+money on the tokens it serves:
+
+```
+provider_cache_savings_usd = (cacheReadTokens / 1,000,000)
+                           * (inputPricePerMillion - cacheReadPricePerMillion)
+```
+
+It counts only reads. The extra a cache write costs over the input price is
+already in `cost_usd`, and is not subtracted here. It is reported as
+the `aether_gateway_provider_cache_savings_usd_total` counter (tagged
+`provider`/`model`/`api_key`), next to
+`aether_gateway_provider_cache_read_tokens_total` and
+`aether_gateway_provider_cache_write_tokens_total`. It is not written to
+`request_log`.
 
 ## Where these numbers surface
 

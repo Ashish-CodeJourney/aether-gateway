@@ -45,6 +45,48 @@ Gemini specifics:
 
 Ollama returns tool call ids itself (0.24 does), and the gateway generates `call_<n>_<function name>` for older versions that don't. A `tool` result goes to Ollama with the `tool_name` taken from the matching earlier call. Tool calling needs a model that supports it, such as `llama3.1` or `qwen3`.
 
+## Claude: prompt caching and extended thinking
+
+These work on any route whose chain reaches an `anthropic` provider. Other providers ignore them.
+
+### Prompt caching
+
+Mark what Anthropic should cache with `cache_control`, the same way you would in Anthropic's own API. The gateway accepts it in three places on an OpenAI-format request:
+
+- **On a message's content parts.** `content` may be an array of `{"type": "text", "text": ...}` parts. The text is joined, and the `cache_control` of the last part that has one marks the message.
+- **On a message** directly, as a `cache_control` field. Works on `system`, `user`, `assistant` and `tool` messages. A marked system prompt is sent as a cached text block; a marked turn has the marker on its last content block.
+- **On a tool definition**, as a top-level `cache_control` next to `type` and `function`.
+
+```json
+{
+  "model": "claude",
+  "messages": [
+    {"role": "system", "content": "<a long style guide>", "cache_control": {"type": "ephemeral"}},
+    {"role": "user", "content": [{"type": "text", "text": "<a long document>", "cache_control": {"type": "ephemeral", "ttl": "1h"}}]}
+  ]
+}
+```
+
+Anthropic's cache counts come back in `usage`: `prompt_tokens` counts every input token (cached or not, as OpenAI's does), `prompt_tokens_details.cached_tokens` and `cache_read_input_tokens` are the tokens read from the cache, and `cache_creation_input_tokens` the tokens written to it. A non-streamed response also carries `X-Aether-Provider-Cache-Read-Tokens` and `X-Aether-Provider-Cache-Write-Tokens`. Cache writes and reads are priced separately (see [cost model](design/cost-model.md)).
+
+To cache long system prompts without changing clients, set `aether.providers.anthropic.auto-cache-system-min-chars` (env `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS`) to a character count. A system prompt at least that long, with no marker of its own, gets an `ephemeral` breakpoint. It is `0` (off) by default.
+
+### Extended thinking
+
+Ask for thinking either way:
+
+- `"thinking": {"type": "enabled", "budget_tokens": 4000}`, as in Anthropic's API. The minimum budget is 1024.
+- `"reasoning_effort": "low" | "medium" | "high"`, as in OpenAI's API. It maps to a budget of 2048, 8192 or 16384 tokens. `"none"` turns thinking off. An explicit `thinking` wins over `reasoning_effort`.
+
+The gateway raises `max_tokens` by the budget, because Anthropic requires `max_tokens` to be larger than it. Thinking comes back as:
+
+- **Non-streamed:** `choices[0].message.reasoning_content` (the readable thinking text) and `choices[0].message.thinking_blocks` (each `thinking` block with its `signature`, and each `redacted_thinking` block with its `data`).
+- **Streamed:** `delta.reasoning_content` for thinking text, and `delta.thinking_blocks` for a block's signature or a redacted block.
+
+For multi-turn tool use with thinking, send the assistant turn back with its `thinking_blocks` unchanged. The gateway replays them ahead of the turn's `tool_use` blocks, as Anthropic requires. Thinking tokens are part of Anthropic's `output_tokens`, so they count toward `completion_tokens`, cost and the key's monthly token budget.
+
+An API key can have a maximum thinking budget (`api_key.max_thinking_budget_tokens`). A request asking for more is rejected with `400 invalid_request`, saying the requested and allowed budgets, before any quota is reserved. A key with no maximum allows any budget.
+
 ## Embeddings
 
 `POST /v1/embeddings` is OpenAI's embeddings shape, so any OpenAI SDK's `embeddings.create(...)` works when pointed at the gateway:
@@ -100,6 +142,8 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included) |
 | `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget for the attached API key |
+| `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`); `0` when none. Non-streamed responses only |
+| `X-Aether-Provider-Cache-Write-Tokens` | Input tokens the provider wrote to its prompt cache (Anthropic `cache_creation_input_tokens`); `0` when none. Non-streamed responses only |
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
 
 ## Controlling the cache per request
