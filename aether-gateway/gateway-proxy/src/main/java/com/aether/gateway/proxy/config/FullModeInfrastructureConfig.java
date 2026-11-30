@@ -19,6 +19,7 @@ import com.aether.gateway.observability.JdbcUsageQueryRepository;
 import com.aether.gateway.observability.RequestLogPartitionMaintainer;
 import com.aether.gateway.quota.JdbcApiKeyAdminRepository;
 import com.aether.gateway.quota.JdbcApiKeyRepository;
+import com.aether.gateway.quota.JdbcPiiPolicyRepository;
 import com.aether.gateway.quota.RedisConcurrencyCap;
 import com.aether.gateway.quota.RedisIpRateLimitAdapter;
 import com.aether.gateway.quota.RedisMonthlyBudget;
@@ -61,6 +62,11 @@ public class FullModeInfrastructureConfig {
     @Bean
     public ApiKeyAdminPort apiKeyAdminPort(JdbcClient jdbcClient) {
         return new JdbcApiKeyAdminRepository(jdbcClient);
+    }
+
+    @Bean
+    public JdbcPiiPolicyRepository piiPolicyRepository(JdbcClient jdbcClient) {
+        return new JdbcPiiPolicyRepository(jdbcClient);
     }
 
     @Bean
