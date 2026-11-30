@@ -10,7 +10,7 @@ without a real provider. For worked examples, see the
 
 ## Authentication
 
-Gateway requests (`/v1/*`) carry `Authorization: Bearer <key>`. Gateway
+Gateway requests (`/v1/*`) carry `Authorization: Bearer <key>` (`/v1/messages` also accepts `x-api-key: <key>`). Gateway
 keys are `aeth_...`-prefixed tenant keys (F9.1: stored as salted hashes,
 `key_prefix` is the only plaintext fragment retained for display). A
 request without a valid key is rejected with `401` unless the operator
@@ -45,6 +45,23 @@ usual error envelope (`502 no_healthy_provider` when every chain member
 failed); a failure after it ends the stream with a final
 `data: {"error": {...}}` event and no `[DONE]`. Token usage for a stream
 is the usage the provider reports at the end of it.
+
+### `POST /v1/messages` (Anthropic-compatible)
+
+Anthropic Messages API request and response shape, including SSE
+streaming (`message_start`, `ping`, `content_block_start`,
+`content_block_delta`, `content_block_stop`, `message_delta`,
+`message_stop`, `error`). Authenticated with `x-api-key` or
+`Authorization: Bearer`. Translated into the same internal request as
+`/v1/chat/completions`, so routing, failover, quotas, caching and every
+`X-Aether-*` response header apply unchanged. Errors use Anthropic's
+`{"type":"error","error":{"type","message"}}` shape instead of the RFC
+9457 envelope. See the [Usage guide](../usage.md#anthropic-messages-api).
+
+### `POST /v1/messages/count_tokens`
+
+Returns `{"input_tokens": n}`, the gateway's own estimate of the
+request's input tokens. No provider is called.
 
 ### `GET /v1/models`
 
