@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.CacheDecision;
 import com.aether.gateway.core.domain.CacheMatching;
 import com.aether.gateway.core.domain.CacheThresholdGate;
+import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
@@ -34,6 +35,8 @@ import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.port.GenAiTelemetryPort;
+import com.aether.gateway.core.domain.GenAiOperation;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
@@ -124,6 +127,7 @@ public class ChatCompletionController {
     private final Scheduler virtualThreadScheduler;
     private final boolean allowAnonymous;
     private final double defaultCacheThreshold;
+    private final GenAiTelemetryPort genAiTelemetry;
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -140,8 +144,33 @@ public class ChatCompletionController {
             PromptRegistryPort promptRegistryPort,
             ChatCompletionDtoMapper mapper,
             Scheduler virtualThreadScheduler,
+            boolean allowAnonymous,
+            double defaultCacheThreshold) {
+        this(chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, ipRateLimitPort, tokenEstimator,
+                cachePort, routingSource, metricsPort, requestLogPort, costModelPort, promptRegistryPort, mapper,
+                virtualThreadScheduler, allowAnonymous, defaultCacheThreshold, GenAiTelemetryPort.NOOP);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ChatCompletionController(
+            ChatCompletionUseCase chatCompletionUseCase,
+            ChatStreamUseCase chatStreamUseCase,
+            ApiKeyLookupPort apiKeyLookupPort,
+            QuotaPort quotaPort,
+            IpRateLimitPort ipRateLimitPort,
+            TokenEstimator tokenEstimator,
+            CachePort cachePort,
+            RoutingSource routingSource,
+            MetricsPort metricsPort,
+            RequestLogPort requestLogPort,
+            CostModelPort costModelPort,
+            PromptRegistryPort promptRegistryPort,
+            ChatCompletionDtoMapper mapper,
+            Scheduler virtualThreadScheduler,
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous,
-            @Value("${aether.cache.default-threshold:0.94}") double defaultCacheThreshold) {
+            @Value("${aether.cache.default-threshold:0.94}") double defaultCacheThreshold,
+            GenAiTelemetryPort genAiTelemetry) {
+        this.genAiTelemetry = genAiTelemetry;
         this.chatCompletionUseCase = chatCompletionUseCase;
         this.chatStreamUseCase = chatStreamUseCase;
         this.apiKeyLookupPort = apiKeyLookupPort;
@@ -577,7 +606,7 @@ public class ChatCompletionController {
                 CostOutcome cost = recordObservability(
                         domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
                         completion.response().usage().promptTokens(), completion.response().usage().completionTokens(),
-                        totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null);
+                        totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, completion.response());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(COST_HEADER, cost.costUsd().toPlainString())
@@ -821,6 +850,16 @@ public class ChatCompletionController {
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             long inputTokens, long outputTokens, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
+        return recordObservability(domainRequest, key, servedByProvider, cacheOutcomeLabel, isCacheHit, similarity,
+                inputTokens, outputTokens, ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null);
+    }
+
+    private CostOutcome recordObservability(
+            ChatCompletionRequest domainRequest, ApiKeyContext key, String servedByProvider,
+            String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
+            long inputTokens, long outputTokens, long ttfbMs, long totalMs,
+            int attemptCount, List<String> failoverChain, String status, String errorCode,
+            ChatCompletionResponse response) {
 
         Optional<ChainMember> pricedMember = pricedChainMember(servedByProvider, domainRequest.model());
         String upstreamModel = pricedMember.map(ChainMember::model).orElse(domainRequest.model());
@@ -848,6 +887,12 @@ public class ChatCompletionController {
         metricsPort.recordRequest(new RequestMetrics(
                 attributedProvider, upstreamModel, domainRequest.model(), apiKeyTag,
                 cacheOutcomeLabel, status, totalMs, inputTokens, outputTokens, costUsd.doubleValue(), savedUsd.doubleValue()));
+
+        genAiTelemetry.record(new GenAiOperation(
+                "chat", attributedProvider, domainRequest.model(), response != null ? response.model() : null,
+                inputTokens, outputTokens, finishReasons(response), domainRequest.temperature(), null,
+                costUsd, cacheOutcomeLabel, attemptCount, failoverChain, status, totalMs,
+                inputContent(domainRequest), outputContent(response)));
 
         return new CostOutcome(costUsd, savedUsd);
     }
@@ -879,6 +924,25 @@ public class ChatCompletionController {
         return pricedMember.flatMap(member -> costModelPort.pricingFor(provider, member.model()))
                 .or(() -> costModelPort.pricingFor(provider, routeAlias))
                 .orElse(null);
+    }
+
+    private static List<String> finishReasons(ChatCompletionResponse response) {
+        if (response == null) {
+            return List.of();
+        }
+        return response.choices().stream().map(ChatCompletionChoice::finishReason).filter(java.util.Objects::nonNull).toList();
+    }
+
+    private static String inputContent(ChatCompletionRequest request) {
+        return request.messages().stream().map(m -> m.role() + ": " + m.content()).collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    private static String outputContent(ChatCompletionResponse response) {
+        if (response == null) {
+            return null;
+        }
+        return response.choices().stream().map(c -> c.message() == null ? "" : String.valueOf(c.message().content()))
+                .collect(java.util.stream.Collectors.joining("\n"));
     }
 
     private long elapsedMillis(long startNanos) {

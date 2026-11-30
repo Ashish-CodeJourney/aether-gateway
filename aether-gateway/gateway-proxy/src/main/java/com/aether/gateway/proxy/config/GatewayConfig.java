@@ -34,6 +34,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.info.InfoContributor;
 import org.springframework.context.annotation.Bean;
+import io.micrometer.tracing.Tracer;
+import java.time.Clock;
+import com.aether.gateway.core.port.GenAiTelemetryPort;
+import com.aether.gateway.observability.MicrometerGenAiTelemetry;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
@@ -219,6 +223,18 @@ public class GatewayConfig {
     @Bean
     public MetricsPort metricsPort(MeterRegistry meterRegistry) {
         return new MicrometerMetricsAdapter(meterRegistry);
+    }
+
+    @Bean
+    public Clock gatewayClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    public GenAiTelemetryPort genAiTelemetryPort(
+            ObjectProvider<Tracer> tracer, MeterRegistry meterRegistry, Clock gatewayClock,
+            @Value("${aether.telemetry.genai.capture-content:false}") boolean captureContent) {
+        return new MicrometerGenAiTelemetry(tracer.getIfAvailable(() -> Tracer.NOOP), meterRegistry, gatewayClock, captureContent);
     }
 
     // Primary because the same repository also backs the costModelPort

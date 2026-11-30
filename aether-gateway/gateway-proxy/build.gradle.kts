@@ -21,8 +21,9 @@ dependencies {
     // and F6.5 tracing.
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("io.micrometer:micrometer-registry-prometheus")
+    implementation("org.springframework.boot:spring-boot-micrometer-tracing-opentelemetry")
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
-    implementation("io.opentelemetry:opentelemetry-exporter-logging")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
     // Spring Boot 4's modular autoconfigure split Flyway support into its
     // own module (spring-boot-flyway), no longer pulled in transitively
     // by spring-boot-starter-jdbc; without it FlywayAutoConfiguration is
