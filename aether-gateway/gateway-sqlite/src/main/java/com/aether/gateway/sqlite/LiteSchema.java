@@ -61,6 +61,35 @@ public final class LiteSchema {
                         version   INTEGER NOT NULL,
                         PRIMARY KEY (prompt_id, alias)
                     );
+                    """),
+            new SqliteMigration(4, """
+                    CREATE TABLE request_log (
+                        sequence         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id               TEXT NOT NULL,
+                        api_key_id       TEXT,
+                        trace_id         TEXT,
+                        route_alias      TEXT,
+                        provider         TEXT,
+                        model            TEXT,
+                        prompt_id        TEXT,
+                        prompt_version   INTEGER,
+                        streamed         INTEGER NOT NULL,
+                        cache_outcome    TEXT,
+                        similarity       REAL,
+                        input_tokens     INTEGER,
+                        output_tokens    INTEGER,
+                        cost_usd         TEXT,
+                        saved_usd        TEXT,
+                        ttfb_ms          INTEGER,
+                        total_ms         INTEGER,
+                        attempt_count    INTEGER,
+                        failover_chain   TEXT NOT NULL,
+                        status           TEXT,
+                        error_code       TEXT,
+                        created_at       TEXT NOT NULL,
+                        created_at_nanos INTEGER NOT NULL
+                    );
+                    CREATE INDEX request_log_created_at ON request_log (created_at_nanos);
                     """));
 
     private LiteSchema() {
