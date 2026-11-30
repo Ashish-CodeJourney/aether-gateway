@@ -58,6 +58,7 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
     @Conditional(LiteDataDirCondition.Absent.class)
     public static class InMemoryStores {
 
@@ -97,6 +98,7 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
     @Conditional(LiteDataDirCondition.Present.class)
     public static class DurableStores {
 

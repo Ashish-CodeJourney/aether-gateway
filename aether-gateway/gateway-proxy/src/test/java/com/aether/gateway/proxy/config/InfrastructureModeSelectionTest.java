@@ -58,6 +58,17 @@ class InfrastructureModeSelectionTest {
     }
 
     @Test
+    void componentScannedLiteStoreConfigurationsStayOffInFullMode(@TempDir Path dataDir) {
+        new ApplicationContextRunner()
+                .withInitializer(context -> context.addBeanFactoryPostProcessor(new LazyInitializationBeanFactoryPostProcessor()))
+                .withUserConfiguration(LiteModeInfrastructureConfig.InMemoryStores.class, LiteModeInfrastructureConfig.DurableStores.class)
+                .withPropertyValues("aether.lite.data-dir=" + dataDir)
+                .run(context -> assertThat(context)
+                        .doesNotHaveBean(LiteModeInfrastructureConfig.InMemoryStores.class)
+                        .doesNotHaveBean(LiteModeInfrastructureConfig.DurableStores.class));
+    }
+
+    @Test
     void liteModeWithoutADataDirectoryKeepsEveryStoreInMemory() {
         runner.withPropertyValues("aether.mode=lite", "aether.lite.data-dir=").run(context -> assertThat(context)
                 .hasSingleBean(LiteModeInfrastructureConfig.InMemoryStores.class)
