@@ -1,0 +1,18 @@
+package com.aether.gateway.providers.vertex;
+
+import java.net.URI;
+
+public record VertexSettings(String providerName, String baseUrl, String project, String region, int defaultMaxTokens) {
+
+    public VertexSettings {
+        if (defaultMaxTokens < 1) {
+            throw new IllegalArgumentException("defaultMaxTokens must be at least 1, was " + defaultMaxTokens);
+        }
+        baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+    }
+
+    URI modelUri(String model, String method) {
+        return URI.create(baseUrl + "/v1/projects/" + project + "/locations/" + region
+                + "/publishers/anthropic/models/" + model + ":" + method);
+    }
+}
