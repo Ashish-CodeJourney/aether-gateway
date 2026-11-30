@@ -21,6 +21,16 @@ models:
     model: gemini-flash-latest
     inputPricePerMillion: 0.075
     outputPricePerMillion: 0.30
+  # cacheWritePricePerMillion / cacheReadPricePerMillion price a
+  # provider's prompt cache (Anthropic cache_creation_input_tokens and
+  # cache_read_input_tokens). Both are optional and default to
+  # inputPricePerMillion when absent.
+  - provider: anthropic-main
+    model: claude-sonnet-4-5
+    inputPricePerMillion: 3.00
+    outputPricePerMillion: 15.00
+    cacheWritePricePerMillion: 3.75
+    cacheReadPricePerMillion: 0.30
   - provider: openai
     model: gpt-4o-mini
     inputPricePerMillion: 0.15
