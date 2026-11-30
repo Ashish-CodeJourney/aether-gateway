@@ -59,7 +59,7 @@ class AnthropicMessagesControllerTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String KNOWN_KEY = "aether-known";
-    private static final ApiKeyContext KEY = new ApiKeyContext("key-1", 10, 5, 1_000_000L);
+    private static final ApiKeyContext KEY = new ApiKeyContext("00000000-0000-0000-0000-0000000000a1", 10, 5, 1_000_000L);
 
     private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
     private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
