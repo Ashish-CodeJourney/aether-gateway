@@ -135,11 +135,60 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
 | `GET /admin/usage` | Aggregated token/cost usage |
+| `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests` | Request log explorer (provider, cache outcome, cost, latency per request) |
 
 ## Observability
 
 Grafana (`http://localhost:3000` under Docker Compose) ships with a pre-provisioned dashboard: request rate by route, p50/p95/p99 latency by provider, cache hit rate over time, cumulative spend vs. spend avoided, circuit breaker state timeline, in-flight streams, top API keys by cost, and error rate by provider. Prometheus (`http://localhost:9090`) scrapes `/actuator/prometheus` directly if you'd rather query the raw metrics yourself.
+
+### OpenTelemetry GenAI traces
+
+Every chat request produces a client span named `chat {model}` that follows the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): `gen_ai.operation.name`, `gen_ai.provider.name` (and the older `gen_ai.system`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons` and `gen_ai.request.temperature`. Aether adds `aether.cost_usd`, `aether.cache.status`, `aether.failover.attempt_count`, `aether.failover.chain` and `aether.status`. Each provider the request tried gets a child span, `attempt {provider}`, with `aether.failover.attempt` (1-based) and `aether.attempt.outcome` (`served`, `failed_over` or `failed`).
+
+The gateway also records the two GenAI client histograms, `gen_ai.client.token.usage` (tagged `gen_ai.token.type=input|output`) and `gen_ai.client.operation.duration`. Prometheus exposes them as `gen_ai_client_token_usage_*` and `gen_ai_client_operation_duration_seconds_*`.
+
+Spans are exported over OTLP only when you configure an endpoint. Spring Boot reads the standard variables, so no Aether-specific setting is needed:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318   # /v1/traces is appended
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf                # or grpc
+OTEL_EXPORTER_OTLP_HEADERS=x-api-key=secret
+OTEL_TRACES_SAMPLER_ARG=0.1                              # sample 10%
+OTEL_SDK_DISABLED=true                                   # switch tracing off entirely
+```
+
+With no endpoint set, no exporter is created and nothing leaves the process.
+
+Prompt and completion text is **not** recorded by default. Set `AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT=true` to add `gen_ai.input.messages` and `gen_ai.output.messages` to the span. Prompts often contain personal data, so only turn this on when your trace backend is cleared to hold it.
+
+### Budget forecasts and alerts
+
+For each API key the gateway projects month-end usage from the month-to-date rate: `projected = to_date × (seconds in the month ÷ seconds elapsed)`, in UTC. It does this for tokens and for spend, and compares the projection against the key's `monthly_token_budget` and `monthly_usd_budget`, whichever are set.
+
+```bash
+curl -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" http://localhost:8080/admin/keys/$KEY_ID/forecast
+```
+
+```json
+{"key_id": "…", "month": "2026-11", "as_of": "2026-11-16T00:00:00Z", "elapsed_fraction": 0.5,
+ "tokens_to_date": 6000, "projected_tokens": 12000, "token_budget": 10000,
+ "token_utilization": 0.6, "projected_token_utilization": 1.2,
+ "cost_to_date_usd": 3.0, "projected_cost_usd": 6.0, "projected_to_exceed_budget": true}
+```
+
+Alerts fire when usage crosses a threshold percentage of either budget, and when the projection exceeds a budget. Each alert fires at most once per key per calendar month. In full mode Redis holds that record; in lite mode it is kept in memory, so a restart can repeat an alert. If every delivery attempt fails, the record is released and the next pass tries again. Alerting runs on a background schedule and never touches the request path.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AETHER_BUDGET_ALERTS_WEBHOOK_URLS` | *(none)* | Comma-separated URLs that receive a JSON payload (`event`, `alert`, `kind`, `threshold_percent`, `key_id`, `month`, usage and budget figures) |
+| `AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS` | *(none)* | Comma-separated Slack-compatible incoming-webhook URLs (`{"text": …}`) |
+| `AETHER_BUDGET_ALERTS_THRESHOLDS` | `50,80,100` | Percentages of budget that trigger an alert |
+| `AETHER_BUDGET_ALERTS_FORECAST_ALERT` | `true` | Also alert when the month-end projection exceeds a budget |
+| `AETHER_BUDGET_ALERTS_INTERVAL` | `PT5M` | How often thresholds are evaluated |
+| `AETHER_BUDGET_ALERTS_MAX_ATTEMPTS` / `_BACKOFF` | `4` / `PT1S` | Delivery retries per webhook. The backoff doubles each retry |
+
+Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
 
 ## Deploying
 

@@ -73,6 +73,14 @@ aether:
   telemetry:
     genai:
       capture-content: ${AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT:false}
+  budget-alerts:
+    webhook-urls: ${AETHER_BUDGET_ALERTS_WEBHOOK_URLS:}
+    slack-webhook-urls: ${AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS:}
+    thresholds: ${AETHER_BUDGET_ALERTS_THRESHOLDS:50,80,100}
+    forecast-alert: ${AETHER_BUDGET_ALERTS_FORECAST_ALERT:true}
+    interval: ${AETHER_BUDGET_ALERTS_INTERVAL:PT5M}
+    max-attempts: ${AETHER_BUDGET_ALERTS_MAX_ATTEMPTS:4}
+    backoff: ${AETHER_BUDGET_ALERTS_BACKOFF:PT1S}
   routing:
     config-path: ${ROUTING_CONFIG_PATH:routing.yaml}
   quota:
