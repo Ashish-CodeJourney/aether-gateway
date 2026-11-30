@@ -33,6 +33,12 @@ public record BudgetForecast(
         return ratio(projectedCostUsd, usdBudget);
     }
 
+    public boolean projectedToExceedBudget() {
+        boolean tokens = hasTokenBudget() && projectedTokens > tokenBudget;
+        boolean usd = hasUsdBudget() && projectedCostUsd.compareTo(usdBudget) > 0;
+        return tokens || usd;
+    }
+
     public boolean hasTokenBudget() {
         return tokenBudget != null && tokenBudget > 0;
     }

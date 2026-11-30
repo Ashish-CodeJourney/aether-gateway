@@ -19,7 +19,7 @@ public record BudgetAlertPolicy(List<Integer> thresholdPercents, boolean forecas
         Stream<BudgetAlert> usage = thresholdPercents.stream()
                 .filter(percent -> reached(forecast, percent))
                 .map(percent -> BudgetAlert.usageThreshold(percent, forecast));
-        Stream<BudgetAlert> projected = forecastAlertEnabled && projectionExceedsBudget(forecast)
+        Stream<BudgetAlert> projected = forecastAlertEnabled && forecast.projectedToExceedBudget()
                 ? Stream.of(BudgetAlert.forecastExceeds(forecast))
                 : Stream.empty();
         return Stream.concat(usage, projected).toList();
@@ -28,12 +28,6 @@ public record BudgetAlertPolicy(List<Integer> thresholdPercents, boolean forecas
     private static boolean reached(BudgetForecast f, int percent) {
         boolean tokens = f.hasTokenBudget() && f.tokensToDate() * 100 >= (long) percent * f.tokenBudget();
         boolean usd = f.hasUsdBudget() && f.costToDateUsd().multiply(HUNDRED).compareTo(f.usdBudget().multiply(BigDecimal.valueOf(percent))) >= 0;
-        return tokens || usd;
-    }
-
-    private static boolean projectionExceedsBudget(BudgetForecast f) {
-        boolean tokens = f.hasTokenBudget() && f.projectedTokens() > f.tokenBudget();
-        boolean usd = f.hasUsdBudget() && f.projectedCostUsd().compareTo(f.usdBudget()) > 0;
         return tokens || usd;
     }
 }
