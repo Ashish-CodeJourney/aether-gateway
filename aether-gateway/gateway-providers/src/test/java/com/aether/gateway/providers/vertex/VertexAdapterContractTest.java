@@ -1,9 +1,11 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.ProviderAdapterContractTest;
@@ -180,6 +182,22 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(body.get("anthropic_version").asString()).isEqualTo("vertex-2023-10-16");
         assertThat(body.get("stream").asBoolean()).isTrue();
         assertThat(body.has("model")).isFalse();
+    }
+
+    @Test
+    void forwardsExtendedThinkingAndCacheControlThroughTheSharedAnthropicTranslation() throws InterruptedException {
+        server.enqueue(successResponse());
+        var cachedSystem = new ChatMessage("system", "You are terse.").withCacheControl(CacheControl.EPHEMERAL);
+        var request = new ChatCompletionRequest(
+                MODEL, List.of(cachedSystem, new ChatMessage("user", "hi")), false, null, List.of(), null, new ThinkingConfig(2048));
+
+        adapter.invoke(request);
+
+        JsonNode body = JSON.readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8());
+        assertThat(body.get("thinking").get("type").asString()).isEqualTo("enabled");
+        assertThat(body.get("thinking").get("budget_tokens").asInt()).isEqualTo(2048);
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(4096 + 2048);
+        assertThat(body.get("system").get(0).get("cache_control").get("type").asString()).isEqualTo("ephemeral");
     }
 
     @Test

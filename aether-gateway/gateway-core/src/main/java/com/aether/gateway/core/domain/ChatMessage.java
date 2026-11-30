@@ -1,6 +1,7 @@
 package com.aether.gateway.core.domain;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * {@code toolCalls} is set on an assistant turn that asked for tools to be
@@ -9,7 +10,8 @@ import java.util.List;
  * model represents as an empty {@code content} rather than null so every
  * existing content consumer (cache key, token estimate) keeps working.
  */
-public record ChatMessage(String role, String content, List<ToolCall> toolCalls, String toolCallId) {
+public record ChatMessage(
+        String role, String content, List<ToolCall> toolCalls, String toolCallId, CacheControl cacheControl, List<ThinkingBlock> thinkingBlocks) {
     public ChatMessage {
         if (role == null || role.isBlank()) {
             throw new IllegalArgumentException("role must not be blank");
@@ -21,13 +23,29 @@ public record ChatMessage(String role, String content, List<ToolCall> toolCalls,
             throw new IllegalArgumentException("a tool message must carry the tool_call_id it answers");
         }
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+        thinkingBlocks = thinkingBlocks == null ? List.of() : List.copyOf(thinkingBlocks);
+    }
+
+    public ChatMessage(String role, String content, List<ToolCall> toolCalls, String toolCallId) {
+        this(role, content, toolCalls, toolCallId, null, List.of());
     }
 
     public ChatMessage(String role, String content) {
         this(role, content, List.of(), null);
     }
 
+    public ChatMessage withCacheControl(CacheControl marker) {
+        return new ChatMessage(role, content, toolCalls, toolCallId, marker, thinkingBlocks);
+    }
+
     public boolean hasToolContent() {
         return !toolCalls.isEmpty() || toolCallId != null;
+    }
+
+    public String reasoningContent() {
+        return thinkingBlocks.stream()
+                .filter(block -> !block.isRedacted())
+                .map(ThinkingBlock::thinking)
+                .collect(Collectors.joining());
     }
 }

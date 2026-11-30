@@ -100,6 +100,8 @@ public class ChatCompletionController {
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
     private static final String COST_HEADER = "X-Aether-Cost-USD";
+    private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
+    private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -257,7 +259,7 @@ public class ChatCompletionController {
                 .toList();
         return new ChatCompletionRequestDto(
                 requestDto.model(), renderedMessages, requestDto.stream(), requestDto.temperature(), requestDto.tools(), requestDto.variables(),
-                requestDto.toolChoice());
+                requestDto.toolChoice(), requestDto.thinking(), requestDto.reasoningEffort());
     }
 
     private ResponseEntity<Object> promptErrorResponse(HttpStatus status, String errorCode, String message) {
@@ -310,6 +312,7 @@ public class ChatCompletionController {
         if (key == null) {
             return anonymousOutcome(clientIp);
         }
+        key.requireThinkingWithinCap(domainRequest.thinking());
         return checkQuotaForKey(key, domainRequest);
     }
 
@@ -574,13 +577,15 @@ public class ChatCompletionController {
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
             case ProviderResponse.Completion completion -> {
+                Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
                         domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
-                        completion.response().usage().promptTokens(), completion.response().usage().completionTokens(),
-                        totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null);
+                        usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null);
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(COST_HEADER, cost.costUsd().toPlainString())
+                        .header(PROVIDER_CACHE_READ_HEADER, String.valueOf(usage.cacheReadTokens()))
+                        .header(PROVIDER_CACHE_WRITE_HEADER, String.valueOf(usage.cacheWriteTokens()))
                         .header(ATTEMPTS_HEADER, String.valueOf(completion.attemptCount()))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
                 if (completion.servedByProvider() != null) {
@@ -753,7 +758,7 @@ public class ChatCompletionController {
                     long totalMs = elapsedMillis(requestStartNanos);
                     long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
                     recordObservability(domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
-                            tokens.input(), tokens.output(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null);
+                            tokens.usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null);
                 });
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -773,15 +778,13 @@ public class ChatCompletionController {
      * otherwise the pre-request estimate, all of it counted as output as
      * it always has been (the estimate is not split by direction).
      */
-    private record StreamTokens(long input, long output) {
+    private record StreamTokens(Usage usage) {
         static StreamTokens of(Usage reported, long estimatedTokens) {
-            return reported != null
-                    ? new StreamTokens(reported.promptTokens(), reported.completionTokens())
-                    : new StreamTokens(0, estimatedTokens);
+            return new StreamTokens(reported != null ? reported : Usage.of(0, (int) estimatedTokens));
         }
 
         long total() {
-            return input + output;
+            return usage.totalTokens();
         }
     }
 
@@ -821,11 +824,23 @@ public class ChatCompletionController {
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             long inputTokens, long outputTokens, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
+        return recordObservability(domainRequest, key, servedByProvider, cacheOutcomeLabel, isCacheHit, similarity,
+                Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode);
+    }
+
+    private CostOutcome recordObservability(
+            ChatCompletionRequest domainRequest, ApiKeyContext key, String servedByProvider,
+            String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
+            Usage usage, long ttfbMs, long totalMs,
+            int attemptCount, List<String> failoverChain, String status, String errorCode) {
+        long inputTokens = usage.promptTokens();
+        long outputTokens = usage.completionTokens();
 
         Optional<ChainMember> pricedMember = pricedChainMember(servedByProvider, domainRequest.model());
         String upstreamModel = pricedMember.map(ChainMember::model).orElse(domainRequest.model());
         ModelPricing pricing = resolvePricing(servedByProvider, pricedMember, domainRequest.model());
-        BigDecimal amount = pricing != null ? CostCalculator.costUsd(pricing, inputTokens, outputTokens) : BigDecimal.ZERO;
+        BigDecimal amount = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
+        BigDecimal providerCacheSavedUsd = pricing != null ? CostCalculator.providerCacheSavingsUsd(pricing, usage) : BigDecimal.ZERO;
         BigDecimal costUsd = isCacheHit ? BigDecimal.ZERO : amount;
         BigDecimal savedUsd = isCacheHit ? amount : BigDecimal.ZERO;
         // For a cache hit, servedByProvider is null (no provider call
@@ -847,7 +862,8 @@ public class ChatCompletionController {
 
         metricsPort.recordRequest(new RequestMetrics(
                 attributedProvider, upstreamModel, domainRequest.model(), apiKeyTag,
-                cacheOutcomeLabel, status, totalMs, inputTokens, outputTokens, costUsd.doubleValue(), savedUsd.doubleValue()));
+                cacheOutcomeLabel, status, totalMs, inputTokens, outputTokens, costUsd.doubleValue(), savedUsd.doubleValue(),
+                usage.cacheWriteTokens(), usage.cacheReadTokens(), providerCacheSavedUsd.doubleValue()));
 
         return new CostOutcome(costUsd, savedUsd);
     }

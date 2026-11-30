@@ -66,6 +66,7 @@ public class AnthropicAdapter implements ProviderAdapter {
 
     private final String providerName;
     private final int defaultMaxTokens;
+    private final int autoCacheSystemMinChars;
     private final RestClient restClient;
     private final WebClient webClient;
     private final JsonMapper streamMapper;
@@ -83,11 +84,23 @@ public class AnthropicAdapter implements ProviderAdapter {
             int defaultMaxTokens,
             RestClient.Builder restBuilder,
             WebClient.Builder webBuilder) {
+        this(providerName, baseUrl, apiKey, defaultMaxTokens, 0, restBuilder, webBuilder);
+    }
+
+    public AnthropicAdapter(
+            String providerName,
+            String baseUrl,
+            String apiKey,
+            int defaultMaxTokens,
+            int autoCacheSystemMinChars,
+            RestClient.Builder restBuilder,
+            WebClient.Builder webBuilder) {
         if (defaultMaxTokens < 1) {
             throw new IllegalArgumentException("defaultMaxTokens must be at least 1, was " + defaultMaxTokens);
         }
         this.providerName = providerName;
         this.defaultMaxTokens = defaultMaxTokens;
+        this.autoCacheSystemMinChars = autoCacheSystemMinChars;
         // Anthropic's wire format is snake_case (max_tokens, stop_reason,
         // input_tokens). Nulls are omitted because the API rejects
         // "system": null outright - absent and null are not the same
@@ -124,7 +137,7 @@ public class AnthropicAdapter implements ProviderAdapter {
         try {
             WireAnthropicResponse wireResponse = restClient.post()
                     .uri("/messages")
-                    .body(AnthropicMessages.toWireRequest(request, defaultMaxTokens, false))
+                    .body(AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, false))
                     .retrieve()
                     .body(WireAnthropicResponse.class);
             return new ProviderResponse.Completion(AnthropicMessages.toDomainResponse(wireResponse));
@@ -141,7 +154,7 @@ public class AnthropicAdapter implements ProviderAdapter {
         Flux<WireAnthropicStreamEvent> events = webClient.post()
                 .uri("/messages")
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(AnthropicMessages.toWireRequest(request, defaultMaxTokens, true))
+                .bodyValue(AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, true))
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                 })

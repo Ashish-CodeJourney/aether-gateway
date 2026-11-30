@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.anthropic;
 
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
@@ -27,12 +28,11 @@ public final class AnthropicStreamTranslation {
             int nextIndex,
             Map<Integer, Integer> toolOrdinals,
             String stopReason,
-            Integer inputTokens,
-            Integer outputTokens,
+            WireAnthropicUsage usage,
             StreamChunk emitted) {
 
         static State initial(String responseId) {
-            return new State(responseId, 0, Map.of(), null, null, null, null);
+            return new State(responseId, 0, Map.of(), null, WireAnthropicUsage.NONE, null);
         }
 
         State next(WireAnthropicStreamEvent event) {
@@ -40,7 +40,7 @@ public final class AnthropicStreamTranslation {
                 case "message_start" -> event.message() != null && event.message().usage() != null
                         ? withUsage(event.message().usage()).silent()
                         : silent();
-                case "content_block_start" -> toolUseStart(event);
+                case "content_block_start" -> contentBlockStart(event);
                 case "content_block_delta" -> emit(contentDelta(event));
                 case "message_delta" -> messageDelta(event);
                 case "message_stop" -> emit(new StreamChunk(
@@ -51,24 +51,29 @@ public final class AnthropicStreamTranslation {
         }
 
         private State silent() {
-            return new State(responseId, nextIndex, toolOrdinals, stopReason, inputTokens, outputTokens, null);
+            return new State(responseId, nextIndex, toolOrdinals, stopReason, usage, null);
         }
 
         private State emit(StreamChunk chunk) {
-            return new State(responseId, nextIndex + 1, toolOrdinals, stopReason, inputTokens, outputTokens, chunk);
+            return new State(responseId, nextIndex + 1, toolOrdinals, stopReason, usage, chunk);
         }
 
-        private State withUsage(WireAnthropicUsage usage) {
-            return new State(responseId, nextIndex, toolOrdinals, stopReason,
-                    usage.inputTokens() != null ? usage.inputTokens() : inputTokens,
-                    usage.outputTokens() != null ? usage.outputTokens() : outputTokens,
-                    emitted);
+        private State withUsage(WireAnthropicUsage latest) {
+            return new State(responseId, nextIndex, toolOrdinals, stopReason, this.usage.overlaidWith(latest), emitted);
         }
 
         private State messageDelta(WireAnthropicStreamEvent event) {
             String reason = event.delta() != null && event.delta().stopReason() != null ? event.delta().stopReason() : stopReason;
-            State withReason = new State(responseId, nextIndex, toolOrdinals, reason, inputTokens, outputTokens, null);
+            State withReason = new State(responseId, nextIndex, toolOrdinals, reason, usage, null);
             return event.usage() != null ? withReason.withUsage(event.usage()) : withReason;
+        }
+
+        private State contentBlockStart(WireAnthropicStreamEvent event) {
+            var block = event.contentBlock();
+            if (block != null && "redacted_thinking".equals(block.type())) {
+                return emit(StreamChunk.thinking(responseId, nextIndex, ThinkingBlock.redacted(block.data())));
+            }
+            return toolUseStart(event);
         }
 
         private State toolUseStart(WireAnthropicStreamEvent event) {
@@ -80,12 +85,15 @@ public final class AnthropicStreamTranslation {
             var ordinals = new HashMap<>(toolOrdinals);
             ordinals.put(event.index(), ordinal);
             var delta = new ToolCallDelta(ordinal, block.id(), block.name(), "");
-            return new State(responseId, nextIndex + 1, Map.copyOf(ordinals), stopReason, inputTokens, outputTokens,
+            return new State(responseId, nextIndex + 1, Map.copyOf(ordinals), stopReason, usage,
                     new StreamChunk(responseId, nextIndex, "", false, List.of(delta), null));
         }
 
         private StreamChunk contentDelta(WireAnthropicStreamEvent event) {
             var delta = event.delta();
+            if (delta != null && (delta.thinking() != null || delta.signature() != null)) {
+                return StreamChunk.thinking(responseId, nextIndex, ThinkingBlock.thinking(delta.thinking(), delta.signature()));
+            }
             if (delta != null && delta.partialJson() != null && toolOrdinals.containsKey(event.index())) {
                 var fragment = new ToolCallDelta(toolOrdinals.get(event.index()), null, null, delta.partialJson());
                 return new StreamChunk(responseId, nextIndex, "", false, List.of(fragment), null);
@@ -95,10 +103,7 @@ public final class AnthropicStreamTranslation {
         }
 
         private Usage streamedUsage() {
-            if (inputTokens == null && outputTokens == null) {
-                return null;
-            }
-            return Usage.of(inputTokens == null ? 0 : inputTokens, outputTokens == null ? 0 : outputTokens);
+            return usage.isEmpty() ? null : usage.toUsage();
         }
     }
 }

@@ -30,7 +30,8 @@ public class CostModelYamlParser {
             String model = (String) entry.get("model");
             BigDecimal inputPrice = toBigDecimal(entry.get("inputPricePerMillion"));
             BigDecimal outputPrice = toBigDecimal(entry.get("outputPricePerMillion"));
-            var pricing = new ModelPricing(provider, model, inputPrice, outputPrice);
+            var pricing = new ModelPricing(provider, model, inputPrice, outputPrice,
+                    optionalBigDecimal(entry.get("cacheWritePricePerMillion")), optionalBigDecimal(entry.get("cacheReadPricePerMillion")));
             pricingByKey.put(key(provider, model), pricing);
         }
         return pricingByKey;
@@ -45,5 +46,9 @@ public class CostModelYamlParser {
             return BigDecimal.ZERO;
         }
         return new BigDecimal(value.toString());
+    }
+
+    private BigDecimal optionalBigDecimal(Object value) {
+        return value == null ? null : new BigDecimal(value.toString());
     }
 }

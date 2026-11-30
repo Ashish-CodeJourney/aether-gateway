@@ -56,4 +56,38 @@ class CostModelYamlParserTest {
 
         assertThat(pricingByKey).isEmpty();
     }
+
+    @Test
+    void parsesCacheWriteAndReadPrices() {
+        String yaml = """
+                models:
+                  - provider: anthropic
+                    model: claude-sonnet-4-5
+                    inputPricePerMillion: 3.00
+                    outputPricePerMillion: 15.00
+                    cacheWritePricePerMillion: 3.75
+                    cacheReadPricePerMillion: 0.30
+                """;
+
+        var pricing = parser.parse(yaml).get("anthropic:claude-sonnet-4-5");
+
+        assertThat(pricing.cacheWritePricePerMillion()).isEqualByComparingTo(new BigDecimal("3.75"));
+        assertThat(pricing.cacheReadPricePerMillion()).isEqualByComparingTo(new BigDecimal("0.30"));
+    }
+
+    @Test
+    void missingCachePricesFallBackToTheInputPrice() {
+        String yaml = """
+                models:
+                  - provider: mock
+                    model: mock
+                    inputPricePerMillion: 0.50
+                    outputPricePerMillion: 1.50
+                """;
+
+        var pricing = parser.parse(yaml).get("mock:mock");
+
+        assertThat(pricing.cacheWritePricePerMillion()).isEqualByComparingTo(new BigDecimal("0.50"));
+        assertThat(pricing.cacheReadPricePerMillion()).isEqualByComparingTo(new BigDecimal("0.50"));
+    }
 }

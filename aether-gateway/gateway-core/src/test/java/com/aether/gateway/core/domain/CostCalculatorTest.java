@@ -46,4 +46,47 @@ class CostCalculatorTest {
 
         assertThat(savings.doubleValue()).isCloseTo(0.00025, offset(0.0000001));
     }
+
+    private final ModelPricing cachePricing = new ModelPricing(
+            "anthropic", "claude", new BigDecimal("3.00"), new BigDecimal("15.00"), new BigDecimal("3.75"), new BigDecimal("0.30"));
+
+    @Test
+    void pricesCacheWritesAndReadsSeparatelyFromUncachedInput() {
+        Usage usage = Usage.withCache(1_000_000, 0, 1_000_000, 1_000_000);
+
+        BigDecimal cost = CostCalculator.costUsd(cachePricing, usage);
+
+        assertThat(cost.doubleValue()).isCloseTo(3.00 + 3.75 + 0.30, offset(0.0001));
+    }
+
+    @Test
+    void pricesOutputTokensIncludingThinkingAtTheOutputPrice() {
+        BigDecimal cost = CostCalculator.costUsd(cachePricing, Usage.withCache(0, 1_000_000, 0, 0));
+
+        assertThat(cost.doubleValue()).isCloseTo(15.00, offset(0.0001));
+    }
+
+    @Test
+    void cachePricesDefaultToTheInputPriceWhenNotConfigured() {
+        BigDecimal cost = CostCalculator.costUsd(pricing, Usage.withCache(100, 0, 200, 300));
+
+        assertThat(cost.doubleValue()).isCloseTo(600 * 0.50 / 1_000_000, offset(0.0000001));
+    }
+
+    @Test
+    void providerCacheSavingsAreReadTokensPricedAtTheDifferenceBetweenInputAndReadPrice() {
+        BigDecimal savings = CostCalculator.providerCacheSavingsUsd(cachePricing, Usage.withCache(0, 0, 500, 1_000_000));
+
+        assertThat(savings.doubleValue()).isCloseTo(2.70, offset(0.0001));
+    }
+
+    @Test
+    void usageCountsEveryInputTokenKindAsPromptTokens() {
+        Usage usage = Usage.withCache(10, 5, 20, 30);
+
+        assertThat(usage.promptTokens()).isEqualTo(60);
+        assertThat(usage.totalTokens()).isEqualTo(65);
+        assertThat(usage.cacheWriteTokens()).isEqualTo(20);
+        assertThat(usage.cacheReadTokens()).isEqualTo(30);
+    }
 }

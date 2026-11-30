@@ -7,5 +7,5 @@ package com.aether.gateway.providers.anthropic.wire;
  * {@code stop_reason}). One record covers all of them, since the fields
  * are disjoint and absent fields simply bind to null.
  */
-public record WireAnthropicStreamDelta(String type, String text, String partialJson, String stopReason) {
+public record WireAnthropicStreamDelta(String type, String text, String partialJson, String stopReason, String thinking, String signature) {
 }

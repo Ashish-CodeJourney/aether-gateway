@@ -4,16 +4,21 @@ import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ThinkingBlock;
+import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicContentBlock;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
+import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
+import com.aether.gateway.providers.anthropic.wire.WireThinking;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 public final class AnthropicMessages {
@@ -35,19 +40,22 @@ public final class AnthropicMessages {
     }
 
     public static WireAnthropicRequest toWireRequest(ChatCompletionRequest request, int maxTokens, boolean stream) {
-        String system = request.messages().stream()
-                .filter(m -> "system".equals(m.role()))
-                .map(ChatMessage::content)
-                .collect(Collectors.joining("\n"));
+        return toWireRequest(request, maxTokens, 0, stream);
+    }
+
+    public static WireAnthropicRequest toWireRequest(
+            ChatCompletionRequest request, int maxTokens, int autoCacheSystemMinChars, boolean stream) {
+        ThinkingConfig thinking = request.thinking();
         return new WireAnthropicRequest(
                 null,
                 request.model(),
                 AnthropicRequestTranslation.messages(request.messages()),
-                maxTokens,
-                system.isBlank() ? null : system,
+                thinking == null ? maxTokens : maxTokens + thinking.budgetTokens(),
+                AnthropicRequestTranslation.system(request.messages(), autoCacheSystemMinChars),
                 stream,
                 AnthropicRequestTranslation.tools(request.tools()),
-                AnthropicRequestTranslation.toolChoice(request.toolChoice()));
+                AnthropicRequestTranslation.toolChoice(request.toolChoice()),
+                thinking == null ? null : WireThinking.enabled(thinking.budgetTokens()));
     }
 
     public static ChatCompletionResponse toDomainResponse(WireAnthropicResponse wire) {
@@ -60,14 +68,23 @@ public final class AnthropicMessages {
                 .filter(block -> "tool_use".equals(block.type()))
                 .map(block -> new ToolCall(block.id(), "function", block.name(), block.input() == null ? "{}" : block.input().toString()))
                 .toList();
+        List<ThinkingBlock> thinking = blocks.stream()
+                .flatMap(block -> toThinkingBlock(block).stream())
+                .toList();
         var choice = new ChatCompletionChoice(
-                0, new ChatMessage("assistant", text, toolCalls, null), mapStopReason(wire.stopReason()));
-        Usage usage = Usage.of(
-                wire.usage() != null && wire.usage().inputTokens() != null ? wire.usage().inputTokens() : 0,
-                wire.usage() != null && wire.usage().outputTokens() != null ? wire.usage().outputTokens() : 0);
+                0, new ChatMessage("assistant", text, toolCalls, null, null, thinking), mapStopReason(wire.stopReason()));
+        Usage usage = (wire.usage() == null ? WireAnthropicUsage.NONE : wire.usage()).toUsage();
         return new ChatCompletionResponse(
                 wire.id(), "chat.completion", System.currentTimeMillis() / 1000,
                 wire.model(), List.of(choice), usage);
+    }
+
+    private static Optional<ThinkingBlock> toThinkingBlock(WireAnthropicContentBlock block) {
+        return switch (block.type()) {
+            case "thinking" -> Optional.of(ThinkingBlock.thinking(block.thinking(), block.signature()));
+            case "redacted_thinking" -> Optional.of(ThinkingBlock.redacted(block.data()));
+            default -> Optional.empty();
+        };
     }
 
     static String mapStopReason(String stopReason) {

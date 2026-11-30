@@ -67,6 +67,12 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .increment(metrics.costUsd());
         Counter.builder("aether_gateway_savings_usd_total").tags(costTags).register(registry)
                 .increment(metrics.savedUsd());
+        Counter.builder("aether_gateway_provider_cache_savings_usd_total").tags(costTags).register(registry)
+                .increment(metrics.providerCacheSavedUsd());
+        Counter.builder("aether_gateway_provider_cache_write_tokens_total").tags(tags).register(registry)
+                .increment(metrics.cacheWriteTokens());
+        Counter.builder("aether_gateway_provider_cache_read_tokens_total").tags(tags).register(registry)
+                .increment(metrics.cacheReadTokens());
     }
 
     @Override

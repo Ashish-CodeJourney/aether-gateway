@@ -113,6 +113,9 @@ public class GatewayConfig {
     @Value("${aether.providers.anthropic.default-max-tokens:4096}")
     private int anthropicDefaultMaxTokens;
 
+    @Value("${aether.providers.anthropic.auto-cache-system-min-chars:0}")
+    private int anthropicAutoCacheSystemMinChars;
+
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath) {
@@ -137,7 +140,7 @@ public class GatewayConfig {
             case "gemini" -> new GeminiAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
             case "anthropic" -> new AnthropicAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), apiKey, anthropicDefaultMaxTokens,
+                    providerConfig.name(), providerConfig.baseUrl(), apiKey, anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars,
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),

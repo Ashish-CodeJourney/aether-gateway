@@ -15,13 +15,14 @@ public record WireAnthropicRequest(
         String model,
         List<WireAnthropicMessage> messages,
         Integer maxTokens,
-        String system,
+        Object system,
         Boolean stream,
         List<WireAnthropicTool> tools,
-        JsonNode toolChoice) {
+        JsonNode toolChoice,
+        WireThinking thinking) {
 
     public WireAnthropicRequest forHostedPlatform(String platformVersion, boolean sendStreamFlag) {
         return new WireAnthropicRequest(
-                platformVersion, null, messages, maxTokens, system, sendStreamFlag ? stream : null, tools, toolChoice);
+                platformVersion, null, messages, maxTokens, system, sendStreamFlag ? stream : null, tools, toolChoice, thinking);
     }
 }
