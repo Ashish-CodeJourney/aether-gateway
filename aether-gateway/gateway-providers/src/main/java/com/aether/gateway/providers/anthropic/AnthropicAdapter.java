@@ -1,21 +1,11 @@
 package com.aether.gateway.providers.anthropic;
 
 import com.aether.gateway.providers.StreamFailures;
-import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
-import com.aether.gateway.core.domain.ChatCompletionResponse;
-import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
-import com.aether.gateway.core.domain.ToolCall;
-import com.aether.gateway.core.domain.ToolCallDelta;
-import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ProviderAdapter;
-import com.aether.gateway.providers.anthropic.wire.WireAnthropicContentBlock;
-import com.aether.gateway.providers.anthropic.wire.WireAnthropicMessage;
-import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
-import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -27,18 +17,9 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
-import com.fasterxml.jackson.annotation.JsonInclude;
-import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.Flow;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 
 /**
  * Anthropic's Messages API - the fourth distinct wire shape behind the
@@ -111,10 +92,7 @@ public class AnthropicAdapter implements ProviderAdapter {
         // input_tokens). Nulls are omitted because the API rejects
         // "system": null outright - absent and null are not the same
         // thing to it.
-        var mapper = JsonMapper.builder()
-                .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-                .changeDefaultPropertyInclusion(incl -> incl.withValueInclusion(JsonInclude.Include.NON_NULL))
-                .build();
+        var mapper = AnthropicMessages.mapper();
         this.streamMapper = mapper;
 
         var rest = restBuilder
@@ -146,13 +124,13 @@ public class AnthropicAdapter implements ProviderAdapter {
         try {
             WireAnthropicResponse wireResponse = restClient.post()
                     .uri("/messages")
-                    .body(toWireRequest(request, false))
+                    .body(AnthropicMessages.toWireRequest(request, defaultMaxTokens, false))
                     .retrieve()
                     .body(WireAnthropicResponse.class);
-            return new ProviderResponse.Completion(toDomainResponse(wireResponse));
+            return new ProviderResponse.Completion(AnthropicMessages.toDomainResponse(wireResponse));
         } catch (HttpStatusCodeException e) {
             int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, isRetryable(status));
+            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
         } catch (RestClientException e) {
             return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
         }
@@ -160,157 +138,15 @@ public class AnthropicAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        String responseId = providerName + "-" + System.nanoTime();
-        AtomicInteger index = new AtomicInteger(0);
-        Map<Integer, Integer> toolOrdinalByBlockIndex = new ConcurrentHashMap<>();
-        AtomicReference<String> stopReason = new AtomicReference<>();
-        AtomicReference<Integer> inputTokens = new AtomicReference<>();
-        AtomicReference<Integer> outputTokens = new AtomicReference<>();
-
-        Flux<ProviderResponse.StreamChunk> flux = webClient.post()
+        Flux<WireAnthropicStreamEvent> events = webClient.post()
                 .uri("/messages")
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(toWireRequest(request, true))
+                .bodyValue(AnthropicMessages.toWireRequest(request, defaultMaxTokens, true))
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                 })
-                .map(sse -> streamMapper.readValue(sse.data(), WireAnthropicStreamEvent.class))
-                // message_start, ping, content_block_stop, message_delta
-                // and a text block's content_block_start carry nothing to
-                // relay and do not terminate the stream; forwarding them
-                // would pad it with empty chunks every client then has to
-                // filter out. message_start's input token count and
-                // message_delta's stop reason and output token count are
-                // held until message_stop, which is the chunk that reports
-                // them.
-                .mapNotNull(event -> switch (event.type()) {
-                    case "message_start" -> {
-                        if (event.message() != null && event.message().usage() != null) {
-                            recordUsage(event.message().usage(), inputTokens, outputTokens);
-                        }
-                        yield null;
-                    }
-                    case "content_block_start" -> toolUseStart(event, toolOrdinalByBlockIndex)
-                            .map(delta -> new ProviderResponse.StreamChunk(responseId, index.getAndIncrement(), "", false, List.of(delta), null))
-                            .orElse(null);
-                    case "content_block_delta" -> contentDelta(event, toolOrdinalByBlockIndex, responseId, index.getAndIncrement());
-                    case "message_delta" -> {
-                        if (event.delta() != null && event.delta().stopReason() != null) {
-                            stopReason.set(event.delta().stopReason());
-                        }
-                        if (event.usage() != null) {
-                            recordUsage(event.usage(), inputTokens, outputTokens);
-                        }
-                        yield null;
-                    }
-                    case "message_stop" -> new ProviderResponse.StreamChunk(
-                            responseId, index.getAndIncrement(), "", true, List.of(), mapStopReason(stopReason.get()),
-                            streamedUsage(inputTokens.get(), outputTokens.get()));
-                    default -> null;
-                });
-
+                .map(sse -> streamMapper.readValue(sse.data(), WireAnthropicStreamEvent.class));
+        Flux<ProviderResponse.StreamChunk> flux = AnthropicStreamTranslation.chunks(events, providerName + "-" + System.nanoTime());
         return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
-    }
-
-    /** message_delta's counts are cumulative, so the latest one reported wins. */
-    private static void recordUsage(WireAnthropicUsage usage, AtomicReference<Integer> inputTokens, AtomicReference<Integer> outputTokens) {
-        if (usage.inputTokens() != null) {
-            inputTokens.set(usage.inputTokens());
-        }
-        if (usage.outputTokens() != null) {
-            outputTokens.set(usage.outputTokens());
-        }
-    }
-
-    private static Usage streamedUsage(Integer inputTokens, Integer outputTokens) {
-        if (inputTokens == null && outputTokens == null) {
-            return null;
-        }
-        return Usage.of(inputTokens == null ? 0 : inputTokens, outputTokens == null ? 0 : outputTokens);
-    }
-
-    /** Tool calls are numbered among tool_use blocks only, as OpenAI clients expect, not by Anthropic's block index. */
-    private Optional<ToolCallDelta> toolUseStart(WireAnthropicStreamEvent event, Map<Integer, Integer> toolOrdinalByBlockIndex) {
-        WireAnthropicContentBlock block = event.contentBlock();
-        if (block == null || !"tool_use".equals(block.type())) {
-            return Optional.empty();
-        }
-        int ordinal = toolOrdinalByBlockIndex.size();
-        toolOrdinalByBlockIndex.put(event.index(), ordinal);
-        return Optional.of(new ToolCallDelta(ordinal, block.id(), block.name(), ""));
-    }
-
-    private ProviderResponse.StreamChunk contentDelta(
-            WireAnthropicStreamEvent event, Map<Integer, Integer> toolOrdinalByBlockIndex, String responseId, int chunkIndex) {
-        var delta = event.delta();
-        if (delta != null && delta.partialJson() != null && toolOrdinalByBlockIndex.containsKey(event.index())) {
-            var fragment = new ToolCallDelta(toolOrdinalByBlockIndex.get(event.index()), null, null, delta.partialJson());
-            return new ProviderResponse.StreamChunk(responseId, chunkIndex, "", false, List.of(fragment), null);
-        }
-        String text = delta != null && delta.text() != null ? delta.text() : "";
-        return new ProviderResponse.StreamChunk(responseId, chunkIndex, text, false);
-    }
-
-    /**
-     * 429 and 529 (Anthropic's own "overloaded") are explicit try-again
-     * signals, and 5xx is worth another provider in the chain. Anything
-     * else - a bad key, a malformed request, an unknown model - fails
-     * identically on every retry, so retrying only spends the request's
-     * timeout budget and delays the real error reaching the client.
-     */
-    private boolean isRetryable(int status) {
-        return status == 429 || status == 529 || (status >= 500 && status < 600);
-    }
-
-    private WireAnthropicRequest toWireRequest(ChatCompletionRequest request, boolean stream) {
-        List<WireAnthropicMessage> messages = AnthropicRequestTranslation.messages(request.messages());
-
-        String system = request.messages().stream()
-                .filter(m -> "system".equals(m.role()))
-                .map(ChatMessage::content)
-                .collect(Collectors.joining("\n"));
-
-        return new WireAnthropicRequest(
-                request.model(),
-                messages,
-                defaultMaxTokens,
-                system.isBlank() ? null : system,
-                stream,
-                AnthropicRequestTranslation.tools(request.tools()),
-                AnthropicRequestTranslation.toolChoice(request.toolChoice()));
-    }
-
-    private ChatCompletionResponse toDomainResponse(WireAnthropicResponse wire) {
-        String text = wire.content() == null ? "" : wire.content().stream()
-                .filter(block -> "text".equals(block.type()))
-                .map(WireAnthropicContentBlock::text)
-                .collect(Collectors.joining());
-
-        List<ToolCall> toolCalls = wire.content() == null ? List.of() : wire.content().stream()
-                .filter(block -> "tool_use".equals(block.type()))
-                .map(block -> new ToolCall(block.id(), "function", block.name(), block.input() == null ? "{}" : block.input().toString()))
-                .toList();
-
-        var choice = new ChatCompletionChoice(
-                0, new ChatMessage("assistant", text, toolCalls, null), mapStopReason(wire.stopReason()));
-        Usage usage = Usage.of(
-                wire.usage() != null && wire.usage().inputTokens() != null ? wire.usage().inputTokens() : 0,
-                wire.usage() != null && wire.usage().outputTokens() != null ? wire.usage().outputTokens() : 0);
-
-        return new ChatCompletionResponse(
-                wire.id(), "chat.completion", System.currentTimeMillis() / 1000,
-                wire.model(), List.of(choice), usage);
-    }
-
-    /** Anthropic's stop_reason vocabulary differs from the OpenAI-style one the domain model carries. */
-    private String mapStopReason(String stopReason) {
-        if (stopReason == null) {
-            return null;
-        }
-        return switch (stopReason) {
-            case "max_tokens" -> "length";
-            case "tool_use" -> "tool_calls";
-            default -> "stop";
-        };
     }
 }

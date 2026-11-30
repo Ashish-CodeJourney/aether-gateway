@@ -36,6 +36,23 @@ providers:
   #   type: anthropic
   #   apiKeyEnvVar: ANTHROPIC_API_KEY
   #
+  # The same Claude models hosted on AWS Bedrock and Google Vertex AI,
+  # for cross-cloud failover behind one alias (see the `claude` route
+  # below). baseUrl is optional for both and derived from region.
+  #
+  # bedrock-us-east:
+  #   type: bedrock
+  #   region: us-east-1
+  #   awsAccessKeyIdEnvVar: AWS_ACCESS_KEY_ID
+  #   awsSecretAccessKeyEnvVar: AWS_SECRET_ACCESS_KEY
+  #   awsSessionTokenEnvVar: AWS_SESSION_TOKEN
+  #
+  # vertex-us-east5:
+  #   type: vertex
+  #   region: us-east5
+  #   project: your-gcp-project
+  #   serviceAccountEnvVar: VERTEX_SERVICE_ACCOUNT_JSON
+  #
   # openai-main:
   #   baseUrl: https://api.openai.com/v1
   #   type: openai
@@ -71,3 +88,15 @@ routes:
       semantic: false
       threshold: 0.94
       ttl: 6h
+  # Cross-cloud Claude failover: uncomment together with anthropic-main,
+  # bedrock-us-east and vertex-us-east5 above. Each member names the model
+  # the way its host does.
+  #
+  # - alias: claude
+  #   chain:
+  #     - provider: anthropic-main
+  #       model: claude-sonnet-4-5
+  #     - provider: bedrock-us-east
+  #       model: anthropic.claude-sonnet-4-5-20250929-v1:0
+  #     - provider: vertex-us-east5
+  #       model: claude-sonnet-4-5@20250929

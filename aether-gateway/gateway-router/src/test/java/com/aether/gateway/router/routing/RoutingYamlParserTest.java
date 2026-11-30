@@ -62,6 +62,136 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void leavesCloudSettingsEmptyForProvidersThatAreNotCloudHosted() {
+        String yaml = """
+                providers:
+                  groq-main:
+                    baseUrl: https://api.groq.com/openai/v1
+                    type: groq
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("groq-main").cloud()).isEqualTo(CloudSettings.NONE);
+    }
+
+    @Test
+    void parsesABedrockProvidersRegionAndCredentialEnvVarNamesAndDerivesItsBaseUrl() {
+        String yaml = """
+                providers:
+                  bedrock-us-east:
+                    type: bedrock
+                    region: us-east-1
+                    awsAccessKeyIdEnvVar: BEDROCK_KEY_ID
+                    awsSecretAccessKeyEnvVar: BEDROCK_SECRET
+                    awsSessionTokenEnvVar: BEDROCK_TOKEN
+                routes: []
+                """;
+
+        var provider = parser.parse(yaml).providers().get("bedrock-us-east");
+
+        assertThat(provider.type()).isEqualTo("bedrock");
+        assertThat(provider.baseUrl()).isEqualTo("https://bedrock-runtime.us-east-1.amazonaws.com");
+        assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east-1", null, "BEDROCK_KEY_ID", "BEDROCK_SECRET", "BEDROCK_TOKEN", null));
+    }
+
+    @Test
+    void defaultsBedrockCredentialEnvVarNamesToTheStandardAwsOnes() {
+        String yaml = """
+                providers:
+                  bedrock-eu:
+                    type: bedrock
+                    region: eu-west-1
+                routes: []
+                """;
+
+        var cloud = parser.parse(yaml).providers().get("bedrock-eu").cloud();
+
+        assertThat(cloud.awsAccessKeyIdEnvVar()).isEqualTo("AWS_ACCESS_KEY_ID");
+        assertThat(cloud.awsSecretAccessKeyEnvVar()).isEqualTo("AWS_SECRET_ACCESS_KEY");
+        assertThat(cloud.awsSessionTokenEnvVar()).isEqualTo("AWS_SESSION_TOKEN");
+    }
+
+    @Test
+    void keepsAnExplicitBaseUrlForACloudProvider() {
+        String yaml = """
+                providers:
+                  bedrock-vpc:
+                    type: bedrock
+                    region: us-east-1
+                    baseUrl: https://vpce-0abc.bedrock-runtime.us-east-1.vpce.amazonaws.com
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("bedrock-vpc").baseUrl())
+                .isEqualTo("https://vpce-0abc.bedrock-runtime.us-east-1.vpce.amazonaws.com");
+    }
+
+    @Test
+    void parsesAVertexProvidersProjectRegionAndServiceAccountEnvVarAndDerivesItsBaseUrl() {
+        String yaml = """
+                providers:
+                  vertex-us-east5:
+                    type: vertex
+                    region: us-east5
+                    project: acme-prod
+                    serviceAccountEnvVar: VERTEX_SA_JSON
+                routes: []
+                """;
+
+        var provider = parser.parse(yaml).providers().get("vertex-us-east5");
+
+        assertThat(provider.baseUrl()).isEqualTo("https://us-east5-aiplatform.googleapis.com");
+        assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east5", "acme-prod", null, null, null, "VERTEX_SA_JSON"));
+    }
+
+    @Test
+    void usesTheUnprefixedVertexHostForTheGlobalRegion() {
+        String yaml = """
+                providers:
+                  vertex-global:
+                    type: vertex
+                    region: global
+                    project: acme-prod
+                    serviceAccountEnvVar: VERTEX_SA_JSON
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("vertex-global").baseUrl()).isEqualTo("https://aiplatform.googleapis.com");
+    }
+
+    @Test
+    void rejectsACloudProviderWithoutARegion() {
+        String yaml = """
+                providers:
+                  bedrock-nowhere:
+                    type: bedrock
+                routes: []
+                """;
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("bedrock-nowhere")
+                .hasMessageContaining("region");
+    }
+
+    @Test
+    void rejectsAVertexProviderWithoutAProject() {
+        String yaml = """
+                providers:
+                  vertex-orphan:
+                    type: vertex
+                    region: us-east5
+                    serviceAccountEnvVar: VERTEX_SA_JSON
+                routes: []
+                """;
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("vertex-orphan")
+                .hasMessageContaining("project");
+    }
+
+    @Test
     void parsesARouteWithAWeightedChainAndAnUnweightedFallback() {
         String yaml = """
                 providers:

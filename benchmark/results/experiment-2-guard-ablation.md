@@ -24,8 +24,8 @@ None.
 stored side is persisted at write time). Mean wall-clock time per
 call, single thread, after warm-up, on this run's machine:
 
-- Short prompts (402 near-duplicate, adversarial and unrelated prompts): 61.3 us
-- Long-context prompts (100 prompts, ~4-5k tokens each): 13.71 ms
+- Short prompts (402 near-duplicate, adversarial and unrelated prompts): 34.0 us
+- Long-context prompts (100 prompts, ~4-5k tokens each): 10.82 ms
 
 Embedding the same prompt with all-MiniLM-L6-v2 is the dominant
 per-lookup cost (see experiment 3).

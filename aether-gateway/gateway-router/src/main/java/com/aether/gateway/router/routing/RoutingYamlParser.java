@@ -33,8 +33,9 @@ public class RoutingYamlParser {
             Map<String, Object> providerMap = (Map<String, Object>) entry.getValue();
             String type = (String) providerMap.getOrDefault("type", "mock");
             String apiKeyEnvVar = (String) providerMap.get("apiKeyEnvVar");
-            providers.put(entry.getKey(), new ProviderConfig(
-                    entry.getKey(), (String) providerMap.get("baseUrl"), type, apiKeyEnvVar));
+            CloudSettings cloud = CloudProviderDefaults.cloudSettings(entry.getKey(), type, providerMap);
+            String baseUrl = (String) providerMap.getOrDefault("baseUrl", CloudProviderDefaults.baseUrl(type, cloud.region()));
+            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud));
         }
 
         Map<String, RouteConfig> routes = new LinkedHashMap<>();

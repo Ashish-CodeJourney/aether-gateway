@@ -44,6 +44,8 @@ routes:
   | `ollama` | `OllamaAdapter` | Local serving; no auth by default |
   | `gemini` | `GeminiAdapter` | camelCase wire format, key as a `?key=` query param |
   | `anthropic` | `AnthropicAdapter` | Messages API. **Never run against the live API** - see the adapter's javadoc |
+  | `bedrock` | `BedrockAdapter` | Claude on AWS Bedrock (`InvokeModel` / `InvokeModelWithResponseStream`), SigV4-signed. Needs `region`; see below |
+  | `vertex` | `VertexAdapter` | Claude on Google Vertex AI (`rawPredict` / `streamRawPredict`), service-account OAuth. Needs `region` and `project`; see below |
   | `openai`, `groq`, `openai-compatible` | `OpenAiCompatibleAdapter` | Anything speaking the OpenAI wire format, including LiteLLM, vLLM and TGI |
   | omitted / anything else | `MockProviderAdapter` | Backward-compatible default |
 
@@ -130,6 +132,67 @@ the client the stream is committed to that provider: a later failure
 ends the stream with an `error` event rather than switching providers,
 which would duplicate or corrupt output the client already has. A
 provider's bulkhead slot is held for as long as its stream runs.
+
+## Example: cross-cloud Claude failover
+
+The same Claude model is served by Anthropic directly, by AWS Bedrock
+and by Google Vertex AI. All three speak Anthropic's Messages API body
+and stream events, so the `bedrock` and `vertex` adapters reuse the
+Anthropic adapter's translation and differ only in endpoint and auth
+(ADR-011). One alias can fail over across clouds:
+
+```yaml
+providers:
+  anthropic-main:
+    baseUrl: https://api.anthropic.com/v1
+    type: anthropic
+    apiKeyEnvVar: ANTHROPIC_API_KEY
+  bedrock-us-east:
+    type: bedrock
+    region: us-east-1
+    # baseUrl: https://bedrock-runtime.us-east-1.amazonaws.com   (default from region)
+    awsAccessKeyIdEnvVar: AWS_ACCESS_KEY_ID           # default
+    awsSecretAccessKeyEnvVar: AWS_SECRET_ACCESS_KEY   # default
+    awsSessionTokenEnvVar: AWS_SESSION_TOKEN          # default; optional at runtime
+  vertex-us-east5:
+    type: vertex
+    region: us-east5
+    project: your-gcp-project
+    serviceAccountEnvVar: VERTEX_SERVICE_ACCOUNT_JSON
+    # baseUrl: https://us-east5-aiplatform.googleapis.com   (default from region)
+
+routes:
+  - alias: claude
+    chain:
+      - provider: anthropic-main
+        model: claude-sonnet-4-5
+      - provider: bedrock-us-east
+        model: anthropic.claude-sonnet-4-5-20250929-v1:0
+      - provider: vertex-us-east5
+        model: claude-sonnet-4-5@20250929
+```
+
+- Each chain member names the model the way its host does: Bedrock model
+  IDs (or inference-profile IDs such as `us.anthropic...`) and Vertex's
+  `name@version` form are sent as-is.
+- **`bedrock`**: `region` is required and is also the SigV4 signing
+  region. Credentials are read from the three named env vars; the session
+  token is only sent when its variable is set. Without an access key and
+  secret, the adapter fails every call with a terminal `401
+  provider_credentials_missing` instead of reaching AWS. `ThrottlingException`
+  (429), 5xx and mid-stream `throttlingException` / `serviceUnavailableException`
+  / `modelTimeoutException` are retryable; `ValidationException` and
+  `AccessDeniedException` are terminal.
+- **`vertex`**: `region` and `project` are required (`region: global`
+  uses `https://aiplatform.googleapis.com`). `serviceAccountEnvVar` names
+  a variable holding either the service-account JSON itself or a path to
+  the JSON file. Access tokens are minted from the key (JWT bearer grant
+  against the key's `token_uri`) and cached until 60 seconds before
+  expiry.
+- Both default `baseUrl` from `region` when omitted, and the resulting
+  URL goes through the same F9.3 SSRF check as any other provider.
+- Like the `anthropic` adapter, neither has been run against the live
+  cloud APIs; they are tested against stub HTTP servers only.
 
 ## Reload
 

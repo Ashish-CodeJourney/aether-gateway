@@ -1,0 +1,114 @@
+package com.aether.gateway.providers.vertex;
+
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.providers.StreamFailures;
+import com.aether.gateway.providers.anthropic.AnthropicMessages;
+import com.aether.gateway.providers.anthropic.AnthropicStreamTranslation;
+import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
+import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
+import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.util.concurrent.Flow;
+
+public class VertexAdapter implements ProviderAdapter {
+
+    private static final String PLATFORM_VERSION = "vertex-2023-10-16";
+
+    private final VertexSettings settings;
+    private final AccessTokens tokens;
+    private final RestClient restClient;
+    private final WebClient webClient;
+
+    public VertexAdapter(VertexSettings settings, AccessTokens tokens, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
+        this.settings = settings;
+        this.tokens = tokens;
+        this.restClient = restBuilder.build();
+        this.webClient = webBuilder.build();
+    }
+
+    @Override
+    public String providerName() {
+        return settings.providerName();
+    }
+
+    @Override
+    public ProviderResponse invoke(ChatCompletionRequest request) {
+        String token;
+        try {
+            token = accessToken();
+        } catch (ProviderStreamException e) {
+            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+        }
+        try {
+            byte[] responseBody = restClient.post()
+                    .uri(settings.modelUri(request.model(), "rawPredict"))
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body(request, false))
+                    .retrieve()
+                    .body(byte[].class);
+            WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(responseBody, WireAnthropicResponse.class);
+            return new ProviderResponse.Completion(AnthropicMessages.toDomainResponse(wire));
+        } catch (HttpStatusCodeException e) {
+            int status = e.getStatusCode().value();
+            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
+        } catch (RestClientException e) {
+            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+        }
+    }
+
+    @Override
+    public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        Flux<WireAnthropicStreamEvent> events = Mono.fromCallable(this::accessToken)
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(token -> webClient.post()
+                        .uri(settings.modelUri(request.model(), "streamRawPredict"))
+                        .headers(headers -> headers.setBearerAuth(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .bodyValue(body(request, true))
+                        .retrieve()
+                        .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+                        }))
+                .map(sse -> AnthropicMessages.mapper().readValue(sse.data(), WireAnthropicStreamEvent.class));
+        var chunks = AnthropicStreamTranslation.chunks(events, settings.providerName() + "-" + System.nanoTime());
+        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+    }
+
+    private byte[] body(ChatCompletionRequest request, boolean stream) {
+        WireAnthropicRequest wire = AnthropicMessages.toWireRequest(request, settings.defaultMaxTokens(), stream)
+                .forHostedPlatform(PLATFORM_VERSION, true);
+        return AnthropicMessages.mapper().writeValueAsBytes(wire);
+    }
+
+    private String accessToken() {
+        if (tokens == null) {
+            throw new ProviderStreamException(401, "provider_credentials_missing",
+                    "No service account configured for provider '" + settings.providerName() + "'", false);
+        }
+        try {
+            return tokens.accessToken();
+        } catch (HttpStatusCodeException e) {
+            boolean unavailable = e.getStatusCode().is5xxServerError() || e.getStatusCode().value() == 429;
+            throw unavailable
+                    ? new ProviderStreamException(502, "provider_auth_unavailable", e.getMessage(), true)
+                    : new ProviderStreamException(401, "provider_auth_failed", e.getMessage(), false);
+        } catch (RestClientException e) {
+            throw new ProviderStreamException(502, "provider_auth_unavailable", e.getMessage(), true);
+        }
+    }
+}

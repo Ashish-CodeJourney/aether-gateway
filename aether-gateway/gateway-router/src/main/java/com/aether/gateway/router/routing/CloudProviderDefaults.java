@@ -1,0 +1,47 @@
+package com.aether.gateway.router.routing;
+
+import java.util.Map;
+
+final class CloudProviderDefaults {
+
+    private CloudProviderDefaults() {
+    }
+
+    static CloudSettings cloudSettings(String providerName, String type, Map<String, Object> providerMap) {
+        return switch (type) {
+            case "bedrock" -> new CloudSettings(
+                    required(providerName, providerMap, "region"),
+                    null,
+                    (String) providerMap.getOrDefault("awsAccessKeyIdEnvVar", "AWS_ACCESS_KEY_ID"),
+                    (String) providerMap.getOrDefault("awsSecretAccessKeyEnvVar", "AWS_SECRET_ACCESS_KEY"),
+                    (String) providerMap.getOrDefault("awsSessionTokenEnvVar", "AWS_SESSION_TOKEN"),
+                    null);
+            case "vertex" -> new CloudSettings(
+                    required(providerName, providerMap, "region"),
+                    required(providerName, providerMap, "project"),
+                    null,
+                    null,
+                    null,
+                    (String) providerMap.get("serviceAccountEnvVar"));
+            default -> CloudSettings.NONE;
+        };
+    }
+
+    static String baseUrl(String type, String region) {
+        return switch (type) {
+            case "bedrock" -> "https://bedrock-runtime." + region + ".amazonaws.com";
+            case "vertex" -> "global".equals(region)
+                    ? "https://aiplatform.googleapis.com"
+                    : "https://" + region + "-aiplatform.googleapis.com";
+            default -> null;
+        };
+    }
+
+    private static String required(String providerName, Map<String, Object> providerMap, String key) {
+        Object value = providerMap.get(key);
+        if (!(value instanceof String text) || text.isBlank()) {
+            throw new IllegalArgumentException("Provider '" + providerName + "' of this type requires '" + key + "'");
+        }
+        return text;
+    }
+}
