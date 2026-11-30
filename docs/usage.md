@@ -87,6 +87,35 @@ For multi-turn tool use with thinking, send the assistant turn back with its `th
 
 An API key can have a maximum thinking budget (`api_key.max_thinking_budget_tokens`). A request asking for more is rejected with `400 invalid_request`, saying the requested and allowed budgets, before any quota is reserved. A key with no maximum allows any budget.
 
+## Anthropic Messages API
+
+The gateway also speaks Anthropic's native Messages API, so the Anthropic SDKs and Claude Code work unchanged when pointed at it:
+
+```bash
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_API_KEY=$AETHER_API_KEY
+claude
+```
+
+```bash
+curl -X POST http://localhost:8080/v1/messages \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: $AETHER_API_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{"model": "mock", "max_tokens": 256, "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+- **Endpoints.** `POST /v1/messages` (streaming and non-streaming) and `POST /v1/messages/count_tokens`.
+- **Authentication.** The Aether API key goes in `x-api-key` (what the Anthropic SDKs send) or `Authorization: Bearer`. When both are sent, `x-api-key` wins. The same anonymous-access rules apply as for chat.
+- **Same pipeline as chat.** A Messages request is translated into the gateway's internal chat request, so routing, failover (including to non-Anthropic providers), quotas, caching and every `X-Aether-*` response header behave exactly as for `/v1/chat/completions`. `model` is a route alias from `routing.yaml`.
+- **Request translation.** `system` (string or text blocks) becomes a leading system message; text blocks are joined with newlines; assistant `tool_use` blocks become tool calls; `tool_result` blocks become tool results; `tools[].input_schema` becomes a function's parameters; `tool_choice` `auto`/`any`/`none`/`tool` map to `auto`/`required`/`none`/a named function.
+- **Responses** are Anthropic `message` objects with `text` and `tool_use` content blocks, a `stop_reason` (`end_turn`, `max_tokens` or `tool_use`) and `usage.input_tokens`/`output_tokens`.
+- **Streaming** sends Anthropic's events: `message_start`, `ping`, `content_block_start`, `content_block_delta` (`text_delta` or `input_json_delta`), `content_block_stop`, `message_delta` and `message_stop`. A provider failure mid-stream ends the stream with an `error` event.
+- **Errors** use Anthropic's shape, `{"type": "error", "error": {"type": "...", "message": "..."}}`, with the type taken from the status: `invalid_request_error` (400 and other 4xx), `authentication_error` (401), `permission_error` (403), `not_found_error` (404), `request_too_large` (413), `rate_limit_error` (429), `overloaded_error` (503, 529) and `api_error` (other 5xx).
+- **`count_tokens`** returns `{"input_tokens": n}` from the gateway's own estimate (about four characters per token per message, system prompt included). It calls no provider and needs a valid key unless anonymous access is on.
+
+Known limits: `max_tokens`, `stop_sequences`, `top_p`/`top_k`, `metadata`, images and documents are accepted but not yet forwarded; usage in a streamed `message_start`/`message_delta` is reported as `0` because the internal stream does not carry the provider's counts to this layer (the request log and quota still use them).
+
 ## Embeddings
 
 `POST /v1/embeddings` is OpenAI's embeddings shape, so any OpenAI SDK's `embeddings.create(...)` works when pointed at the gateway:
