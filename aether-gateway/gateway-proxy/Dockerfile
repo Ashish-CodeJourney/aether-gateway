@@ -70,9 +70,15 @@ ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "gateway-proxy.jar"]
 # working gateway. Bundles a default routing policy (an in-process echo
 # route plus OpenAI/Gemini/Anthropic routes that light up when their key
 # is set) and the cost model; mount over /app/config/routing.yaml to use
-# your own. Single replica only, and nothing survives a restart.
+# your own. Single replica only. Nothing survives a restart unless
+# AETHER_LITE_DATA_DIR points at a mounted volume (durable lite mode,
+# ADR-010 addendum); /data exists, owned by the gateway user, so a fresh
+# named volume mounted there is writable.
 # Build with `--target lite`; published as the `:lite` tags.
 FROM base AS lite
+USER root
+RUN mkdir -p /data && chown aether:aether /data
+USER aether
 COPY aether-gateway/routing.lite.yaml /app/config/routing.yaml
 COPY aether-gateway/cost-model.yaml /app/config/cost-model.yaml
 ENV SPRING_PROFILES_ACTIVE=lite \

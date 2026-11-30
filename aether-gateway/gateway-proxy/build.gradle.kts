@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":gateway-quota"))
     implementation(project(":gateway-registry"))
     implementation(project(":gateway-observability"))
+    implementation(project(":gateway-sqlite"))
     implementation(project(":gateway-admin"))
 
     implementation("org.springframework.boot:spring-boot-starter-webflux")

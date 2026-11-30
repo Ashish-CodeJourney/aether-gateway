@@ -1,0 +1,119 @@
+package com.aether.gateway.sqlite;
+
+import java.nio.file.Path;
+import java.util.List;
+
+public final class LiteSchema {
+
+    public static final List<SqliteMigration> MIGRATIONS = List.of(
+            new SqliteMigration(1, """
+                    CREATE TABLE api_key (
+                        id                   TEXT PRIMARY KEY,
+                        name                 TEXT NOT NULL,
+                        key_prefix           TEXT NOT NULL,
+                        key_hash             TEXT NOT NULL UNIQUE,
+                        rps_limit            INTEGER,
+                        concurrency_limit    INTEGER,
+                        monthly_token_budget INTEGER,
+                        enabled              INTEGER NOT NULL,
+                        created_at           TEXT NOT NULL,
+                        sequence             INTEGER NOT NULL
+                    );
+                    CREATE TABLE api_key_tag (
+                        api_key_id TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
+                        position   INTEGER NOT NULL,
+                        tag        TEXT NOT NULL,
+                        PRIMARY KEY (api_key_id, position)
+                    );
+                    """),
+            new SqliteMigration(2, """
+                    CREATE TABLE quota_usage (
+                        key_id TEXT NOT NULL,
+                        month  TEXT NOT NULL,
+                        used   INTEGER NOT NULL,
+                        PRIMARY KEY (key_id, month)
+                    );
+                    CREATE TABLE quota_reservation (
+                        key_id     TEXT NOT NULL,
+                        request_id TEXT NOT NULL,
+                        tokens     INTEGER NOT NULL,
+                        expires_at INTEGER NOT NULL,
+                        PRIMARY KEY (key_id, request_id)
+                    );
+                    """),
+            new SqliteMigration(3, """
+                    CREATE TABLE prompt (
+                        id   TEXT PRIMARY KEY,
+                        name TEXT NOT NULL UNIQUE
+                    );
+                    CREATE TABLE prompt_version (
+                        prompt_id      TEXT NOT NULL REFERENCES prompt (id),
+                        version        INTEGER NOT NULL,
+                        template       TEXT NOT NULL,
+                        variables      TEXT NOT NULL,
+                        model_defaults TEXT,
+                        created_at     TEXT NOT NULL,
+                        PRIMARY KEY (prompt_id, version)
+                    );
+                    CREATE TABLE prompt_alias (
+                        prompt_id TEXT NOT NULL REFERENCES prompt (id),
+                        alias     TEXT NOT NULL,
+                        version   INTEGER NOT NULL,
+                        PRIMARY KEY (prompt_id, alias)
+                    );
+                    """),
+            new SqliteMigration(4, """
+                    CREATE TABLE request_log (
+                        sequence         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id               TEXT NOT NULL,
+                        api_key_id       TEXT,
+                        trace_id         TEXT,
+                        route_alias      TEXT,
+                        provider         TEXT,
+                        model            TEXT,
+                        prompt_id        TEXT,
+                        prompt_version   INTEGER,
+                        streamed         INTEGER NOT NULL,
+                        cache_outcome    TEXT,
+                        similarity       REAL,
+                        input_tokens     INTEGER,
+                        output_tokens    INTEGER,
+                        cost_usd         TEXT,
+                        saved_usd        TEXT,
+                        ttfb_ms          INTEGER,
+                        total_ms         INTEGER,
+                        attempt_count    INTEGER,
+                        failover_chain   TEXT NOT NULL,
+                        status           TEXT,
+                        error_code       TEXT,
+                        created_at       TEXT NOT NULL,
+                        created_at_nanos INTEGER NOT NULL
+                    );
+                    CREATE INDEX request_log_created_at ON request_log (created_at_nanos);
+                    """),
+            new SqliteMigration(5, """
+                    CREATE TABLE cache_entry (
+                        namespace      TEXT NOT NULL,
+                        exact_hash     TEXT NOT NULL,
+                        model          TEXT NOT NULL,
+                        response_body  TEXT NOT NULL,
+                        bytes          INTEGER NOT NULL,
+                        expires_at     INTEGER NOT NULL,
+                        last_used      INTEGER NOT NULL,
+                        PRIMARY KEY (namespace, exact_hash)
+                    );
+                    CREATE INDEX cache_entry_last_used ON cache_entry (last_used);
+                    """),
+            new SqliteMigration(6, """
+                    ALTER TABLE request_log ADD COLUMN session_id TEXT;
+                    ALTER TABLE request_log ADD COLUMN tool_calls TEXT NOT NULL DEFAULT '';
+                    CREATE INDEX request_log_session ON request_log (api_key_id, session_id);
+                    """));
+
+    private LiteSchema() {
+    }
+
+    public static SqliteDatabase open(Path dataDir) {
+        return SqliteDatabase.open(dataDir, MIGRATIONS);
+    }
+}

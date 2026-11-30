@@ -5,6 +5,7 @@
 
 dependencies {
     api(project(":gateway-core"))
+    implementation(project(":gateway-sqlite"))
     implementation(libs.spring.ai.transformers)
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")

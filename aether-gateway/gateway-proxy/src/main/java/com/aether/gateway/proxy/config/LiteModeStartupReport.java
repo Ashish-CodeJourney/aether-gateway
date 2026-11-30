@@ -28,28 +28,46 @@ public class LiteModeStartupReport {
 
     @EventListener(ApplicationReadyEvent.class)
     public void report() {
-        log.warn(unsupportedFeaturesWarning(processEnvironment));
+        log.warn(unsupportedFeaturesWarning(processEnvironment, environment.getProperty(LiteDataDirCondition.PROPERTY, "")));
         if (environment.getProperty(LiteAdminKeyEnvironmentPostProcessor.GENERATED_MARKER, Boolean.class, false)) {
             log.warn(generatedAdminKeyAnnouncement(environment.getProperty("aether.admin.api-key")));
         }
     }
 
+    private static final String IN_MEMORY_WARNING = """
+            Aether is running in LITE mode: every store is in process memory. Not supported in lite mode: \
+            (1) more than a single replica, or overlapping rolling deploys - limits are enforced per process; \
+            (2) durability - API keys, prompts, the request log and monthly budgets reset on every restart, \
+            so a restart can allow budget overspend (set AETHER_LITE_DATA_DIR to keep them); \
+            (3) the semantic cache - caching is exact-match only; \
+            (4) usage history beyond the in-memory ring buffer of recent requests; \
+            (5) breaker hints shared between replicas; \
+            (6) migrating lite data to full mode. \
+            Use full mode (Postgres + Redis) for anything you cannot afford to lose.""";
+
     static String unsupportedFeaturesWarning(Map<String, String> processEnvironment) {
-        String warning = """
-                Aether is running in LITE mode: every store is in process memory. Not supported in lite mode: \
-                (1) more than a single replica, or overlapping rolling deploys - limits are enforced per process; \
-                (2) durability - API keys, prompts, the request log and monthly budgets reset on every restart, \
-                so a restart can allow budget overspend; \
-                (3) the semantic cache - caching is exact-match only; \
-                (4) usage history beyond the in-memory ring buffer of recent requests; \
-                (5) breaker hints shared between replicas; \
-                (6) migrating lite data to full mode. \
-                Use full mode (Postgres + Redis) for anything you cannot afford to lose.""";
+        return unsupportedFeaturesWarning(processEnvironment, "");
+    }
+
+    static String unsupportedFeaturesWarning(Map<String, String> processEnvironment, String dataDir) {
+        String warning = dataDir == null || dataDir.isBlank() ? IN_MEMORY_WARNING : durableWarning(dataDir);
         if (!processEnvironment.containsKey("KUBERNETES_SERVICE_HOST")) {
             return warning;
         }
         return "!!! " + warning + " Running under Kubernetes: keep replicas: 1 and use the Recreate deployment strategy, "
                 + "or switch to full mode. !!!";
+    }
+
+    private static String durableWarning(String dataDir) {
+        return """
+                Aether is running in durable LITE mode: stores persist to an embedded SQLite file in %s. \
+                Not supported in lite mode: \
+                (1) more than a single replica, overlapping rolling deploys, or two gateways sharing that \
+                directory - limits are enforced per process; \
+                (2) the semantic cache - caching is exact-match only; \
+                (3) usage history beyond the most recent requests kept in the request log; \
+                (4) breaker hints shared between replicas; \
+                (5) migrating lite data to full mode.""".formatted(dataDir);
     }
 
     static String generatedAdminKeyAnnouncement(String adminKey) {

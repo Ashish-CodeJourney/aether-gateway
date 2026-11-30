@@ -163,10 +163,11 @@ public abstract class RequestLogContract {
 
     @Test
     void usageCoversFromInclusiveToExclusive() {
+        var justBeforeFrom = entryAt(NOW.minusMillis(1));
         var atFrom = entryAt(NOW);
         var justBeforeTo = entryAt(NOW.plusSeconds(59));
         var atTo = entryAt(NOW.plusSeconds(60));
-        logAndAwait(List.of(atFrom, justBeforeTo, atTo));
+        logAndAwait(List.of(justBeforeFrom, atFrom, justBeforeTo, atTo));
 
         List<UsageAggregate> usage = store.usage().query(NOW, NOW.plusSeconds(60), "model");
 

@@ -88,3 +88,55 @@ sets `aether.mode=lite`:
 - `ProviderBaseUrlValidator` still rejects loopback and private provider
   addresses in lite mode, so an Ollama on the same host is blocked.
   Loosening that is a security decision left open, not part of this ADR.
+
+## Addendum (2026-11): optional durable lite mode
+
+### Context
+
+Non-durable lite mode made restarts lossy: keys, prompts and the request
+log vanished, and budget counters reset, so a restart could allow
+overspend. Small single-container deployments wanted lite mode's
+simplicity without that.
+
+### Decision
+
+1. **Opt-in, one switch.** Setting `AETHER_LITE_DATA_DIR`
+   (`aether.lite.data-dir`) in lite mode swaps the in-memory stores for
+   SQLite-backed adapters writing one file, `aether-lite.db`, in that
+   directory. Unset or empty keeps the in-memory behaviour unchanged.
+   Full mode is untouched.
+2. **New adapters behind the same ports.** `SqliteApiKeyStore`,
+   `SqliteQuotaAdapter`, `SqlitePromptRegistry`, `SqliteRequestLog` and
+   `SqliteExactMatchCache` live in a `sqlite` package next to each
+   in-memory adapter and pass the same port contract suites. They use
+   plain JDBC with no Spring; the connection, WAL setup and migrations
+   sit in a small `gateway-sqlite` module.
+3. **A lite-only schema, not the Postgres one.** This revisits the
+   embedded-database rejection above only in part: the Postgres SQL and
+   migrations are not forked. The SQLite schema is its own, much
+   smaller, versioned with `PRAGMA user_version` and applied one
+   migration per transaction. There is still no migration path between
+   lite and full data.
+4. **WAL mode, one connection, one lock.** All access goes through a
+   single connection guarded by an in-process lock, and every write is
+   one transaction. Budget check-and-reserve and reconciliation are each
+   one transaction, so they are atomic against each other. RPS buckets,
+   concurrency slots and the per-IP limiter stay in memory.
+5. **Single replica remains a hard assumption.** The lock is in-process,
+   so two gateways on one data directory are unsupported and can
+   overspend budgets.
+
+### Consequences
+
+- API keys (hashes only), budget usage and open reservations, prompts,
+  the request log (capped at `AETHER_LITE_REQUEST_LOG_CAPACITY`, oldest
+  pruned) and the exact-match cache survive restarts.
+- The bootstrap key is registered once and found again on later starts.
+- A SQLite failure surfaces as a request error rather than silently
+  admitting, in line with fail-closed quota (ADR-005).
+- The lite image creates `/data` owned by the gateway user, and
+  `docker-compose.lite.yml` mounts a named volume there with
+  `AETHER_LITE_DATA_DIR=/data`.
+- sqlite-jdbc loads a native library; on Java 25 the JVM prints a
+  native-access warning at startup unless `--enable-native-access` is
+  set.

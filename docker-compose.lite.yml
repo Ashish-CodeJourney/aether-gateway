@@ -1,6 +1,9 @@
 # Lite mode (ADR-010): the whole gateway as one container - no Postgres,
-# no Redis, no ONNX model download. Single replica only, and API keys,
-# prompts, the request log and monthly budgets reset on every restart.
+# no Redis, no ONNX model download. Single replica only. This file runs
+# durable lite mode: AETHER_LITE_DATA_DIR points at the lite-data volume,
+# so API keys, prompts, the request log, budgets and the exact-match
+# cache live in one SQLite file and survive restarts. Set
+# AETHER_LITE_DATA_DIR to an empty value to go back to in-memory stores.
 # See docs/design/lite-mode.md. For the full stack, use docker-compose.yml.
 #
 #   docker compose -f docker-compose.lite.yml up --build
@@ -20,8 +23,7 @@ services:
     environment:
       # Local-dev/demo defaults, like docker-compose.yml's - never
       # production secrets. Lite mode registers the bootstrap key as a
-      # working API key at startup, since keys created through the admin
-      # API do not survive a restart.
+      # working API key at startup (once; it is kept in the data file).
       AETHER_ADMIN_API_KEY: ${AETHER_ADMIN_API_KEY:-dev-admin-key-do-not-use-in-production}
       AETHER_LITE_BOOTSTRAP_API_KEY: ${AETHER_LITE_BOOTSTRAP_API_KEY:-aeth_lite_local_dev_key}
       # Real provider credentials, passed through from the host shell or
@@ -30,3 +32,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AETHER_LITE_DATA_DIR: ${AETHER_LITE_DATA_DIR-/data}
+    volumes:
+      - lite-data:/data
+
+volumes:
+  lite-data:

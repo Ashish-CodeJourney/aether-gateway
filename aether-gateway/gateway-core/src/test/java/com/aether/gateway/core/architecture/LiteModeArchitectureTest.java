@@ -40,6 +40,19 @@ class LiteModeArchitectureTest {
     }
 
     @Test
+    void sqliteAdaptersUsePlainJdbcOnly() {
+        ArchRuleDefinition.noClasses()
+                .that().resideInAnyPackage("com.aether.gateway..sqlite..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "org.springframework..",
+                        "io.lettuce..",
+                        "org.postgresql..",
+                        "org.flywaydb..",
+                        "ai.onnxruntime..")
+                .check(allClasses);
+    }
+
+    @Test
     void liteWiringNeverReferencesInfrastructureAdapters() {
         ArchRuleDefinition.noClasses()
                 .that().haveSimpleName("LiteModeInfrastructureConfig")

@@ -1,60 +1,55 @@
 package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
+import com.aether.gateway.cache.sqlite.SqliteExactMatchCache;
 import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
+import com.aether.gateway.observability.sqlite.SqliteRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryApiKeyStore;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
 import com.aether.gateway.quota.inmemory.InMemorySessionGuard;
 import com.aether.gateway.quota.inmemory.InMemorySessionLimits;
 import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
+import com.aether.gateway.quota.sqlite.SqliteApiKeyStore;
+import com.aether.gateway.quota.sqlite.SqliteQuotaAdapter;
 import com.aether.gateway.registry.inmemory.InMemoryPromptRegistry;
+import com.aether.gateway.registry.sqlite.SqlitePromptRegistry;
+import com.aether.gateway.sqlite.LiteSchema;
+import com.aether.gateway.sqlite.SqliteDatabase;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
+import java.nio.file.Path;
 import java.time.InstantSource;
 
 /**
- * ADR-010 lite mode ({@code SPRING_PROFILES_ACTIVE=lite}): every
- * infrastructure port served from process memory, so the gateway runs
- * as one container with no Postgres, Redis or embedding model. One
- * replica only, and nothing survives a restart - see
+ * ADR-010 lite mode ({@code SPRING_PROFILES_ACTIVE=lite}): the gateway
+ * runs as one container with no Postgres, Redis or embedding model. The
+ * stores live in process memory unless {@code AETHER_LITE_DATA_DIR} is
+ * set, in which case API keys, quota usage, prompts, the request log and
+ * the exact-match cache persist to one SQLite file in that directory
+ * (ADR-010 addendum). Either way: one replica only - see
  * {@link LiteModeStartupReport}. There is deliberately no
- * {@code BreakerHintGateway} here: with a single replica there is no
- * other replica to share breaker state with (ADR-004).
+ * {@code BreakerHintGateway} here (ADR-004).
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
 public class LiteModeInfrastructureConfig {
+
+    private static final String BOOTSTRAP_KEY_NAME = "bootstrap (AETHER_LITE_BOOTSTRAP_API_KEY)";
 
     @Bean
     public InstantSource liteModeClock() {
         return InstantSource.system();
     }
 
-    /** One store behind both {@code ApiKeyLookupPort} and {@code ApiKeyAdminPort}. */
-    @Bean
-    public InMemoryApiKeyStore inMemoryApiKeyStore(
-            InstantSource liteModeClock,
-            @Value("${aether.lite.bootstrap-api-key:}") String bootstrapApiKey) {
-        InMemoryApiKeyStore store = new InMemoryApiKeyStore(liteModeClock);
-        if (!bootstrapApiKey.isBlank()) {
-            store.registerBootstrapKey("bootstrap (AETHER_LITE_BOOTSTRAP_API_KEY)", bootstrapApiKey);
-        }
-        return store;
-    }
-
     @Bean
     public InMemoryBudgetAlertDedupe inMemoryBudgetAlertDedupe() {
         return new InMemoryBudgetAlertDedupe();
-    }
-
-    @Bean
-    public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock) {
-        return new InMemoryQuotaAdapter(liteModeClock);
     }
 
     @Bean
@@ -76,26 +71,96 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Bean
-    public InMemoryExactMatchCache inMemoryExactMatchCache(
-            InstantSource liteModeClock,
-            @Value("${aether.lite.cache.max-entries:10000}") int maxEntries,
-            @Value("${aether.lite.cache.max-bytes:67108864}") long maxBytes) {
-        return new InMemoryExactMatchCache(maxEntries, maxBytes, liteModeClock);
-    }
-
-    @Bean
-    public InMemoryPromptRegistry inMemoryPromptRegistry(InstantSource liteModeClock) {
-        return new InMemoryPromptRegistry(liteModeClock);
-    }
-
-    /** One ring buffer behind {@code RequestLogPort}, {@code RequestLogQueryPort} and {@code UsageQueryPort}. */
-    @Bean
-    public InMemoryRequestLog inMemoryRequestLog(@Value("${aether.lite.request-log.capacity:10000}") int capacity) {
-        return new InMemoryRequestLog(capacity);
-    }
-
-    @Bean
     public LiteModeStartupReport liteModeStartupReport(Environment environment) {
         return new LiteModeStartupReport(environment, System.getenv());
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
+    @Conditional(LiteDataDirCondition.Absent.class)
+    public static class InMemoryStores {
+
+        @Bean
+        public InMemoryApiKeyStore inMemoryApiKeyStore(
+                InstantSource liteModeClock,
+                @Value("${aether.lite.bootstrap-api-key:}") String bootstrapApiKey) {
+            InMemoryApiKeyStore store = new InMemoryApiKeyStore(liteModeClock);
+            if (!bootstrapApiKey.isBlank()) {
+                store.registerBootstrapKey(BOOTSTRAP_KEY_NAME, bootstrapApiKey);
+            }
+            return store;
+        }
+
+        @Bean
+        public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock) {
+            return new InMemoryQuotaAdapter(liteModeClock);
+        }
+
+        @Bean
+        public InMemoryExactMatchCache inMemoryExactMatchCache(
+                InstantSource liteModeClock,
+                @Value("${aether.lite.cache.max-entries:10000}") int maxEntries,
+                @Value("${aether.lite.cache.max-bytes:67108864}") long maxBytes) {
+            return new InMemoryExactMatchCache(maxEntries, maxBytes, liteModeClock);
+        }
+
+        @Bean
+        public InMemoryPromptRegistry inMemoryPromptRegistry(InstantSource liteModeClock) {
+            return new InMemoryPromptRegistry(liteModeClock);
+        }
+
+        @Bean
+        public InMemoryRequestLog inMemoryRequestLog(@Value("${aether.lite.request-log.capacity:10000}") int capacity) {
+            return new InMemoryRequestLog(capacity);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
+    @Conditional(LiteDataDirCondition.Present.class)
+    public static class DurableStores {
+
+        @Bean(destroyMethod = "close")
+        public SqliteDatabase liteDatabase(@Value("${aether.lite.data-dir}") String dataDir) {
+            return LiteSchema.open(Path.of(dataDir));
+        }
+
+        @Bean
+        public SqliteApiKeyStore sqliteApiKeyStore(
+                SqliteDatabase liteDatabase,
+                InstantSource liteModeClock,
+                @Value("${aether.lite.bootstrap-api-key:}") String bootstrapApiKey) {
+            SqliteApiKeyStore store = new SqliteApiKeyStore(liteDatabase, liteModeClock);
+            if (!bootstrapApiKey.isBlank()) {
+                store.registerBootstrapKey(BOOTSTRAP_KEY_NAME, bootstrapApiKey);
+            }
+            return store;
+        }
+
+        @Bean
+        public SqliteQuotaAdapter sqliteQuotaAdapter(SqliteDatabase liteDatabase, InstantSource liteModeClock) {
+            return new SqliteQuotaAdapter(liteDatabase, liteModeClock);
+        }
+
+        @Bean
+        public SqliteExactMatchCache sqliteExactMatchCache(
+                SqliteDatabase liteDatabase,
+                InstantSource liteModeClock,
+                @Value("${aether.lite.cache.max-entries:10000}") int maxEntries,
+                @Value("${aether.lite.cache.max-bytes:67108864}") long maxBytes) {
+            return new SqliteExactMatchCache(liteDatabase, maxEntries, maxBytes, liteModeClock);
+        }
+
+        @Bean
+        public SqlitePromptRegistry sqlitePromptRegistry(SqliteDatabase liteDatabase, InstantSource liteModeClock) {
+            return new SqlitePromptRegistry(liteDatabase, liteModeClock);
+        }
+
+        @Bean
+        public SqliteRequestLog sqliteRequestLog(
+                SqliteDatabase liteDatabase,
+                @Value("${aether.lite.request-log.capacity:10000}") int capacity) {
+            return new SqliteRequestLog(liteDatabase, capacity);
+        }
     }
 }

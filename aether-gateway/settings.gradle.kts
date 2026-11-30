@@ -16,6 +16,7 @@ include(
     "gateway-quota",
     "gateway-registry",
     "gateway-observability",
+    "gateway-sqlite",
     "gateway-admin",
     "gateway-bench",
     "mock-provider",

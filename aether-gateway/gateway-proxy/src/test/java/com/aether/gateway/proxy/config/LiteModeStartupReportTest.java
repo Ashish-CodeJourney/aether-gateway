@@ -24,6 +24,25 @@ class LiteModeStartupReportTest {
     }
 
     @Test
+    void inDurableModeTheWarningNamesTheDataFileInsteadOfResetsOnRestart() {
+        String warning = LiteModeStartupReport.unsupportedFeaturesWarning(Map.of(), "/data");
+
+        assertThat(warning)
+                .contains("SQLite")
+                .contains("/data")
+                .contains("single replica")
+                .contains("semantic cache")
+                .doesNotContain("reset on every restart")
+                .doesNotContain("in process memory");
+    }
+
+    @Test
+    void aBlankDataDirectoryIsTheInMemoryWarning() {
+        assertThat(LiteModeStartupReport.unsupportedFeaturesWarning(Map.of(), " "))
+                .isEqualTo(LiteModeStartupReport.unsupportedFeaturesWarning(Map.of()));
+    }
+
+    @Test
     void theWarningIsLouderUnderKubernetes() {
         String warning = LiteModeStartupReport.unsupportedFeaturesWarning(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1"));
 

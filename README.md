@@ -49,7 +49,7 @@ curl -sS -D - http://localhost:8080/v1/chat/completions \
 
 The `echo` model answers in-process, so you need no provider key. Add `-e OPENAI_API_KEY=...` (or `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`) and use the `gpt`, `gemini` or `claude` model aliases for real providers.
 
-Lite mode is single-replica and **not durable**: API keys, prompts, the request log and budgets reset on restart, and caching is exact-match only. See [lite mode](https://ashish-codejourney.github.io/aether-gateway/docs/design/lite-mode) for the full support matrix. `:lite` is published with each release; `:edge-lite` tracks trunk.
+Lite mode is single-replica and caching is exact-match only. By default it is **not durable**: API keys, prompts, the request log and budgets reset on restart. Set `AETHER_LITE_DATA_DIR` to a mounted volume (as `docker-compose.lite.yml` does) to persist them to an embedded SQLite file. See [lite mode](https://ashish-codejourney.github.io/aether-gateway/docs/design/lite-mode) for the full support matrix. `:lite` is published with each release; `:edge-lite` tracks trunk.
 
 ### The full stack
 

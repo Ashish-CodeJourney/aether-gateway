@@ -5,6 +5,7 @@
 
 dependencies {
     api(project(":gateway-core"))
+    implementation(project(":gateway-sqlite"))
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("io.micrometer:micrometer-core")
     implementation("io.micrometer:micrometer-tracing")

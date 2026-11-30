@@ -16,5 +16,6 @@ dependencies {
     testImplementation(project(":gateway-quota"))
     testImplementation(project(":gateway-registry"))
     testImplementation(project(":gateway-observability"))
+    testImplementation(project(":gateway-sqlite"))
     testImplementation(project(":gateway-admin"))
 }

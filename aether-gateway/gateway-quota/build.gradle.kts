@@ -4,6 +4,7 @@
 
 dependencies {
     api(project(":gateway-core"))
+    implementation(project(":gateway-sqlite"))
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     runtimeOnly("org.postgresql:postgresql")
