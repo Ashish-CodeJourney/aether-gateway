@@ -13,4 +13,6 @@ public interface MetricsPort {
     void streamStarted();
 
     void streamEnded();
+
+    void sessionRejected(String reason);
 }
