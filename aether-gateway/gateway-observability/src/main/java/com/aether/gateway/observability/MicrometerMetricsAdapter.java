@@ -108,4 +108,9 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     private String nullToUnknown(String value) {
         return value == null || value.isBlank() ? "unknown" : value;
     }
+
+    @Override
+    public void sessionRejected(String reason) {
+        Counter.builder("aether_gateway_session_rejections_total").tag("reason", reason).register(registry).increment();
+    }
 }

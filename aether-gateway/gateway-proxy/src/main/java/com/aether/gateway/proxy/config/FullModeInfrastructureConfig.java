@@ -11,7 +11,6 @@ import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
-import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.JdbcRequestLogQueryRepository;
 import com.aether.gateway.observability.JdbcRequestLogWriter;
@@ -22,7 +21,11 @@ import com.aether.gateway.quota.JdbcApiKeyRepository;
 import com.aether.gateway.quota.RedisConcurrencyCap;
 import com.aether.gateway.quota.RedisIpRateLimitAdapter;
 import com.aether.gateway.quota.RedisMonthlyBudget;
+import com.aether.gateway.quota.JdbcSessionLimits;
 import com.aether.gateway.quota.RedisQuotaAdapter;
+import com.aether.gateway.quota.RedisSessionGuard;
+import com.aether.gateway.core.port.SessionGuardPort;
+import com.aether.gateway.core.port.SessionLimitsPort;
 import com.aether.gateway.quota.RedisTokenBucket;
 import com.aether.gateway.registry.JdbcPromptRegistry;
 import com.aether.gateway.router.resilience.BreakerHintGateway;
@@ -69,6 +72,16 @@ public class FullModeInfrastructureConfig {
                 new RedisTokenBucket(redisTemplate),
                 new RedisConcurrencyCap(redisTemplate),
                 new RedisMonthlyBudget(redisTemplate));
+    }
+
+    @Bean
+    public SessionGuardPort sessionGuardPort(StringRedisTemplate redisTemplate) {
+        return new RedisSessionGuard(redisTemplate);
+    }
+
+    @Bean
+    public SessionLimitsPort sessionLimitsPort(JdbcClient jdbcClient) {
+        return new JdbcSessionLimits(jdbcClient);
     }
 
     @Bean
@@ -138,7 +151,7 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
-    public RequestLogQueryPort requestLogQueryPort(JdbcClient jdbcClient) {
+    public JdbcRequestLogQueryRepository requestLogQueryPort(JdbcClient jdbcClient) {
         return new JdbcRequestLogQueryRepository(jdbcClient);
     }
 

@@ -83,6 +83,8 @@ set) the warning is louder and says to keep `replicas: 1` with the
 | Per-key RPS, concurrency and monthly token budgets | Yes, shared by all replicas (Redis) | Yes, per process |
 | Per-IP limit for anonymous requests | Yes (Redis) | Yes, per process; the least recently seen of 100,000 tracked IPs is dropped first |
 | Quota store outage handling | Fails closed (ADR-005) | Not applicable - there is no store to lose |
+| Agent session caps and tool-loop detection | Yes, shared by all replicas (Redis) | Yes, per process; session totals and session limits are **lost on restart** |
+| Session list and timeline (`/admin/api-keys/{id}/sessions`) | Full history | Only sessions whose requests are still in the request log ring buffer |
 | Exact-match cache | Yes (Redis + Postgres) | Yes, in memory: 10,000 entries / 64MB by default, LRU, TTL |
 | Semantic cache | Yes (pgvector + ONNX) | **No.** Never returns `SEMANTIC_HIT`; a route's `cache.semantic` is ignored |
 | API keys and admin API | Yes, durable | Yes, **lost on restart** (see bootstrap key above) |
@@ -101,13 +103,15 @@ The in-memory sizes are tunable: `AETHER_LITE_REQUEST_LOG_CAPACITY`,
 
 - Each in-memory adapter lives next to its full-mode sibling in the same
   driven-adapter module, in an `inmemory` package:
-  `InMemoryApiKeyStore`, `InMemoryQuotaAdapter` and
-  `InMemoryIpRateLimitAdapter` (gateway-quota), `InMemoryExactMatchCache`
+  `InMemoryApiKeyStore`, `InMemoryQuotaAdapter`,
+  `InMemoryIpRateLimitAdapter`, `InMemorySessionGuard` and
+  `InMemorySessionLimits` (gateway-quota), `InMemoryExactMatchCache`
   (gateway-cache), `InMemoryPromptRegistry` (gateway-registry) and
   `InMemoryRequestLog` (gateway-observability). ArchUnit keeps those
   packages free of Spring, JDBC and Redis.
 - Each port has one contract test suite (`ApiKeyStoreContract`,
-  `QuotaContract`, `IpRateLimitContract`, `ExactMatchCacheContract`,
+  `QuotaContract`, `IpRateLimitContract`, `SessionGuardContract`,
+  `SessionLimitsContract`, `ExactMatchCacheContract`,
   `PromptRegistryContract`, `RequestLogContract`). It runs against the
   Postgres/Redis adapter in `integrationTest` and against the in-memory
   adapter in `test`, so both modes keep the same behaviour.

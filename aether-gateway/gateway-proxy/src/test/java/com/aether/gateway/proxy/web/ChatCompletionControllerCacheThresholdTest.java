@@ -82,7 +82,8 @@ class ChatCompletionControllerCacheThresholdTest {
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 true,
-                GLOBAL_DEFAULT_THRESHOLD);
+                GLOBAL_DEFAULT_THRESHOLD,
+                TestSessionGates.unguarded());
         return WebTestClient.bindToController(controller).build();
     }
 

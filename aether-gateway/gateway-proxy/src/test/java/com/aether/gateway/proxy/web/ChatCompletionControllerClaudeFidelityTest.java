@@ -92,7 +92,7 @@ class ChatCompletionControllerClaudeFidelityTest {
         var controller = new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class), tokenEstimator,
                 cachePort, routingSource, metricsPort, requestLogPort, costModelPort, promptRegistryPort,
-                new ChatCompletionDtoMapper(), Schedulers.immediate(), false, 0.94);
+                new ChatCompletionDtoMapper(), Schedulers.immediate(), false, 0.94, TestSessionGates.unguarded());
         return WebTestClient.bindToController(controller).build();
     }
 

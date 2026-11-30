@@ -224,6 +224,13 @@ public final class AcceptanceEnvironment {
      * against whichever store the gateway is configured with.
      */
     public static String createApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+        return createIdentifiedApiKey(rpsLimit, concurrencyLimit, monthlyTokenBudget).rawKey();
+    }
+
+    public record CreatedKey(String id, String rawKey) {
+    }
+
+    public static CreatedKey createIdentifiedApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
         Map<String, Object> body = new HashMap<>();
         body.put("name", "acceptance-test key");
         body.put("rps_limit", rpsLimit);
@@ -234,7 +241,16 @@ public final class AcceptanceEnvironment {
         if (response.statusCode() != 201) {
             throw new IllegalStateException("Creating an API key failed: " + response.statusCode() + " " + response.body());
         }
-        return JSON.readTree(response.body()).get("raw_key").asText();
+        var created = JSON.readTree(response.body());
+        return new CreatedKey(created.get("summary").get("id").asText(), created.get("raw_key").asText());
+    }
+
+    public static HttpResponse<String> adminGet(String path) {
+        return adminCall(() -> ADMIN_CLIENT.get(gatewayBaseUrl() + path, adminHeaders()));
+    }
+
+    public static HttpResponse<String> adminPut(String path, String jsonBody) {
+        return adminCall(() -> ADMIN_CLIENT.putJson(gatewayBaseUrl() + path, jsonBody, adminHeaders()));
     }
 
     /**

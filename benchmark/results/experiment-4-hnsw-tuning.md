@@ -23,19 +23,19 @@ embeddings - see the table below for the tradeoff.
 
 | m | ef_search | recall@10 | mean latency (ms) |
 |---|---|---|---|
-| 8 | 10 | 0.9974 | 23.3425 |
-| 8 | 40 | 0.9974 | 20.4202 |
-| 8 | 100 | 0.9974 | 21.1698 |
-| 8 | 200 | 0.9974 | 24.8542 |
-| 16 | 10 | 0.9974 | 20.2896 |
-| 16 | 40 | 0.9974 | 18.2890 |
-| 16 | 100 | 0.9974 | 15.3362 |
-| 16 | 200 | 0.9974 | 14.4567 |
-| 32 | 10 | 0.9974 | 17.1988 |
-| 32 | 40 | 0.9974 | 16.2466 |
-| 32 | 100 | 0.9974 | 15.3267 |
-| 32 | 200 | 0.9974 | 17.2400 |
-| brute-force | n/a | 1.0000 | 23.5548 |
+| 8 | 10 | 0.9987 | 19.9332 |
+| 8 | 40 | 0.9987 | 18.1107 |
+| 8 | 100 | 0.9987 | 15.5036 |
+| 8 | 200 | 0.9987 | 16.0917 |
+| 16 | 10 | 0.9921 | 17.6858 |
+| 16 | 40 | 0.9921 | 16.4134 |
+| 16 | 100 | 0.9921 | 18.8226 |
+| 16 | 200 | 0.9921 | 16.9143 |
+| 32 | 10 | 0.9987 | 18.2397 |
+| 32 | 40 | 0.9987 | 19.2121 |
+| 32 | 100 | 0.9987 | 18.2260 |
+| 32 | 200 | 0.9987 | 20.4891 |
+| brute-force | n/a | 1.0000 | 24.1891 |
 
 
 The production migration (`db/migrations/V3__cache_entry.sql`) uses
@@ -43,5 +43,5 @@ The production migration (`db/migrations/V3__cache_entry.sql`) uses
 override (pgvector's own default, currently 40).
 ## Justification for the production default (m = 16)
 
-Moving from m = 16 to m = 32 buys +0.00 pp recall@10 (99.74% -> 99.74%) for -3.09 ms of extra mean query latency (20.29 ms -> 17.20 ms). At this measured scale that is a real but small gain for a real but small cost; m = 16 (pgvector's own suggested default, matching what `db/migrations/V3__cache_entry.sql` already uses) is a reasonable operating point rather than an unexamined default, and `ef_search` did not measurably change recall in this sweep at any tested m, so the production code's reliance on pgvector's own `ef_search` default (currently 40) is left as-is.
+Moving from m = 16 to m = 32 buys +0.66 pp recall@10 (99.21% -> 99.87%) for +0.55 ms of extra mean query latency (17.69 ms -> 18.24 ms). At this measured scale that is a real but small gain for a real but small cost; m = 16 (pgvector's own suggested default, matching what `db/migrations/V3__cache_entry.sql` already uses) is a reasonable operating point rather than an unexamined default, and `ef_search` did not measurably change recall in this sweep at any tested m, so the production code's reliance on pgvector's own `ef_search` default (currently 40) is left as-is.
 

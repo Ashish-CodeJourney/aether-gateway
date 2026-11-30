@@ -28,8 +28,22 @@ public record RequestLogEntry(
         List<String> failoverChain,
         String status,
         String errorCode,
-        Instant createdAt) {
+        Instant createdAt,
+        String sessionId,
+        List<String> toolCalls) {
     public RequestLogEntry {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+        toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+    }
+
+    public RequestLogEntry(
+            UUID id, UUID apiKeyId, String traceId, String routeAlias, String provider, String model,
+            UUID promptId, Integer promptVersion, boolean streamed, String cacheOutcome, Double similarity,
+            Integer inputTokens, Integer outputTokens, BigDecimal costUsd, BigDecimal savedUsd,
+            Integer ttfbMs, Integer totalMs, Integer attemptCount, List<String> failoverChain,
+            String status, String errorCode, Instant createdAt) {
+        this(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome, similarity,
+                inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
+                status, errorCode, createdAt, null, List.of());
     }
 }

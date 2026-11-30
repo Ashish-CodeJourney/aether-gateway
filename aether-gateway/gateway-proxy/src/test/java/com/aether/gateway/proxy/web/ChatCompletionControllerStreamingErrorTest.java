@@ -90,7 +90,8 @@ class ChatCompletionControllerStreamingErrorTest {
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 true,
-                0.94);
+                0.94,
+                TestSessionGates.unguarded());
         return WebTestClient.bindToController(controller).build();
     }
 

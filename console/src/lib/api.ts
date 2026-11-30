@@ -93,6 +93,38 @@ export interface RequestLogEntry {
   created_at: string
 }
 
+export interface SessionSummary {
+  session_id: string
+  turns: number
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  cost_usd: string
+  started_at: string
+  last_activity_at: string
+  duration_ms: number
+}
+
+export interface SessionTurn {
+  request_id: string
+  created_at: string
+  route_alias: string | null
+  model: string | null
+  provider: string | null
+  status: string
+  error_code: string | null
+  input_tokens: number | null
+  output_tokens: number | null
+  cost_usd: string | null
+  total_ms: number | null
+  tool_calls: string[]
+}
+
+export interface SessionTimeline {
+  session_id: string
+  turns: SessionTurn[]
+}
+
 export interface BreakerStatus {
   provider: string
   model: string
@@ -130,6 +162,11 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
 
     recentRequests: (limit = 100) =>
       request<RequestLogEntry[]>(gatewayUrl, adminKey, `/admin/requests?limit=${limit}`),
+
+    sessions: (keyId: string, limit = 50) =>
+      request<SessionSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions?limit=${limit}`),
+    sessionTimeline: (keyId: string, sessionId: string) =>
+      request<SessionTimeline>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions/${encodeURIComponent(sessionId)}`),
 
     providerHealth: () => request<BreakerStatus[]>(gatewayUrl, adminKey, '/admin/providers/health'),
 

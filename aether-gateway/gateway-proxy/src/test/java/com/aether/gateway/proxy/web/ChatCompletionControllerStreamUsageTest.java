@@ -96,7 +96,8 @@ class ChatCompletionControllerStreamUsageTest {
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 false,
-                0.94);
+                0.94,
+                TestSessionGates.unguarded());
         return WebTestClient.bindToController(controller).build();
     }
 

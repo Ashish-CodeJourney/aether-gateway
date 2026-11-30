@@ -5,6 +5,8 @@ import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryApiKeyStore;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
+import com.aether.gateway.quota.inmemory.InMemorySessionGuard;
+import com.aether.gateway.quota.inmemory.InMemorySessionLimits;
 import com.aether.gateway.registry.inmemory.InMemoryPromptRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -47,6 +49,16 @@ public class LiteModeInfrastructureConfig {
     @Bean
     public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock) {
         return new InMemoryQuotaAdapter(liteModeClock);
+    }
+
+    @Bean
+    public InMemorySessionGuard inMemorySessionGuard(InstantSource liteModeClock) {
+        return new InMemorySessionGuard(liteModeClock);
+    }
+
+    @Bean
+    public InMemorySessionLimits inMemorySessionLimits() {
+        return new InMemorySessionLimits();
     }
 
     @Bean

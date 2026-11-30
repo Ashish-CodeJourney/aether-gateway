@@ -28,6 +28,7 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.proxy.web.ChatCompletionController;
 import com.aether.gateway.proxy.web.ChatCompletionDtoMapper;
+import com.aether.gateway.proxy.web.TestSessionGates;
 import com.aether.gateway.router.routing.RoutingSource;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -84,7 +85,7 @@ class AnthropicMessagesControllerTest {
         var chat = new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class),
                 new TokenEstimator(100), cachePort, routingSource, mock(MetricsPort.class), mock(RequestLogPort.class),
-                mock(CostModelPort.class), mock(PromptRegistryPort.class), mapper, Schedulers.immediate(), allowAnonymous, 0.94);
+                mock(CostModelPort.class), mock(PromptRegistryPort.class), mapper, Schedulers.immediate(), allowAnonymous, 0.94, TestSessionGates.unguarded());
         return WebTestClient.bindToController(new AnthropicMessagesController(chat, apiKeyLookupPort, allowAnonymous)).build();
     }
 

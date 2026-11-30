@@ -49,7 +49,7 @@ public class AnthropicMessagesController {
             ServerHttpRequest httpRequest) {
         ChatCompletionRequestDto request = AnthropicRequestTranslation.toChatRequest(body);
         return chatCompletionController
-                .complete(bearer(apiKey, authorization), noCacheHeader, thresholdHeader, null, request, httpRequest)
+                .complete(bearer(apiKey, authorization), noCacheHeader, thresholdHeader, null, null, request, httpRequest)
                 .map(response -> toAnthropic(response, request.model()));
     }
 
