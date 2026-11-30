@@ -1,5 +1,6 @@
 package com.aether.gateway.proxy.web.anthropic;
 
+import com.aether.gateway.proxy.web.CacheControlDto;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
@@ -147,5 +148,73 @@ class AnthropicRequestTranslationTest {
                 """);
 
         assertThat(request.messages()).containsExactly(new ChatMessageDto("tool", "18C", null, "toolu_1"));
+    }
+
+    @Test
+    void carriesTheThinkingSettingThroughUnchanged() {
+        var request = translate("""
+                {"model":"m","thinking":{"type":"enabled","budget_tokens":4000},
+                 "messages":[{"role":"user","content":"hi"}]}
+                """);
+
+        assertThat(request.thinking().path("type").asString()).isEqualTo("enabled");
+        assertThat(request.thinking().path("budget_tokens").asInt()).isEqualTo(4000);
+    }
+
+    @Test
+    void noThinkingSettingLeavesThinkingUnset() {
+        var request = translate("""
+                {"model":"m","messages":[{"role":"user","content":"hi"}]}
+                """);
+
+        assertThat(request.thinking()).isNull();
+    }
+
+    @Test
+    void aCacheControlOnTheLastSystemBlockMarksTheSystemMessage() {
+        var request = translate("""
+                {"model":"m","system":[{"type":"text","text":"one"},{"type":"text","text":"two","cache_control":{"type":"ephemeral","ttl":"1h"}}],
+                 "messages":[{"role":"user","content":"hi"}]}
+                """);
+
+        assertThat(request.messages().getFirst().cacheControl()).isEqualTo(new CacheControlDto("ephemeral", "1h"));
+    }
+
+    @Test
+    void aCacheControlOnAUserTextBlockMarksTheUserMessage() {
+        var request = translate("""
+                {"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"doc","cache_control":{"type":"ephemeral"}}]}]}
+                """);
+
+        assertThat(request.messages().getFirst().cacheControl()).isEqualTo(new CacheControlDto("ephemeral", null));
+    }
+
+    @Test
+    void aCacheControlOnAToolResultMarksTheToolMessage() {
+        var request = translate("""
+                {"model":"m","messages":[{"role":"user","content":[
+                  {"type":"tool_result","tool_use_id":"t1","content":"42","cache_control":{"type":"ephemeral"}}]}]}
+                """);
+
+        assertThat(request.messages().getFirst().cacheControl()).isEqualTo(new CacheControlDto("ephemeral", null));
+    }
+
+    @Test
+    void unmarkedBlocksCarryNoCacheControl() {
+        var request = translate("""
+                {"model":"m","system":[{"type":"text","text":"s"}],"messages":[{"role":"user","content":[{"type":"text","text":"doc"}]}]}
+                """);
+
+        assertThat(request.messages()).allSatisfy(message -> assertThat(message.cacheControl()).isNull());
+    }
+
+    @Test
+    void aCacheControlOnAToolDefinitionIsKeptOnTheFunctionTool() {
+        var request = translate("""
+                {"model":"m","messages":[{"role":"user","content":"hi"}],
+                 "tools":[{"name":"lookup","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}]}
+                """);
+
+        assertThat(request.tools().getFirst().path("cache_control").path("type").asString()).isEqualTo("ephemeral");
     }
 }
