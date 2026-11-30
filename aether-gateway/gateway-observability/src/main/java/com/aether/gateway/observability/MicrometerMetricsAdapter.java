@@ -1,12 +1,15 @@
 package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.RequestMetrics;
+import com.aether.gateway.core.domain.pii.PiiCategory;
+import com.aether.gateway.core.domain.pii.PiiMode;
 import com.aether.gateway.core.port.MetricsPort;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -67,6 +70,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .increment(metrics.costUsd());
         Counter.builder("aether_gateway_savings_usd_total").tags(costTags).register(registry)
                 .increment(metrics.savedUsd());
+    }
+
+    @Override
+    public void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action) {
+        detections.forEach((category, count) -> Counter.builder("aether_gateway_pii_detections_total")
+                .tags("category", category.name().toLowerCase(Locale.ROOT), "action", action.wireName())
+                .register(registry)
+                .increment(count));
     }
 
     @Override
