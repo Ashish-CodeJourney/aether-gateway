@@ -41,6 +41,14 @@ class BudgetForecasterTest {
     }
 
     @Test
+    void roundsProjectedTokensHalfUpToAWholeToken() {
+        var forecast = BudgetForecaster.forecast(usage(1, "0"), null, null, Instant.parse("2026-11-13T00:00:00Z"));
+
+        assertThat(forecast.elapsedFraction()).isEqualTo(0.4);
+        assertThat(forecast.projectedTokens()).isEqualTo(3);
+    }
+
+    @Test
     void usesTheRealLengthOfTheMonth() {
         var forecast = BudgetForecaster.forecast(usage(14, "0"), null, null, Instant.parse("2026-02-15T00:00:00Z"));
 

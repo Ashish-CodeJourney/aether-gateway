@@ -46,6 +46,11 @@ class BudgetAlertPolicyTest {
     }
 
     @Test
+    void aUsdProjectionLandingExactlyOnBudgetDoesNotFireTheForecastAlert() {
+        assertThat(ids(DEFAULT.evaluate(forecast(0, 0, null, "1", "20.00", "20")))).isEmpty();
+    }
+
+    @Test
     void theForecastAlertCanBeSwitchedOff() {
         var policy = new BudgetAlertPolicy(List.of(50), false);
 
