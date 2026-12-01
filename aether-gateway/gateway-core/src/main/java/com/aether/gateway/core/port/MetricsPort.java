@@ -1,6 +1,10 @@
 package com.aether.gateway.core.port;
 
 import com.aether.gateway.core.domain.RequestMetrics;
+import com.aether.gateway.core.domain.pii.PiiCategory;
+import com.aether.gateway.core.domain.pii.PiiMode;
+
+import java.util.Map;
 
 /** F6.1: driven port for metrics emission. gateway-observability implements this against Micrometer. */
 public interface MetricsPort {
@@ -15,4 +19,6 @@ public interface MetricsPort {
     void streamEnded();
 
     void sessionRejected(String reason);
+
+    void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action);
 }

@@ -79,6 +79,7 @@ class ChatCompletionControllerCacheThresholdTest {
                 mock(RequestLogPort.class),
                 mock(CostModelPort.class),
                 mock(PromptRegistryPort.class),
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 true,

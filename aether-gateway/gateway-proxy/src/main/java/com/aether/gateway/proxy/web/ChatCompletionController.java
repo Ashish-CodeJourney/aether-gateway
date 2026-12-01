@@ -30,6 +30,10 @@ import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.ToolsNotSupportedException;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.pii.PiiPolicy;
+import com.aether.gateway.core.domain.pii.PiiScreening;
+import com.aether.gateway.core.domain.pii.PiiShield;
+import com.aether.gateway.core.domain.pii.PiiVault;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
@@ -39,6 +43,7 @@ import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.GenAiTelemetryPort;
 import com.aether.gateway.core.domain.GenAiOperation;
+import com.aether.gateway.core.port.PiiPolicyLookupPort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
@@ -128,6 +133,7 @@ public class ChatCompletionController {
     private final RequestLogPort requestLogPort;
     private final CostModelPort costModelPort;
     private final PromptRegistryPort promptRegistryPort;
+    private final PiiPolicyLookupPort piiPolicyLookupPort;
     private final ChatCompletionDtoMapper mapper;
     private final Scheduler virtualThreadScheduler;
     private final boolean allowAnonymous;
@@ -148,13 +154,14 @@ public class ChatCompletionController {
             RequestLogPort requestLogPort,
             CostModelPort costModelPort,
             PromptRegistryPort promptRegistryPort,
+            PiiPolicyLookupPort piiPolicyLookupPort,
             ChatCompletionDtoMapper mapper,
             Scheduler virtualThreadScheduler,
             boolean allowAnonymous,
             double defaultCacheThreshold,
             SessionGate sessionGate) {
         this(chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, ipRateLimitPort, tokenEstimator,
-                cachePort, routingSource, metricsPort, requestLogPort, costModelPort, promptRegistryPort, mapper,
+                cachePort, routingSource, metricsPort, requestLogPort, costModelPort, promptRegistryPort, piiPolicyLookupPort, mapper,
                 virtualThreadScheduler, allowAnonymous, defaultCacheThreshold, sessionGate, GenAiTelemetryPort.NOOP);
     }
 
@@ -172,6 +179,7 @@ public class ChatCompletionController {
             RequestLogPort requestLogPort,
             CostModelPort costModelPort,
             PromptRegistryPort promptRegistryPort,
+            PiiPolicyLookupPort piiPolicyLookupPort,
             ChatCompletionDtoMapper mapper,
             Scheduler virtualThreadScheduler,
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous,
@@ -191,6 +199,7 @@ public class ChatCompletionController {
         this.requestLogPort = requestLogPort;
         this.costModelPort = costModelPort;
         this.promptRegistryPort = promptRegistryPort;
+        this.piiPolicyLookupPort = piiPolicyLookupPort;
         this.mapper = mapper;
         this.virtualThreadScheduler = virtualThreadScheduler;
         this.allowAnonymous = allowAnonymous;
@@ -239,9 +248,16 @@ public class ChatCompletionController {
                     return Mono.fromCallable(() -> checkQuota(authorization, clientIp, domainRequest, sessionId))
                             .subscribeOn(virtualThreadScheduler)
                             .flatMap(quotaOutcome -> Mono
-                                    .fromCallable(() -> checkCache(quotaOutcome, domainRequest, noCachePresent, routeCache, cacheMatching))
+                                    .fromCallable(() -> screenForPii(quotaOutcome, domainRequest))
                                     .subscribeOn(virtualThreadScheduler)
-                                    .flatMap(cacheLookup -> dispatch(quotaOutcome, domainRequest, cacheLookup, requestStartNanos)));
+                                    .flatMap(screening -> switch (screening) {
+                                        case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
+                                                Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
+                                        case PiiScreening.Passed<ChatCompletionRequest> passed -> Mono
+                                                .fromCallable(() -> checkCache(quotaOutcome, passed.request(), noCachePresent, routeCache, cacheMatching))
+                                                .subscribeOn(virtualThreadScheduler)
+                                                .flatMap(cacheLookup -> dispatch(quotaOutcome, passed.request(), cacheLookup, requestStartNanos, passed.vault()));
+                                    }));
                 })
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
                 .onErrorResume(InvalidSessionIdException.class,
@@ -429,6 +445,33 @@ public class ChatCompletionController {
         return new CacheLookup(namespace, decision, routeCache, matching);
     }
 
+    private PiiScreening<ChatCompletionRequest> screenForPii(QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest) {
+        if (!(quotaOutcome instanceof QuotaOutcome.Proceed proceed)) {
+            return new PiiScreening.Passed<>(domainRequest, PiiVault.EMPTY, Map.of());
+        }
+        PiiPolicy policy = piiPolicyLookupPort.policyFor(proceed.key().keyId());
+        PiiScreening<ChatCompletionRequest> screening = PiiShield.screen(domainRequest, policy);
+        if (!screening.detections().isEmpty()) {
+            metricsPort.recordPiiDetections(screening.detections(), policy.mode());
+        }
+        return screening;
+    }
+
+    private ResponseEntity<Object> piiBlockedResponse(
+            QuotaOutcome quotaOutcome, PiiScreening.Blocked<ChatCompletionRequest> blocked, ChatCompletionRequest domainRequest, long requestStartNanos) {
+        QuotaOutcome.Proceed proceed = (QuotaOutcome.Proceed) quotaOutcome;
+        reconcileAndReleaseOnFailure(proceed.key(), proceed.allowed());
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(proceed.session(), domainRequest, proceed.key(), null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), "PII_BLOCKED", "pii_detected");
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/pii_detected", "pii_detected", HttpStatus.BAD_REQUEST.value(),
+                PiiBlockMessage.of(blocked.detections()), "/v1/chat/completions");
+        var builder = ResponseEntity.status(HttpStatus.BAD_REQUEST);
+        quotaHeader(builder, proceed.allowed());
+        return builder.body((Object) body);
+    }
+
     private RouteCacheConfig routeCacheFor(ChatCompletionRequest domainRequest) {
         return routingSource.routeFor(domainRequest.model())
                 .map(RouteConfig::cache)
@@ -436,7 +479,7 @@ public class ChatCompletionController {
     }
 
     private Mono<ResponseEntity<Object>> dispatch(
-            QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos) {
+            QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         if (quotaOutcome instanceof QuotaOutcome.Rejected rejected) {
             return Mono.just(quotaRejectedResponse(rejected.rejected(), rejected.session(), domainRequest, requestStartNanos));
         }
@@ -459,15 +502,15 @@ public class ChatCompletionController {
         };
 
         if (cacheLookup.decision() instanceof CacheDecision.ExactHit hit) {
-            return cacheHitResponse(session, hit.responseBodyJson(), null, key, allowed, domainRequest, cacheLookup, requestStartNanos);
+            return cacheHitResponse(session, hit.responseBodyJson(), null, key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
         if (cacheLookup.decision() instanceof CacheDecision.SemanticHit hit) {
-            return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos);
+            return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
         // Miss or Bypass: no cached response available, dispatch to the provider normally.
         return domainRequest.stream()
-                ? streamingResponse(session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos)
-                : nonStreamingResponse(session, domainRequest, key, allowed, cacheLookup, requestStartNanos);
+                ? streamingResponse(session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault)
+                : nonStreamingResponse(session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault);
     }
 
     private ResponseEntity<Object> sessionRejectedResponse(
@@ -540,7 +583,7 @@ public class ChatCompletionController {
 
     private Mono<ResponseEntity<Object>> cacheHitResponse(
             SessionGate.Check session, String responseBodyJson, Double similarity, ApiKeyContext key, QuotaDecision.Allowed allowed,
-            ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos) {
+            ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         boolean streaming = domainRequest.stream();
         // F4: a cache hit consumed no real provider tokens; reconcile the
         // reservation down to 0 so the cost saving is real, not just
@@ -549,7 +592,7 @@ public class ChatCompletionController {
             quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
             quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
         }
-        ChatCompletionResponseDto dto = mapper.responseFromJson(responseBodyJson);
+        ChatCompletionResponseDto dto = PiiResponseRestorer.restore(mapper.responseFromJson(responseBodyJson), vault);
         String cacheHeaderValue = similarity != null ? "SEMANTIC_HIT" : "EXACT_HIT";
         long inputTokens = dto.usage() != null ? dto.usage().promptTokens() : 0;
         long outputTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
@@ -603,7 +646,7 @@ public class ChatCompletionController {
     // ---- Cache miss / bypass: normal dispatch to the provider, storing on a genuine Miss only ----
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos) {
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         return Mono.fromCallable(() -> chatCompletionUseCase.complete(domainRequest))
                 .subscribeOn(virtualThreadScheduler)
                 .doOnNext(response -> {
@@ -611,7 +654,7 @@ public class ChatCompletionController {
                     maybeStore(cacheLookup, domainRequest, response);
                 })
                 .doOnError(error -> reconcileAndReleaseOnFailure(key, allowed))
-                .map(response -> toResponseEntity(session, response, allowed, domainRequest, key, cacheLookup, requestStartNanos));
+                .map(response -> toResponseEntity(session, response, allowed, domainRequest, key, cacheLookup, requestStartNanos, vault));
     }
 
     /**
@@ -662,7 +705,7 @@ public class ChatCompletionController {
 
     private ResponseEntity<Object> toResponseEntity(
             SessionGate.Check session, ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
-            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos) {
+            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
@@ -683,7 +726,7 @@ public class ChatCompletionController {
                 }
                 quotaHeader(builder, allowed);
                 sessionCostHeader(builder, cost);
-                yield builder.body((Object) mapper.toDto(completion.response()));
+                yield builder.body((Object) PiiResponseRestorer.restore(mapper.toDto(completion.response()), vault));
             }
             case ProviderResponse.ProviderError error -> {
                 var status = HttpStatus.valueOf(error.httpStatus());
@@ -730,7 +773,7 @@ public class ChatCompletionController {
 
     private Mono<ResponseEntity<Object>> streamingResponse(
             SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens,
-            CacheLookup cacheLookup, long requestStartNanos) {
+            CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         Flow.Publisher<ProviderResponse.StreamChunk> upstream;
         try {
             // Resolved before streamStarted() and before any response
@@ -755,7 +798,7 @@ public class ChatCompletionController {
                                 session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos));
                     }
                     return Mono.just(streamingBody(
-                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos));
+                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault));
                 }, false)
                 .single();
     }
@@ -796,7 +839,7 @@ public class ChatCompletionController {
 
     private ResponseEntity<Object> streamingBody(
             SessionGate.Check session, Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
-            QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos) {
+            QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         AtomicInteger chunksSent = new AtomicInteger(0);
         StringBuilder accumulated = new StringBuilder();
         AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -823,6 +866,7 @@ public class ChatCompletionController {
                     ttfbNanos.compareAndSet(-1, System.nanoTime());
                 })
                 .doOnError(e -> sawError.set(true))
+                .transform(upstreamChunks -> PiiResponseRestorer.restore(upstreamChunks, vault))
                 .map(chunk -> toSseEvent(chunk, chunkModel))
                 .concatWith(Mono.just(ServerSentEvent.<String>builder("[DONE]").build()))
                 // Headers are already sent mid-stream, so the failure is

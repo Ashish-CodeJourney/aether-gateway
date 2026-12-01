@@ -7,9 +7,13 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
+import com.aether.gateway.core.domain.pii.PiiPolicy;
+import com.aether.gateway.core.domain.pii.PiiScreening;
+import com.aether.gateway.core.domain.pii.PiiShield;
 import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.port.PiiPolicyLookupPort;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.proxy.web.EmbeddingsDtoMapper.InvalidEmbeddingRequestException;
 import com.aether.gateway.proxy.web.RequestAdmission.Admission;
@@ -50,6 +54,7 @@ public class EmbeddingsController {
 
     private final EmbeddingUseCase embeddingUseCase;
     private final RequestAdmission requestAdmission;
+    private final PiiPolicyLookupPort piiPolicyLookupPort;
     private final MetricsPort metricsPort;
     private final RequestLogPort requestLogPort;
     private final CostModelPort costModelPort;
@@ -58,12 +63,14 @@ public class EmbeddingsController {
     public EmbeddingsController(
             EmbeddingUseCase embeddingUseCase,
             RequestAdmission requestAdmission,
+            PiiPolicyLookupPort piiPolicyLookupPort,
             MetricsPort metricsPort,
             RequestLogPort requestLogPort,
             CostModelPort costModelPort,
             Scheduler virtualThreadScheduler) {
         this.embeddingUseCase = embeddingUseCase;
         this.requestAdmission = requestAdmission;
+        this.piiPolicyLookupPort = piiPolicyLookupPort;
         this.metricsPort = metricsPort;
         this.requestLogPort = requestLogPort;
         this.costModelPort = costModelPort;
@@ -90,12 +97,31 @@ public class EmbeddingsController {
     }
 
     private ResponseEntity<Object> handle(String authorization, String clientIp, EmbeddingsRequestDto dto, long startNanos) {
-        EmbeddingRequest request = EmbeddingsDtoMapper.toDomain(dto);
-        Admission admission = requestAdmission.admit(authorization, clientIp, request.estimatedPromptTokens());
+        EmbeddingRequest received = EmbeddingsDtoMapper.toDomain(dto);
+        Admission admission = requestAdmission.admit(authorization, clientIp, received.estimatedPromptTokens());
+        EmbeddingRequest request = received;
         if (admission instanceof Admission.Refused refused) {
             record(request, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
                     refusalStatus(refused), refused.code()), startNanos);
             return refusal(refused);
+        }
+        if (admission instanceof Admission.Admitted admitted) {
+            PiiPolicy policy = piiPolicyLookupPort.policyFor(admitted.key().keyId());
+            PiiScreening<EmbeddingRequest> screening = PiiShield.screen(received, policy);
+            if (!screening.detections().isEmpty()) {
+                metricsPort.recordPiiDetections(screening.detections(), policy.mode());
+            }
+            if (screening instanceof PiiScreening.Blocked<EmbeddingRequest> blocked) {
+                requestAdmission.settle(admission, 0);
+                record(received, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                        "PII_BLOCKED", "pii_detected"), startNanos);
+                var builder = ResponseEntity.status(400);
+                quotaHeader(builder, admission);
+                return builder.body(EmbeddingsErrorDto.of(400, "pii_detected", PiiBlockMessage.of(blocked.detections()), "input"));
+            }
+            if (screening instanceof PiiScreening.Passed<EmbeddingRequest> passed) {
+                request = passed.request();
+            }
         }
 
         EmbeddingOutcome outcome;

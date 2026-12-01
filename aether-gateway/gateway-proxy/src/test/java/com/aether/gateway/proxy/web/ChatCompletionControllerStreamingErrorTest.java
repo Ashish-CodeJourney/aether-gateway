@@ -87,6 +87,7 @@ class ChatCompletionControllerStreamingErrorTest {
                 requestLogPort,
                 mock(CostModelPort.class),
                 promptRegistryPort,
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 true,

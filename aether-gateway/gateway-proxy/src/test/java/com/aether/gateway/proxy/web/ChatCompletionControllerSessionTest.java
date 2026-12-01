@@ -100,7 +100,7 @@ class ChatCompletionControllerSessionTest {
         var controller = new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class),
                 new TokenEstimator(12), cachePort, routingSource, metricsPort, requestLogPort, costModelPort,
-                mock(PromptRegistryPort.class), new ChatCompletionDtoMapper(), Schedulers.immediate(), false, 0.94,
+                mock(PromptRegistryPort.class), keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,  new ChatCompletionDtoMapper(), Schedulers.immediate(), false, 0.94,
                 new SessionGate(guard, sessionLimits, new ToolArgumentsCanonicalizer(), metricsPort, 3));
         return WebTestClient.bindToController(controller).build();
     }

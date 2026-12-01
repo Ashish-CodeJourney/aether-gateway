@@ -85,7 +85,7 @@ class AnthropicMessagesControllerTest {
         var chat = new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class),
                 new TokenEstimator(100), cachePort, routingSource, mock(MetricsPort.class), mock(RequestLogPort.class),
-                mock(CostModelPort.class), mock(PromptRegistryPort.class), mapper, Schedulers.immediate(), allowAnonymous, 0.94, TestSessionGates.unguarded());
+                mock(CostModelPort.class), mock(PromptRegistryPort.class), keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,  mapper, Schedulers.immediate(), allowAnonymous, 0.94, TestSessionGates.unguarded());
         return WebTestClient.bindToController(new AnthropicMessagesController(chat, apiKeyLookupPort, allowAnonymous)).build();
     }
 

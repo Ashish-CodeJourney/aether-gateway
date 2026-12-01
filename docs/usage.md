@@ -229,6 +229,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | Endpoint | Purpose |
 |---|---|
 | `POST /admin/api-keys` · `GET /admin/api-keys` · `DELETE /admin/api-keys/{id}` | Create, list, revoke API keys |
+| `GET /admin/api-keys/{id}/pii-policy` · `PUT /admin/api-keys/{id}/pii-policy` | Read or set a key's PII redaction policy (see below) |
 | `POST /admin/prompts` · `POST /admin/prompts/{name}/versions` · `PUT /admin/prompts/{name}/aliases/{alias}` | Create a prompt, add a version, repoint an alias |
 | `GET /admin/routes` · `POST /admin/routes/reload` | Inspect the live routing policy; hot-reload `routing.yaml` |
 | `POST /admin/cost-model/reload` | Hot-reload `cost-model.yaml` (an invalid file is rejected with 400 and the old prices stay in force) |
@@ -240,6 +241,25 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400) |
+
+## PII redaction
+
+Each API key can strip personal data and secrets from requests before they reach any provider ([ADR-012](adr/012-reversible-pii-redaction.md)). Detected categories: `EMAIL`, `PHONE`, `CREDIT_CARD` (Luhn-checked), `IBAN` (mod-97-checked), `SSN`, `IP_ADDRESS` (IPv4 and IPv6) and `SECRET` (AWS access keys, GitHub tokens, OpenAI- and Anthropic-style keys, private key blocks, JWTs).
+
+```bash
+curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/pii-policy \
+  -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"mode": "redact", "categories": ["EMAIL", "SECRET"]}'
+```
+
+| Mode | What the provider sees | What the client gets |
+|---|---|---|
+| `off` (default) | The request as sent | The provider's reply |
+| `redact` | `[EMAIL_1]`, `[SECRET_1]`, ... | The reply with every placeholder swapped back for the original, streaming included |
+| `mask` | Placeholders | The reply with placeholders left in place |
+| `block` | Nothing | `400 pii_detected`, naming the categories found, never the values |
+
+Omit `categories` to act on every category. Each distinct value gets one placeholder per request, reused across messages. The mapping exists only in memory for the life of the request. Chat messages of every role (tool-call arguments included) and embeddings inputs are scanned. Cached responses are stored in placeholder form, so a cache hit never returns another caller's values ([cache correctness](design/cache-correctness.md#pii-redaction-and-the-cache)). `aether_gateway_pii_detections_total{category,action}` counts detections; values are never logged or exported.
 
 ## Observability
 

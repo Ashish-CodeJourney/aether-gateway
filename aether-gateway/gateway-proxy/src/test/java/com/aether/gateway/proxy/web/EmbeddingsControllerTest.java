@@ -56,6 +56,7 @@ class EmbeddingsControllerTest {
         var controller = new EmbeddingsController(
                 embeddingUseCase,
                 new RequestAdmission(apiKeyLookupPort, quotaPort, ipRateLimitPort, allowAnonymous),
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
                 metricsPort,
                 requestLogPort,
                 costModelPort,

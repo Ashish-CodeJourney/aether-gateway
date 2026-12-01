@@ -88,6 +88,7 @@ class ChatCompletionControllerCostTest {
                 mock(RequestLogPort.class),
                 costModelPort,
                 promptRegistryPort,
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
                 new ChatCompletionDtoMapper(),
                 Schedulers.immediate(),
                 true,

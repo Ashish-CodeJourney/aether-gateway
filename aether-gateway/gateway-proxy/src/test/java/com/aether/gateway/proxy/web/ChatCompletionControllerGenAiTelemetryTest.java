@@ -78,7 +78,7 @@ class ChatCompletionControllerGenAiTelemetryTest {
         var controller = new ChatCompletionController(
                 chatCompletionUseCase, mock(ChatStreamUseCase.class), mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
                 ipRateLimitPort, mock(TokenEstimator.class), cachePort, routingSource, mock(MetricsPort.class),
-                mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class), new ChatCompletionDtoMapper(),
+                mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class), keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,  new ChatCompletionDtoMapper(),
                 Schedulers.immediate(), true, 0.94, TestSessionGates.unguarded(), telemetry);
         return WebTestClient.bindToController(controller).build();
     }
