@@ -32,6 +32,18 @@ public class BasicForwardingSteps {
         lastResponse = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", body);
     }
 
+    @When("a client sends a chat completion request whose body is not valid JSON")
+    public void aClientSendsAChatCompletionRequestWhoseBodyIsNotValidJson() throws Exception {
+        lastResponse = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", "{not json");
+    }
+
+    @Then("the response body is not an Anthropic error")
+    public void theResponseBodyIsNotAnAnthropicError() {
+        JsonNode root = objectMapper.readTree(lastResponse.body());
+        assertThat(root.path("type").asString("")).isNotEqualTo("error");
+        assertThat(root.path("error").path("type").asString("")).isNotEqualTo("invalid_request_error");
+    }
+
     @Then("the response has an OpenAI-shaped choices array")
     public void theResponseHasAnOpenAiShapedChoicesArray() {
         JsonNode root = objectMapper.readTree(lastResponse.body());

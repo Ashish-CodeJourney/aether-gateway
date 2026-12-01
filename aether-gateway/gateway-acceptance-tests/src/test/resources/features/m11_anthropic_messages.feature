@@ -33,3 +33,17 @@ Feature: Anthropic SDK clients talk to the gateway through the native Messages A
     When the Anthropic client sends a Messages request with no messages
     Then the Messages response status is 400
     And the Messages error type is "invalid_request_error"
+
+  @m11 @anthropic-messages
+  Scenario: A Messages request whose body is not valid JSON is refused with an Anthropic error
+    Given an Anthropic client holds a valid gateway API key
+    When the Anthropic client sends a Messages request whose body is not valid JSON
+    Then the Messages response status is 400
+    And the Messages error type is "invalid_request_error"
+
+  @m11 @anthropic-messages
+  Scenario: A chat completion whose body is not valid JSON keeps the gateway's own error format
+    Given the gateway is running with the mock provider configured
+    When a client sends a chat completion request whose body is not valid JSON
+    Then the response status is 400
+    And the response body is not an Anthropic error

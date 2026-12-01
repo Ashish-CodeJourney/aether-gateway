@@ -74,6 +74,10 @@ class AnthropicMessagesControllerTest {
     }
 
     private WebTestClient client(boolean allowAnonymous) {
+        return WebTestClient.bindToController(new AnthropicMessagesController(chatController(allowAnonymous), apiKeyLookupPort, allowAnonymous)).build();
+    }
+
+    private ChatCompletionController chatController(boolean allowAnonymous) {
         when(apiKeyLookupPort.findByRawKey(anyString())).thenReturn(Optional.empty());
         when(apiKeyLookupPort.findByRawKey(KNOWN_KEY)).thenReturn(Optional.of(KEY));
         when(quotaPort.checkAndReserve(eq(KEY), anyString(), anyLong())).thenReturn(new QuotaDecision.Allowed("req-1", 999, false));
@@ -82,11 +86,10 @@ class AnthropicMessagesControllerTest {
                 new RouteCacheConfig(true, OptionalDouble.of(0.95), Duration.ofMinutes(5), true))));
         when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.Miss());
         var mapper = new ChatCompletionDtoMapper();
-        var chat = new ChatCompletionController(
+        return new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class),
                 new TokenEstimator(100), cachePort, routingSource, mock(MetricsPort.class), mock(RequestLogPort.class),
                 mock(CostModelPort.class), mock(PromptRegistryPort.class), keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,  mapper, Schedulers.immediate(), allowAnonymous, 0.94, TestSessionGates.unguarded());
-        return WebTestClient.bindToController(new AnthropicMessagesController(chat, apiKeyLookupPort, allowAnonymous)).build();
     }
 
     private static String request(boolean stream) {
@@ -196,6 +199,72 @@ class AnthropicMessagesControllerTest {
                 .expectStatus().isBadRequest()
                 .expectBody()
                 .jsonPath("$.error.type").isEqualTo("invalid_request_error");
+    }
+
+    @Test
+    void reportsAMalformedJsonBodyInAnthropicShape() {
+        client().post().uri("/v1/messages")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("error")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error")
+                .jsonPath("$.error.message").isNotEmpty();
+    }
+
+    @Test
+    void reportsAMissingBodyInAnthropicShape() {
+        client().post().uri("/v1/messages")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("error")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error");
+    }
+
+    @Test
+    void reportsAMalformedCountTokensBodyInAnthropicShape() {
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("error")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error");
+    }
+
+    @Test
+    void aMalformedJsonBodyGetsAFixedMessageInsteadOfTheParserDiagnostics() {
+        client().post().uri("/v1/messages")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectBody()
+                .jsonPath("$.error.message").isEqualTo("The request body is missing or is not valid JSON.");
+    }
+
+    @Test
+    void aMalformedChatCompletionBodyKeepsTheNonAnthropicErrorFormat() {
+        var chatClient = WebTestClient.bindToController(chatController(false)).build();
+
+        var result = chatClient.post().uri("/v1/chat/completions")
+                .header("Authorization", "Bearer " + KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody(String.class).returnResult().getResponseBody();
+
+        assertThat(result == null ? "" : result).doesNotContain("invalid_request_error").doesNotContain("\"type\":\"error\"");
     }
 
     @Test
