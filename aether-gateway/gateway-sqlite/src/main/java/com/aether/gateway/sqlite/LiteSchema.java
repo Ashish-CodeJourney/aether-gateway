@@ -108,6 +108,11 @@ public final class LiteSchema {
                     ALTER TABLE request_log ADD COLUMN session_id TEXT;
                     ALTER TABLE request_log ADD COLUMN tool_calls TEXT NOT NULL DEFAULT '';
                     CREATE INDEX request_log_session ON request_log (api_key_id, session_id);
+                    """),
+            new SqliteMigration(7, """
+                    ALTER TABLE api_key ADD COLUMN pii_mode TEXT NOT NULL DEFAULT 'off';
+                    ALTER TABLE api_key ADD COLUMN pii_categories TEXT NOT NULL
+                        DEFAULT 'CREDIT_CARD,EMAIL,IBAN,IP_ADDRESS,PHONE,SECRET,SSN';
                     """));
 
     private LiteSchema() {

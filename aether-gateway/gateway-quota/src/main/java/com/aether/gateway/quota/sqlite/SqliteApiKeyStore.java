@@ -5,6 +5,11 @@ import com.aether.gateway.core.domain.ApiKeySummary;
 import com.aether.gateway.core.domain.CreatedApiKey;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.PiiPolicyAdminPort;
+import com.aether.gateway.core.port.PiiPolicyLookupPort;
+import com.aether.gateway.core.domain.pii.PiiCategory;
+import com.aether.gateway.core.domain.pii.PiiMode;
+import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.quota.ApiKeyGenerator;
 import com.aether.gateway.quota.ApiKeyHasher;
 import com.aether.gateway.sqlite.SqliteDatabase;
@@ -20,8 +25,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort {
+public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, PiiPolicyLookupPort, PiiPolicyAdminPort {
 
     private static final String COLUMNS =
             "id, name, key_prefix, rps_limit, concurrency_limit, monthly_token_budget, enabled, created_at";
@@ -43,6 +50,44 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort {
         String rawKey = ApiKeyGenerator.generateRawKey();
         ApiKeySummary summary = database.write(c -> insert(c, new NewKey(name, rawKey, tags, rpsLimit, concurrencyLimit, monthlyTokenBudget)));
         return new CreatedApiKey(summary, rawKey);
+    }
+
+    @Override
+    public PiiPolicy policyFor(String keyId) {
+        return find(keyId).orElse(PiiPolicy.OFF);
+    }
+
+    @Override
+    public Optional<PiiPolicy> find(String keyId) {
+        return database.read(c -> {
+            try (PreparedStatement select = c.prepareStatement("SELECT pii_mode, pii_categories FROM api_key WHERE id = ?")) {
+                select.setString(1, keyId);
+                try (ResultSet rs = select.executeQuery()) {
+                    return rs.next()
+                            ? Optional.of(new PiiPolicy(PiiMode.parse(rs.getString(1)), parseCategories(rs.getString(2))))
+                            : Optional.<PiiPolicy>empty();
+                }
+            }
+        });
+    }
+
+    @Override
+    public boolean update(String keyId, PiiPolicy policy) {
+        return database.write(c -> {
+            try (PreparedStatement update = c.prepareStatement("UPDATE api_key SET pii_mode = ?, pii_categories = ? WHERE id = ?")) {
+                update.setString(1, policy.mode().wireName());
+                update.setString(2, policy.categories().stream().map(Enum::name).sorted().collect(Collectors.joining(",")));
+                update.setString(3, keyId);
+                return update.executeUpdate() == 1;
+            }
+        });
+    }
+
+    private static java.util.Set<PiiCategory> parseCategories(String joined) {
+        return Stream.of(joined.split(","))
+                .filter(name -> !name.isEmpty())
+                .map(PiiCategory::parse)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     public ApiKeySummary registerBootstrapKey(String name, String rawKey) {
