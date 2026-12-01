@@ -45,9 +45,9 @@ Gemini specifics:
 
 Ollama returns tool call ids itself (0.24 does), and the gateway generates `call_<n>_<function name>` for older versions that don't. A `tool` result goes to Ollama with the `tool_name` taken from the matching earlier call. Tool calling needs a model that supports it, such as `llama3.1` or `qwen3`.
 
-## Claude: prompt caching and extended thinking
+## Provider prompt caching and extended thinking
 
-These work on any route whose chain reaches an `anthropic` provider. Other providers ignore them.
+These pass through to providers that support them: today the `anthropic`, `bedrock` and `vertex` provider types. OpenAI-compatible, Gemini and Ollama providers ignore them for now, so a request that fails over to one of those is still answered, without provider-side caching or thinking.
 
 ### Prompt caching
 

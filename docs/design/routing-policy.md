@@ -133,7 +133,7 @@ ends the stream with an `error` event rather than switching providers,
 which would duplicate or corrupt output the client already has. A
 provider's bulkhead slot is held for as long as its stream runs.
 
-## Example: cross-cloud Claude failover
+## Example: one model across clouds
 
 The same Claude model is served by Anthropic directly, by AWS Bedrock
 and by Google Vertex AI. All three speak Anthropic's Messages API body

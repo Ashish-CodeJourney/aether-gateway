@@ -11,7 +11,7 @@
 [![Docker](https://img.shields.io/badge/docker-ashishvaghelaa%2Faether--gateway--proxy-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/ashishvaghelaa/aether-gateway-proxy)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**One self-hosted, OpenAI-compatible endpoint in front of all your LLM providers, with failover, caching, quotas and per-request cost tracking built in.**
+**One self-hosted endpoint in front of all your LLM providers, speaking both the OpenAI and the Anthropic API, with failover, caching, quotas, PII redaction and per-request cost tracking built in.**
 
 Free and open source (MIT). Java 25 / Spring Boot 4.1.
 
@@ -128,10 +128,10 @@ cd aether-gateway && ./gradlew :gateway-cli:fatJar
 export AETHER_URL=http://localhost:8080 AETHER_ADMIN_TOKEN=your-admin-key
 alias aether="$PWD/gateway-cli/bin/aether"
 
-KEY=$(aether keys create --name claude-code)
-aether claude-code setup --key "$KEY" --dry-run   # route Claude Code through the gateway
-aether cost report --since 7d --group-by model
-aether tail --model claude
+KEY=$(aether keys create --name ci)
+aether cost report --since 7d --group-by provider
+aether tail --model gpt
+aether claude-code setup --key "$KEY" --dry-run   # optional: send Claude Code traffic through the gateway
 ```
 
 ## Features
@@ -148,7 +148,13 @@ aether tail --model claude
 - **Tool calling.** OpenAI-format `tools`, `tool_choice`, assistant `tool_calls` and `tool` results pass through end to end, streaming included (`delta.tool_calls`). Passed through unchanged to OpenAI-compatible providers, and translated to and from Anthropic's Messages API, Gemini's function calling (with JSON Schema converted to Gemini's subset) and Ollama's native `/api/chat`. Ollama can't force a tool call, so `tool_choice: "required"` or a named function gets a clear `400 tool_choice_not_supported` instead of being silently ignored. Tool-calling traffic is never cached.
 - **Reversible PII redaction.** Per API key, emails, phone numbers, cards (Luhn), IBANs (mod-97), SSNs, IP addresses and common secrets are swapped for placeholders like `[EMAIL_1]` before any provider sees them, then restored in the response, streaming included. Modes: `off`, `redact`, `mask`, `block`, with per-category toggles. See [usage](docs/usage.md#pii-redaction) and [ADR-012](docs/adr/012-reversible-pii-redaction.md).
 - **Embeddings.** OpenAI-compatible `POST /v1/embeddings` with the same auth, quotas, failover and cost headers as chat. Supported on OpenAI-compatible providers, Ollama and Gemini. Providers without embeddings support are skipped in the chain.
-- **Provider adapters.** Ollama, Groq, Gemini, Anthropic, Claude on AWS Bedrock and Google Vertex AI, OpenAI, and a generic adapter for anything that speaks the OpenAI format (LiteLLM, vLLM, TGI, and so on). One `claude` alias can fail over Anthropic → Bedrock → Vertex; see [the routing policy example](docs/design/routing-policy.md#example-cross-cloud-claude-failover).
+- **Provider adapters.** OpenAI, Anthropic, Gemini, Groq, Ollama, AWS Bedrock and Google Vertex AI (Anthropic models), and a generic adapter for anything that speaks the OpenAI format (LiteLLM, vLLM, TGI, and so on). When the same model is offered by more than one platform, one alias can fail over between them; see [the cross-cloud example](docs/design/routing-policy.md#example-one-model-across-clouds).
+- **Two client APIs, one pipeline.** Clients can call the OpenAI-compatible `/v1/chat/completions` or the Anthropic-compatible `/v1/messages` (streaming and `count_tokens` included). Both go through the same routing, failover, quotas, caching and cost headers, and either can be served by any provider in the chain.
+- **Provider prompt caching and extended thinking.** `cache_control` markers and `thinking` / `reasoning_effort` are passed to providers that support them (Anthropic, Bedrock and Vertex today). Cache reads and writes are priced separately, and cache savings show up in headers and metrics.
+- **Agent sessions and runaway guards.** Tag requests with `X-Aether-Session-Id` to see an agent run's total cost, turns and timeline, and cap a session's spend, turns and tokens. Repeated identical tool calls are rejected as a loop.
+- **OpenTelemetry GenAI tracing.** Spans and histograms that follow the OpenTelemetry GenAI semantic conventions, exported over OTLP when configured, with per-attempt child spans.
+- **Budget forecasts and alerts.** Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
+- **Command-line client.** The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
 
 ### Semantic cache (experimental)
 
