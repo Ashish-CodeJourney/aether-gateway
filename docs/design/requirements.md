@@ -25,7 +25,10 @@ citing `Phase 07 (M4)` names the milestone in the table below.
 
 Acceptance criteria AC1-AC9 are measured, not described, so they live
 with their data in [`BENCHMARKS.md`](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/BENCHMARKS.md)
-and `benchmark/results/ac-scorecard.md`.
+and `benchmark/results/ac-scorecard.md`. Reproduce those numbers with
+`make bench` from the repository root; a normal `./gradlew build` keeps
+experiment output under each module's `build/` directory and does not
+rewrite the committed results.
 
 ## Milestones
 

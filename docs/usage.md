@@ -313,6 +313,10 @@ Alerts fire when usage crosses a threshold percentage of either budget, and when
 
 Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
 
+## Benchmarks
+
+Committed numbers live in [`BENCHMARKS.md`](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/BENCHMARKS.md) and the raw files under `benchmark/results/`. Regenerate them with `make bench` from the repository root - that target sets `AETHER_BENCH_RESULTS_DIR` so the experiment writers refresh the tracked tree. A normal `./gradlew build` runs the same experiment tests but writes under each module's `build/benchmark-results/` directory, so it leaves the committed results alone.
+
 ## Deploying
 
 Docker Compose (above) is a complete, legitimate deployment target for a single host. For Kubernetes specifically - graceful rolling updates that don't break in-flight streams, autoscaling on the right signal, and the manifests themselves - see [Kubernetes deployment](/docs/design/kubernetes-deployment).

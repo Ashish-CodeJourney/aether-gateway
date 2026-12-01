@@ -68,6 +68,17 @@ subprojects {
         classpath = integrationTest.runtimeClasspath
         useJUnitPlatform()
         shouldRunAfter(tasks.named("test"))
+        // Experiment / threshold-sweep writers default under build/ so a
+        // normal ./gradlew build cannot dirty tracked benchmark/results.
+        // make bench sets AETHER_BENCH_RESULTS_DIR to refresh the committed
+        // artefacts intentionally.
+        val committedResults = System.getenv("AETHER_BENCH_RESULTS_DIR")
+        val resultsDir = if (!committedResults.isNullOrBlank()) {
+            committedResults
+        } else {
+            layout.buildDirectory.dir("benchmark-results").get().asFile.absolutePath
+        }
+        systemProperty("aether.bench.resultsDir", resultsDir)
     }
 
     tasks.named("check") {

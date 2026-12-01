@@ -4,9 +4,9 @@ import java.nio.file.Path;
 
 /**
  * Resolves where experiment runners write CSV/SVG/Markdown artefacts.
- * Temporary stub that still mirrors the old tracked-path default so the
- * unit test can fail first; the next commit redirects the default under
- * {@code build/}.
+ * Defaults under {@code build/} so a normal Gradle build cannot dirty
+ * tracked {@code benchmark/results/}; {@code make bench} overrides via
+ * {@link #ENV} / {@link #PROPERTY}.
  */
 public final class BenchmarkResultsDir {
 
@@ -27,7 +27,6 @@ public final class BenchmarkResultsDir {
         if (propertyValue != null && !propertyValue.isBlank()) {
             return Path.of(propertyValue).toAbsolutePath().normalize();
         }
-        // Deliberately wrong: matches the pre-fix hard-coded tracked path.
-        return Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        return Path.of("build", "benchmark-results").toAbsolutePath().normalize();
     }
 }

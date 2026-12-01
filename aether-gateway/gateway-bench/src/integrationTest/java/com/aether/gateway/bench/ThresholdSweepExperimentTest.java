@@ -29,7 +29,7 @@ class ThresholdSweepExperimentTest {
     @Test
     void sweepsFineGrainedThresholdsAgainstTheFullCorpusAndWritesTheCsv() throws IOException {
         Path corpusDir = Path.of("../../benchmark/corpus").toAbsolutePath().normalize();
-        Path resultsDir = Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        Path resultsDir = BenchmarkResultsDir.resolve();
         Files.createDirectories(resultsDir);
 
         List<CorpusPair> nearDuplicatePairs = PairGrouper.group(CorpusLoader.load(corpusDir.resolve("near-duplicates.jsonl")));

@@ -35,7 +35,7 @@ class ThresholdSweepTest {
     @Test
     void sweepsThresholdsAgainstTheRealCorpusAndWritesAReport() throws IOException {
         Path corpusDir = Path.of("../../benchmark/corpus").toAbsolutePath().normalize();
-        Path resultsDir = Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        Path resultsDir = resolveBenchmarkResultsDir();
         Files.createDirectories(resultsDir);
 
         List<Pair> nearDuplicates = loadPairs(corpusDir.resolve("near-duplicates.jsonl"));
@@ -194,5 +194,19 @@ class ThresholdSweepTest {
             }
         }
         return pairs;
+    }
+
+    // Keep in sync with gateway-bench BenchmarkResultsDir: default under
+    // build/ so ./gradlew build cannot dirty tracked benchmark/results.
+    private static Path resolveBenchmarkResultsDir() {
+        String envValue = System.getenv("AETHER_BENCH_RESULTS_DIR");
+        if (envValue != null && !envValue.isBlank()) {
+            return Path.of(envValue).toAbsolutePath().normalize();
+        }
+        String propertyValue = System.getProperty("aether.bench.resultsDir");
+        if (propertyValue != null && !propertyValue.isBlank()) {
+            return Path.of(propertyValue).toAbsolutePath().normalize();
+        }
+        return Path.of("build", "benchmark-results").toAbsolutePath().normalize();
     }
 }

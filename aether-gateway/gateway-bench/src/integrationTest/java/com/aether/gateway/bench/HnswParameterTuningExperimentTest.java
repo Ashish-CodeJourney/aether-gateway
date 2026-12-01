@@ -86,7 +86,7 @@ class HnswParameterTuningExperimentTest {
     @Test
     void sweepsMAndEfSearchAgainstRecallAndLatency() throws IOException {
         Path corpusDir = Path.of("../../benchmark/corpus").toAbsolutePath().normalize();
-        Path resultsDir = Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        Path resultsDir = BenchmarkResultsDir.resolve();
         Files.createDirectories(resultsDir);
 
         List<BenchmarkCorpusEntry> indexedEntries = new ArrayList<>();
