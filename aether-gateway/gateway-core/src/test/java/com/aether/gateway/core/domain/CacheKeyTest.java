@@ -106,4 +106,26 @@ class CacheKeyTest {
                 new ChatMessage("user", "weather?"),
                 new ChatMessage("assistant", "", List.of(call), null)), false);
     }
+
+    private static ChatCompletionRequest withThinking(ThinkingConfig thinking) {
+        return new ChatCompletionRequest("claude", List.of(new ChatMessage("user", "hello")), false, null, List.of(), null, thinking);
+    }
+
+    @Test
+    void differsWhenExtendedThinkingIsOnForOneRequestAndOffForTheOther() {
+        assertThat(CacheKey.exactHash(withThinking(new ThinkingConfig(2048))))
+                .isNotEqualTo(CacheKey.exactHash(withThinking(null)));
+    }
+
+    @Test
+    void differsWhenTheThinkingBudgetDiffers() {
+        assertThat(CacheKey.exactHash(withThinking(new ThinkingConfig(2048))))
+                .isNotEqualTo(CacheKey.exactHash(withThinking(new ThinkingConfig(16384))));
+    }
+
+    @Test
+    void isUnchangedForRequestsWithoutThinking() {
+        assertThat(CacheKey.exactHash(withThinking(null)))
+                .isEqualTo(CacheKey.exactHash(new ChatCompletionRequest("claude", List.of(new ChatMessage("user", "hello")), false, null, null)));
+    }
 }
