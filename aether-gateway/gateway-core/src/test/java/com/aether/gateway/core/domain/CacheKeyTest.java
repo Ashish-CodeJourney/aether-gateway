@@ -124,8 +124,8 @@ class CacheKeyTest {
     }
 
     @Test
-    void isUnchangedForRequestsWithoutThinking() {
+    void keepsTheSameKeyForRequestsWithoutThinkingSoExistingCacheEntriesStillHit() {
         assertThat(CacheKey.exactHash(withThinking(null)))
-                .isEqualTo(CacheKey.exactHash(new ChatCompletionRequest("claude", List.of(new ChatMessage("user", "hello")), false, null, null)));
+                .isEqualTo("8c46bbc7461955324dffbe94d21254758ec0ba6c776cc85bb4a493c7edec3498");
     }
 }
