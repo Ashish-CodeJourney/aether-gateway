@@ -26,7 +26,12 @@ public final class CacheKey {
                 + ";temperature=" + request.temperature()
                 + ";tools=" + toolsPart
                 + ";toolChoice=" + request.toolChoice()
+                + thinkingPart(request.thinking())
                 + ";messages=" + messagesPart;
+    }
+
+    private static String thinkingPart(ThinkingConfig thinking) {
+        return thinking == null ? "" : ";thinkingBudget=" + thinking.budgetTokens();
     }
 
     private static String canonicalizeMessage(ChatMessage message) {
