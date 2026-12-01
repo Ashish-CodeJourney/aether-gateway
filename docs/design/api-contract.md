@@ -56,7 +56,9 @@ streaming (`message_start`, `ping`, `content_block_start`,
 `/v1/chat/completions`, so routing, failover, quotas, caching and every
 `X-Aether-*` response header apply unchanged. Errors use Anthropic's
 `{"type":"error","error":{"type","message"}}` shape instead of the RFC
-9457 envelope. See the [Usage guide](../usage.md#anthropic-messages-api).
+9457 envelope, including the `400` `invalid_request_error` returned for a
+request body that is missing or is not valid JSON. See the
+[Usage guide](../usage.md#anthropic-messages-api).
 
 ### `POST /v1/messages/count_tokens`
 
