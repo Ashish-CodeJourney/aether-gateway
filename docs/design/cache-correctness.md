@@ -221,6 +221,23 @@ A bypass is recorded as its own `CacheDecision` (`BYPASS`), distinct
 from `MISS`, so F4.9's per-request decision log can tell "the cache was
 never consulted" apart from "it was consulted and found nothing."
 
+## Extended thinking and the exact-match key
+
+`CacheKey.exactHash` includes the extended thinking budget
+(`thinking.budget_tokens`, or the budget `reasoning_effort` maps to).
+A thinking reply carries `reasoning_content` and signed thinking blocks
+that a plain reply does not, so a request with thinking on must never
+be answered with an entry stored for the same prompt with thinking off,
+and two different budgets are different requests.
+
+Requests without thinking hash exactly as they did before this field
+existed, so entries cached before the upgrade keep hitting.
+`CacheKeyTest` pins that hash.
+
+The semantic cache does not compare thinking settings: a semantic hit
+is matched on the prompt embedding and model only. Routes that serve
+thinking traffic should keep semantic matching off.
+
 ## Namespace isolation (F4.4)
 
 Every cache entry (both the Redis exact-match hot cache and the
