@@ -99,11 +99,12 @@ aether cost report                                   # last 30 days, grouped by 
 aether cost report --since 7d --group-by provider
 aether cost report --since 2026-11-01 --group-by key
 aether cost report --key ci                          # one key's totals (id or name)
+aether cost report --key ci --group-by model         # one key's spend per model
 ```
 
 `--since` accepts a relative window (`30d`, `12h`, `45m`), a date (`2026-11-01`, read as midnight UTC) or an ISO instant. Rows are sorted by cost, highest first. The table view adds a `TOTAL` row, and `--json` includes `from`, `to`, `groupBy`, `rows` and `totals`.
 
-The usage API can only filter by key when it groups by key. `--key` therefore implies `--group-by key`, and combining `--key` with `--group-by model` or `--group-by provider` is a usage error.
+`--key` asks the gateway for that key's usage only (`/admin/usage?apiKeyId=`), so it combines with any `--group-by`. Without `--group-by` it groups by key.
 
 ### tail
 
@@ -124,6 +125,7 @@ Points [Claude Code](https://docs.claude.com/en/docs/claude-code) at the gateway
 ```bash
 aether claude-code setup --key "$KEY" --dry-run     # show the diff, change nothing
 aether claude-code setup --key "$KEY"               # ~/.claude/settings.json
+aether claude-code setup --scope local              # ./.claude/settings.local.json (not committed), key from $AETHER_API_KEY
 aether claude-code setup --scope project            # ./.claude/settings.json, key from $AETHER_API_KEY
 aether claude-code setup --gateway-url https://gateway.internal:8080
 ```
@@ -132,6 +134,6 @@ aether claude-code setup --gateway-url https://gateway.internal:8080
 - The setting is merged into the existing file. Other settings and other `env` entries are kept, and only the two gateway variables are set. Re-running with the same values changes nothing.
 - A settings file that isn't valid JSON, or whose `env` isn't an object, is left untouched, and the command exits 1 with `SETTINGS_INVALID`.
 - `--dry-run` prints a diff with the token redacted. Combine it with `--json` to get the planned change as data.
-- Project settings are usually committed to version control, so `--scope project` warns that the file now contains an API key.
+- Project settings are usually committed to version control, so `--scope project` warns that the file now contains an API key. Prefer `--scope local` for a per-repository setup: Claude Code reads `.claude/settings.local.json` and it is not meant to be committed.
 
 Restart Claude Code after running setup.
