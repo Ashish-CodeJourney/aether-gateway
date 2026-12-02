@@ -94,11 +94,10 @@ class CostReportCommandTest {
     }
 
     @Test
-    void keyFilterResolvesANameToItsIdAndKeepsOnlyThatKeysRow() {
+    void keyFilterResolvesANameToItsIdAndAsksTheGatewayForThatKeyOnly() {
         String keys = "[{\"id\":\"k-1\",\"name\":\"ci\"},{\"id\":\"k-2\",\"name\":\"batch\"}]";
         String usage = """
-                [{"groupValue":"k-1","requestCount":1,"inputTokens":1,"outputTokens":1,"costUsd":0.5,"savedUsd":0},
-                 {"groupValue":"k-2","requestCount":2,"inputTokens":2,"outputTokens":2,"costUsd":0.7,"savedUsd":0}]
+                [{"groupValue":"k-1","requestCount":1,"inputTokens":1,"outputTokens":1,"costUsd":0.5,"savedUsd":0}]
                 """;
         try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", 200, keys).on("GET", "/admin/usage", 200, usage)) {
             CliRunner.Result result = CliRunner.run(env(server, false), "cost", "report", "--key", "ci", "--group-by", "key");

@@ -62,7 +62,7 @@ final class CostCommands {
         @Option(names = "--group-by", paramLabel = "DIMENSION", description = "One of: ${COMPLETION-CANDIDATES}. Default: model, or key with --key.")
         GroupBy groupBy;
 
-        @Option(names = "--key", paramLabel = "KEY", description = "Only this API key (id or name). Implies --group-by key.")
+        @Option(names = "--key", paramLabel = "KEY", description = "Only this API key (id or name). Combines with any --group-by; defaults the grouping to key.")
         String key;
 
         @Override
@@ -70,18 +70,14 @@ final class CostCommands {
             Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             Instant from = Since.parse(since, now).orElseThrow(() -> new ParameterException(spec.commandLine(),
                     "Invalid --since '" + since + "': use e.g. 7d, 12h, 30m, 2026-11-01 or 2026-11-01T00:00:00Z"));
-            if (key != null && groupBy != null && groupBy != GroupBy.key) {
-                throw new ParameterException(spec.commandLine(), "--key filters per-key rows, so it needs --group-by key (or no --group-by)");
-            }
-            GroupBy grouping = key != null ? GroupBy.key : Optional.ofNullable(groupBy).orElse(GroupBy.model);
+            GroupBy grouping = Optional.ofNullable(groupBy).orElse(key != null ? GroupBy.key : GroupBy.model);
             AdminClient admin = context.admin();
             Optional<String> keyId = Optional.ofNullable(key).map(reference -> resolveKeyId(admin.get("/admin/api-keys"), reference)
                     .orElseThrow(() -> new CliException("NOT_FOUND", "No API key with id or name '" + reference + "'",
                             "List keys with `aether keys list`", CliException.DOMAIN_FAILURE)));
-            JsonNode usage = admin.get("/admin/usage?from=" + encode(from) + "&to=" + encode(now) + "&groupBy=" + grouping.name());
-            List<JsonNode> rows = byCostDescending(usage).stream()
-                    .filter(row -> keyId.map(id -> id.equals(Json.text(row, "groupValue"))).orElse(true))
-                    .toList();
+            JsonNode usage = admin.get("/admin/usage?from=" + encode(from) + "&to=" + encode(now) + "&groupBy=" + grouping.name()
+                    + keyId.map(id -> "&apiKeyId=" + URLEncoder.encode(id, StandardCharsets.UTF_8)).orElse(""));
+            List<JsonNode> rows = byCostDescending(usage);
             context.output().result(Output.Result.of(data(from, now, grouping, rows), withTotal(table(grouping, rows), rows)));
             return 0;
         }
