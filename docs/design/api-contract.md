@@ -57,7 +57,8 @@ streaming (`message_start`, `ping`, `content_block_start`,
 `X-Aether-*` response header apply unchanged. Errors use Anthropic's
 `{"type":"error","error":{"type","message"}}` shape instead of the RFC
 9457 envelope, including the `400` `invalid_request_error` returned for a
-request body that is missing or is not valid JSON. See the
+request body that is missing or is not valid JSON. `/v1/chat/completions`
+keeps its own error format for the same input. See the
 [Usage guide](../usage.md#anthropic-messages-api).
 
 ### `POST /v1/messages/count_tokens`

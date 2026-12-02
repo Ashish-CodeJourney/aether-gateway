@@ -10,8 +10,10 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.time.Instant;
+import java.util.UUID;
+import java.util.Optional;
 
-/** F8.4, PRD 13.2: {@code GET /admin/usage?from=&to=&groupBy=key|provider|model|route}. */
+/** F8.4, PRD 13.2: {@code GET /admin/usage?from=&to=&groupBy=key|provider|model|route[&apiKeyId=]}. */
 @RestController
 public class UsageAdminController {
 
@@ -25,8 +27,10 @@ public class UsageAdminController {
 
     @GetMapping("/admin/usage")
     public Mono<ResponseEntity<Object>> usage(
-            @RequestParam("from") String from, @RequestParam("to") String to, @RequestParam("groupBy") String groupBy) {
-        return Mono.fromCallable(() -> usageQueryPort.query(Instant.parse(from), Instant.parse(to), groupBy))
+            @RequestParam("from") String from, @RequestParam("to") String to, @RequestParam("groupBy") String groupBy,
+            @RequestParam(value = "apiKeyId", required = false) String apiKeyId) {
+        return Mono.fromCallable(() -> usageQueryPort.query(
+                        Instant.parse(from), Instant.parse(to), groupBy, Optional.ofNullable(apiKeyId).map(UUID::fromString)))
                 .subscribeOn(virtualThreadScheduler)
                 .map(rows -> ResponseEntity.ok((Object) rows.stream()
                         .map(r -> new UsageAggregateDto(r.groupValue(), r.requestCount(), r.inputTokens(), r.outputTokens(), r.costUsd(), r.savedUsd()))

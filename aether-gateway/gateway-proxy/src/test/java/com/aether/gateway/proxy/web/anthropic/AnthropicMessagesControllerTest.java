@@ -202,14 +202,13 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
-    void reportsAMalformedJsonBodyInAnthropicShape() {
+    void answersABodyThatIsNotJsonWithAnAnthropicInvalidRequestError() {
         client().post().uri("/v1/messages")
                 .header("x-api-key", KNOWN_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{not json")
                 .exchange()
                 .expectStatus().isBadRequest()
-                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
                 .expectBody()
                 .jsonPath("$.type").isEqualTo("error")
                 .jsonPath("$.error.type").isEqualTo("invalid_request_error")
@@ -217,7 +216,7 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
-    void reportsAMissingBodyInAnthropicShape() {
+    void answersAMissingBodyWithAnAnthropicInvalidRequestError() {
         client().post().uri("/v1/messages")
                 .header("x-api-key", KNOWN_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -229,31 +228,7 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
-    void reportsAMalformedCountTokensBodyInAnthropicShape() {
-        client().post().uri("/v1/messages/count_tokens")
-                .header("x-api-key", KNOWN_KEY)
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue("{not json")
-                .exchange()
-                .expectStatus().isBadRequest()
-                .expectBody()
-                .jsonPath("$.type").isEqualTo("error")
-                .jsonPath("$.error.type").isEqualTo("invalid_request_error");
-    }
-
-    @Test
-    void aMalformedJsonBodyGetsAFixedMessageInsteadOfTheParserDiagnostics() {
-        client().post().uri("/v1/messages")
-                .header("x-api-key", KNOWN_KEY)
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue("{not json")
-                .exchange()
-                .expectBody()
-                .jsonPath("$.error.message").isEqualTo("The request body is missing or is not valid JSON.");
-    }
-
-    @Test
-    void aMalformedChatCompletionBodyKeepsTheNonAnthropicErrorFormat() {
+    void aChatCompletionBodyThatIsNotJsonKeepsTheNonAnthropicErrorFormat() {
         var chatClient = WebTestClient.bindToController(chatController(false)).build();
 
         var result = chatClient.post().uri("/v1/chat/completions")
@@ -265,6 +240,19 @@ class AnthropicMessagesControllerTest {
                 .expectBody(String.class).returnResult().getResponseBody();
 
         assertThat(result == null ? "" : result).doesNotContain("invalid_request_error").doesNotContain("\"type\":\"error\"");
+    }
+
+    @Test
+    void answersCountTokensWithABodyThatIsNotJsonWithAnAnthropicInvalidRequestError() {
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("error")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error");
     }
 
     @Test

@@ -84,8 +84,8 @@ public class AnthropicMessagesSteps {
         lastResponse = post("{\"model\":\"mock\",\"max_tokens\":16,\"messages\":[]}");
     }
 
-    @When("the Anthropic client sends a Messages request whose body is not valid JSON")
-    public void theAnthropicClientSendsAMessagesRequestWhoseBodyIsNotValidJson() throws Exception {
+    @When("the Anthropic client sends a Messages request whose body is not JSON")
+    public void theAnthropicClientSendsAMessagesRequestWhoseBodyIsNotJson() throws Exception {
         lastResponse = post("{not json");
     }
 

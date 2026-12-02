@@ -21,10 +21,12 @@ import com.aether.gateway.providers.bedrock.AwsCredentials;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
 import com.aether.gateway.providers.vertex.ServiceAccountKey;
+import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
 import com.aether.gateway.providers.vertex.ServiceAccountTokenSource;
 import com.aether.gateway.providers.vertex.VertexAdapter;
 import com.aether.gateway.providers.vertex.VertexSettings;
 import com.aether.gateway.router.routing.CloudSettings;
+import com.aether.gateway.router.routing.ProviderBaseUrlValidator;
 import com.aether.gateway.providers.echo.EchoProviderAdapter;
 import com.aether.gateway.observability.MicrometerMetricsAdapter;
 import com.aether.gateway.providers.gemini.GeminiAdapter;
@@ -201,7 +203,10 @@ public class GatewayConfig {
         if (serviceAccount == null) {
             return null;
         }
-        return new ServiceAccountTokenSource(ServiceAccountKey.fromEnvValue(serviceAccount), Clock.systemUTC(), RestClient.builder());
+        ServiceAccountKey key = ServiceAccountKey.fromEnvValue(serviceAccount);
+        TokenEndpointPolicy.fromSetting(System.getenv(TokenEndpointPolicy.SETTING)).check(key.tokenUri());
+        new ProviderBaseUrlValidator().validate("vertex token endpoint", key.tokenUri());
+        return new ServiceAccountTokenSource(key, Clock.systemUTC(), RestClient.builder());
     }
 
     private static String envOrNull(String envVarName) {

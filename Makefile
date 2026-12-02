@@ -29,11 +29,12 @@ bench: verify-behavior experiments-corpus docker-up k6-install experiments-load 
 # Experiments 1-4 and 8: pure JVM (JUnit + real embedding model +
 # Testcontainers Postgres for experiment 4), no docker-compose/k6 needed.
 experiments-corpus:
-	cd $(GATEWAY_DIR) && $(GRADLE) :gateway-bench:integrationTest --tests "*ThresholdSweepExperimentTest*"
-	cd $(GATEWAY_DIR) && $(GRADLE) :gateway-bench:integrationTest --tests "*EntityGuardAblationExperimentTest*"
-	cd $(GATEWAY_DIR) && $(GRADLE) :gateway-bench:integrationTest --tests "*EmbeddingModelComparisonExperimentTest*"
-	cd $(GATEWAY_DIR) && $(GRADLE) :gateway-bench:integrationTest --tests "*HnswParameterTuningExperimentTest*"
-	cd $(GATEWAY_DIR) && $(GRADLE) :gateway-bench:integrationTest --tests "*CostSimulationExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*ThresholdSweepExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*EntityGuardAblationExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*EmbeddingModelComparisonExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*HnswParameterTuningExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*CostSimulationExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-cache:integrationTest --tests "*ThresholdSweepTest*"
 
 # k6 is not vendored (a load generator binary has no place in a Java
 # source repo); download it once into a gitignored .tools/ directory,

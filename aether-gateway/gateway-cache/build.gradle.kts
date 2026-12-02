@@ -24,3 +24,7 @@ dependencies {
     integrationTestImplementation("tools.jackson.core:jackson-databind")
     integrationTestRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+tasks.named<Test>("integrationTest") {
+    inputs.property("benchResultsDir", providers.environmentVariable("AETHER_BENCH_RESULTS_DIR").orElse(""))
+}

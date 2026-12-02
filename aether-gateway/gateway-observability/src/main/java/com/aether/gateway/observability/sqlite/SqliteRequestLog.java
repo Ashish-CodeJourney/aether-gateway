@@ -10,6 +10,7 @@ import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.UsageAggregator;
 import com.aether.gateway.sqlite.SqliteDatabase;
 
+import java.util.Optional;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -68,7 +69,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
     }
 
     @Override
-    public List<UsageAggregate> query(Instant from, Instant to, String groupBy) {
+    public List<UsageAggregate> query(Instant from, Instant to, String groupBy, Optional<UUID> apiKeyId) {
         List<RequestLogEntry> window = database.read(c -> {
             try (PreparedStatement select = c.prepareStatement(
                     "SELECT " + COLUMNS + " FROM request_log WHERE created_at_nanos >= ? AND created_at_nanos < ?")) {
@@ -77,7 +78,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
                 return entries(select);
             }
         });
-        return UsageAggregator.aggregate(window, from, to, groupBy);
+        return UsageAggregator.aggregate(window, from, to, groupBy, apiKeyId);
     }
 
     @Override

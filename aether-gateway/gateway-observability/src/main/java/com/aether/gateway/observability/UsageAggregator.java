@@ -3,6 +3,8 @@ package com.aether.gateway.observability;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.UsageAggregate;
 
+import java.util.UUID;
+import java.util.Optional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Comparator;
@@ -21,6 +23,11 @@ public final class UsageAggregator {
             "route", RequestLogEntry::routeAlias);
 
     private UsageAggregator() {
+    }
+
+    public static List<UsageAggregate> aggregate(
+            List<RequestLogEntry> entries, Instant from, Instant to, String groupBy, Optional<UUID> apiKeyId) {
+        return aggregate(entries.stream().filter(e -> apiKeyId.map(id -> id.equals(e.apiKeyId())).orElse(true)).toList(), from, to, groupBy);
     }
 
     public static List<UsageAggregate> aggregate(List<RequestLogEntry> entries, Instant from, Instant to, String groupBy) {

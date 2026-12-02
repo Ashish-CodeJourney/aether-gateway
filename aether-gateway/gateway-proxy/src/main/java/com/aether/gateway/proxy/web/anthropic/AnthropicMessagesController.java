@@ -70,13 +70,10 @@ public class AnthropicMessagesController {
         return ResponseEntity.ok(Map.of("input_tokens", inputTokens));
     }
 
-    // Spring decodes @RequestBody before the handler runs, so a body that is
-    // not JSON never reaches the Anthropic error translation above.
     @ExceptionHandler(ServerWebInputException.class)
-    public ResponseEntity<AnthropicErrorDto> unreadableBody() {
+    public ResponseEntity<AnthropicErrorDto> unreadableRequest(ServerWebInputException e) {
         return ResponseEntity.badRequest()
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(AnthropicErrorDto.of("invalid_request_error", "The request body is missing or is not valid JSON."));
+                .body(AnthropicErrorDto.of("invalid_request_error", "The request body is not valid JSON or is missing."));
     }
 
     private static int estimatedTokens(ChatMessageDto message) {

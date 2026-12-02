@@ -20,6 +20,8 @@ cd aether-gateway
 ./gradlew :gateway-acceptance-tests:test  # full Cucumber acceptance suite
 ```
 
+The benchmark experiments in `gateway-bench`, and the threshold sweep in `gateway-cache`, run as part of `integrationTest`. They write their CSV, Markdown and SVG output to each module's `build/bench-results/`, so a normal build leaves the committed files alone. `make bench` sets `AETHER_BENCH_RESULTS_DIR` so the experiments write to `benchmark/results/` instead; only commit those files when you mean to update the published numbers.
+
 Full walkthrough: [Getting Started](https://ashish-codejourney.github.io/aether-gateway/docs/getting-started) / [Usage Guide](https://ashish-codejourney.github.io/aether-gateway/docs/usage).
 
 ## How this codebase is organized
@@ -108,6 +110,8 @@ npm run build
 - CI (`.github/workflows/ci.yml`) runs unit, integration, and acceptance
   tests, plus an image build/scan and a Compose smoke test - all of it needs
   to pass before merge.
+
+Releases are cut from `trunk` by maintainers; the steps are in [RELEASING.md](RELEASING.md).
 
 ## Reporting a bug
 

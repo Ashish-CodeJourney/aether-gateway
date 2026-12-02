@@ -234,9 +234,14 @@ Requests without thinking hash exactly as they did before this field
 existed, so entries cached before the upgrade keep hitting.
 `CacheKeyTest` pins that hash.
 
-The semantic cache does not compare thinking settings: a semantic hit
-is matched on the prompt embedding and model only. Routes that serve
-thinking traffic should keep semantic matching off.
+Semantic matching is turned off for any request with thinking enabled
+(`SemanticMatchingRule`): such a request is looked up and stored as
+exact-only, even on a route with `cache.semantic: true`. A semantic hit
+is matched on the prompt embedding and model, which say nothing about
+thinking, so this keeps both directions safe: a thinking request never
+receives a semantic hit stored without thinking, and a thinking reply is
+stored without an embedding, so plain requests never find it. Exact
+hits for identical thinking requests still work.
 
 ## Namespace isolation (F4.4)
 
