@@ -43,7 +43,7 @@ class CostSimulationExperimentTest {
     @Test
     void replaysTheFullCorpusWithAndWithoutTheCacheAndReportsTotalSpend() throws IOException {
         Path corpusDir = Path.of("../../benchmark/corpus").toAbsolutePath().normalize();
-        Path resultsDir = Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        Path resultsDir = ResultsDirectory.fromEnvironment();
         Files.createDirectories(resultsDir);
 
         List<BenchmarkCorpusEntry> nearDuplicateEntries = CorpusLoader.load(corpusDir.resolve("near-duplicates.jsonl"));

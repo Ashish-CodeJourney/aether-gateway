@@ -29,7 +29,7 @@ class EntityGuardAblationExperimentTest {
     @Test
     void sweepsWithAndWithoutTheEntityGuardAndWritesTheCsv() throws IOException {
         Path corpusDir = Path.of("../../benchmark/corpus").toAbsolutePath().normalize();
-        Path resultsDir = Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        Path resultsDir = ResultsDirectory.fromEnvironment();
         Files.createDirectories(resultsDir);
 
         List<CorpusPair> nearDuplicatePairs = PairGrouper.group(CorpusLoader.load(corpusDir.resolve("near-duplicates.jsonl")));
