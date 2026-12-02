@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.cache.sqlite.SqliteExactMatchCache;
+import com.aether.gateway.core.port.BudgetAlertDedupePort;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.CachePort;
@@ -11,8 +12,10 @@ import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.sqlite.SqliteRequestLog;
+import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
 import com.aether.gateway.quota.sqlite.SqliteApiKeyStore;
+import com.aether.gateway.quota.sqlite.SqliteBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteQuotaAdapter;
 import com.aether.gateway.registry.sqlite.SqlitePromptRegistry;
 import com.aether.gateway.sqlite.SqliteDatabase;
@@ -70,9 +73,12 @@ class InfrastructureModeSelectionTest {
 
     @Test
     void liteModeWithoutADataDirectoryKeepsEveryStoreInMemory() {
-        runner.withPropertyValues("aether.mode=lite", "aether.lite.data-dir=").run(context -> assertThat(context)
-                .hasSingleBean(LiteModeInfrastructureConfig.InMemoryStores.class)
-                .doesNotHaveBean(LiteModeInfrastructureConfig.DurableStores.class));
+        runner.withPropertyValues("aether.mode=lite", "aether.lite.data-dir=").run(context -> {
+            assertThat(context)
+                    .hasSingleBean(LiteModeInfrastructureConfig.InMemoryStores.class)
+                    .doesNotHaveBean(LiteModeInfrastructureConfig.DurableStores.class);
+            assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(InMemoryBudgetAlertDedupe.class);
+        });
     }
 
     @Test
@@ -90,6 +96,7 @@ class InfrastructureModeSelectionTest {
             assertThat(context.getBean(RequestLogPort.class)).isInstanceOf(SqliteRequestLog.class);
             assertThat(context.getBean(RequestLogQueryPort.class)).isInstanceOf(SqliteRequestLog.class);
             assertThat(context.getBean(UsageQueryPort.class)).isInstanceOf(SqliteRequestLog.class);
+            assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(SqliteBudgetAlertDedupe.class);
             assertThat(dataDir.resolve(SqliteDatabase.FILE_NAME)).exists();
         });
     }
