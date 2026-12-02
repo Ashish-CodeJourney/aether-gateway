@@ -199,6 +199,33 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
+    void answersABodyThatIsNotJsonWithAnAnthropicInvalidRequestError() {
+        client().post().uri("/v1/messages")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("error")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error")
+                .jsonPath("$.error.message").isNotEmpty();
+    }
+
+    @Test
+    void answersCountTokensWithABodyThatIsNotJsonWithAnAnthropicInvalidRequestError() {
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{not json")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("error")
+                .jsonPath("$.error.type").isEqualTo("invalid_request_error");
+    }
+
+    @Test
     void streamsAnthropicServerSentEvents() {
         var chunks = Flux.just(
                 new ProviderResponse.StreamChunk("s", 0, "Hel", false),
