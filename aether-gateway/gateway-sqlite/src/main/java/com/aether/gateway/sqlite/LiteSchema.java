@@ -113,6 +113,14 @@ public final class LiteSchema {
                     ALTER TABLE api_key ADD COLUMN pii_mode TEXT NOT NULL DEFAULT 'off';
                     ALTER TABLE api_key ADD COLUMN pii_categories TEXT NOT NULL
                         DEFAULT 'CREDIT_CARD,EMAIL,IBAN,IP_ADDRESS,PHONE,SECRET,SSN';
+                    """),
+            new SqliteMigration(8, """
+                    CREATE TABLE budget_alert_fired (
+                        month    TEXT NOT NULL,
+                        key_id   TEXT NOT NULL,
+                        alert_id TEXT NOT NULL,
+                        PRIMARY KEY (month, key_id, alert_id)
+                    );
                     """));
 
     private LiteSchema() {
