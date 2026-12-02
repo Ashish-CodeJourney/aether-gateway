@@ -11,6 +11,7 @@ import com.aether.gateway.quota.inmemory.InMemorySessionGuard;
 import com.aether.gateway.quota.inmemory.InMemorySessionLimits;
 import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteApiKeyStore;
+import com.aether.gateway.quota.sqlite.SqliteBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteQuotaAdapter;
 import com.aether.gateway.registry.inmemory.InMemoryPromptRegistry;
 import com.aether.gateway.registry.sqlite.SqlitePromptRegistry;
@@ -48,11 +49,6 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Bean
-    public InMemoryBudgetAlertDedupe inMemoryBudgetAlertDedupe() {
-        return new InMemoryBudgetAlertDedupe();
-    }
-
-    @Bean
     public InMemorySessionGuard inMemorySessionGuard(InstantSource liteModeClock) {
         return new InMemorySessionGuard(liteModeClock);
     }
@@ -79,6 +75,11 @@ public class LiteModeInfrastructureConfig {
     @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
     @Conditional(LiteDataDirCondition.Absent.class)
     public static class InMemoryStores {
+
+        @Bean
+        public InMemoryBudgetAlertDedupe inMemoryBudgetAlertDedupe() {
+            return new InMemoryBudgetAlertDedupe();
+        }
 
         @Bean
         public InMemoryApiKeyStore inMemoryApiKeyStore(
@@ -135,6 +136,11 @@ public class LiteModeInfrastructureConfig {
                 store.registerBootstrapKey(BOOTSTRAP_KEY_NAME, bootstrapApiKey);
             }
             return store;
+        }
+
+        @Bean
+        public SqliteBudgetAlertDedupe sqliteBudgetAlertDedupe(SqliteDatabase liteDatabase) {
+            return new SqliteBudgetAlertDedupe(liteDatabase);
         }
 
         @Bean
