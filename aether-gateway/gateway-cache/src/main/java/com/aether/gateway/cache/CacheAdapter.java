@@ -1,6 +1,7 @@
 package com.aether.gateway.cache;
 
 import com.aether.gateway.core.domain.CacheBypassRule;
+import com.aether.gateway.core.domain.SemanticMatchingRule;
 import com.aether.gateway.core.domain.CacheDecision;
 import com.aether.gateway.core.domain.CacheKey;
 import com.aether.gateway.core.domain.CacheMatching;
@@ -58,7 +59,7 @@ public class CacheAdapter implements CachePort {
         }
 
         try {
-            return lookupUnsafe(namespace, request, matching);
+            return lookupUnsafe(namespace, request, SemanticMatchingRule.effective(matching, request));
         } catch (RuntimeException e) {
             // ADR-005: fail open. A cache outage must never turn into a
             // user-visible error; falling through to Miss means the
@@ -110,7 +111,8 @@ public class CacheAdapter implements CachePort {
     }
 
     @Override
-    public void store(String namespace, ChatCompletionRequest request, String responseBodyJson, Duration ttl, CacheMatching matching) {
+    public void store(String namespace, ChatCompletionRequest request, String responseBodyJson, Duration ttl, CacheMatching configured) {
+        CacheMatching matching = SemanticMatchingRule.effective(configured, request);
         try {
             String exactHash = CacheKey.exactHash(request);
             String candidateText = canonicalPromptText(request);
