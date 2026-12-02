@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -159,6 +160,21 @@ public abstract class RequestLogContract {
                 .extracting(UsageAggregate::groupValue).containsExactly("gpt", "flash");
         assertThat(store.usage().query(NOW.minusSeconds(60), NOW.plusSeconds(60), "key"))
                 .extracting(UsageAggregate::groupValue).containsExactly(keyA.toString(), keyB.toString());
+    }
+
+    @Test
+    void usageCanBeLimitedToOneKeyWhileGroupedByAnotherDimension() {
+        UUID keyA = registeredApiKeyId();
+        UUID keyB = registeredApiKeyId();
+        logAndAwait(List.of(
+                entry(keyA, NOW, new Usage("openai", "gpt-a", "gpt", 1, 1, "0.000300", "0")),
+                entry(keyA, NOW, new Usage("gemini", "flash-a", "flash", 1, 1, "0.000200", "0")),
+                entry(keyB, NOW, new Usage("openai", "gpt-b", "gpt", 1, 1, "0.000100", "0"))));
+
+        assertThat(store.usage().query(NOW.minusSeconds(60), NOW.plusSeconds(60), "model", Optional.of(keyA)))
+                .extracting(UsageAggregate::groupValue).containsExactly("gpt-a", "flash-a");
+        assertThat(store.usage().query(NOW.minusSeconds(60), NOW.plusSeconds(60), "provider", Optional.of(keyB)))
+                .extracting(UsageAggregate::groupValue).containsExactly("openai");
     }
 
     @Test
