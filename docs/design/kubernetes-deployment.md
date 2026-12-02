@@ -17,20 +17,26 @@ kubectl apply -f k8s/
 ```
 
 The manifests pull pinned release images from Docker Hub:
-`ashishvaghelaa/aether-gateway-proxy:1.1.0` for the gateway and
-`ashishvaghelaa/aether-mock-provider:1.1.0` for both mock providers.
-Releases are also tagged `1.1` (latest patch), `latest` (latest release)
+`ashishvaghelaa/aether-gateway-proxy:1.3.0` for the gateway and
+`ashishvaghelaa/aether-mock-provider:1.3.0` for both mock providers.
+Releases are also tagged `1.3` (latest patch), `latest` (latest release)
 and `edge` (latest `trunk` build); the manifests stay on an exact version
 so every replica, and every rollback, runs the same build. To run a
 local build instead, build the image, load it into the cluster (for kind,
 `kind load docker-image <tag>`), and change the `image:` lines.
+
+Flyway applies any new database migrations when the gateway starts
+(1.3.0 adds V8 to V10, all additive), so upgrading needs no manual
+schema step.
 
 Routing and prices come from the `gateway-config` ConfigMap
 (`k8s/04-configmap.yaml`), which follows the same conventions as the
 shipped `routing.yaml`: the mock route caches exact matches only
 (`cache.semantic: false`), and real providers are commented-out examples
 whose API keys are read from environment variables, never from the
-ConfigMap itself. Admin and database credentials come from the
+ConfigMap itself. The ConfigMap's `cost-model.yaml` is a verbatim copy
+of `aether-gateway/cost-model.yaml`; `KubernetesCostModelSyncTest` fails
+the build when they drift, so change both together. Admin and database credentials come from the
 `gateway-secrets` Secret (`k8s/05-secret.yaml`), which holds dev values
 only; replace it with one managed by your secrets tooling. Anonymous
 access stays off (`AETHER_SECURITY_ALLOW_ANONYMOUS` is not set), so
