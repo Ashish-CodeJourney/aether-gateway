@@ -1,6 +1,8 @@
 package com.aether.cli;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -111,15 +113,28 @@ class ConfigAndErrorsTest {
         assertThat(result.stderr()).contains("UNREACHABLE").contains("http://127.0.0.1:1");
     }
 
-    @Test
-    void serverErrorIsATemporaryFailure() {
-        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", 503, "down")) {
+    @ParameterizedTest
+    @ValueSource(ints = {500, 503})
+    void serverErrorIsATemporaryFailure(int status) {
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", status, "down")) {
             Environment env = CliRunner.environment(Map.of("AETHER_URL", server.url(), "AETHER_ADMIN_TOKEN", "t"), home);
 
             CliRunner.Result result = CliRunner.run(env, "keys", "list", "--json");
 
             assertThat(result.exitCode()).isEqualTo(75);
             assertThat(result.stdout()).contains("\"code\":\"SERVER_ERROR\"").contains("\"transient\":true");
+        }
+    }
+
+    @Test
+    void anUnexpectedClientErrorJustBelow500IsNotTreatedAsTemporary() {
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", 499, "odd")) {
+            Environment env = CliRunner.environment(Map.of("AETHER_URL", server.url(), "AETHER_ADMIN_TOKEN", "t"), home);
+
+            CliRunner.Result result = CliRunner.run(env, "keys", "list", "--json");
+
+            assertThat(result.exitCode()).isEqualTo(1);
+            assertThat(result.stdout()).contains("\"code\":\"HTTP_ERROR\"").contains("\"transient\":false");
         }
     }
 
