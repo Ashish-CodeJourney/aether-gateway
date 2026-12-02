@@ -20,7 +20,7 @@ final class ClaudeCodeCommands {
     static final String AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN";
     private static final String REDACTED = "****";
 
-    enum Scope { user, project }
+    enum Scope { user, project, local }
 
     static ObjectNode merge(JsonNode existing, Path source, String gatewayUrl, String token) {
         if (!existing.isObject()) {
@@ -46,7 +46,8 @@ final class ClaudeCodeCommands {
 
     static Path settingsFile(Scope scope, Environment environment) {
         Path base = scope == Scope.user ? environment.home() : environment.workingDirectory();
-        return base.resolve(".claude").resolve("settings.json");
+        String fileName = scope == Scope.local ? "settings.local.json" : "settings.json";
+        return base.resolve(".claude").resolve(fileName);
     }
 
     private static CliException invalid(Path source, String reason) {
@@ -65,7 +66,7 @@ final class ClaudeCodeCommands {
         String gatewayUrl;
 
         @Option(names = "--scope", defaultValue = "user", paramLabel = "SCOPE",
-                description = "user (~/.claude/settings.json) or project (./.claude/settings.json). Default: ${DEFAULT-VALUE}.")
+                description = "user (~/.claude/settings.json), local (./.claude/settings.local.json, not committed) or project (./.claude/settings.json). Default: ${DEFAULT-VALUE}.")
         Scope scope;
 
         @Option(names = {"-n", "--dry-run"}, description = "Print the diff; change nothing.")
@@ -118,7 +119,7 @@ final class ClaudeCodeCommands {
             }
             if (scope == Scope.project) {
                 output.note("Warning: project settings are usually committed to version control and now contain an API key;"
-                        + " prefer --scope user, or keep .claude/settings.json out of git");
+                        + " prefer --scope local or --scope user, or keep .claude/settings.json out of git");
             }
             output.note((dryRun ? "Would point" : "Pointed") + " Claude Code at " + url
                     + " (requests go to " + url + "/v1/messages). Restart Claude Code to pick it up.");
