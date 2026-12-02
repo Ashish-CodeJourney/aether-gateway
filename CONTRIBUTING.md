@@ -20,6 +20,8 @@ cd aether-gateway
 ./gradlew :gateway-acceptance-tests:test  # full Cucumber acceptance suite
 ```
 
+The benchmark experiments in `gateway-bench` run as part of `integrationTest`. They write their CSV, Markdown and SVG output to `gateway-bench/build/bench-results/`, so a normal build leaves the committed files alone. `make bench` sets `AETHER_BENCH_RESULTS_DIR` so the experiments write to `benchmark/results/` instead; only commit those files when you mean to update the published numbers.
+
 Full walkthrough: [Getting Started](https://ashish-codejourney.github.io/aether-gateway/docs/getting-started) / [Usage Guide](https://ashish-codejourney.github.io/aether-gateway/docs/usage).
 
 ## How this codebase is organized
