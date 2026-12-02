@@ -84,6 +84,11 @@ public class AnthropicMessagesSteps {
         lastResponse = post("{\"model\":\"mock\",\"max_tokens\":16,\"messages\":[]}");
     }
 
+    @When("the Anthropic client sends a Messages request whose body is not JSON")
+    public void theAnthropicClientSendsAMessagesRequestWhoseBodyIsNotJson() throws Exception {
+        lastResponse = post("{not json");
+    }
+
     @Then("the Messages response status is {int}")
     public void theMessagesResponseStatusIs(int status) {
         assertThat(lastResponse.statusCode()).as(lastResponse.body()).isEqualTo(status);
