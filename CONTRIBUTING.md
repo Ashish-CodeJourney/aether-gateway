@@ -109,6 +109,8 @@ npm run build
   tests, plus an image build/scan and a Compose smoke test - all of it needs
   to pass before merge.
 
+Releases are cut from `trunk` by maintainers; the steps are in [RELEASING.md](RELEASING.md).
+
 ## Reporting a bug
 
 Open an issue with: what you expected, what actually happened, and the
