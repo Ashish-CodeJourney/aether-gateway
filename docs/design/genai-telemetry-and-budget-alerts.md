@@ -83,7 +83,7 @@ sequenceDiagram
     end
 ```
 
-- **Dedupe.** `RedisBudgetAlertDedupe` uses `SET NX` on `q:alert:{key}:{yyyyMM}:{alertId}` with a 40-day TTL, so replicas agree on what has fired and the keys expire by themselves. Lite mode uses `InMemoryBudgetAlertDedupe`. Both pass the same `BudgetAlertDedupeContract`. Marking happens *before* delivery, so two replicas cannot both send. Releasing on failure means a webhook outage delays an alert instead of losing it.
+- **Dedupe.** `RedisBudgetAlertDedupe` uses `SET NX` on `q:alert:{key}:{yyyyMM}:{alertId}` with a 40-day TTL, so replicas agree on what has fired and the keys expire by themselves. Lite mode uses `InMemoryBudgetAlertDedupe`, or `SqliteBudgetAlertDedupe` in durable lite mode (`AETHER_LITE_DATA_DIR`), which keeps markers across restarts and prunes months before the previous one. All three pass the same `BudgetAlertDedupeContract`. Marking happens *before* delivery, so two replicas cannot both send. Releasing on failure means a webhook outage delays an alert instead of losing it.
 - **Webhooks.** Generic targets get a flat JSON document. Slack targets get `{"text": …}`, which Slack, Mattermost, Rocket.Chat and Teams' Slack-compatible endpoints all accept. Each target is retried up to `max-attempts` times with doubling backoff, and only a 2xx counts as delivered. One failing target does not stop delivery to the others.
 - **SSRF.** Webhook URLs are checked when the gateway starts. The check uses the same `ProviderBaseUrlValidator` as provider base URLs (every resolved address must be public) and also requires `http`/`https`. A bad URL stops startup. `JdkHttpWebhookTransport` never follows redirects, so a public endpoint cannot redirect to `169.254.169.254`.
 - **Request path isolation.** Alerting runs only on the scheduler thread. Every failure (usage query, dedupe, notifier) is caught and logged. Forecasts are read through the admin API on the virtual-thread scheduler.
@@ -108,4 +108,4 @@ All 35 mutants are now killed.
 - `max_tokens` is not in the gateway's request model yet, so `gen_ai.request.max_tokens` is supported by the mapper but never filled in.
 - Attempt child spans share the request's timing. Timing each attempt properly would mean opening spans inside `ResilientRouter`.
 - Streamed responses do not report finish reasons, and the embeddings endpoint does not emit GenAI spans yet.
-- Lite-mode dedupe lives in memory: a restart can send an alert again within the same month.
+- In-memory lite mode keeps dedupe in memory: a restart can send an alert again within the same month. Durable lite mode does not have this problem.
