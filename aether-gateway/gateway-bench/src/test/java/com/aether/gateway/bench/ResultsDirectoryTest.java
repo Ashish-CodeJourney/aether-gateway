@@ -18,9 +18,9 @@ class ResultsDirectoryTest {
 
     @Test
     void writesWhereAetherBenchResultsDirPointsWhenSet() {
-        Path dir = ResultsDirectory.from(Map.of("AETHER_BENCH_RESULTS_DIR", "../../benchmark/results"));
+        Path dir = ResultsDirectory.from(Map.of("AETHER_BENCH_RESULTS_DIR", "../../published-results"));
 
-        assertThat(dir).isEqualTo(Path.of("../../benchmark/results").toAbsolutePath().normalize());
+        assertThat(dir).isEqualTo(Path.of("../../published-results").toAbsolutePath().normalize());
     }
 
     @Test
