@@ -87,6 +87,17 @@ class ClaudeCodeSetupCommandTest {
     }
 
     @Test
+    void localScopeWritesTheUncommittedLocalSettingsFileWithoutTheCommitWarning() throws IOException {
+        CliRunner.Result result = CliRunner.run(env(Map.of()), "claude-code", "setup", "--key", "k", "--gateway-url", "http://gw", "--scope", "local");
+
+        Path local = home.resolve("repo/.claude/settings.local.json");
+        assertThat(Files.readString(local)).contains("\"ANTHROPIC_AUTH_TOKEN\": \"k\"");
+        assertThat(Files.exists(home.resolve("repo/.claude/settings.json"))).isFalse();
+        assertThat(Files.exists(userSettings())).isFalse();
+        assertThat(result.stderr()).doesNotContain("version control");
+    }
+
+    @Test
     void dryRunPrintsADiffWithTheTokenRedactedAndWritesNothing() throws IOException {
         write(userSettings(), "{\"model\": \"opus\"}\n");
 
