@@ -206,6 +206,41 @@ class CacheAdapterIntegrationTest {
         assertThat(hit.similarity()).isGreaterThanOrEqualTo(0.5);
     }
 
+    private ChatCompletionRequest thinkingRequestFor(String content) {
+        return new ChatCompletionRequest("mock", List.of(new ChatMessage("user", content)), false, null, List.of(), null,
+                new com.aether.gateway.core.domain.ThinkingConfig(2048));
+    }
+
+    @Test
+    void aThinkingRequestNeverGetsASemanticHitStoredByARequestWithoutThinking() {
+        String namespace = "ns-" + UUID.randomUUID();
+        cacheAdapter.store(namespace, requestFor("What's the capital of France?"), "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        CacheDecision decision = cacheAdapter.lookup(namespace, thinkingRequestFor("Can you tell me France's capital city?"), SEMANTIC, false);
+
+        assertThat(decision).isInstanceOf(CacheDecision.Miss.class);
+    }
+
+    @Test
+    void aReplyStoredByAThinkingRequestIsNeverASemanticHitForARequestWithoutThinking() {
+        String namespace = "ns-" + UUID.randomUUID();
+        cacheAdapter.store(namespace, thinkingRequestFor("What's the capital of France?"), "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        CacheDecision decision = cacheAdapter.lookup(namespace, requestFor("Can you tell me France's capital city?"), SEMANTIC, false);
+
+        assertThat(decision).isInstanceOf(CacheDecision.Miss.class);
+    }
+
+    @Test
+    void anIdenticalThinkingRequestIsStillAnExactHit() {
+        String namespace = "ns-" + UUID.randomUUID();
+        cacheAdapter.store(namespace, thinkingRequestFor("What's the capital of France?"), "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        CacheDecision decision = cacheAdapter.lookup(namespace, thinkingRequestFor("What's the capital of France?"), SEMANTIC, false);
+
+        assertThat(decision).isInstanceOf(CacheDecision.ExactHit.class);
+    }
+
     @Test
     void anEntityMismatchIsRejectedByTheGuardEvenIfSimilarityWouldOtherwisePass() {
         String namespace = "ns-" + UUID.randomUUID();
