@@ -85,7 +85,7 @@ class BudgetForecastServiceTest {
     @Test
     void forecastsAKeyFromItsMonthToDateUsageAndBudgets() {
         var captured = new Captured(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
-        UsageQueryPort usage = (from, to, groupBy) -> {
+        UsageQueryPort usage = (from, to, groupBy, apiKeyId) -> {
             captured.from().add(from);
             captured.to().add(to);
             captured.groupBy().add(groupBy);
@@ -107,7 +107,7 @@ class BudgetForecastServiceTest {
 
     @Test
     void aKeyWithNoTrafficThisMonthForecastsZero() {
-        var forecast = service(List.of(key("key-1", 10_000L, null, true)), (f, t, g) -> List.of(), new SetDedupe(), BudgetAlertNotifierPort.NONE)
+        var forecast = service(List.of(key("key-1", 10_000L, null, true)), (f, t, g, k) -> List.of(), new SetDedupe(), BudgetAlertNotifierPort.NONE)
                 .forecastFor("key-1").orElseThrow();
 
         assertThat(forecast.tokensToDate()).isZero();
@@ -117,13 +117,13 @@ class BudgetForecastServiceTest {
 
     @Test
     void anUnknownKeyHasNoForecast() {
-        assertThat(service(List.of(), (f, t, g) -> List.of(), new SetDedupe(), BudgetAlertNotifierPort.NONE).forecastFor("nope")).isEmpty();
+        assertThat(service(List.of(), (f, t, g, k) -> List.of(), new SetDedupe(), BudgetAlertNotifierPort.NONE).forecastFor("nope")).isEmpty();
     }
 
     @Test
     void forecastsEveryEnabledKey() {
         var forecasts = service(List.of(key("a", null, null, true), key("b", null, null, false), key("c", null, null, true)),
-                (f, t, g) -> List.of(), new SetDedupe(), BudgetAlertNotifierPort.NONE).forecastAll();
+                (f, t, g, k) -> List.of(), new SetDedupe(), BudgetAlertNotifierPort.NONE).forecastAll();
 
         assertThat(forecasts).extracting(f -> f.keyId()).containsExactly("a", "c");
     }
@@ -131,7 +131,7 @@ class BudgetForecastServiceTest {
     @Test
     void deliversEachCrossedThresholdOncePerKeyPerMonth() {
         List<BudgetAlert> delivered = new ArrayList<>();
-        var svc = service(List.of(key("key-1", 10_000L, null, true)), (f, t, g) -> List.of(usage("key-1", 8_000, 0, "0")),
+        var svc = service(List.of(key("key-1", 10_000L, null, true)), (f, t, g, k) -> List.of(usage("key-1", 8_000, 0, "0")),
                 new SetDedupe(), alert -> delivered.add(alert));
 
         svc.evaluateAlerts();
@@ -144,7 +144,7 @@ class BudgetForecastServiceTest {
     void aFailedDeliveryIsRetriedOnTheNextPass() {
         List<String> attempts = new ArrayList<>();
         var failFirstPass = new AtomicBoolean(true);
-        var svc = service(List.of(key("key-1", 10_000L, null, true)), (f, t, g) -> List.of(usage("key-1", 5_000, 0, "0")),
+        var svc = service(List.of(key("key-1", 10_000L, null, true)), (f, t, g, k) -> List.of(usage("key-1", 5_000, 0, "0")),
                 new SetDedupe(), alert -> {
                     attempts.add(alert.id());
                     return !failFirstPass.get();
@@ -161,7 +161,7 @@ class BudgetForecastServiceTest {
     @Test
     void disabledKeysAreNotAlerted() {
         List<BudgetAlert> delivered = new ArrayList<>();
-        service(List.of(key("key-1", 10_000L, null, false)), (f, t, g) -> List.of(usage("key-1", 9_000, 0, "0")),
+        service(List.of(key("key-1", 10_000L, null, false)), (f, t, g, k) -> List.of(usage("key-1", 9_000, 0, "0")),
                 new SetDedupe(), alert -> delivered.add(alert)).evaluateAlerts();
 
         assertThat(delivered).isEmpty();
@@ -169,7 +169,7 @@ class BudgetForecastServiceTest {
 
     @Test
     void failuresInTheAlertingPassAreContainedAndReported() {
-        UsageQueryPort broken = (f, t, g) -> {
+        UsageQueryPort broken = (f, t, g, k) -> {
             throw new IllegalStateException("db down");
         };
 
@@ -183,7 +183,7 @@ class BudgetForecastServiceTest {
         List<String> delivered = new ArrayList<>();
         var dedupe = new SetDedupe();
         var svc = service(List.of(key("bad", 10_000L, null, true), key("good", 10_000L, null, true)),
-                (f, t, g) -> List.of(usage("bad", 5_000, 0, "0"), usage("good", 5_000, 0, "0")),
+                (f, t, g, k) -> List.of(usage("bad", 5_000, 0, "0"), usage("good", 5_000, 0, "0")),
                 dedupe, alert -> {
                     if (alert.keyId().equals("bad")) {
                         throw new IllegalStateException("boom");

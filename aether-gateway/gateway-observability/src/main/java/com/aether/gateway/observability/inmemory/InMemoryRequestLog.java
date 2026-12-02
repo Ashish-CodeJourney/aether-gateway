@@ -9,6 +9,7 @@ import com.aether.gateway.core.port.SessionQueryPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.UsageAggregator;
 
+import java.util.Optional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -59,8 +60,8 @@ public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, 
     }
 
     @Override
-    public List<UsageAggregate> query(Instant from, Instant to, String groupBy) {
-        return UsageAggregator.aggregate(snapshot(), from, to, groupBy);
+    public List<UsageAggregate> query(Instant from, Instant to, String groupBy, Optional<UUID> apiKeyId) {
+        return UsageAggregator.aggregate(snapshot(), from, to, groupBy, apiKeyId);
     }
 
     @Override

@@ -4,6 +4,8 @@ import com.aether.gateway.core.domain.UsageAggregate;
 import com.aether.gateway.core.port.UsageQueryPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+import java.util.UUID;
+import java.util.Optional;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -26,7 +28,7 @@ public class JdbcUsageQueryRepository implements UsageQueryPort {
     }
 
     @Override
-    public List<UsageAggregate> query(Instant from, Instant to, String groupBy) {
+    public List<UsageAggregate> query(Instant from, Instant to, String groupBy, Optional<UUID> apiKeyId) {
         String column = GROUP_BY_COLUMNS.get(groupBy);
         if (column == null) {
             throw new IllegalArgumentException("Unknown groupBy value: " + groupBy + " (expected one of " + GROUP_BY_COLUMNS.keySet() + ")");
@@ -39,10 +41,11 @@ public class JdbcUsageQueryRepository implements UsageQueryPort {
                                COALESCE(SUM(cost_usd), 0) AS cost_usd,
                                COALESCE(SUM(saved_usd), 0) AS saved_usd
                         FROM request_log
-                        WHERE created_at >= :from AND created_at < :to
+                        WHERE created_at >= :from AND created_at < :to%s
                         GROUP BY %s
                         ORDER BY cost_usd DESC
-                        """.formatted(column, column))
+                        """.formatted(column, apiKeyId.isPresent() ? " AND api_key_id = :apiKeyId" : "", column))
+                .params(apiKeyId.map(id -> Map.<String, Object>of("apiKeyId", id)).orElse(Map.of()))
                 .param("from", Timestamp.from(from))
                 .param("to", Timestamp.from(to))
                 .query((rs, rowNum) -> new UsageAggregate(
