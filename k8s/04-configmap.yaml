@@ -63,12 +63,14 @@ data:
       #     threshold: 0.94
       #     ttl: 6h
   cost-model.yaml: |
-    # Per-(provider, model) price per 1,000,000 tokens, kept in step with
-    # aether-gateway/cost-model.yaml (see docs/design/cost-model.md).
-    # Mock prices are illustrative; real prices are each vendor's
-    # published rates at the time of writing - check current pricing
-    # before relying on them. Read at startup: roll the Deployment after
-    # changing a price.
+    # Price per 1,000,000 tokens for each (provider, model) pair; the model
+    # is the upstream model a route's chain member runs, not the route alias.
+    # Edit this file and apply it without a restart:
+    #   curl -X POST localhost:8080/admin/cost-model/reload -H "X-Aether-Admin-Key: ..."
+    # A missing or invalid file is rejected with 400 and the previous prices
+    # stay in force. Prices for "mock" are illustrative ($0.50/$1.50 per 1M,
+    # easy to check by hand); real providers' prices are from each vendor's
+    # published rates - check current pricing before relying on them.
     models:
       - provider: mock-primary
         model: mock
@@ -78,22 +80,37 @@ data:
         model: mock
         inputPricePerMillion: 0.50
         outputPricePerMillion: 1.50
+      # Real providers, priced per each vendor's published rates at the time
+      # of writing - check current pricing before relying on these numbers.
       - provider: gemini-main
         model: gemini-flash-latest
         inputPricePerMillion: 0.075
         outputPricePerMillion: 0.30
+      # cacheWritePricePerMillion / cacheReadPricePerMillion price a
+      # provider's prompt cache (Anthropic cache_creation_input_tokens and
+      # cache_read_input_tokens). Both are optional and default to
+      # inputPricePerMillion when absent.
+      - provider: anthropic-main
+        model: claude-sonnet-4-5
+        inputPricePerMillion: 3.00
+        outputPricePerMillion: 15.00
+        cacheWritePricePerMillion: 3.75
+        cacheReadPricePerMillion: 0.30
       - provider: openai
         model: gpt-4o-mini
         inputPricePerMillion: 0.15
         outputPricePerMillion: 0.60
-      # Embedding models: input price only, an embedding has no
-      # completion tokens. The provider name must match a provider in
-      # routing.yaml above.
-      - provider: openai
+      # Embedding models use the same entry shape: input price only, output
+      # always 0 (an embedding has no completion tokens). Prices are
+      # OpenAI's published rates; the provider name must match a provider
+      # in routing.yaml (here the commented-out "openai-main" example).
+      # /v1/embeddings looks an entry up by the chain member's upstream
+      # model first, then by the route alias; unpriced models cost 0.
+      - provider: openai-main
         model: text-embedding-3-small
         inputPricePerMillion: 0.02
         outputPricePerMillion: 0.0
-      - provider: openai
+      - provider: openai-main
         model: text-embedding-3-large
         inputPricePerMillion: 0.13
         outputPricePerMillion: 0.0
