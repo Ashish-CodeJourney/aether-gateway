@@ -144,7 +144,7 @@ file in `gateway-acceptance-tests/src/test/resources/features/`.
 |---|---|---|
 | F9.1 | API keys are stored as salted hashes, never plaintext | `ApiKeyHasher` |
 | F9.2 | `routing.yaml` names the environment variable holding a provider credential, never the credential - the file stays safe to commit | `routing.yaml` |
-| F9.3 | Provider base URLs are validated against private and loopback address ranges (SSRF) | `ProviderBaseUrlValidator`, `m9_ssrf_protection.feature` |
+| F9.3 | Provider base URLs (and Vertex service-account `token_uri` values) are validated against private and loopback address ranges (SSRF); Vertex `token_uri` also requires `https` and an allow-listed host | `ProviderBaseUrlValidator`, `VertexTokenUriValidator`, `m9_ssrf_protection.feature` |
 | F9.4 | Malformed requests surface as 4xx with an RFC 9457 body, not 500 | `ChatCompletionController` |
 | F9.5 | Anonymous requests, where enabled, are rate-limited per source IP | `IpRateLimitPort`. Anonymous access is off by default - see [Usage](../usage.md#authentication) |
 

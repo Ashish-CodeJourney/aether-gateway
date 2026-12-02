@@ -73,6 +73,11 @@ aether:
   telemetry:
     genai:
       capture-content: ${AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT:false}
+  providers:
+    vertex:
+      # Hosts allowed in a Vertex service-account key's token_uri. Always
+      # requires https; each host also goes through the F9.3 SSRF check.
+      allowed-token-hosts: ${AETHER_PROVIDERS_VERTEX_ALLOWED_TOKEN_HOSTS:oauth2.googleapis.com}
   budget-alerts:
     webhook-urls: ${AETHER_BUDGET_ALERTS_WEBHOOK_URLS:}
     slack-webhook-urls: ${AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS:}

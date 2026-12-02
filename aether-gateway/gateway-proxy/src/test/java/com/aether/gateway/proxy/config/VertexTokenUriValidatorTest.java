@@ -27,9 +27,14 @@ class VertexTokenUriValidatorTest {
 
     @Test
     void rejectsATokenUriThatPointsAtAPrivateAddress() {
-        assertThatThrownBy(() -> validator.validate("https://127.0.0.1/token"))
+        // Host is allow-listed so the failure is the shared SSRF check, not
+        // the allow-list — the same private-range gate as provider base URLs.
+        var allowingLoopback = new VertexTokenUriValidator(List.of("127.0.0.1"));
+
+        assertThatThrownBy(() -> allowingLoopback.validate("https://127.0.0.1/token"))
                 .isInstanceOf(SsrfProtectionException.class)
-                .hasMessageContaining("127.0.0.1");
+                .hasMessageContaining("127.0.0.1")
+                .hasMessageContaining("private");
     }
 
     @Test
@@ -42,9 +47,9 @@ class VertexTokenUriValidatorTest {
 
     @Test
     void acceptsAnExtraHostWhenConfigured() {
-        var withExtra = new VertexTokenUriValidator(List.of("oauth2.googleapis.com", "tokens.example.com"));
+        var withExtra = new VertexTokenUriValidator(List.of("oauth2.googleapis.com", "example.com"));
 
-        assertThatCode(() -> withExtra.validate("https://tokens.example.com/token"))
+        assertThatCode(() -> withExtra.validate("https://example.com/token"))
                 .doesNotThrowAnyException();
     }
 

@@ -54,7 +54,11 @@ Implement these in `gateway-providers` with the JDK only:
 
 Credentials are referenced by environment variable name in
 `routing.yaml`, never inline (F9.2), and base URLs still pass the
-F9.3 SSRF check.
+F9.3 SSRF check. A Vertex service-account key's `token_uri` is checked
+the same way when the key is loaded: `https` only, host allow-listed
+(default `oauth2.googleapis.com`; override with
+`AETHER_PROVIDERS_VERTEX_ALLOWED_TOKEN_HOSTS`), and no private or
+reserved resolved address.
 
 ## Consequences
 

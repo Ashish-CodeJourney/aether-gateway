@@ -188,7 +188,12 @@ routes:
   a variable holding either the service-account JSON itself or a path to
   the JSON file. Access tokens are minted from the key (JWT bearer grant
   against the key's `token_uri`) and cached until 60 seconds before
-  expiry.
+  expiry. The key's `token_uri` must be `https`, its host must be on the
+  allow-list (`aether.providers.vertex.allowed-token-hosts` /
+  `AETHER_PROVIDERS_VERTEX_ALLOWED_TOKEN_HOSTS`, default
+  `oauth2.googleapis.com`), and it goes through the same F9.3 SSRF check
+  as provider base URLs — a private or reserved address fails at startup
+  (or on route reload) with a clear message.
 - Both default `baseUrl` from `region` when omitted, and the resulting
   URL goes through the same F9.3 SSRF check as any other provider.
 - Like the `anthropic` adapter, neither has been run against the live

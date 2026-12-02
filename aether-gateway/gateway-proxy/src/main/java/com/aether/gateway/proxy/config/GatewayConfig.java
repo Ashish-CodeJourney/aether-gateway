@@ -142,6 +142,12 @@ public class GatewayConfig {
     @Value("${aether.providers.anthropic.auto-cache-system-min-chars:0}")
     private int anthropicAutoCacheSystemMinChars;
 
+    // Comma-separated hosts allowed in a Vertex service-account token_uri
+    // (default: Google's oauth2 endpoint). Checked with https + F9.3 SSRF
+    // when the key is loaded.
+    @Value("${aether.providers.vertex.allowed-token-hosts:oauth2.googleapis.com}")
+    private String allowedVertexTokenHosts;
+
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath) {
@@ -196,12 +202,14 @@ public class GatewayConfig {
         return new AwsCredentials(accessKeyId, secretAccessKey, envOrNull(cloud.awsSessionTokenEnvVar()));
     }
 
-    private static ServiceAccountTokenSource vertexTokens(CloudSettings cloud) {
+    private ServiceAccountTokenSource vertexTokens(CloudSettings cloud) {
         String serviceAccount = envOrNull(cloud.serviceAccountEnvVar());
         if (serviceAccount == null) {
             return null;
         }
-        return new ServiceAccountTokenSource(ServiceAccountKey.fromEnvValue(serviceAccount), Clock.systemUTC(), RestClient.builder());
+        ServiceAccountKey key = ServiceAccountKey.fromEnvValue(serviceAccount);
+        VertexTokenUriValidator.fromCsv(allowedVertexTokenHosts).validate(key.tokenUri());
+        return new ServiceAccountTokenSource(key, Clock.systemUTC(), RestClient.builder());
     }
 
     private static String envOrNull(String envVarName) {

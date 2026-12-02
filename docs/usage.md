@@ -313,6 +313,8 @@ Alerts fire when usage crosses a threshold percentage of either budget, and when
 
 Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
 
+A Vertex provider's service-account key is checked the same way when it is loaded: its `token_uri` must be `https`, the host must be on `AETHER_PROVIDERS_VERTEX_ALLOWED_TOKEN_HOSTS` (default `oauth2.googleapis.com`), and a URI that resolves to a private, loopback or link-local address stops the gateway at startup (or rejects a route reload) with a clear message.
+
 ## Deploying
 
 Docker Compose (above) is a complete, legitimate deployment target for a single host. For Kubernetes specifically - graceful rolling updates that don't break in-flight streams, autoscaling on the right signal, and the manifests themselves - see [Kubernetes deployment](/docs/design/kubernetes-deployment).
