@@ -105,7 +105,7 @@ class CostReportCommandTest {
 
             assertThat(result.exitCode()).isZero();
             assertThat(result.stdout()).isEqualTo("k-1\t1\t1\t1\t0.5\t0\n");
-            assertThat(query(server)).containsEntry("groupBy", "key");
+            assertThat(query(server)).containsEntry("groupBy", "key").containsEntry("apiKeyId", "k-1");
         }
     }
 
@@ -120,13 +120,15 @@ class CostReportCommandTest {
     }
 
     @Test
-    void keyFilterCombinedWithAnotherGroupingIsAUsageError() {
-        try (StubAdminServer server = StubAdminServer.start()) {
+    void keyFilterCanBeCombinedWithAnotherGroupingAndIsAppliedByTheGateway() {
+        String keys = "[{\"id\":\"k-1\",\"name\":\"ci\"}]";
+        String usage = "[{\"groupValue\":\"gpt\",\"requestCount\":3,\"inputTokens\":30,\"outputTokens\":9,\"costUsd\":0.4,\"savedUsd\":0}]";
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", 200, keys).on("GET", "/admin/usage", 200, usage)) {
             CliRunner.Result result = CliRunner.run(env(server, false), "cost", "report", "--key", "ci", "--group-by", "model");
 
-            assertThat(result.exitCode()).isEqualTo(2);
-            assertThat(result.stderr()).contains("--group-by key");
-            assertThat(server.requests()).isEmpty();
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stdout()).isEqualTo("gpt\t3\t30\t9\t0.4\t0\n");
+            assertThat(query(server)).containsEntry("groupBy", "model").containsEntry("apiKeyId", "k-1");
         }
     }
 
