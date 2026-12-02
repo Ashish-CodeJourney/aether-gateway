@@ -35,7 +35,7 @@ class ThresholdSweepTest {
     @Test
     void sweepsThresholdsAgainstTheRealCorpusAndWritesAReport() throws IOException {
         Path corpusDir = Path.of("../../benchmark/corpus").toAbsolutePath().normalize();
-        Path resultsDir = Path.of("../../benchmark/results").toAbsolutePath().normalize();
+        Path resultsDir = resultsDirectory();
         Files.createDirectories(resultsDir);
 
         List<Pair> nearDuplicates = loadPairs(corpusDir.resolve("near-duplicates.jsonl"));
@@ -194,5 +194,11 @@ class ThresholdSweepTest {
             }
         }
         return pairs;
+    }
+
+    private static Path resultsDirectory() {
+        String configured = System.getenv("AETHER_BENCH_RESULTS_DIR");
+        String dir = configured == null || configured.isBlank() ? "build/bench-results" : configured;
+        return Path.of(dir).toAbsolutePath().normalize();
     }
 }
