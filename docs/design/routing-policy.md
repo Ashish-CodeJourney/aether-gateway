@@ -188,7 +188,10 @@ routes:
   a variable holding either the service-account JSON itself or a path to
   the JSON file. Access tokens are minted from the key (JWT bearer grant
   against the key's `token_uri`) and cached until 60 seconds before
-  expiry.
+  expiry. The key's `token_uri` must use `https` and its host must be
+  `oauth2.googleapis.com` or one listed in `AETHER_VERTEX_TOKEN_HOSTS`
+  (comma-separated); it also goes through the F9.3 private-address
+  check. A key that fails either check stops the provider from loading.
 - Both default `baseUrl` from `region` when omitted, and the resulting
   URL goes through the same F9.3 SSRF check as any other provider.
 - Like the `anthropic` adapter, neither has been run against the live
