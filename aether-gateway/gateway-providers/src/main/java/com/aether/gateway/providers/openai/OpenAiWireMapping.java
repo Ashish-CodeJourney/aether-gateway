@@ -47,7 +47,8 @@ public final class OpenAiWireMapping {
                 .toList();
         JsonNode toolChoice = request.toolChoice() == null ? null : RAW_JSON.readTree(request.toolChoice());
         WireStreamOptions streamOptions = stream ? new WireStreamOptions(true) : null;
-        return new WireChatCompletionRequest(request.model(), messages, stream, tools, toolChoice, streamOptions);
+        String reasoningEffort = request.thinking() == null ? null : request.thinking().effort();
+        return new WireChatCompletionRequest(request.model(), messages, stream, tools, toolChoice, streamOptions, reasoningEffort);
     }
 
     private static WireChatMessage toWireMessage(ChatMessage message) {
