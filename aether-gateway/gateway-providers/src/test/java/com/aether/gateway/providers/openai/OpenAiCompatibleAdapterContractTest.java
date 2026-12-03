@@ -276,6 +276,36 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(body.has("seed")).isFalse();
     }
 
+    private static ChatCompletionRequest formatted(com.aether.gateway.core.domain.ResponseFormat format) {
+        return new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), false, null, List.of(), null, null,
+                com.aether.gateway.core.domain.GenerationOptions.NONE, format);
+    }
+
+    @Test
+    void sendsAJsonSchemaResponseFormatInOpenAiShape() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonSchema(
+                "weather", "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}", true)));
+
+        assertThat(sentBody().get("response_format")).isEqualTo(JSON.readTree("""
+                {"type":"json_schema","json_schema":{"name":"weather","strict":true,
+                 "schema":{"type":"object","properties":{"city":{"type":"string"}}}}}
+                """));
+    }
+
+    @Test
+    void sendsJsonObjectModeAndNothingForPlainText() throws InterruptedException {
+        server.enqueue(successResponse());
+        server.enqueue(successResponse());
+
+        adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonObject()));
+        assertThat(sentBody().get("response_format")).isEqualTo(JSON.readTree("{\"type\":\"json_object\"}"));
+
+        adapter.invoke(formatted(com.aether.gateway.core.domain.ResponseFormat.TEXT));
+        assertThat(sentBody().has("response_format")).isFalse();
+    }
+
     @Test
     void returnsTheAssistantsToolCallsAndToolCallsFinishReason() {
         server.enqueue(jsonResponse(200, """
