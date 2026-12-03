@@ -306,10 +306,11 @@ public class GeminiAdapter implements ProviderAdapter {
     }
 
     private static Usage toUsage(WireGeminiUsageMetadata usageMeta) {
-        return Usage.of(
-                usageMeta.promptTokenCount() != null ? usageMeta.promptTokenCount() : 0,
-                (usageMeta.candidatesTokenCount() != null ? usageMeta.candidatesTokenCount() : 0)
-                        + (usageMeta.thoughtsTokenCount() != null ? usageMeta.thoughtsTokenCount() : 0));
+        int prompt = usageMeta.promptTokenCount() != null ? usageMeta.promptTokenCount() : 0;
+        int cached = usageMeta.cachedContentTokenCount() != null ? usageMeta.cachedContentTokenCount() : 0;
+        int completion = (usageMeta.candidatesTokenCount() != null ? usageMeta.candidatesTokenCount() : 0)
+                + (usageMeta.thoughtsTokenCount() != null ? usageMeta.thoughtsTokenCount() : 0);
+        return Usage.withCache(prompt - cached, completion, 0, cached);
     }
 
     /** Gemini's finishReason values ("STOP", "MAX_TOKENS", ...) are uppercase; normalise to the OpenAI-style lowercase the rest of this project's domain model expects. */
