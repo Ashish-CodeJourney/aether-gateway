@@ -8,10 +8,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
 
+const parseReasoningBudget = (text: string): number | undefined =>
+  text.trim() === '' ? undefined : Number(text)
+
 export function KeysScreen() {
   const api = useAdminApi()
   const queryClient = useQueryClient()
   const [newKeyName, setNewKeyName] = useState('')
+  const [newKeyReasoningBudget, setNewKeyReasoningBudget] = useState('')
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
 
   const keysQuery = useQuery({
@@ -20,10 +24,15 @@ export function KeysScreen() {
   })
 
   const createMutation = useMutation({
-    mutationFn: () => api.createApiKey({ name: newKeyName, tags: [] }),
+    mutationFn: () => api.createApiKey({
+        name: newKeyName,
+        tags: [],
+        max_reasoning_budget_tokens: parseReasoningBudget(newKeyReasoningBudget),
+      }),
     onSuccess: (created) => {
       setRevealedKey(created.raw_key)
       setNewKeyName('')
+      setNewKeyReasoningBudget('')
       queryClient.invalidateQueries({ queryKey: ['api-keys'] })
     },
     onError: (error) => toast.error(`Failed to create key: ${error.message}`),
@@ -52,6 +61,14 @@ export function KeysScreen() {
             placeholder="Key name"
             value={newKeyName}
             onChange={(e) => setNewKeyName(e.target.value)}
+          />
+          <Input
+            type="number"
+            min={0}
+            placeholder="Max reasoning budget (tokens, optional)"
+            aria-label="Maximum reasoning budget in tokens"
+            value={newKeyReasoningBudget}
+            onChange={(e) => setNewKeyReasoningBudget(e.target.value)}
           />
           <Button
             disabled={!newKeyName || createMutation.isPending}
@@ -87,6 +104,7 @@ export function KeysScreen() {
                   <TableHead>Name</TableHead>
                   <TableHead>Prefix</TableHead>
                   <TableHead>RPS limit</TableHead>
+                  <TableHead>Max reasoning budget</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Actions</TableHead>
                 </TableRow>
@@ -99,6 +117,7 @@ export function KeysScreen() {
                       <code>{key.key_prefix}...</code>
                     </TableCell>
                     <TableCell>{key.rps_limit ?? '-'}</TableCell>
+                    <TableCell>{key.max_reasoning_budget_tokens ?? '-'}</TableCell>
                     <TableCell>
                       <Badge variant={key.enabled ? 'default' : 'secondary'}>{key.enabled ? 'enabled' : 'disabled'}</Badge>
                     </TableCell>
@@ -118,7 +137,7 @@ export function KeysScreen() {
                 ))}
                 {keysQuery.data.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center text-muted-foreground">
+                    <TableCell colSpan={6} className="text-center text-muted-foreground">
                       No API keys yet.
                     </TableCell>
                   </TableRow>

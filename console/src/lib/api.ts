@@ -52,6 +52,7 @@ export interface ApiKeySummary {
   monthly_usd_budget: string | null
   enabled: boolean
   created_at: string
+  max_reasoning_budget_tokens: number | null
 }
 
 export interface CreatedApiKey {
@@ -140,9 +141,9 @@ export interface PromptVersionResponse {
 export function createAdminApi(gatewayUrl: string, adminKey: string) {
   return {
     listApiKeys: () => request<ApiKeySummary[]>(gatewayUrl, adminKey, '/admin/api-keys'),
-    createApiKey: (body: { name: string; tags: string[]; rps_limit?: number; concurrency_limit?: number; monthly_token_budget?: number }) =>
+    createApiKey: (body: { name: string; tags: string[]; rps_limit?: number; concurrency_limit?: number; monthly_token_budget?: number; max_reasoning_budget_tokens?: number }) =>
       request<CreatedApiKey>(gatewayUrl, adminKey, '/admin/api-keys', { method: 'POST', body: JSON.stringify(body) }),
-    updateApiKey: (id: string, body: { enabled?: boolean }) =>
+    updateApiKey: (id: string, body: { enabled?: boolean; max_reasoning_budget_tokens?: number }) =>
       request<ApiKeySummary>(gatewayUrl, adminKey, `/admin/api-keys/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     deleteApiKey: (id: string) =>
       request<void>(gatewayUrl, adminKey, `/admin/api-keys/${id}`, { method: 'DELETE' }),
