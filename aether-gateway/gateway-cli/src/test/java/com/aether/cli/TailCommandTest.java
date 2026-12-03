@@ -161,10 +161,74 @@ class TailCommandTest {
         String older = Arrays.stream(new int[]{2, 1}).mapToObj(i -> entry("a-" + i, "k", "m", "2026-11-30T10:00:0" + i + "Z")).collect(Collectors.joining(","));
         String newer = Arrays.stream(new int[]{4, 3}).mapToObj(i -> entry("b-" + i, "k", "m", "2026-11-30T10:00:0" + i + "Z")).collect(Collectors.joining(","));
         try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/requests", sequence("[" + older + "]", "[" + newer + "]"))) {
-            CliRunner.Result result = CliRunner.run(env(server, 2, new ArrayList<>()), "tail", "--limit", "2");
+            CliRunner.Result result = CliRunner.run(env(server, 2, new ArrayList<>()), "tail", "--limit", "2", "--max-pages", "1");
 
             assertThat(ids(result.stdout())).containsExactly("a-1", "a-2", "b-3", "b-4");
             assertThat(result.stderr()).contains("may have been missed");
+        }
+    }
+
+    @Test
+    void pagesBackUntilItReachesAnEntryAlreadySeenSoNothingIsSkipped() {
+        String a1 = entry("a-1", "k", "m", "2026-11-30T10:00:01Z");
+        String a2 = entry("a-2", "k", "m", "2026-11-30T10:00:02Z");
+        String c3 = entry("c-3", "k", "m", "2026-11-30T10:00:03Z");
+        String c4 = entry("c-4", "k", "m", "2026-11-30T10:00:04Z");
+        String c5 = entry("c-5", "k", "m", "2026-11-30T10:00:05Z");
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/requests",
+                sequence(newestFirst(a2, a1), newestFirst(c5, c4), newestFirst(c3, a2)))) {
+            CliRunner.Result result = CliRunner.run(env(server, 2, new ArrayList<>()), "tail", "--limit", "2");
+
+            assertThat(ids(result.stdout())).containsExactly("a-1", "a-2", "c-3", "c-4", "c-5");
+            assertThat(result.stderr()).doesNotContain("may have been missed");
+            assertThat(server.requests()).extracting(StubAdminServer.Recorded::query).containsExactly(
+                    "limit=2", "limit=2", "limit=2&before=2026-11-30T10:00:04Z&beforeId=c-4");
+        }
+    }
+
+    @Test
+    void aShortOlderPageEndsPagingWithoutAWarning() {
+        String a1 = entry("a-1", "k", "m", "2026-11-30T10:00:01Z");
+        String a2 = entry("a-2", "k", "m", "2026-11-30T10:00:02Z");
+        String c4 = entry("c-4", "k", "m", "2026-11-30T10:00:04Z");
+        String c5 = entry("c-5", "k", "m", "2026-11-30T10:00:05Z");
+        String c3 = entry("c-3", "k", "m", "2026-11-30T10:00:03Z");
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/requests",
+                sequence(newestFirst(a2, a1), newestFirst(c5, c4), newestFirst(c3)))) {
+            CliRunner.Result result = CliRunner.run(env(server, 2, new ArrayList<>()), "tail", "--limit", "2");
+
+            assertThat(ids(result.stdout())).containsExactly("a-1", "a-2", "c-3", "c-4", "c-5");
+            assertThat(result.stderr()).doesNotContain("may have been missed");
+            assertThat(server.requests()).hasSize(3);
+        }
+    }
+
+    @Test
+    void stopsPagingAtMaxPagesAndWarns() {
+        AtomicInteger calls = new AtomicInteger();
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/requests", () -> {
+            int n = calls.getAndIncrement();
+            return new StubAdminServer.Reply(200, newestFirst(
+                    entry("e-" + (2 * n + 1), "k", "m", "2026-11-30T10:00:%02dZ".formatted(50 - 2 * n)),
+                    entry("e-" + (2 * n + 2), "k", "m", "2026-11-30T10:00:%02dZ".formatted(49 - 2 * n))));
+        })) {
+            CliRunner.Result result = CliRunner.run(env(server, 2, new ArrayList<>()), "tail", "--limit", "2", "--max-pages", "3");
+
+            assertThat(server.requests()).hasSize(4);
+            assertThat(result.stderr()).contains("may have been missed");
+            assertThat(ids(result.stdout())).hasSize(8);
+        }
+    }
+
+    @Test
+    void theFirstPollDoesNotPageBack() {
+        String a1 = entry("a-1", "k", "m", "2026-11-30T10:00:01Z");
+        String a2 = entry("a-2", "k", "m", "2026-11-30T10:00:02Z");
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/requests", 200, newestFirst(a2, a1))) {
+            CliRunner.Result result = CliRunner.run(env(server, 1, new ArrayList<>()), "tail", "--limit", "2");
+
+            assertThat(server.requests()).hasSize(1);
+            assertThat(ids(result.stdout())).containsExactly("a-1", "a-2");
         }
     }
 }
