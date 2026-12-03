@@ -7,6 +7,8 @@ import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
+import io.micrometer.tracing.test.simple.SimpleSpanBuilder;
 import io.micrometer.tracing.test.simple.SimpleSpan;
 import io.micrometer.tracing.test.simple.SimpleTracer;
 import org.junit.jupiter.api.Test;
@@ -97,6 +99,21 @@ class MicrometerGenAiTelemetryTest {
         return Instant.ofEpochMilli(span.getEndTimestamp().toEpochMilli() / 1000);
     }
 
+    private static final class ParentRecordingTracer extends SimpleTracer {
+        private final List<TraceContext> parents = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public SimpleSpanBuilder spanBuilder() {
+            return new SimpleSpanBuilder(this) {
+                @Override
+                public Span.Builder setParent(TraceContext context) {
+                    parents.add(context);
+                    return super.setParent(context);
+                }
+            };
+        }
+    }
+
     @Test
     void recordingAFinishedOperationNoLongerInventsAttemptSpansFromItsFailoverChain() {
         var f = fixture(false);
@@ -109,7 +126,7 @@ class MicrometerGenAiTelemetryTest {
     @Test
     void eachProviderAttemptIsAChildSpanTimedFromItsOwnStartToItsOwnEnd() {
         var clock = new SteppingClock();
-        var tracer = new SimpleTracer();
+        var tracer = new ParentRecordingTracer();
         var telemetry = new MicrometerGenAiTelemetry(tracer, new SimpleMeterRegistry(), clock, false);
 
         var request = telemetry.start("chat", "gpt-4o");
@@ -127,6 +144,7 @@ class MicrometerGenAiTelemetryTest {
         var failed = spanNamed(tracer, "attempt anthropic");
         var served = spanNamed(tracer, "attempt openai");
         assertThat(parent.getStartTimestamp()).isEqualTo(NOW);
+        assertThat(tracer.parents).containsExactly(parent.context(), parent.context());
         assertThat(failed.getParentId()).isEqualTo(parent.context().spanId());
         assertThat(served.getParentId()).isEqualTo(parent.context().spanId());
         assertThat(failed.getStartTimestamp()).isEqualTo(NOW.plusMillis(5));
