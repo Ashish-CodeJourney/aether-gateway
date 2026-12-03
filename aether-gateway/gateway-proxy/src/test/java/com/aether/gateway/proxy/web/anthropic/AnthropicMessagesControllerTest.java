@@ -131,6 +131,20 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
+    void tracksAnAgentSessionLikeTheChatEndpoint() {
+        when(chatCompletionUseCase.complete(any())).thenReturn(completion(new ChatMessage("assistant", "hi"), "stop"));
+
+        client().post().uri("/v1/messages")
+                .header("x-api-key", KNOWN_KEY)
+                .header("X-Aether-Session-Id", "agent-run-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request(false))
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().exists("X-Aether-Session-Cost-USD");
+    }
+
+    @Test
     void acceptsTheKeyAsABearerTokenToo() {
         when(chatCompletionUseCase.complete(any())).thenReturn(completion(new ChatMessage("assistant", "hi"), "stop"));
 
