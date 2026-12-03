@@ -38,6 +38,12 @@ public final class AnthropicRequestTranslation {
                 null,
                 toolChoice(request.path("tool_choice")),
                 request.hasNonNull("thinking") ? request.get("thinking") : null,
+                null,
+                request.path("max_tokens").isInt() ? request.path("max_tokens").asInt() : null,
+                null,
+                request.hasNonNull("stop_sequences") ? request.get("stop_sequences") : null,
+                request.path("top_p").isNumber() ? request.path("top_p").asDouble() : null,
+                request.path("top_k").isInt() ? request.path("top_k").asInt() : null,
                 null);
     }
 
