@@ -1012,7 +1012,7 @@ public class ChatCompletionController {
 
         genAiTelemetry.record(new GenAiOperation(
                 "chat", attributedProvider, domainRequest.model(), response != null ? response.model() : null,
-                inputTokens, outputTokens, finishReasons(response), domainRequest.temperature(), null,
+                inputTokens, outputTokens, finishReasons(response), domainRequest.temperature(), domainRequest.options().maxTokens(),
                 costUsd, cacheOutcomeLabel, attemptCount, failoverChain, status, totalMs,
                 inputContent(domainRequest), outputContent(response)));
 
