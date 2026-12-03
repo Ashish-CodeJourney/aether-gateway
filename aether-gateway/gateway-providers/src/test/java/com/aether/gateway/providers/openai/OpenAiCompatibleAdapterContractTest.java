@@ -195,6 +195,42 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void reportsCachedPromptTokensAsCacheReadsWithinThePromptTokens() {
+        server.enqueue(jsonResponse(200, """
+                {"id":"c1","object":"chat.completion","created":1,"model":"test-model",
+                 "choices":[{"index":0,"message":{"role":"assistant","content":"Hi"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":1000,"completion_tokens":10,"total_tokens":1010,
+                          "prompt_tokens_details":{"cached_tokens":800}}}
+                """));
+
+        var usage = ((com.aether.gateway.core.domain.ProviderResponse.Completion) adapter.invoke(plainRequest(false))).response().usage();
+
+        assertThat(usage.promptTokens()).isEqualTo(1000);
+        assertThat(usage.cacheReadTokens()).isEqualTo(800);
+        assertThat(usage.uncachedInputTokens()).isEqualTo(200);
+        assertThat(usage.completionTokens()).isEqualTo(10);
+    }
+
+    @Test
+    void reportsCachedPromptTokensFromTheFinalStreamedUsageChunk() {
+        server.enqueue(new MockResponse().setResponseCode(200).setHeader("Content-Type", "text/event-stream").setBody("""
+                data:{"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"stop"}]}
+
+                data:{"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":500,"completion_tokens":3,"total_tokens":503,"prompt_tokens_details":{"cached_tokens":400}}}
+
+                data:[DONE]
+
+                """));
+
+        var chunks = reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(plainRequest(true))).collectList().block();
+
+        var usage = chunks.stream().map(com.aether.gateway.core.domain.ProviderResponse.StreamChunk::usage)
+                .filter(java.util.Objects::nonNull).reduce((a, b) -> b).orElseThrow();
+        assertThat(usage.promptTokens()).isEqualTo(500);
+        assertThat(usage.cacheReadTokens()).isEqualTo(400);
+    }
+
+    @Test
     void returnsTheAssistantsToolCallsAndToolCallsFinishReason() {
         server.enqueue(jsonResponse(200, """
                 {
