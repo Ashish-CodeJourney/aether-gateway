@@ -1,5 +1,7 @@
 package com.aether.gateway.admin.web;
 
+import com.aether.gateway.core.domain.ApiKeySummary;
+import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionLimits;
 import com.aether.gateway.core.domain.SessionSummary;
@@ -18,6 +20,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
 
 class SessionAdminControllerTest {
 
@@ -63,7 +67,9 @@ class SessionAdminControllerTest {
         var sessions = new FakeSessions(
                 List.of(new SessionSummary("run-1", 2, 200, 40, new BigDecimal("0.003000"), START, START.plusSeconds(90))),
                 List.of(turn(START, "claude-haiku-5-5", List.of()), turn(START.plusSeconds(90), "claude-sonnet-5", List.of("search", "fetch"))));
-        return WebTestClient.bindToController(new SessionAdminController(sessions, limits, Schedulers.immediate())).build();
+        ApiKeyAdminPort keys = mock(ApiKeyAdminPort.class);
+        when(keys.list()).thenReturn(List.of(new ApiKeySummary(KEY.toString(), "agent", "aeth_abc", List.of(), null, null, null, null, true, START)));
+        return WebTestClient.bindToController(new SessionAdminController(sessions, limits, keys, Schedulers.immediate())).build();
     }
 
     @Test
@@ -136,6 +142,23 @@ class SessionAdminControllerTest {
                 .expectBody()
                 .jsonPath("$.maxTurns").isEqualTo(20)
                 .jsonPath("$.maxSpendUsd").isEqualTo(2.5);
+    }
+
+    @Test
+    void sessionLimitsForAKeyThatDoesNotExistAreNotFoundAndNotStored() {
+        UUID unknown = UUID.fromString("6a2f4c1e-0000-4000-8000-0000000000ff");
+        WebTestClient client = client();
+
+        client.put().uri("/admin/api-keys/{id}/session-limits", unknown)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("maxTurns", 5))
+                .exchange()
+                .expectStatus().isNotFound();
+        client.get().uri("/admin/api-keys/{id}/session-limits", unknown)
+                .exchange()
+                .expectStatus().isNotFound();
+
+        assertThat(limits.limitsFor(unknown.toString())).isEqualTo(SessionLimits.NONE);
     }
 
     @Test
