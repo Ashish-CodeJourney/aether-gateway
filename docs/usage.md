@@ -45,6 +45,21 @@ Gemini specifics:
 
 Ollama returns tool call ids itself (0.24 does), and the gateway generates `call_<n>_<function name>` for older versions that don't. A `tool` result goes to Ollama with the `tool_name` taken from the matching earlier call. Tool calling needs a model that supports it, such as `llama3.1` or `qwen3`.
 
+## Sampling and output length
+
+Chat requests can set `temperature`, `max_tokens` (or OpenAI's newer `max_completion_tokens`, which wins if both are sent), `stop` (a string or a list), `top_p`, `top_k` and `seed`. Each provider receives them in its own form, so a request keeps its settings when it fails over:
+
+| Setting | OpenAI-compatible | Gemini (`generationConfig`) | Anthropic, Bedrock, Vertex | Ollama (`options`) |
+|---|---|---|---|---|
+| `temperature` | `temperature` | `temperature` | `temperature` (left out when thinking is on) | `temperature` |
+| `max_tokens` | `max_tokens`, or `max_completion_tokens` when reasoning is on | `maxOutputTokens` | `max_tokens`, plus the thinking budget when thinking is on | `num_predict` |
+| `stop` | `stop` | `stopSequences` | `stop_sequences` | `stop` |
+| `top_p` | `top_p` | `topP` | `top_p` | `top_p` |
+| `top_k` | not sent (OpenAI has none) | `topK` | `top_k` (left out when thinking is on) | `top_k` |
+| `seed` | `seed` | `seed` | not sent (Anthropic has none) | `seed` |
+
+Settings the client leaves out are not sent, so each provider uses its own defaults. `max_tokens` also sets how many tokens the gateway reserves against the key's monthly budget before the call (otherwise it assumes a fixed worst case), plus the reasoning budget when reasoning is on. Requests that differ in any of these settings do not share an exact-match cache entry.
+
 ## Provider prompt caching and reasoning
 
 Reasoning (extended thinking) is sent to every provider that supports it, in that provider's own form:
@@ -124,7 +139,7 @@ curl -X POST http://localhost:8080/v1/messages \
 - **Errors**, including a request body that is not valid JSON, use Anthropic's shape, `{"type": "error", "error": {"type": "...", "message": "..."}}`, with the type taken from the status: `invalid_request_error` (400 and other 4xx), `authentication_error` (401), `permission_error` (403), `not_found_error` (404), `request_too_large` (413), `rate_limit_error` (429), `overloaded_error` (503, 529) and `api_error` (other 5xx).
 - **`count_tokens`** returns `{"input_tokens": n}` from the gateway's own estimate (about four characters per token per message, system prompt included). It calls no provider and needs a valid key unless anonymous access is on.
 
-Known limits: `max_tokens`, `stop_sequences`, `top_p`/`top_k`, `metadata`, images and documents are accepted but not yet forwarded.
+`max_tokens`, `stop_sequences`, `temperature`, `top_p` and `top_k` are forwarded like the same fields on chat requests (see [Sampling and output length](#sampling-and-output-length)). Known limits: `metadata`, images and documents are accepted but not yet forwarded.
 
 ## Embeddings
 
