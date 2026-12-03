@@ -45,9 +45,18 @@ Gemini specifics:
 
 Ollama returns tool call ids itself (0.24 does), and the gateway generates `call_<n>_<function name>` for older versions that don't. A `tool` result goes to Ollama with the `tool_name` taken from the matching earlier call. Tool calling needs a model that supports it, such as `llama3.1` or `qwen3`.
 
-## Provider prompt caching and extended thinking
+## Provider prompt caching and reasoning
 
-These pass through to providers that support them: today the `anthropic`, `bedrock` and `vertex` provider types. OpenAI-compatible, Gemini and Ollama providers ignore them for now, so a request that fails over to one of those is still answered, without provider-side caching or thinking.
+Reasoning (extended thinking) is sent to every provider that supports it, in that provider's own form:
+
+| Provider type | What the gateway sends | Reasoning text returned | Reasoning tokens |
+|---|---|---|---|
+| `openai` and OpenAI-compatible | `reasoning_effort` (`low`, `medium` or `high`) | No (OpenAI does not return it) | Inside `completion_tokens` |
+| `gemini` | `generationConfig.thinkingConfig` with the budget and `includeThoughts: true` | Yes, from Gemini's thought parts | `thoughtsTokenCount`, added to `completion_tokens` |
+| `anthropic`, `bedrock`, `vertex` | `thinking` with the budget | Yes, with signatures | Inside `output_tokens` |
+| `ollama` | Nothing yet | No | No |
+
+Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` provider types only. A request that fails over to a provider without a feature is still answered, without that feature.
 
 ### Prompt caching
 
@@ -71,19 +80,19 @@ Anthropic's cache counts come back in `usage`: `prompt_tokens` counts every inpu
 
 To cache long system prompts without changing clients, set `aether.providers.anthropic.auto-cache-system-min-chars` (env `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS`) to a character count. A system prompt at least that long, with no marker of its own, gets an `ephemeral` breakpoint. It is `0` (off) by default.
 
-### Extended thinking
+### Reasoning
 
-Ask for thinking either way:
+Ask for reasoning either way, whichever provider serves the request:
 
 - `"thinking": {"type": "enabled", "budget_tokens": 4000}`, as in Anthropic's API. The minimum budget is 1024.
-- `"reasoning_effort": "low" | "medium" | "high"`, as in OpenAI's API. It maps to a budget of 2048, 8192 or 16384 tokens. `"none"` turns thinking off. An explicit `thinking` wins over `reasoning_effort`.
+- `"reasoning_effort": "low" | "medium" | "high"`, as in OpenAI's API. It maps to a budget of 2048, 8192 or 16384 tokens. `"none"` turns reasoning off. An explicit `thinking` wins over `reasoning_effort`.
 
-The gateway raises `max_tokens` by the budget, because Anthropic requires `max_tokens` to be larger than it. Thinking comes back as:
+A budget sent to an OpenAI-compatible provider becomes the nearest effort at or above it: up to 2048 is `low`, up to 8192 is `medium`, anything larger is `high`. For Anthropic-family providers the gateway raises `max_tokens` by the budget, because Anthropic requires `max_tokens` to be larger than it. Reasoning text, when the provider returns it, comes back as:
 
 - **Non-streamed:** `choices[0].message.reasoning_content` (the readable thinking text) and `choices[0].message.thinking_blocks` (each `thinking` block with its `signature`, and each `redacted_thinking` block with its `data`).
 - **Streamed:** `delta.reasoning_content` for thinking text, and `delta.thinking_blocks` for a block's signature or a redacted block.
 
-For multi-turn tool use with thinking, send the assistant turn back with its `thinking_blocks` unchanged. The gateway replays them ahead of the turn's `tool_use` blocks, as Anthropic requires. Thinking tokens are part of Anthropic's `output_tokens`, so they count toward `completion_tokens`, cost and the key's monthly token budget.
+For multi-turn tool use with thinking, send the assistant turn back with its `thinking_blocks` unchanged. The gateway replays them ahead of the turn's `tool_use` blocks, as Anthropic requires. Blocks without a signature (Gemini's thoughts, for example) are not replayed to Anthropic-family providers, which would reject them. Thinking tokens are part of Anthropic's `output_tokens`, so they count toward `completion_tokens`, cost and the key's monthly token budget.
 
 An API key can have a maximum thinking budget (`api_key.max_thinking_budget_tokens`). A request asking for more is rejected with `400 invalid_request`, saying the requested and allowed budgets, before any quota is reserved. A key with no maximum allows any budget.
 
