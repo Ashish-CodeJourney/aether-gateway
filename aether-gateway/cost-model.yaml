@@ -51,3 +51,260 @@ models:
     model: text-embedding-3-large
     inputPricePerMillion: 0.13
     outputPricePerMillion: 0.0
+
+  # ---- Built-in catalogue: provider "*" prices a vendor model ID whatever the provider is
+  # called in routing.yaml. An entry above for a specific provider name wins over these.
+  # Standard list prices per 1,000,000 tokens, read from each vendor's pricing page on
+  # 2026-12-03. Prices change: check the page and override here before relying on them.
+
+  # OpenAI - https://developers.openai.com/api/docs/pricing
+  # Standard tier, prompts up to 272K tokens. Longer prompts cost more.
+  - provider: "*"
+    model: gpt-6.2-astra
+    inputPricePerMillion: 8
+    outputPricePerMillion: 40
+    cacheReadPricePerMillion: 0.4
+  - provider: "*"
+    model: gpt-6.2-sol
+    inputPricePerMillion: 2
+    outputPricePerMillion: 10
+    cacheReadPricePerMillion: 0.1
+  - provider: "*"
+    model: gpt-6.1-sol
+    inputPricePerMillion: 2
+    outputPricePerMillion: 10
+    cacheReadPricePerMillion: 0.1
+  - provider: "*"
+    model: gpt-6.1-terra
+    inputPricePerMillion: 1
+    outputPricePerMillion: 5
+    cacheReadPricePerMillion: 0.05
+  - provider: "*"
+    model: gpt-6-astra
+    inputPricePerMillion: 10
+    outputPricePerMillion: 50
+    cacheReadPricePerMillion: 1
+  - provider: "*"
+    model: gpt-6-sol
+    inputPricePerMillion: 2
+    outputPricePerMillion: 10
+    cacheReadPricePerMillion: 0.2
+  - provider: "*"
+    model: gpt-6-luna
+    inputPricePerMillion: 0.1
+    outputPricePerMillion: 0.5
+    cacheReadPricePerMillion: 0.01
+  - provider: "*"
+    model: gpt-5.6-sol
+    inputPricePerMillion: 5
+    outputPricePerMillion: 30
+    cacheReadPricePerMillion: 0.5
+  - provider: "*"
+    model: gpt-5.6-terra
+    inputPricePerMillion: 2
+    outputPricePerMillion: 12
+    cacheReadPricePerMillion: 0.2
+  - provider: "*"
+    model: gpt-5.6-luna
+    inputPricePerMillion: 0.2
+    outputPricePerMillion: 1.2
+    cacheReadPricePerMillion: 0.02
+  - provider: "*"
+    model: gpt-5.5
+    inputPricePerMillion: 5
+    outputPricePerMillion: 30
+    cacheReadPricePerMillion: 0.5
+  - provider: "*"
+    model: gpt-5.4
+    inputPricePerMillion: 2.5
+    outputPricePerMillion: 15
+    cacheReadPricePerMillion: 0.25
+  - provider: "*"
+    model: gpt-5.4-mini
+    inputPricePerMillion: 0.75
+    outputPricePerMillion: 4.5
+    cacheReadPricePerMillion: 0.075
+  - provider: "*"
+    model: gpt-5.4-nano
+    inputPricePerMillion: 0.2
+    outputPricePerMillion: 1.25
+    cacheReadPricePerMillion: 0.02
+  - provider: "*"
+    model: gpt-5.2
+    inputPricePerMillion: 1.75
+    outputPricePerMillion: 14
+    cacheReadPricePerMillion: 0.175
+  - provider: "*"
+    model: gpt-5.1
+    inputPricePerMillion: 1.25
+    outputPricePerMillion: 10
+    cacheReadPricePerMillion: 0.125
+  - provider: "*"
+    model: gpt-5
+    inputPricePerMillion: 1.25
+    outputPricePerMillion: 10
+    cacheReadPricePerMillion: 0.125
+  - provider: "*"
+    model: gpt-5-mini
+    inputPricePerMillion: 0.25
+    outputPricePerMillion: 2
+    cacheReadPricePerMillion: 0.025
+  - provider: "*"
+    model: gpt-5-nano
+    inputPricePerMillion: 0.05
+    outputPricePerMillion: 0.4
+    cacheReadPricePerMillion: 0.005
+  - provider: "*"
+    model: gpt-4.1
+    inputPricePerMillion: 2
+    outputPricePerMillion: 8
+    cacheReadPricePerMillion: 0.5
+  - provider: "*"
+    model: gpt-4.1-mini
+    inputPricePerMillion: 0.4
+    outputPricePerMillion: 1.6
+    cacheReadPricePerMillion: 0.1
+  - provider: "*"
+    model: gpt-4o
+    inputPricePerMillion: 2.5
+    outputPricePerMillion: 10
+    cacheReadPricePerMillion: 1.25
+  - provider: "*"
+    model: o3
+    inputPricePerMillion: 2
+    outputPricePerMillion: 8
+    cacheReadPricePerMillion: 0.5
+
+  # Google Gemini API - https://ai.google.dev/gemini-api/docs/pricing
+  # Paid tier, Standard. gemini-3.8-flash and gemini-3.6-flash rise to $1.50 / $7.50 (cache $0.15) on 2027-01-01. Cache storage per hour is not modelled.
+  - provider: "*"
+    model: gemini-4-carbon
+    inputPricePerMillion: 4
+    outputPricePerMillion: 20
+    cacheReadPricePerMillion: 0.2
+  - provider: "*"
+    model: gemini-4-neon
+    inputPricePerMillion: 3
+    outputPricePerMillion: 15
+    cacheReadPricePerMillion: 0.15
+  - provider: "*"
+    model: gemini-4-hydrogen
+    inputPricePerMillion: 1.5
+    outputPricePerMillion: 7.5
+    cacheReadPricePerMillion: 0.075
+  - provider: "*"
+    model: gemini-3.8-flash
+    inputPricePerMillion: 0.75
+    outputPricePerMillion: 3.75
+    cacheReadPricePerMillion: 0.075
+  - provider: "*"
+    model: gemini-3.6-flash
+    inputPricePerMillion: 0.75
+    outputPricePerMillion: 3.75
+    cacheReadPricePerMillion: 0.075
+  - provider: "*"
+    model: gemini-3.5-flash-lite
+    inputPricePerMillion: 0.3
+    outputPricePerMillion: 2.5
+    cacheReadPricePerMillion: 0.03
+
+  # xAI - https://docs.x.ai/developers/pricing
+  # Prompts under 200K tokens. Prompts of 200K or more cost about twice as much.
+  - provider: "*"
+    model: grok-4.7
+    inputPricePerMillion: 2
+    outputPricePerMillion: 6
+    cacheReadPricePerMillion: 0.5
+  - provider: "*"
+    model: grok-4.6
+    inputPricePerMillion: 2
+    outputPricePerMillion: 6
+    cacheReadPricePerMillion: 0.5
+  - provider: "*"
+    model: grok-4.5
+    inputPricePerMillion: 2
+    outputPricePerMillion: 6
+    cacheReadPricePerMillion: 0.3
+  - provider: "*"
+    model: grok-4.3
+    inputPricePerMillion: 1.25
+    outputPricePerMillion: 2.5
+    cacheReadPricePerMillion: 0.2
+
+  # DeepSeek - https://api-docs.deepseek.com/quick_start/pricing
+  # Standard (peak) rates. Off-peak hours are half price, so off-peak cost is overstated.
+  - provider: "*"
+    model: deepseek-flash
+    inputPricePerMillion: 0.3
+    outputPricePerMillion: 1.2
+    cacheReadPricePerMillion: 0.006
+  - provider: "*"
+    model: deepseek-v4-pro
+    inputPricePerMillion: 1.32
+    outputPricePerMillion: 3.96
+    cacheReadPricePerMillion: 0.044
+
+  # Groq - https://console.groq.com/docs/models
+  # No cached-input price published.
+  - provider: "*"
+    model: openai/gpt-oss-120b
+    inputPricePerMillion: 0.33
+    outputPricePerMillion: 0.71
+  - provider: "*"
+    model: openai/gpt-oss-20b
+    inputPricePerMillion: 0.17
+    outputPricePerMillion: 0.36
+  - provider: "*"
+    model: qwen/qwen3.8-27b
+    inputPricePerMillion: 0.8
+    outputPricePerMillion: 4
+
+  # Anthropic - https://platform.claude.com/docs/en/about-claude/pricing
+  # 5-minute cache writes. claude-haiku-5-5 is the price for prompts up to 100K tokens;
+  # longer prompts cost five times as much.
+  - provider: "*"
+    model: claude-fable-5-2
+    inputPricePerMillion: 8
+    outputPricePerMillion: 40
+    cacheWritePricePerMillion: 10
+    cacheReadPricePerMillion: 0.2
+  - provider: "*"
+    model: claude-opus-5-5
+    inputPricePerMillion: 4
+    outputPricePerMillion: 20
+    cacheWritePricePerMillion: 5
+    cacheReadPricePerMillion: 0.2
+  - provider: "*"
+    model: claude-sonnet-5-5
+    inputPricePerMillion: 2
+    outputPricePerMillion: 10
+    cacheWritePricePerMillion: 2.5
+    cacheReadPricePerMillion: 0.1
+  - provider: "*"
+    model: claude-haiku-5-5
+    inputPricePerMillion: 0.1
+    outputPricePerMillion: 0.5
+    cacheWritePricePerMillion: 0.125
+    cacheReadPricePerMillion: 0.01
+  - provider: "*"
+    model: claude-sonnet-4-5
+    inputPricePerMillion: 3
+    outputPricePerMillion: 15
+    cacheWritePricePerMillion: 3.75
+    cacheReadPricePerMillion: 0.3
+
+  # Embeddings, any provider name (OpenAI list prices; input only).
+  - provider: "*"
+    model: text-embedding-3-small
+    inputPricePerMillion: 0.02
+    outputPricePerMillion: 0.0
+  - provider: "*"
+    model: text-embedding-3-large
+    inputPricePerMillion: 0.13
+    outputPricePerMillion: 0.0
+
+  # The in-process echo model used by lite mode costs nothing.
+  - provider: echo
+    model: echo-1
+    inputPricePerMillion: 0.0
+    outputPricePerMillion: 0.0

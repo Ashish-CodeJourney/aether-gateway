@@ -192,6 +192,7 @@ Every response carries headers describing exactly what happened, useful for debu
 |---|---|
 | `X-Aether-Cache` | `MISS`, `EXACT_HIT`, `SEMANTIC_HIT`, or `BYPASS` (the cache was not consulted: `X-Aether-No-Cache`, tools in the request, `temperature > 0.3`, or caching off for the route) |
 | `X-Aether-Cost-USD` | Real cost for a miss, `0` for any cache hit; absent on a streamed miss, whose cost is only known once the stream ends |
+| `X-Aether-Cost-Unpriced` | `true` when the serving provider's model has no price in `cost-model.yaml`, so the cost shown is `0` only because it is unknown (see [cost model](design/cost-model.md#built-in-catalogue-and-unpriced-models)). Absent otherwise. Non-streamed responses only |
 | `X-Aether-Provider` | Which provider actually served this (useful for confirming failover happened) |
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included) |
 | `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |
