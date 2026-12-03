@@ -127,7 +127,9 @@ A budget sent to an OpenAI-compatible provider becomes the nearest effort at or 
 
 For multi-turn tool use with thinking, send the assistant turn back with its `thinking_blocks` unchanged. The gateway replays them ahead of the turn's `tool_use` blocks, as Anthropic requires. Blocks without a signature (Gemini's thoughts, for example) are not replayed to Anthropic-family providers, which would reject them. Thinking tokens are part of Anthropic's `output_tokens`, so they count toward `completion_tokens`, cost and the key's monthly token budget.
 
-An API key can have a maximum thinking budget (`api_key.max_thinking_budget_tokens`). A request asking for more is rejected with `400 invalid_request`, saying the requested and allowed budgets, before any quota is reserved. A key with no maximum allows any budget.
+An API key can have a maximum reasoning budget, `max_reasoning_budget_tokens`, set when the key is created (`POST /admin/api-keys`) or later (`PATCH /admin/api-keys/{id}`), and returned in every key summary. It is provider-neutral: it bounds the budget of an explicit `thinking` block and the budget a `reasoning_effort` maps to (2048, 8192 or 16384), whichever provider then serves the request, so it caps Anthropic-family `thinking.budget_tokens`, Gemini's `thinkingBudget` and OpenAI's `reasoning_effort` alike. A request asking for more is rejected with `400 invalid_request`, saying the requested and allowed budgets, before any quota is reserved. A key with no maximum allows any budget; a maximum of `0` refuses any reasoning, since the smallest budget is 1024. A negative maximum is rejected with `400`. Omitting the field on `PATCH` leaves the current maximum unchanged; the field cannot yet be cleared back to "no maximum" through the API. The console's key screen and `aether keys create --max-reasoning-budget <tokens>` set it too.
+
+The field was previously stored as the database column `max_thinking_budget_tokens`, which was never exposed through the admin API; migration `V11` renames it, so existing caps carry over. Only the new name is accepted on the API.
 
 ## OpenAI Responses API
 
@@ -288,7 +290,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /admin/api-keys` · `GET /admin/api-keys` · `DELETE /admin/api-keys/{id}` | Create, list, revoke API keys |
+| `POST /admin/api-keys` · `GET /admin/api-keys` · `PATCH /admin/api-keys/{id}` · `DELETE /admin/api-keys/{id}` | Create, list, update, revoke API keys. Create and update take `name` (create only), `tags`, `rps_limit`, `concurrency_limit`, `monthly_token_budget`, `max_reasoning_budget_tokens` and (update only) `enabled`; a negative `max_reasoning_budget_tokens` is rejected with 400 |
 | `GET /admin/api-keys/{id}/pii-policy` · `PUT /admin/api-keys/{id}/pii-policy` | Read or set a key's PII redaction policy (see below) |
 | `POST /admin/prompts` · `POST /admin/prompts/{name}/versions` · `PUT /admin/prompts/{name}/aliases/{alias}` | Create a prompt, add a version, repoint an alias |
 | `GET /admin/routes` · `POST /admin/routes/reload` | Inspect the live routing policy; hot-reload `routing.yaml` |
