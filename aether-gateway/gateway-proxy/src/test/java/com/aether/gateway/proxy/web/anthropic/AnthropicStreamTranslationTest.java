@@ -70,7 +70,7 @@ class AnthropicStreamTranslationTest {
                 """));
         assertThat(events.get(5).data()).isEqualTo(JSON.readTree("{\"type\":\"content_block_stop\",\"index\":0}"));
         assertThat(events.get(6).data()).isEqualTo(JSON.readTree("""
-                {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":0}}
+                {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":0,"output_tokens":0}}
                 """));
         assertThat(events.get(7).data()).isEqualTo(JSON.readTree("{\"type\":\"message_stop\"}"));
     }

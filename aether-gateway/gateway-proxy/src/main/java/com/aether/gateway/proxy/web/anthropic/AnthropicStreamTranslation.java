@@ -18,9 +18,25 @@ public final class AnthropicStreamTranslation {
     private AnthropicStreamTranslation() {
     }
 
-    public record State(int nextIndex, boolean blockOpen, String finishReason) {
+    public record State(int nextIndex, boolean blockOpen, String finishReason, int inputTokens, int outputTokens) {
         static State initial() {
-            return new State(0, false, null);
+            return new State(0, false, null, 0, 0);
+        }
+
+        State withBlock(int index, boolean open) {
+            return new State(index, open, finishReason, inputTokens, outputTokens);
+        }
+
+        State withFinishReason(String reason) {
+            return new State(nextIndex, blockOpen, reason, inputTokens, outputTokens);
+        }
+
+        State withUsage(JsonNode usage) {
+            if (usage.isMissingNode() || usage.isNull()) {
+                return this;
+            }
+            return new State(nextIndex, blockOpen, finishReason,
+                    usage.path("prompt_tokens").asInt(inputTokens), usage.path("completion_tokens").asInt(outputTokens));
         }
 
         int openIndex() {
@@ -56,7 +72,8 @@ public final class AnthropicStreamTranslation {
         }
         JsonNode choice = chunk.path("choices").path(0);
         String finishReason = choice.path("finish_reason").asString(null);
-        State withFinish = finishReason == null ? state : new State(state.nextIndex(), state.blockOpen(), finishReason);
+        State withUsage = state.withUsage(chunk.path("usage"));
+        State withFinish = finishReason == null ? withUsage : withUsage.withFinishReason(finishReason);
         Step afterText = textDelta(withFinish, choice.path("delta").path("content").asString(""));
         return choice.path("delta").path("tool_calls").valueStream()
                 .reduce(afterText, AnthropicStreamTranslation::toolDelta, (a, b) -> b);
@@ -97,7 +114,7 @@ public final class AnthropicStreamTranslation {
     private static Step open(State state, ObjectNode block) {
         ObjectNode start = typed("content_block_start").put("index", state.nextIndex());
         start.set("content_block", block);
-        return new Step(new State(state.nextIndex() + 1, true, state.finishReason()), List.of(event(start)));
+        return new Step(state.withBlock(state.nextIndex() + 1, true), List.of(event(start)));
     }
 
     private static Step close(State state) {
@@ -105,7 +122,7 @@ public final class AnthropicStreamTranslation {
             return new Step(state, List.of());
         }
         ObjectNode stop = typed("content_block_stop").put("index", state.openIndex());
-        return new Step(new State(state.nextIndex(), false, state.finishReason()), List.of(event(stop)));
+        return new Step(state.withBlock(state.nextIndex(), false), List.of(event(stop)));
     }
 
     private static Step finish(State state) {
@@ -114,7 +131,9 @@ public final class AnthropicStreamTranslation {
         messageDelta.set("delta", NODES.objectNode()
                 .put("stop_reason", AnthropicResponseTranslation.stopReason(state.finishReason()))
                 .putNull("stop_sequence"));
-        messageDelta.set("usage", NODES.objectNode().put("output_tokens", 0));
+        messageDelta.set("usage", NODES.objectNode()
+                .put("input_tokens", state.inputTokens())
+                .put("output_tokens", state.outputTokens()));
         return new Step(closed.state(), concat(closed.events(), List.of(event(messageDelta), event(typed("message_stop")))));
     }
 
