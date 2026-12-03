@@ -242,8 +242,17 @@ public class GeminiAdapter implements ProviderAdapter {
                 systemInstruction,
                 GeminiRequestTranslation.tools(request.tools()),
                 GeminiRequestTranslation.toolConfig(request.toolChoice()),
-                request.thinking() == null ? null
-                        : new WireGeminiGenerationConfig(new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true)));
+                generationConfig(request));
+    }
+
+    private static WireGeminiGenerationConfig generationConfig(ChatCompletionRequest request) {
+        var options = request.options();
+        if (request.temperature() == null && options.isEmpty() && request.thinking() == null) {
+            return null;
+        }
+        return new WireGeminiGenerationConfig(
+                request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed(),
+                request.thinking() == null ? null : new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true));
     }
 
     private ChatCompletionResponse toDomainResponse(String model, WireGeminiResponse wire) {
