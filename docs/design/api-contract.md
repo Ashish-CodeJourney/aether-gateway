@@ -46,6 +46,15 @@ failed); a failure after it ends the stream with a final
 `data: {"error": {...}}` event and no `[DONE]`. Token usage for a stream
 is the usage the provider reports at the end of it.
 
+### `POST /v1/responses` (OpenAI Responses API)
+
+Stateless subset of OpenAI's Responses API, translated into the chat
+pipeline like `/v1/messages`: `input`, `instructions`, function tools,
+`tool_choice`, sampling, `max_output_tokens`, `reasoning.effort` and
+streaming events. `store: true`, `previous_response_id` and hosted tools
+are refused with `400`. Errors use OpenAI's `{"error": {...}}` shape. See
+the [Usage guide](../usage.md#openai-responses-api).
+
 ### `POST /v1/messages` (Anthropic-compatible)
 
 Anthropic Messages API request and response shape, including SSE
