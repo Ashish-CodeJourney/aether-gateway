@@ -18,12 +18,14 @@ import java.util.concurrent.atomic.AtomicReference;
 public class InMemorySessionGuard implements SessionGuardPort {
 
     public static final Duration IDLE_TTL = Duration.ofHours(24);
+    static final Duration SWEEP_INTERVAL = Duration.ofMinutes(1);
 
     private record Tracked(SessionTotals totals, Instant expiresAt) {
     }
 
     private final InstantSource clock;
     private final Map<String, Tracked> sessions = new ConcurrentHashMap<>();
+    private final AtomicReference<Instant> nextSweep = new AtomicReference<>(Instant.MIN);
 
     public InMemorySessionGuard(InstantSource clock) {
         this.clock = clock;
@@ -32,6 +34,7 @@ public class InMemorySessionGuard implements SessionGuardPort {
     @Override
     public SessionAdmission admit(String keyId, SessionId sessionId, SessionLimits limits) {
         Instant now = clock.instant();
+        sweepIfDue(now);
         AtomicReference<SessionAdmission> admission = new AtomicReference<>();
         sessions.compute(keyOf(keyId, sessionId), (ignored, current) -> {
             SessionTotals totals = liveTotals(current, now);
@@ -58,6 +61,18 @@ public class InMemorySessionGuard implements SessionGuardPort {
         Instant now = clock.instant();
         sessions.computeIfPresent(keyOf(keyId, sessionId), (ignored, current) ->
                 new Tracked(liveTotals(current, now).minusTurn(), current.expiresAt()));
+    }
+
+    int trackedSessionCount() {
+        return sessions.size();
+    }
+
+    private void sweepIfDue(Instant now) {
+        Instant due = nextSweep.get();
+        if (now.isBefore(due) || !nextSweep.compareAndSet(due, now.plus(SWEEP_INTERVAL))) {
+            return;
+        }
+        sessions.values().removeIf(tracked -> !tracked.expiresAt().isAfter(now));
     }
 
     private static SessionTotals liveTotals(Tracked current, Instant now) {
