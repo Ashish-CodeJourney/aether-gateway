@@ -46,6 +46,12 @@ final class EventStreamFrames {
                 ("{\"bytes\":\"" + base64 + "\",\"p\":\"abcdefgh\"}").getBytes(StandardCharsets.UTF_8));
     }
 
+    static byte[] event(String eventType, String json) {
+        return frame(
+                Map.of(":message-type", "event", ":event-type", eventType, ":content-type", "application/json"),
+                json.getBytes(StandardCharsets.UTF_8));
+    }
+
     static byte[] exception(String exceptionType, String message) {
         return frame(
                 Map.of(":message-type", "exception", ":exception-type", exceptionType, ":content-type", "application/json"),
