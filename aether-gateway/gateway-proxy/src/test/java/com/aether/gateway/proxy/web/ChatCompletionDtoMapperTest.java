@@ -159,6 +159,26 @@ class ChatCompletionDtoMapperTest {
     }
 
     @Test
+    void aFinalStreamChunkCarriesTheProvidersUsageInOpenAiShape() {
+        var chunk = new ProviderResponse.StreamChunk("resp-1", 2, "", true, List.of(), "stop", new Usage(42, 7, 49));
+
+        JsonNode body = json(mapper.toJson(mapper.toDto(chunk, "mock")));
+
+        assertThat(body.get("usage").get("prompt_tokens").asInt()).isEqualTo(42);
+        assertThat(body.get("usage").get("completion_tokens").asInt()).isEqualTo(7);
+        assertThat(body.get("usage").get("total_tokens").asInt()).isEqualTo(49);
+    }
+
+    @Test
+    void aStreamChunkWithoutUsageHasNoUsageFieldAtAll() {
+        var chunk = new ProviderResponse.StreamChunk("resp-1", 0, "hel", false);
+
+        JsonNode body = json(mapper.toJson(mapper.toDto(chunk, "mock")));
+
+        assertThat(body.has("usage")).isFalse();
+    }
+
+    @Test
     void mapsAToolCallingResponseToOpenAiShapeWithNullContent() {
         var call = new ToolCall("call_1", "function", "get_weather", "{\"city\":\"Paris\"}");
         var domainResponse = new ChatCompletionResponse(
