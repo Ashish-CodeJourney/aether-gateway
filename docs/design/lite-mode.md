@@ -128,7 +128,7 @@ set) the warning is louder and says to keep `replicas: 1` with the
 | Per-key RPS, concurrency and monthly token budgets | Yes, shared by all replicas (Redis) | Yes, per process |
 | Per-IP limit for anonymous requests | Yes (Redis) | Yes, per process; the least recently seen of 100,000 tracked IPs is dropped first |
 | Quota store outage handling | Fails closed (ADR-005) | In memory: not applicable. Durable: a SQLite error fails the request |
-| Agent session caps and tool-loop detection | Yes, shared by all replicas (Redis) | Yes, per process and in memory in both lite variants; session totals and session limits are **lost on restart**; budget-alert dedupe survives a restart in durable lite mode only |
+| Agent session caps and tool-loop detection | Yes, shared by all replicas (Redis) | Yes, per process and in memory in both lite variants (idle sessions are swept out after 24 hours); session totals and session limits are **lost on restart**; budget-alert dedupe survives a restart in durable lite mode only |
 | Session list and timeline (`/admin/api-keys/{id}/sessions`) | Full history | Only sessions whose requests are still in the request log (ring buffer in memory, or the pruned SQLite table in durable mode) |
 | Exact-match cache | Yes (Redis + Postgres) | Yes: 10,000 entries / 64MB by default, LRU, TTL. In memory, or kept in SQLite in durable mode |
 | Semantic cache | Yes (pgvector + ONNX) | **No.** Never returns `SEMANTIC_HIT`; a route's `cache.semantic` is ignored |

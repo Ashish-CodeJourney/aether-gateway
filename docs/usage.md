@@ -200,7 +200,7 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 | `tool_loop_detected` | The incoming messages contain the same tool call (same function name and the same arguments, compared with key order and whitespace ignored) `tool_loop_threshold` or more times. The default is `AETHER_SESSION_TOOL_LOOP_THRESHOLD` (5); `0` turns detection off |
 | `session_store_unavailable` | The session store (Redis) cannot be reached. Like quotas, session guards fail closed (ADR-005) |
 
-The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted. A turn that passed the session check but was then refused by the key's own quota is still counted. Requests without an API key can carry a session id for tracing, but no caps or loop detection apply to them. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
+The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
 
 ## Controlling the cache per request
 
@@ -240,7 +240,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/requests` | Request log explorer (provider, cache outcome, cost, latency per request) |
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
-| `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400) |
+| `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
 
 ## PII redaction
 
