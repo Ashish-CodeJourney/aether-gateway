@@ -376,3 +376,46 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}${{ matrix.suffix }}
+
+  # Release tags also attach the aether CLI (docs/cli.md) to the GitHub
+  # release: a tarball of the fat jar and launcher, plus its SHA-256
+  # checksum. Uploads to the release if it already exists (re-runs replace
+  # the assets); otherwise creates a draft release for the tag, which the
+  # maintainer fills in and publishes (see RELEASING.md).
+  cli-release:
+    name: Attach the CLI to the GitHub release
+    needs: [compose-smoke-test, lite-smoke-test]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the CLI jar
+        working-directory: aether-gateway
+        run: ./gradlew :gateway-cli:fatJar --no-daemon
+
+      - name: Package the CLI
+        env:
+          TAG: ${{ github.ref_name }}
+        run: .github/scripts/package-cli.sh "${TAG#v}" dist
+
+      - name: Upload to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" \
+              --notes "Release notes to follow."
+          fi
