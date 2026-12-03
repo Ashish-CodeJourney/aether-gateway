@@ -238,6 +238,67 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
         }
     }
 
+    private static ChatCompletionRequest reasoningRequest(boolean stream) {
+        return new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "think")), stream, null, List.of(), null,
+                new com.aether.gateway.core.domain.ThinkingConfig(4096));
+    }
+
+    @Test
+    void sendsTheThinkingBudgetAndAsksForThoughtsWhenReasoningIsRequested() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(reasoningRequest(false));
+
+        assertThat(sentBody().at("/generationConfig/thinkingConfig")).isEqualTo(JSON.readTree("""
+                {"thinkingBudget":4096,"includeThoughts":true}
+                """));
+    }
+
+    @Test
+    void returnsThoughtPartsAsReasoningAndCountsThoughtTokensAsOutput() {
+        server.enqueue(jsonResponse(200, """
+                {"candidates":[{"content":{"parts":[{"text":"Let me think.","thought":true},{"text":"Answer"}],"role":"model"},
+                  "finishReason":"STOP","index":0}],
+                 "usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2,"thoughtsTokenCount":30,"totalTokenCount":37}}
+                """));
+
+        var completion = (ProviderResponse.Completion) adapter.invoke(reasoningRequest(false));
+
+        var message = completion.response().choices().getFirst().message();
+        assertThat(message.content()).isEqualTo("Answer");
+        assertThat(message.reasoningContent()).isEqualTo("Let me think.");
+        assertThat(completion.response().usage().completionTokens()).isEqualTo(32);
+        assertThat(completion.response().usage().totalTokens()).isEqualTo(37);
+    }
+
+    @Test
+    void streamsThoughtPartsAsReasoningDeltas() {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hmm.","thought":true}],"role":"model"},"index":0}]}
+
+                data: {"candidates":[{"content":{"parts":[{"text":"Done"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":1,"thoughtsTokenCount":9,"totalTokenCount":15}}
+
+                """));
+
+        List<ProviderResponse.StreamChunk> chunks = streamed(reasoningRequest(true));
+
+        assertThat(chunks).anySatisfy(chunk -> {
+            assertThat(chunk.thinkingDelta()).isNotNull();
+            assertThat(chunk.thinkingDelta().thinking()).isEqualTo("Hmm.");
+        });
+        assertThat(chunks.stream().map(ProviderResponse.StreamChunk::deltaContent).reduce("", String::concat)).isEqualTo("Done");
+        assertThat(chunks.getLast().usage().completionTokens()).isEqualTo(10);
+    }
+
+    @Test
+    void sendsNoGenerationConfigWithoutReasoning() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false));
+
+        assertThat(sentBody().has("generationConfig")).isFalse();
+    }
+
     @Test
     void sendsNoToolFieldsOrNullsForAPlainRequest() throws InterruptedException {
         server.enqueue(successResponse());
