@@ -51,4 +51,16 @@ class ThinkingConfigTest {
         assertThat(new ThinkingConfig(4097).exceeds(4096)).isTrue();
         assertThat(Optional.of(new ThinkingConfig(4097)).filter(t -> t.exceeds(4096))).isPresent();
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"low,low", "medium,medium", "high,high"})
+    void anEffortGivenByTheClientMapsBackToTheSameEffort(String requested, String expected) {
+        assertThat(ThinkingConfig.fromReasoningEffort(requested).orElseThrow().effort()).isEqualTo(expected);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"1024,low", "2048,low", "2049,medium", "8192,medium", "8193,high", "32000,high"})
+    void anExplicitBudgetMapsToTheNearestEffortAtOrAboveIt(int budget, String expected) {
+        assertThat(new ThinkingConfig(budget).effort()).isEqualTo(expected);
+    }
 }
