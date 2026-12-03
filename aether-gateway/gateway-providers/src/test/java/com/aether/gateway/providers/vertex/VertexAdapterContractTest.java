@@ -275,4 +275,17 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(result.httpStatus()).isEqualTo(403);
         assertThat(result.retryable()).isFalse();
     }
+
+    @Test
+    void refusesAJsonResponseFormatCombinedWithExtendedThinking() {
+        var request = new com.aether.gateway.core.domain.ChatCompletionRequest("claude", java.util.List.of(
+                new com.aether.gateway.core.domain.ChatMessage("user", "hi")), false, null, java.util.List.of(), null,
+                new com.aether.gateway.core.domain.ThinkingConfig(2048), com.aether.gateway.core.domain.GenerationOptions.NONE,
+                new com.aether.gateway.core.domain.ResponseFormat.JsonObject());
+
+        assertThat(adapter.invoke(request)).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.httpStatus()).isEqualTo(400);
+            assertThat(error.errorCode()).isEqualTo("response_format_not_supported");
+        });
+    }
 }

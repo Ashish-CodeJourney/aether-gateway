@@ -5,6 +5,8 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.ResponseFormat;
+import com.aether.gateway.providers.anthropic.wire.WireAnthropicTool;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
@@ -23,6 +25,10 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 public final class AnthropicMessages {
+
+    public static final String JSON_OUTPUT_TOOL = "aether_json_output";
+    public static final String RESPONSE_FORMAT_NOT_SUPPORTED = "response_format_not_supported";
+    private static final String OUTPUT_TOOL_DESCRIPTION = "Return the answer by calling this tool with JSON that matches its input schema.";
 
     private static final JsonMapper MAPPER = JsonMapper.builder()
             .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
@@ -56,8 +62,10 @@ public final class AnthropicMessages {
                 thinking == null ? outputTokens : outputTokens + thinking.budgetTokens(),
                 AnthropicRequestTranslation.system(request.messages(), autoCacheSystemMinChars),
                 stream,
-                AnthropicRequestTranslation.tools(request.tools()),
-                AnthropicRequestTranslation.toolChoice(request.toolChoice()),
+                outputTool(request.responseFormat()).map(List::of).orElseGet(() -> AnthropicRequestTranslation.tools(request.tools())),
+                outputTool(request.responseFormat()).isPresent()
+                        ? MAPPER.createObjectNode().put("type", "tool").put("name", JSON_OUTPUT_TOOL)
+                        : AnthropicRequestTranslation.toolChoice(request.toolChoice()),
                 thinking == null ? null : WireThinking.enabled(thinking.budgetTokens()),
                 thinking == null ? request.temperature() : null,
                 options.stop().isEmpty() ? null : options.stop(),
@@ -65,21 +73,51 @@ public final class AnthropicMessages {
                 thinking == null ? options.topK() : null);
     }
 
+    public static Optional<String> unsupportedResponseFormat(ChatCompletionRequest request) {
+        if (request.responseFormat() instanceof ResponseFormat.Text) {
+            return Optional.empty();
+        }
+        if (request.thinking() != null) {
+            return Optional.of("A JSON response_format cannot be combined with extended thinking on Anthropic-family providers, "
+                    + "which do not allow a forced tool while thinking; drop one of them or route to another provider");
+        }
+        if (!request.tools().isEmpty()) {
+            return Optional.of("A JSON response_format cannot be combined with tools on Anthropic-family providers; "
+                    + "drop one of them or route to another provider");
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<WireAnthropicTool> outputTool(ResponseFormat format) {
+        return switch (format) {
+            case ResponseFormat.Text ignored -> Optional.empty();
+            case ResponseFormat.JsonObject ignored -> Optional.of(new WireAnthropicTool(
+                    JSON_OUTPUT_TOOL, OUTPUT_TOOL_DESCRIPTION, MAPPER.createObjectNode().put("type", "object"), null));
+            case ResponseFormat.JsonSchema schema -> Optional.of(new WireAnthropicTool(
+                    JSON_OUTPUT_TOOL, OUTPUT_TOOL_DESCRIPTION, MAPPER.readTree(schema.schemaJson()), null));
+        };
+    }
+
     public static ChatCompletionResponse toDomainResponse(WireAnthropicResponse wire) {
         List<WireAnthropicContentBlock> blocks = wire.content() == null ? List.of() : wire.content();
-        String text = blocks.stream()
+        Optional<String> jsonOutput = blocks.stream()
+                .filter(block -> "tool_use".equals(block.type()) && JSON_OUTPUT_TOOL.equals(block.name()))
+                .map(block -> block.input() == null ? "{}" : block.input().toString())
+                .findFirst();
+        String text = jsonOutput.orElseGet(() -> blocks.stream()
                 .filter(block -> "text".equals(block.type()))
                 .map(WireAnthropicContentBlock::text)
-                .collect(Collectors.joining());
+                .collect(Collectors.joining()));
         List<ToolCall> toolCalls = blocks.stream()
-                .filter(block -> "tool_use".equals(block.type()))
+                .filter(block -> "tool_use".equals(block.type()) && !JSON_OUTPUT_TOOL.equals(block.name()))
                 .map(block -> new ToolCall(block.id(), "function", block.name(), block.input() == null ? "{}" : block.input().toString()))
                 .toList();
         List<ThinkingBlock> thinking = blocks.stream()
                 .flatMap(block -> toThinkingBlock(block).stream())
                 .toList();
         var choice = new ChatCompletionChoice(
-                0, new ChatMessage("assistant", text, toolCalls, null, null, thinking), mapStopReason(wire.stopReason()));
+                0, new ChatMessage("assistant", text, toolCalls, null, null, thinking),
+                jsonOutput.isPresent() ? "stop" : mapStopReason(wire.stopReason()));
         Usage usage = (wire.usage() == null ? WireAnthropicUsage.NONE : wire.usage()).toUsage();
         return new ChatCompletionResponse(
                 wire.id(), "chat.completion", System.currentTimeMillis() / 1000,

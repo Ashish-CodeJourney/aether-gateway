@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import java.util.Optional;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -50,6 +51,10 @@ public class BedrockAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
+        if (unsupportedFormat.isPresent()) {
+            return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
+        }
         if (settings.credentials() == null) {
             return new ProviderResponse.ProviderError("provider_credentials_missing", missingCredentialsMessage(), 401, false);
         }
@@ -75,6 +80,11 @@ public class BedrockAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
+        if (unsupportedFormat.isPresent()) {
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
+                    400, AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), false)));
+        }
         if (settings.credentials() == null) {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(
                     new ProviderStreamException(401, "provider_credentials_missing", missingCredentialsMessage(), false)));
