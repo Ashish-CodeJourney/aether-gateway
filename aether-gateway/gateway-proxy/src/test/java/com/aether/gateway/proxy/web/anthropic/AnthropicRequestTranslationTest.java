@@ -217,4 +217,17 @@ class AnthropicRequestTranslationTest {
 
         assertThat(request.tools().getFirst().path("cache_control").path("type").asString()).isEqualTo("ephemeral");
     }
+
+    @org.junit.jupiter.api.Test
+    void mapsMaxTokensStopSequencesTopPAndTopK() {
+        var dto = AnthropicRequestTranslation.toChatRequest(JSON.readTree("""
+                {"model":"m","max_tokens":300,"stop_sequences":["END"],"top_p":0.8,"top_k":20,
+                 "messages":[{"role":"user","content":"hi"}]}
+                """));
+
+        assertThat(dto.maxTokens()).isEqualTo(300);
+        assertThat(dto.stop()).isEqualTo(JSON.readTree("[\"END\"]"));
+        assertThat(dto.topP()).isEqualTo(0.8);
+        assertThat(dto.topK()).isEqualTo(20);
+    }
 }
