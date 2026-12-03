@@ -96,6 +96,14 @@ and their aliases, the request log and the exact-match cache in
   on the first start and found again on every later start, never
   duplicated.
 - The per-IP anonymous limiter stays in memory.
+- **Native access.** The SQLite driver loads a native library. The image
+  starts the JVM with `--enable-native-access=ALL-UNNAMED`, so Java 25
+  does not warn about it (and later Java versions will not block it). Set
+  the same flag if you run the jar yourself in durable mode.
+- **Verified in CI.** The lite image smoke test runs
+  `.github/scripts/durable-lite-smoke.sh`, which creates a key and caches
+  a reply, restarts the container on the same volume, and checks that the
+  key, the cached reply and the request log are still there.
 
 ## Keys at startup
 

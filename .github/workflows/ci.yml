@@ -308,6 +308,9 @@ jobs:
           grep -qi '^x-aether-cache: EXACT_HIT' /tmp/second.headers
           curl -sf http://localhost:8080/actuator/info | grep -q '"mode":"lite"'
 
+      - name: Durable lite mode survives a container restart
+        run: .github/scripts/durable-lite-smoke.sh aether-gateway-proxy:lite-smoke 18080
+
       - name: Gateway logs (on failure)
         if: failure()
         run: docker logs aether-lite

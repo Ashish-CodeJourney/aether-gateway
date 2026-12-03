@@ -63,7 +63,7 @@ USER aether
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
     CMD wget -q -O- http://localhost:8080/healthz || exit 1
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "gateway-proxy.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "--enable-native-access=ALL-UNNAMED", "-jar", "gateway-proxy.jar"]
 
 # ADR-010 lite mode: the same jar with every store in memory - no
 # Postgres, no Redis, no ONNX download - so a single `docker run` is a
