@@ -45,6 +45,7 @@ routes:
   | `gemini` | `GeminiAdapter` | camelCase wire format, key as a `?key=` query param |
   | `anthropic` | `AnthropicAdapter` | Messages API. **Never run against the live API** - see the adapter's javadoc |
   | `bedrock` | `BedrockAdapter` | Claude on AWS Bedrock (`InvokeModel` / `InvokeModelWithResponseStream`), SigV4-signed. Needs `region`; see below |
+  | `bedrock-converse` | `BedrockConverseAdapter` | Any Bedrock-hosted model (Llama, Mistral, Amazon Nova, Cohere, Claude, ...) through the model-neutral Converse API (`Converse` / `ConverseStream`), SigV4-signed. Needs `region`; see below |
   | `vertex` | `VertexAdapter` | Google Vertex AI with service-account OAuth: Claude (`publisher: anthropic`, the default; `rawPredict` / `streamRawPredict`) or Gemini (`publisher: google`; `generateContent` / `streamGenerateContent?alt=sse`). Needs `region` and `project`; see below |
   | `openai`, `groq`, `openai-compatible` | `OpenAiCompatibleAdapter` | Anything speaking the OpenAI wire format, including LiteLLM, vLLM and TGI |
   | omitted / anything else | `MockProviderAdapter` | Backward-compatible default |
@@ -215,6 +216,65 @@ routes:
   URL goes through the same F9.3 SSRF check as any other provider.
 - Like the `anthropic` adapter, neither has been run against the live
   cloud APIs; they are tested against stub HTTP servers only.
+
+## Example: non-Anthropic models on Bedrock
+
+The `bedrock` type speaks Anthropic's Messages body through
+`InvokeModel`, so it serves Claude only. The `bedrock-converse` type
+speaks Bedrock's Converse API (`POST /model/{id}/converse` and
+`/converse-stream`), one request format for every model Bedrock hosts.
+It is a separate type rather than a `format:` option on `bedrock`
+because the two share only transport (SigV4 signing and event-stream
+framing, ADR-011): request translation, response parsing, stream events
+and the set of supported features all differ, and a distinct type keeps
+each adapter's behaviour and errors unambiguous in routing.yaml. Its
+settings (`region`, the three credential env vars, optional `baseUrl`)
+are the same as `bedrock`'s.
+
+```yaml
+providers:
+  bedrock-converse-us-west:
+    type: bedrock-converse
+    region: us-west-2
+  ollama-local:
+    baseUrl: http://localhost:11434
+    type: ollama
+
+routes:
+  - alias: llama-70b
+    chain:
+      - provider: bedrock-converse-us-west
+        model: us.meta.llama3-3-70b-instruct-v1:0
+      - provider: ollama-local
+        model: llama3.3:70b
+  - alias: nova-pro
+    chain:
+      - provider: bedrock-converse-us-west
+        model: us.amazon.nova-pro-v1:0
+```
+
+- System messages become Converse `system` blocks; `max_tokens`,
+  `temperature`, `top_p` and `stop` become `inferenceConfig`
+  (`maxTokens`, `temperature`, `topP`, `stopSequences`), each sent only
+  when the client sets it.
+- Tools become `toolConfig`; assistant `tool_calls` and `role: "tool"`
+  results become `toolUse` and `toolResult` blocks, with consecutive
+  results merged into one user turn. Streamed tool calls arrive as
+  `delta.tool_calls` fragments.
+- `stopReason` maps to `finish_reason`: `max_tokens` → `length`,
+  `tool_use` → `tool_calls`, `guardrail_intervened` / `content_filtered`
+  → `content_filter`, anything else → `stop`. Usage, including
+  `cacheReadInputTokens` and `cacheWriteInputTokens`, is read from the
+  response or the stream's `metadata` event.
+- Features Converse cannot express for every model are refused with a
+  terminal `400` before AWS is called, not silently dropped: a JSON
+  `response_format` (`response_format_not_supported`), `thinking` /
+  `reasoning_effort`, `top_k` and `seed` (`unsupported_parameter`), and
+  `tool_choice: "none"` (`tool_choice_not_supported`). Prompt-cache
+  markers are ignored.
+- Error handling and retryability are the same as `bedrock`'s. Like the
+  other cloud adapters, it has been tested against stub HTTP servers
+  only, not the live API.
 
 ## Reload
 
