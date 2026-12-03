@@ -58,7 +58,7 @@ final class ClaudeCodeCommands {
     @Command(name = "setup", description = {
             "Write ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN into Claude Code's settings.json env block,",
             "merging with existing settings. Claude Code then sends /v1/messages through the gateway."})
-    static final class Setup extends Leaf {
+    static class Setup extends Leaf {
         @Option(names = "--key", paramLabel = "API_KEY", description = "Gateway API key for Claude Code to use. Default: $AETHER_API_KEY.")
         String key;
 
@@ -74,14 +74,8 @@ final class ClaudeCodeCommands {
 
         @Override
         protected int execute(Context context) {
-            String token = Optional.ofNullable(key).filter(value -> !value.isBlank())
-                    .or(() -> context.environment().variable("AETHER_API_KEY"))
-                    .orElseThrow(() -> new CliException("CONFIG_MISSING", "No gateway API key for Claude Code",
-                            "Pass --key <api-key> or set AETHER_API_KEY (create one with `aether keys create --name claude-code`)",
-                            CliException.CONFIG_ERROR));
-            String url = Optional.ofNullable(gatewayUrl).filter(value -> !value.isBlank())
-                    .map(value -> value.replaceAll("/+$", ""))
-                    .orElseGet(() -> context.settings().url());
+            String token = GatewayTarget.key(key, context, "Claude Code", "claude-code");
+            String url = GatewayTarget.url(gatewayUrl, context);
             Path file = settingsFile(scope, context.environment());
             Optional<JsonNode> before = read(file);
             ObjectNode after = merge(before.orElseGet(Json::object), file, url, token);

@@ -20,7 +20,8 @@ import java.nio.charset.StandardCharsets;
                 RoutesCommands.class,
                 CostCommands.class,
                 TailCommand.class,
-                ClaudeCodeCommands.class
+                ClaudeCodeCommands.class,
+                SetupCommands.class
 },
         footerHeading = "%nConfiguration (flags > environment > config file > defaults):%n",
         footer = {
@@ -39,7 +40,7 @@ import java.nio.charset.StandardCharsets;
                 "Examples:",
                 "  aether keys create --name ci --json | jq -r .data.rawKey",
                 "  aether cost report --since 7d --group-by model",
-                "  aether claude-code setup --key \"$AETHER_API_KEY\" --dry-run"})
+                "  aether setup claude-code --key \"$AETHER_API_KEY\" --dry-run"})
 public final class Aether implements Runnable {
 
     @Option(names = "--url", scope = ScopeType.INHERIT, paramLabel = "URL", description = "Gateway base URL.")
