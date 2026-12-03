@@ -35,6 +35,7 @@ Send OpenAI-format `tools` and `tool_choice`, and replay assistant `tool_calls` 
 | OpenAI-compatible (`openai`, `groq`, `openai-compatible`) | Sent unchanged | Sent unchanged |
 | Anthropic | Translated to `tools` / `tool_use` / `tool_result` | `auto`, `none`, `required`, named function |
 | Gemini | Translated to `functionDeclarations` / `functionCall` / `functionResponse` | `auto`→`AUTO`, `none`→`NONE`, `required`→`ANY`, named function→`ANY` restricted to that function |
+| Bedrock Converse (`bedrock-converse`) | Translated to `toolConfig.tools[].toolSpec` / `toolUse` / `toolResult` | `auto`→`auto`, `required`→`any`, named function→`tool`; `none` returns `400 tool_choice_not_supported`, because Converse has no way to say it |
 | Ollama (native `/api/chat`) | Sent as-is; arguments converted between Ollama's JSON object and OpenAI's JSON string | `auto` (or omitted) sends the tools; `none` leaves them out; `required` or a named function returns `400 tool_choice_not_supported`, because Ollama can't force a tool call |
 
 Gemini specifics:
@@ -78,6 +79,8 @@ The JSON comes back as the message `content`, streamed or not. Each provider rec
 | `ollama` | `format`: the schema itself, or `"json"` |
 | `anthropic`, `bedrock`, `vertex` | A forced tool named `aether_json_output` whose input schema is the requested schema; its input is returned as the message text with `finish_reason: stop` |
 
+`bedrock-converse` refuses a JSON `response_format` with `400 response_format_not_supported`: Converse has no model-neutral JSON mode, and the forced-tool workaround is not supported by every model it hosts.
+
 Anthropic-family providers cannot force a tool while extended thinking is on, and a forced output tool would override the client's own tools. So a JSON format combined with thinking or with `tools` is refused there with `400 response_format_not_supported`, rather than answered with free text. Requests that differ in `response_format` do not share an exact-match cache entry.
 
 ## Provider prompt caching and reasoning
@@ -90,8 +93,9 @@ Reasoning (extended thinking) is sent to every provider that supports it, in tha
 | `gemini` | `generationConfig.thinkingConfig` with the budget and `includeThoughts: true` | Yes, from Gemini's thought parts | `thoughtsTokenCount`, added to `completion_tokens` |
 | `anthropic`, `bedrock`, `vertex` | `thinking` with the budget | Yes, with signatures | Inside `output_tokens` |
 | `ollama` | Nothing yet | No | No |
+| `bedrock-converse` | Nothing: `thinking` / `reasoning_effort` returns `400 unsupported_parameter` | No | No |
 
-Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` provider types only. OpenAI and Gemini cache long prompts on their own; the gateway reads how many prompt tokens they served from cache (OpenAI `prompt_tokens_details.cached_tokens`, Gemini `cachedContentTokenCount`) and prices and reports them the same way. A request that fails over to a provider without a feature is still answered, without that feature.
+Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` provider types only; `bedrock-converse` ignores them but reads Converse's `cacheReadInputTokens` / `cacheWriteInputTokens` into usage. OpenAI and Gemini cache long prompts on their own; the gateway reads how many prompt tokens they served from cache (OpenAI `prompt_tokens_details.cached_tokens`, Gemini `cachedContentTokenCount`) and prices and reports them the same way. A request that fails over to a provider without a feature is still answered, without that feature.
 
 ### Prompt caching
 
