@@ -124,4 +124,13 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     public void sessionRejected(String reason) {
         Counter.builder("aether_gateway_session_rejections_total").tag("reason", reason).register(registry).increment();
     }
+
+    @Override
+    public void unpricedRequest(String provider, String model) {
+        Counter.builder("aether_gateway_unpriced_requests_total")
+                .tag("provider", nullToUnknown(provider))
+                .tag("model", nullToUnknown(model))
+                .register(registry)
+                .increment();
+    }
 }
