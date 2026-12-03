@@ -91,7 +91,8 @@ class ChatCompletionControllerGenAiTelemetryTest {
 
     private void post() {
         client().post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new ChatCompletionRequestDto("claude", List.of(new ChatMessageDto("user", "hello")), false, 0.3, null, null))
+                .bodyValue(new ChatCompletionRequestDto("claude", List.of(new ChatMessageDto("user", "hello")), false, 0.3, null, null,
+                        null, null, null, 256, null, null, null, null, null))
                 .exchange();
     }
 
@@ -111,6 +112,7 @@ class ChatCompletionControllerGenAiTelemetryTest {
             assertThat(op.outputTokens()).isEqualTo(1_000_000);
             assertThat(op.finishReasons()).containsExactly("length");
             assertThat(op.temperature()).isEqualTo(0.3);
+            assertThat(op.maxTokens()).isEqualTo(256);
             assertThat(op.costUsd()).isEqualByComparingTo("0.60");
             assertThat(op.cacheStatus()).isEqualTo("MISS");
             assertThat(op.attemptCount()).isEqualTo(2);
