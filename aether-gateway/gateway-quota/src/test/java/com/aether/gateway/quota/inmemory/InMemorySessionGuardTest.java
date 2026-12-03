@@ -54,4 +54,27 @@ class InMemorySessionGuardTest extends SessionGuardContract {
 
         assertThat(guard.admit("k", sessionId, cap)).isInstanceOf(SessionAdmission.Admitted.class);
     }
+
+    @Test
+    void idleSessionsAreDroppedFromMemoryEvenIfTheyAreNeverTouchedAgain() {
+        guard.admit("k", new SessionId("abandoned-1"), SessionLimits.NONE);
+        guard.admit("k", new SessionId("abandoned-2"), SessionLimits.NONE);
+
+        clock.advance(InMemorySessionGuard.IDLE_TTL.plusSeconds(1));
+        guard.admit("k", new SessionId("fresh"), SessionLimits.NONE);
+
+        assertThat(guard.trackedSessionCount()).isEqualTo(1);
+    }
+
+    @Test
+    void sessionsStillWithinTheirTtlAreKeptWhenOthersAreSwept() {
+        guard.admit("k", new SessionId("old"), SessionLimits.NONE);
+        clock.advance(InMemorySessionGuard.IDLE_TTL.minus(Duration.ofMinutes(10)));
+        guard.admit("k", new SessionId("recent"), SessionLimits.NONE);
+
+        clock.advance(Duration.ofMinutes(20));
+        guard.admit("k", new SessionId("fresh"), SessionLimits.NONE);
+
+        assertThat(guard.trackedSessionCount()).isEqualTo(2);
+    }
 }
