@@ -75,6 +75,38 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void parsesABedrockConverseProviderLikeABedrockOne() {
+        String yaml = """
+                providers:
+                  bedrock-llama:
+                    type: bedrock-converse
+                    region: us-west-2
+                routes: []
+                """;
+
+        var provider = parser.parse(yaml).providers().get("bedrock-llama");
+
+        assertThat(provider.type()).isEqualTo("bedrock-converse");
+        assertThat(provider.baseUrl()).isEqualTo("https://bedrock-runtime.us-west-2.amazonaws.com");
+        assertThat(provider.cloud()).isEqualTo(new CloudSettings(
+                "us-west-2", null, "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", null));
+    }
+
+    @Test
+    void refusesABedrockConverseProviderWithoutARegion() {
+        String yaml = """
+                providers:
+                  bedrock-llama:
+                    type: bedrock-converse
+                routes: []
+                """;
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> parser.parse(yaml))
+                .hasMessageContaining("bedrock-llama")
+                .hasMessageContaining("region");
+    }
+
+    @Test
     void parsesABedrockProvidersRegionAndCredentialEnvVarNamesAndDerivesItsBaseUrl() {
         String yaml = """
                 providers:
