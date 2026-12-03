@@ -54,11 +54,15 @@ final class KeysCommands {
         @Option(names = "--monthly-token-budget", description = "Monthly token budget.")
         Long monthlyTokenBudget;
 
+        @Option(names = "--max-reasoning-budget", description = "Maximum reasoning budget, in tokens, a request may ask for.")
+        Integer maxReasoningBudget;
+
         @Override
         protected int execute(Context context) {
             ObjectNode body = Json.object().put("name", name);
             tags.forEach(body.putArray("tags")::add);
-            body.put("rpsLimit", rpsLimit).put("concurrencyLimit", concurrencyLimit).put("monthlyTokenBudget", monthlyTokenBudget);
+            body.put("rpsLimit", rpsLimit).put("concurrencyLimit", concurrencyLimit).put("monthlyTokenBudget", monthlyTokenBudget)
+                    .put("max_reasoning_budget_tokens", maxReasoningBudget);
             JsonNode created = context.admin().post("/admin/api-keys", body);
             String id = Json.text(created.path("summary"), "id");
             context.output().result(Output.Result.of(created, Table.single(Json.text(created, "rawKey")))
