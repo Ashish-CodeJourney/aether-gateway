@@ -58,7 +58,7 @@ class ChatCompletionControllerStreamUsageTest {
     private static final String KEY_ID = "3f0e6c1e-8a43-4c55-9d0e-0b6f1a2b3c4d";
     private static final long ESTIMATED_TOKENS = 50;
 
-    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final TokenEstimator tokenEstimator = mock(TokenEstimator.class);
@@ -81,7 +81,7 @@ class ChatCompletionControllerStreamUsageTest {
         when(costModelPort.pricingFor("anthropic-main", "claude-haiku-5-5")).thenReturn(Optional.of(new ModelPricing(
                 "anthropic-main", "claude-haiku-5-5", new BigDecimal("0.10"), new BigDecimal("0.50"))));
         var controller = new ChatCompletionController(
-                mock(ChatCompletionUseCase.class),
+                mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS),
                 chatStreamUseCase,
                 apiKeyLookupPort,
                 quotaPort,

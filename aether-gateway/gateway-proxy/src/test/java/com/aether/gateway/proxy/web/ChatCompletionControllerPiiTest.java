@@ -58,8 +58,8 @@ class ChatCompletionControllerPiiTest {
     private static final String KEY_ID = "3f0e6c1e-8a43-4c55-9d0e-0b6f1a2b3c4d";
     private static final String USER_TEXT = "Email jane@corp.io about card 4111 1111 1111 1111";
 
-    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
-    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final TokenEstimator tokenEstimator = mock(TokenEstimator.class);

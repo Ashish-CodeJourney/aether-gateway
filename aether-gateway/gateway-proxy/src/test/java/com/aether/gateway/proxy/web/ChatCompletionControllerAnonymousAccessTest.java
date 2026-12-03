@@ -40,8 +40,8 @@ import static org.mockito.Mockito.when;
  */
 class ChatCompletionControllerAnonymousAccessTest {
 
-    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
-    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);

@@ -61,14 +61,14 @@ class ChatCompletionControllerCacheThresholdTest {
     private final CachePort cachePort = mock(CachePort.class);
     private final RoutingSource routingSource = mock(RoutingSource.class);
     private final IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
-    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
 
     private WebTestClient client(CacheDecision cacheDecision) {
         when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
         when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(cacheDecision);
         var controller = new ChatCompletionController(
                 chatCompletionUseCase,
-                mock(ChatStreamUseCase.class),
+                mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS),
                 mock(ApiKeyLookupPort.class),
                 mock(QuotaPort.class),
                 ipRateLimitPort,
