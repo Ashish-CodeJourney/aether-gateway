@@ -1,7 +1,9 @@
 package com.aether.gateway.observability;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.GenAiAttributes;
 import com.aether.gateway.core.domain.GenAiOperation;
+import com.aether.gateway.core.domain.ProviderAttempt;
 import com.aether.gateway.core.port.GenAiTelemetryPort;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -17,7 +19,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
 
@@ -46,15 +50,59 @@ public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
         guarded("metrics", () -> recordMetrics(operation));
     }
 
-    private void emitSpans(GenAiOperation operation) {
-        Instant end = clock.instant();
-        Instant start = end.minusMillis(operation.durationMs());
-        Span parent = startSpan(tracer.spanBuilder(), operation.operationName() + " " + operation.requestModel(), start);
-        applyAll(parent, GenAiAttributes.forOperation(operation, captureContent));
-        if (!operation.succeeded()) {
-            parent.tag("error.type", operation.status());
+    @Override
+    public GenAiSpan start(String operationName, String requestModel) {
+        return guardedValue("span", () -> startSpan(tracer.spanBuilder(), operationName + " " + requestModel, clock.instant()))
+                .<GenAiSpan>map(span -> new LiveRequestSpan(span, operationName, requestModel))
+                .orElse(this::record);
+    }
+
+    private final class LiveRequestSpan implements GenAiSpan {
+        private final Span span;
+        private final String operationName;
+        private final String requestModel;
+
+        private LiveRequestSpan(Span span, String operationName, String requestModel) {
+            this.span = span;
+            this.operationName = operationName;
+            this.requestModel = requestModel;
         }
-        parent.end(end.toEpochMilli(), TimeUnit.MILLISECONDS);
+
+        @Override
+        public InFlightAttempt started(ProviderAttempt attempt) {
+            Optional<Span> child = guardedValue("span", () -> startAttempt(span, GenAiAttributes.forAttempt(operationName, requestModel, attempt), attempt));
+            return outcome -> child.ifPresent(c -> guarded("span", () -> endAttempt(c, outcome)));
+        }
+
+        @Override
+        public void end(GenAiOperation operation) {
+            guarded("span", () -> finish(span, operation));
+            guarded("metrics", () -> recordMetrics(operation));
+        }
+    }
+
+    private Span startAttempt(Span parent, Map<String, Object> attributes, ProviderAttempt attempt) {
+        Span child = startSpan(tracer.spanBuilder().setParent(parent.context()), "attempt " + attempt.provider(), clock.instant());
+        applyAll(child, attributes);
+        return child;
+    }
+
+    private void endAttempt(Span attempt, AttemptOutcome outcome) {
+        applyAll(attempt, GenAiAttributes.forAttemptOutcome(outcome));
+        attempt.end(clock.instant().toEpochMilli(), TimeUnit.MILLISECONDS);
+    }
+
+    private void emitSpans(GenAiOperation operation) {
+        Instant start = clock.instant().minusMillis(operation.durationMs());
+        finish(startSpan(tracer.spanBuilder(), operation.operationName() + " " + operation.requestModel(), start), operation);
+    }
+
+    private void finish(Span span, GenAiOperation operation) {
+        applyAll(span, GenAiAttributes.forOperation(operation, captureContent));
+        if (!operation.succeeded()) {
+            span.tag("error.type", operation.status());
+        }
+        span.end(clock.instant().toEpochMilli(), TimeUnit.MILLISECONDS);
     }
 
     private static Span startSpan(Span.Builder builder, String name, Instant start) {
@@ -101,6 +149,15 @@ public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
 
     private static String orUnknown(String value) {
         return value == null || value.isBlank() ? "unknown" : value;
+    }
+
+    private static <T> Optional<T> guardedValue(String what, Supplier<T> action) {
+        try {
+            return Optional.of(action.get());
+        } catch (RuntimeException e) {
+            log.warn("GenAI telemetry {} emission failed; request unaffected", what, e);
+            return Optional.empty();
+        }
     }
 
     private static void guarded(String what, Runnable action) {
