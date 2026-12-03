@@ -95,4 +95,24 @@ class ResponsesRequestTranslationTest {
         assertThatThrownBy(() -> translate("{\"model\":\"gpt\",\"input\":\"x\",\"tools\":[{\"type\":\"web_search\"}]}"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("web_search");
     }
+
+    @Test
+    void aJsonSchemaTextFormatBecomesAChatResponseFormat() {
+        var chat = translate("""
+                {"model":"gpt","input":"x","text":{"format":{"type":"json_schema","name":"weather","strict":true,
+                 "schema":{"type":"object","properties":{"city":{"type":"string"}}}}}}
+                """);
+
+        assertThat(chat.responseFormat()).isEqualTo(JSON.readTree("""
+                {"type":"json_schema","json_schema":{"name":"weather","strict":true,
+                 "schema":{"type":"object","properties":{"city":{"type":"string"}}}}}
+                """));
+    }
+
+    @Test
+    void aJsonObjectTextFormatPassesThroughAndPlainTextAsksForNothing() {
+        assertThat(translate("{\"model\":\"gpt\",\"input\":\"x\",\"text\":{\"format\":{\"type\":\"json_object\"}}}").responseFormat())
+                .isEqualTo(JSON.readTree("{\"type\":\"json_object\"}"));
+        assertThat(translate("{\"model\":\"gpt\",\"input\":\"x\",\"text\":{\"format\":{\"type\":\"text\"}}}").responseFormat()).isNull();
+    }
 }
