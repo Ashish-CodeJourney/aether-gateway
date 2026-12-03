@@ -13,7 +13,7 @@ import java.util.List;
  */
 public record ChatCompletionRequest(
         String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
-        ThinkingConfig thinking, GenerationOptions options) {
+        ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat) {
 
     /** F9.4: bounds a conversation's length so an unbounded message array can't be used to exhaust memory/CPU per request. */
     public static final int MAX_MESSAGES = 100;
@@ -31,12 +31,19 @@ public record ChatCompletionRequest(
         messages = List.copyOf(messages);
         tools = tools == null ? List.of() : List.copyOf(tools);
         options = options == null ? GenerationOptions.NONE : options;
+        responseFormat = responseFormat == null ? ResponseFormat.TEXT : responseFormat;
+    }
+
+    public ChatCompletionRequest(
+            String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
+            ThinkingConfig thinking, GenerationOptions options) {
+        this(model, messages, stream, temperature, tools, toolChoice, thinking, options, ResponseFormat.TEXT);
     }
 
     public ChatCompletionRequest(
             String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
             ThinkingConfig thinking) {
-        this(model, messages, stream, temperature, tools, toolChoice, thinking, GenerationOptions.NONE);
+        this(model, messages, stream, temperature, tools, toolChoice, thinking, GenerationOptions.NONE, ResponseFormat.TEXT);
     }
 
     public ChatCompletionRequest(
@@ -53,7 +60,7 @@ public record ChatCompletionRequest(
     }
 
     public ChatCompletionRequest withModel(String upstreamModel) {
-        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options);
+        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat);
     }
 
     public boolean usesTools() {
