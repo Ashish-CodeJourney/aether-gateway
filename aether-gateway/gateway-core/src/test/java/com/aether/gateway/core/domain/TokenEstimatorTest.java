@@ -40,4 +40,22 @@ class TokenEstimatorTest {
 
         assertThat(estimate).isEqualTo(1 + 500);
     }
+
+    private static ChatCompletionRequest request(ThinkingConfig thinking, GenerationOptions options) {
+        return new ChatCompletionRequest("mock", List.of(new ChatMessage("user", "a".repeat(40))), false, null, List.of(), null, thinking, options);
+    }
+
+    @Test
+    void usesTheClientsMaxTokensInsteadOfTheAssumedOutputWhenItIsSet() {
+        long estimate = estimator.estimatePessimisticTotal(request(null, new GenerationOptions(64, List.of(), null, null, null)));
+
+        assertThat(estimate).isEqualTo(10 + 64);
+    }
+
+    @Test
+    void addsTheReasoningBudgetBecauseThinkingTokensAreOutputToo() {
+        long estimate = estimator.estimatePessimisticTotal(request(new ThinkingConfig(2048), GenerationOptions.NONE));
+
+        assertThat(estimate).isEqualTo(10 + 500 + 2048);
+    }
 }
