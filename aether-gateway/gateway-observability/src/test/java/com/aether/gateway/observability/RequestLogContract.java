@@ -1,5 +1,6 @@
 package com.aether.gateway.observability;
 
+import com.aether.gateway.core.domain.RequestLogCursor;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.domain.UsageAggregate;
@@ -19,6 +20,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -127,6 +130,41 @@ public abstract class RequestLogContract {
         logAndAwait(List.of(middle, newest, oldest));
 
         assertThat(store.query().recent(2)).extracting(RequestLogEntry::id).containsExactly(newest.id(), middle.id());
+    }
+
+    @Test
+    void olderThanPagesBackwardsFromACursorNewestFirst() {
+        var oldest = entryAt(NOW);
+        var middle = entryAt(NOW.plusSeconds(1));
+        var newer = entryAt(NOW.plusSeconds(2));
+        var newest = entryAt(NOW.plusSeconds(3));
+        logAndAwait(List.of(middle, newest, oldest, newer));
+
+        List<RequestLogEntry> page = store.query().olderThan(new RequestLogCursor(newest.createdAt(), newest.id()), 2);
+
+        assertThat(page).extracting(RequestLogEntry::id).containsExactly(newer.id(), middle.id());
+    }
+
+    @Test
+    void entriesSharingATimestampAreOrderedByIdSoPagingNeverSkipsOrRepeatsThem() {
+        List<RequestLogEntry> tied = IntStream.range(0, 5).mapToObj(i -> entryAt(NOW)).toList();
+        logAndAwait(tied);
+
+        List<RequestLogEntry> first = store.query().recent(2);
+        RequestLogEntry last = first.getLast();
+        List<RequestLogEntry> rest = store.query().olderThan(new RequestLogCursor(last.createdAt(), last.id()), 10);
+
+        List<String> expected = tied.stream().map(e -> e.id().toString()).sorted(Comparator.reverseOrder()).toList();
+        assertThat(Stream.concat(first.stream(), rest.stream()).map(e -> e.id().toString()).toList())
+                .containsExactlyElementsOf(expected);
+    }
+
+    @Test
+    void nothingIsOlderThanTheOldestEntry() {
+        var only = entryAt(NOW);
+        logAndAwait(List.of(only));
+
+        assertThat(store.query().olderThan(new RequestLogCursor(only.createdAt(), only.id()), 10)).isEmpty();
     }
 
     @Test
