@@ -19,5 +19,11 @@ public record WireChatCompletionRequest(
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<JsonNode> tools,
         @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode toolChoice,
         @JsonInclude(JsonInclude.Include.NON_NULL) WireStreamOptions streamOptions,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String reasoningEffort) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String reasoningEffort,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Double temperature,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Integer maxTokens,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Integer maxCompletionTokens,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> stop,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Double topP,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Long seed) {
 }
