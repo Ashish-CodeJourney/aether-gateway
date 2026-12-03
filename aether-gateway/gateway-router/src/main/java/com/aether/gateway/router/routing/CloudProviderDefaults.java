@@ -15,6 +15,7 @@ final class CloudProviderDefaults {
                     (String) providerMap.getOrDefault("awsAccessKeyIdEnvVar", "AWS_ACCESS_KEY_ID"),
                     (String) providerMap.getOrDefault("awsSecretAccessKeyEnvVar", "AWS_SECRET_ACCESS_KEY"),
                     (String) providerMap.getOrDefault("awsSessionTokenEnvVar", "AWS_SESSION_TOKEN"),
+                    null,
                     null);
             case "vertex" -> new CloudSettings(
                     required(providerName, providerMap, "region"),
@@ -22,7 +23,8 @@ final class CloudProviderDefaults {
                     null,
                     null,
                     null,
-                    (String) providerMap.get("serviceAccountEnvVar"));
+                    (String) providerMap.get("serviceAccountEnvVar"),
+                    null);
             default -> CloudSettings.NONE;
         };
     }

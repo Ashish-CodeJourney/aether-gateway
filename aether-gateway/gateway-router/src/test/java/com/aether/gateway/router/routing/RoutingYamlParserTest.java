@@ -91,7 +91,7 @@ class RoutingYamlParserTest {
 
         assertThat(provider.type()).isEqualTo("bedrock");
         assertThat(provider.baseUrl()).isEqualTo("https://bedrock-runtime.us-east-1.amazonaws.com");
-        assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east-1", null, "BEDROCK_KEY_ID", "BEDROCK_SECRET", "BEDROCK_TOKEN", null));
+        assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east-1", null, "BEDROCK_KEY_ID", "BEDROCK_SECRET", "BEDROCK_TOKEN", null, null));
     }
 
     @Test
@@ -141,7 +141,40 @@ class RoutingYamlParserTest {
         var provider = parser.parse(yaml).providers().get("vertex-us-east5");
 
         assertThat(provider.baseUrl()).isEqualTo("https://us-east5-aiplatform.googleapis.com");
-        assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east5", "acme-prod", null, null, null, "VERTEX_SA_JSON"));
+        assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east5", "acme-prod", null, null, null, "VERTEX_SA_JSON", "anthropic"));
+    }
+
+    @Test
+    void readsTheGooglePublisherOfAVertexProvider() {
+        String yaml = """
+                providers:
+                  vertex-gemini:
+                    type: vertex
+                    region: us-central1
+                    project: acme-prod
+                    publisher: google
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("vertex-gemini").cloud().publisher()).isEqualTo("google");
+    }
+
+    @Test
+    void rejectsAVertexPublisherOtherThanAnthropicOrGoogle() {
+        String yaml = """
+                providers:
+                  vertex-meta:
+                    type: vertex
+                    region: us-central1
+                    project: acme-prod
+                    publisher: meta
+                routes: []
+                """;
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("vertex-meta")
+                .hasMessageContaining("publisher");
     }
 
     @Test
