@@ -60,6 +60,24 @@ Chat requests can set `temperature`, `max_tokens` (or OpenAI's newer `max_comple
 
 Settings the client leaves out are not sent, so each provider uses its own defaults. `max_tokens` also sets how many tokens the gateway reserves against the key's monthly budget before the call (otherwise it assumes a fixed worst case), plus the reasoning budget when reasoning is on. Requests that differ in any of these settings do not share an exact-match cache entry.
 
+## Structured output
+
+Ask for JSON the OpenAI way, whichever provider serves the request:
+
+- `"response_format": {"type": "json_schema", "json_schema": {"name": "weather", "strict": true, "schema": {...}}}` for JSON matching a schema;
+- `"response_format": {"type": "json_object"}` for any JSON object.
+
+The JSON comes back as the message `content`, streamed or not. Each provider receives it in its own form:
+
+| Provider type | How the format is requested |
+|---|---|
+| `openai` and OpenAI-compatible | `response_format`, unchanged |
+| `gemini` | `generationConfig.responseMimeType: application/json`, plus `responseSchema` converted to Gemini's schema subset |
+| `ollama` | `format`: the schema itself, or `"json"` |
+| `anthropic`, `bedrock`, `vertex` | A forced tool named `aether_json_output` whose input schema is the requested schema; its input is returned as the message text with `finish_reason: stop` |
+
+Anthropic-family providers cannot force a tool while extended thinking is on, and a forced output tool would override the client's own tools. So a JSON format combined with thinking or with `tools` is refused there with `400 response_format_not_supported`, rather than answered with free text. Requests that differ in `response_format` do not share an exact-match cache entry.
+
 ## Provider prompt caching and reasoning
 
 Reasoning (extended thinking) is sent to every provider that supports it, in that provider's own form:
