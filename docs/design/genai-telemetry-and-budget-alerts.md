@@ -105,7 +105,6 @@ All 35 mutants are now killed.
 
 ## Gaps
 
-- `max_tokens` is not in the gateway's request model yet, so `gen_ai.request.max_tokens` is supported by the mapper but never filled in.
 - Attempt child spans share the request's timing. Timing each attempt properly would mean opening spans inside `ResilientRouter`.
 - Streamed responses do not report finish reasons, and the embeddings endpoint does not emit GenAI spans yet.
 - In-memory lite mode keeps dedupe in memory: a restart can send an alert again within the same month. Durable lite mode does not have this problem.
