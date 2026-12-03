@@ -38,9 +38,10 @@ public class ApiKeysAdminController {
                         request.rpsLimit(),
                         request.concurrencyLimit(),
                         request.monthlyTokenBudget(),
-                        null))
+                        nonNegativeReasoningBudget(request.maxReasoningBudgetTokens())))
                 .subscribeOn(virtualThreadScheduler)
-                .map(created -> ResponseEntity.status(HttpStatus.CREATED).body((Object) toCreatedDto(created)));
+                .map(created -> ResponseEntity.status(HttpStatus.CREATED).body((Object) toCreatedDto(created)))
+                .onErrorResume(IllegalArgumentException.class, ApiKeysAdminController::badRequest);
     }
 
     @GetMapping("/admin/api-keys")
@@ -53,9 +54,11 @@ public class ApiKeysAdminController {
     @PatchMapping("/admin/api-keys/{id}")
     public Mono<ResponseEntity<Object>> update(@PathVariable("id") String id, @RequestBody UpdateApiKeyRequestDto request) {
         return Mono.fromCallable(() -> apiKeyAdminPort.update(
-                        id, request.enabled(), request.rpsLimit(), request.concurrencyLimit(), request.monthlyTokenBudget(), null))
+                        id, request.enabled(), request.rpsLimit(), request.concurrencyLimit(), request.monthlyTokenBudget(),
+                        nonNegativeReasoningBudget(request.maxReasoningBudgetTokens())))
                 .subscribeOn(virtualThreadScheduler)
-                .map(this::toUpdateResponse);
+                .map(this::toUpdateResponse)
+                .onErrorResume(IllegalArgumentException.class, ApiKeysAdminController::badRequest);
     }
 
     @DeleteMapping("/admin/api-keys/{id}")
@@ -77,6 +80,18 @@ public class ApiKeysAdminController {
     private ApiKeySummaryDto toSummaryDto(ApiKeySummary s) {
         return new ApiKeySummaryDto(
                 s.id(), s.name(), s.keyPrefix(), s.tags(), s.rpsLimit(), s.concurrencyLimit(),
-                s.monthlyTokenBudget(), s.monthlyUsdBudget(), s.enabled(), s.createdAt());
+                s.monthlyTokenBudget(), s.monthlyUsdBudget(), s.enabled(), s.createdAt(), s.maxReasoningBudgetTokens());
+    }
+
+    private static Integer nonNegativeReasoningBudget(Integer maxReasoningBudgetTokens) {
+        if (maxReasoningBudgetTokens != null && maxReasoningBudgetTokens < 0) {
+            throw new IllegalArgumentException("max_reasoning_budget_tokens must not be negative (got " + maxReasoningBudgetTokens + ")");
+        }
+        return maxReasoningBudgetTokens;
+    }
+
+    private static Mono<ResponseEntity<Object>> badRequest(IllegalArgumentException e) {
+        return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).body((Object) new ProblemDto(
+                "https://aether.dev/problems/invalid_request", "invalid_request", HttpStatus.BAD_REQUEST.value(), e.getMessage())));
     }
 }
