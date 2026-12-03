@@ -73,6 +73,29 @@ public abstract class SessionGuardContract {
     }
 
     @Test
+    void aReleasedTurnNoLongerCountsTowardsTheCap() {
+        String keyId = freshKeyId();
+        SessionId sessionId = session();
+        guard().admit(keyId, sessionId, turnCap(1));
+
+        guard().releaseTurn(keyId, sessionId);
+
+        assertThat(guard().admit(keyId, sessionId, turnCap(1))).isInstanceOfSatisfying(SessionAdmission.Admitted.class,
+                admitted -> assertThat(admitted.totals().turns()).isEqualTo(1));
+    }
+
+    @Test
+    void releasingATurnOfASessionWithNoTurnsLeavesItAtZero() {
+        String keyId = freshKeyId();
+        SessionId sessionId = session();
+
+        guard().releaseTurn(keyId, sessionId);
+
+        assertThat(guard().admit(keyId, sessionId, SessionLimits.NONE)).isInstanceOfSatisfying(SessionAdmission.Admitted.class,
+                admitted -> assertThat(admitted.totals().turns()).isEqualTo(1));
+    }
+
+    @Test
     void recordedUsageAccumulatesIntoTheRunningTotals() {
         String keyId = freshKeyId();
         SessionId sessionId = session();
