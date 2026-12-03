@@ -112,6 +112,46 @@ class AnthropicStreamTranslationTest {
         assertThat(starts).extracting(start -> start.get("content_block").get("name").asString()).containsExactly("a", "b");
     }
 
+    private static String usageChunk(int promptTokens, int completionTokens) {
+        return """
+                {"id":"c","choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}
+                """.formatted(promptTokens, completionTokens, promptTokens + completionTokens);
+    }
+
+    private static JsonNode messageDeltaUsage(List<AnthropicSseEvent> events) {
+        return events.stream()
+                .filter(event -> event.event().equals("message_delta")).findFirst().orElseThrow().data().path("usage");
+    }
+
+    @Test
+    void theFinalMessageDeltaReportsTheTokenUsageTheProviderSent() {
+        List<AnthropicSseEvent> events = translate(textChunk("Hi", "stop"), usageChunk(42, 7), "[DONE]");
+
+        var usage = messageDeltaUsage(events);
+        assertThat(usage.path("input_tokens").asInt()).isEqualTo(42);
+        assertThat(usage.path("output_tokens").asInt()).isEqualTo(7);
+    }
+
+    @Test
+    void usageOnTheSameChunkAsTheLastTextIsReportedToo() {
+        String textWithUsage = """
+                {"id":"c","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}
+                """;
+
+        var usage = messageDeltaUsage(translate(textWithUsage, "[DONE]"));
+
+        assertThat(usage.path("input_tokens").asInt()).isEqualTo(5);
+        assertThat(usage.path("output_tokens").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void aStreamWithoutUsageStillReportsZeroTokens() {
+        var usage = messageDeltaUsage(translate(textChunk("Hi", "stop"), "[DONE]"));
+
+        assertThat(usage.path("output_tokens").asInt()).isZero();
+    }
+
     @Test
     void anEmptyStreamStillEndsTheMessage() {
         assertThat(names(translate("[DONE]"))).containsExactly("message_start", "ping", "message_delta", "message_stop");
