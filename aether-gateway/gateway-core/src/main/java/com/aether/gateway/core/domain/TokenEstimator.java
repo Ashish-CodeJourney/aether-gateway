@@ -19,6 +19,8 @@ public class TokenEstimator {
         long promptTokens = request.messages().stream()
                 .mapToLong(m -> Math.max(1, m.content().length() / 4))
                 .sum();
-        return promptTokens + assumedMaxOutputTokens;
+        long output = request.options().maxTokens() != null ? request.options().maxTokens() : assumedMaxOutputTokens;
+        long reasoning = request.thinking() != null ? request.thinking().budgetTokens() : 0;
+        return promptTokens + output + reasoning;
     }
 }
