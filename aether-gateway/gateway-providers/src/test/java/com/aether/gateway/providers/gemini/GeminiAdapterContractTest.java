@@ -315,6 +315,20 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void forwardsTemperatureAndSamplingOptionsInGenerationConfig() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null,
+                new com.aether.gateway.core.domain.ThinkingConfig(2048),
+                new com.aether.gateway.core.domain.GenerationOptions(256, List.of("END"), 0.9, 40, 7L)));
+
+        assertThat(sentBody().get("generationConfig")).isEqualTo(JSON.readTree("""
+                {"temperature":0.3,"maxOutputTokens":256,"stopSequences":["END"],"topP":0.9,"topK":40,"seed":7,
+                 "thinkingConfig":{"thinkingBudget":2048,"includeThoughts":true}}
+                """));
+    }
+
+    @Test
     void sendsNoToolFieldsOrNullsForAPlainRequest() throws InterruptedException {
         server.enqueue(successResponse());
 
