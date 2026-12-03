@@ -328,6 +328,36 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
                 """));
     }
 
+    private static ChatCompletionRequest formatted(com.aether.gateway.core.domain.ResponseFormat format) {
+        return new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false, null, List.of(), null, null,
+                com.aether.gateway.core.domain.GenerationOptions.NONE, format);
+    }
+
+    @Test
+    void asksForJsonWithTheConvertedSchemaForAJsonSchemaFormat() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonSchema("weather",
+                "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"additionalProperties\":false}",
+                true)));
+
+        var config = sentBody().get("generationConfig");
+        assertThat(config.get("responseMimeType").asString()).isEqualTo("application/json");
+        assertThat(config.at("/responseSchema/properties/city/type").asString()).isEqualToIgnoringCase("string");
+        assertThat(config.get("responseSchema").has("additionalProperties")).isFalse();
+    }
+
+    @Test
+    void asksForJsonWithoutASchemaForJsonObjectMode() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonObject()));
+
+        var config = sentBody().get("generationConfig");
+        assertThat(config.get("responseMimeType").asString()).isEqualTo("application/json");
+        assertThat(config.has("responseSchema")).isFalse();
+    }
+
     @Test
     void sendsNoToolFieldsOrNullsForAPlainRequest() throws InterruptedException {
         server.enqueue(successResponse());
