@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
@@ -45,7 +46,23 @@ public class ChatCompletionDtoMapper {
                 .map(JsonNode::toString)
                 .toList();
         String toolChoice = dto.toolChoice() == null || dto.toolChoice().isNull() ? null : dto.toolChoice().toString();
-        return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice, thinking(dto), options(dto));
+        return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice, thinking(dto), options(dto), responseFormat(dto.responseFormat()));
+    }
+
+    private static ResponseFormat responseFormat(JsonNode format) {
+        if (format == null || format.isNull()) {
+            return ResponseFormat.TEXT;
+        }
+        String type = format.path("type").asString("text");
+        return switch (type) {
+            case "text" -> ResponseFormat.TEXT;
+            case "json_object" -> new ResponseFormat.JsonObject();
+            case "json_schema" -> new ResponseFormat.JsonSchema(
+                    format.path("json_schema").path("name").asString(null),
+                    format.path("json_schema").path("schema").isMissingNode() ? null : format.path("json_schema").path("schema").toString(),
+                    format.path("json_schema").path("strict").asBoolean(false));
+            default -> throw new IllegalArgumentException("response_format.type must be text, json_object or json_schema (got " + type + ")");
+        };
     }
 
     private static GenerationOptions options(ChatCompletionRequestDto dto) {

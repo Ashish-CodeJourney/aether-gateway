@@ -26,17 +26,26 @@ public record ChatCompletionRequestDto(
         JsonNode stop,
         Double topP,
         Integer topK,
-        Long seed) {
+        Long seed,
+        JsonNode responseFormat) {
+
+    public ChatCompletionRequestDto(
+            String model, List<ChatMessageDto> messages, Boolean stream, Double temperature, List<JsonNode> tools, Map<String, String> variables,
+            JsonNode toolChoice, JsonNode thinking, String reasoningEffort, Integer maxTokens, Integer maxCompletionTokens, JsonNode stop,
+            Double topP, Integer topK, Long seed) {
+        this(model, messages, stream, temperature, tools, variables, toolChoice, thinking, reasoningEffort, maxTokens, maxCompletionTokens,
+                stop, topP, topK, seed, null);
+    }
 
     public ChatCompletionRequestDto(
             String model, List<ChatMessageDto> messages, Boolean stream, Double temperature, List<JsonNode> tools, Map<String, String> variables,
             JsonNode toolChoice, JsonNode thinking, String reasoningEffort) {
-        this(model, messages, stream, temperature, tools, variables, toolChoice, thinking, reasoningEffort, null, null, null, null, null, null);
+        this(model, messages, stream, temperature, tools, variables, toolChoice, thinking, reasoningEffort, null, null, null, null, null, null, null);
     }
 
     public ChatCompletionRequestDto withMessages(List<ChatMessageDto> replacement) {
         return new ChatCompletionRequestDto(model, replacement, stream, temperature, tools, variables, toolChoice, thinking, reasoningEffort,
-                maxTokens, maxCompletionTokens, stop, topP, topK, seed);
+                maxTokens, maxCompletionTokens, stop, topP, topK, seed, responseFormat);
     }
 
     public ChatCompletionRequestDto(
