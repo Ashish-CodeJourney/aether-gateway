@@ -650,14 +650,15 @@ public class ChatCompletionController {
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(
             SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
-        return Mono.fromCallable(() -> chatCompletionUseCase.complete(domainRequest))
+        GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
+        return Mono.fromCallable(() -> chatCompletionUseCase.complete(domainRequest, span))
                 .subscribeOn(virtualThreadScheduler)
                 .doOnNext(response -> {
                     reconcileAndRelease(key, allowed, response);
                     maybeStore(cacheLookup, domainRequest, response);
                 })
                 .doOnError(error -> reconcileAndReleaseOnFailure(key, allowed))
-                .map(response -> toResponseEntity(session, response, allowed, domainRequest, key, cacheLookup, requestStartNanos, vault));
+                .map(response -> toResponseEntity(session, response, allowed, domainRequest, key, cacheLookup, requestStartNanos, vault, span));
     }
 
     /**
@@ -708,7 +709,7 @@ public class ChatCompletionController {
 
     private ResponseEntity<Object> toResponseEntity(
             SessionGate.Check session, ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
-            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
+            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, GenAiTelemetryPort.GenAiSpan span) {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
@@ -716,7 +717,8 @@ public class ChatCompletionController {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
-                        usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, completion.response());
+                        usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, completion.response(),
+                        finishReasons(completion.response()), span);
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(COST_HEADER, cost.costUsd().toPlainString())
@@ -743,7 +745,7 @@ public class ChatCompletionController {
                         error.message(),
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                        0, 0, totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode());
+                        Usage.of(0, 0), totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span);
                 var builder = ResponseEntity.status(status)
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()))
@@ -780,12 +782,13 @@ public class ChatCompletionController {
     private Mono<ResponseEntity<Object>> streamingResponse(
             SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens,
             CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
+        GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
         Flow.Publisher<ProviderResponse.StreamChunk> upstream;
         try {
             // Resolved before streamStarted() and before any response
             // headers exist, so a provider refusing the request (e.g.
             // ToolsNotSupportedException) still surfaces as a plain 4xx.
-            upstream = chatStreamUseCase.stream(domainRequest);
+            upstream = chatStreamUseCase.stream(domainRequest, span);
         } catch (RuntimeException e) {
             reconcileAndReleaseOnFailure(key, allowed);
             throw e;
@@ -801,10 +804,10 @@ public class ChatCompletionController {
                     StreamAttribution attribution = attributionOf(upstream);
                     if (first.isOnError() && first.getThrowable() instanceof ProviderStreamException failure) {
                         return Mono.just(streamFailedBeforeFirstChunk(
-                                session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos));
+                                session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span));
                     }
                     return Mono.just(streamingBody(
-                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault));
+                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, span));
                 }, false)
                 .single();
     }
@@ -821,12 +824,12 @@ public class ChatCompletionController {
 
     private ResponseEntity<Object> streamFailedBeforeFirstChunk(
             SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
-            QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos) {
+            QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
         reconcileAndReleaseOnFailure(key, allowed);
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                0, 0, totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode());
+                Usage.of(0, 0), totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span);
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -845,7 +848,9 @@ public class ChatCompletionController {
 
     private ResponseEntity<Object> streamingBody(
             SessionGate.Check session, Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
-            QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
+            QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault,
+            GenAiTelemetryPort.GenAiSpan span) {
+        AtomicReference<String> finishReason = new AtomicReference<>();
         AtomicInteger chunksSent = new AtomicInteger(0);
         StringBuilder accumulated = new StringBuilder();
         AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -867,6 +872,9 @@ public class ChatCompletionController {
                     }
                     if (chunk.usage() != null) {
                         reportedUsage.set(chunk.usage());
+                    }
+                    if (chunk.finishReason() != null) {
+                        finishReason.set(chunk.finishReason());
                     }
                     accumulated.append(chunk.deltaContent());
                     ttfbNanos.compareAndSet(-1, System.nanoTime());
@@ -905,7 +913,8 @@ public class ChatCompletionController {
                     long totalMs = elapsedMillis(requestStartNanos);
                     long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
                     recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
-                            tokens.usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null, null);
+                            tokens.usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null, null,
+                            Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span);
                 });
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -972,7 +981,8 @@ public class ChatCompletionController {
             long inputTokens, long outputTokens, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
         return recordObservability(session, domainRequest, key, servedByProvider, cacheOutcomeLabel, isCacheHit, similarity,
-                Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null);
+                Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null,
+                List.of(), genAiTelemetry::record);
     }
 
     private CostOutcome recordObservability(
@@ -980,7 +990,7 @@ public class ChatCompletionController {
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             Usage usage, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode,
-            ChatCompletionResponse response) {
+            ChatCompletionResponse response, List<String> finishReasons, GenAiTelemetryPort.GenAiSpan span) {
         long inputTokens = usage.promptTokens();
         long outputTokens = usage.completionTokens();
 
@@ -1020,9 +1030,9 @@ public class ChatCompletionController {
                 cacheOutcomeLabel, status, totalMs, inputTokens, outputTokens, costUsd.doubleValue(), savedUsd.doubleValue(),
                 usage.cacheWriteTokens(), usage.cacheReadTokens(), providerCacheSavedUsd.doubleValue()));
 
-        genAiTelemetry.record(new GenAiOperation(
+        span.end(new GenAiOperation(
                 "chat", attributedProvider, domainRequest.model(), response != null ? response.model() : null,
-                inputTokens, outputTokens, finishReasons(response), domainRequest.temperature(), domainRequest.options().maxTokens(),
+                inputTokens, outputTokens, finishReasons, domainRequest.temperature(), domainRequest.options().maxTokens(),
                 costUsd, cacheOutcomeLabel, attemptCount, failoverChain, status, totalMs,
                 inputContent(domainRequest), outputContent(response)));
 

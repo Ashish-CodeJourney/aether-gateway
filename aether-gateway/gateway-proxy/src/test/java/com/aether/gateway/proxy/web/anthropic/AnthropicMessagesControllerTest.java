@@ -62,8 +62,8 @@ class AnthropicMessagesControllerTest {
     private static final String KNOWN_KEY = "aether-known";
     private static final ApiKeyContext KEY = new ApiKeyContext("00000000-0000-0000-0000-0000000000a1", 10, 5, 1_000_000L);
 
-    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
-    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final CachePort cachePort = mock(CachePort.class);
