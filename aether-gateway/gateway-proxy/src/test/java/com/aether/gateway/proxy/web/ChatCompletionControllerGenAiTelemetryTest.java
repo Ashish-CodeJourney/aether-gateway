@@ -1,6 +1,11 @@
 package com.aether.gateway.proxy.web;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.CacheDecision;
+import com.aether.gateway.core.domain.ProviderAttempt;
+import com.aether.gateway.core.port.ProviderAttemptObserver;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -51,6 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -58,7 +64,9 @@ import static org.mockito.Mockito.when;
 
 class ChatCompletionControllerGenAiTelemetryTest {
 
-    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, CALLS_REAL_METHODS);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, CALLS_REAL_METHODS);
+    private final List<String> attemptEvents = new CopyOnWriteArrayList<>();
     private final IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
     private final CachePort cachePort = mock(CachePort.class);
     private final RoutingSource routingSource = mock(RoutingSource.class);
@@ -74,9 +82,31 @@ class ChatCompletionControllerGenAiTelemetryTest {
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
         when(costModelPort.pricingFor("anthropic-main", "claude-haiku-5-5")).thenReturn(Optional.of(new ModelPricing(
                 "anthropic-main", "claude-haiku-5-5", new BigDecimal("0.10"), new BigDecimal("0.50"))));
-        GenAiTelemetryPort telemetry = recorded::add;
+        GenAiTelemetryPort telemetry = new GenAiTelemetryPort() {
+            @Override
+            public void record(GenAiOperation operation) {
+                recorded.add(operation);
+            }
+
+            @Override
+            public GenAiSpan start(String operationName, String requestModel) {
+                attemptEvents.add("request " + operationName + " " + requestModel);
+                return new GenAiSpan() {
+                    @Override
+                    public void end(GenAiOperation operation) {
+                        recorded.add(operation);
+                    }
+
+                    @Override
+                    public InFlightAttempt started(ProviderAttempt attempt) {
+                        attemptEvents.add("start " + attempt.provider());
+                        return outcome -> attemptEvents.add("end " + attempt.provider() + " " + outcome.outcome());
+                    }
+                };
+            }
+        };
         var controller = new ChatCompletionController(
-                chatCompletionUseCase, mock(ChatStreamUseCase.class), mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
+                chatCompletionUseCase, chatStreamUseCase, mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
                 ipRateLimitPort, mock(TokenEstimator.class), cachePort, routingSource, mock(MetricsPort.class),
                 mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class), keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,  new ChatCompletionDtoMapper(),
                 Schedulers.immediate(), true, 0.94, TestSessionGates.unguarded(), telemetry);
@@ -90,10 +120,52 @@ class ChatCompletionControllerGenAiTelemetryTest {
     }
 
     private void post() {
+        post(false);
+    }
+
+    private void post(boolean stream) {
         client().post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new ChatCompletionRequestDto("claude", List.of(new ChatMessageDto("user", "hello")), false, 0.3, null, null,
+                .bodyValue(new ChatCompletionRequestDto("claude", List.of(new ChatMessageDto("user", "hello")), stream, 0.3, null, null,
                         null, null, null, 256, null, null, null, null, null))
-                .exchange();
+                .exchange()
+                .expectBody(String.class)
+                .returnResult();
+    }
+
+    @Test
+    void providerAttemptsAreReportedInsideTheLiveRequestSpan() {
+        when(chatCompletionUseCase.complete(any(), any())).thenAnswer(invocation -> {
+            ProviderAttemptObserver attempts = invocation.getArgument(1);
+            attempts.started(new ProviderAttempt("openai-main", "gpt-4o", 1)).ended(AttemptOutcome.failedOver("rate_limited"));
+            attempts.started(new ProviderAttempt("anthropic-main", "claude-haiku-5-5", 2)).ended(AttemptOutcome.served());
+            return new ProviderResponse.Completion(response(), "anthropic-main", 2, List.of("openai-main", "anthropic-main"));
+        });
+
+        post();
+
+        assertThat(attemptEvents).containsExactly(
+                "request chat claude", "start openai-main", "end openai-main failed_over", "start anthropic-main", "end anthropic-main served");
+        assertThat(recorded).singleElement().satisfies(op -> assertThat(op.status()).isEqualTo("OK"));
+    }
+
+    @Test
+    void streamedAttemptsAreReportedInsideTheLiveRequestSpanAndTheFinalChunkSuppliesTheFinishReason() {
+        when(chatStreamUseCase.stream(any(), any())).thenAnswer(invocation -> {
+            ProviderAttemptObserver attempts = invocation.getArgument(1);
+            var attempt = attempts.started(new ProviderAttempt("anthropic-main", "claude-haiku-5-5", 1));
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
+                            new ProviderResponse.StreamChunk("s", 0, "hi", false),
+                            new ProviderResponse.StreamChunk("s", 0, "", true, List.of(), "length", Usage.of(3, 2)))
+                    .doOnComplete(() -> attempt.ended(AttemptOutcome.served())));
+        });
+
+        post(true);
+
+        assertThat(attemptEvents).containsExactly("request chat claude", "start anthropic-main", "end anthropic-main served");
+        assertThat(recorded).singleElement().satisfies(op -> {
+            assertThat(op.status()).isEqualTo("OK");
+            assertThat(op.finishReasons()).containsExactly("length");
+        });
     }
 
     @Test
