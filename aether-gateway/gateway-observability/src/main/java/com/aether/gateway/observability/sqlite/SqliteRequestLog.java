@@ -60,14 +60,23 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
 
     @Override
     public List<RequestLogEntry> olderThan(RequestLogCursor cursor, int limit) {
-        return List.of();
+        return database.read(c -> {
+            try (PreparedStatement select = c.prepareStatement("SELECT " + COLUMNS
+                    + " FROM request_log WHERE created_at_nanos < ? OR (created_at_nanos = ? AND id < ?) ORDER BY created_at_nanos DESC, id DESC LIMIT ?")) {
+                select.setLong(1, nanosOf(cursor.createdAt()));
+                select.setLong(2, nanosOf(cursor.createdAt()));
+                select.setString(3, cursor.id().toString());
+                select.setInt(4, limit);
+                return entries(select);
+            }
+        });
     }
 
     @Override
     public List<RequestLogEntry> recent(int limit) {
         return database.read(c -> {
             try (PreparedStatement select = c.prepareStatement(
-                    "SELECT " + COLUMNS + " FROM request_log ORDER BY created_at_nanos DESC, sequence DESC LIMIT ?")) {
+                    "SELECT " + COLUMNS + " FROM request_log ORDER BY created_at_nanos DESC, id DESC LIMIT ?")) {
                 select.setInt(1, limit);
                 return entries(select);
             }
