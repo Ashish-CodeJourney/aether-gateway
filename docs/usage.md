@@ -129,6 +129,23 @@ For multi-turn tool use with thinking, send the assistant turn back with its `th
 
 An API key can have a maximum thinking budget (`api_key.max_thinking_budget_tokens`). A request asking for more is rejected with `400 invalid_request`, saying the requested and allowed budgets, before any quota is reserved. A key with no maximum allows any budget.
 
+## OpenAI Responses API
+
+The gateway also serves OpenAI's Responses API at `POST /v1/responses`, so the newer OpenAI SDKs (`client.responses.create(...)`), the Agents SDK and tools built on them work when pointed at the gateway:
+
+```bash
+curl http://localhost:8080/v1/responses \
+  -H "Authorization: Bearer $AETHER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"gpt","instructions":"Be brief.","input":"What is 2+2?"}'
+```
+
+- **Same pipeline as chat.** A Responses request is translated into the gateway's internal chat request, so routing, failover to any provider, quotas, caching, PII redaction, sessions (`X-Aether-Session-Id`) and every `X-Aether-*` header behave exactly as for `/v1/chat/completions`. `model` is a route alias from `routing.yaml`.
+- **Request.** `input` (a string, or a list of messages, `function_call` and `function_call_output` items), `instructions`, function `tools`, `tool_choice`, `temperature`, `top_p`, `max_output_tokens` and `reasoning.effort`.
+- **Response.** A `response` object with `message` and `function_call` items in `output`, `output_text`, `status` (`incomplete` when the token limit cut it off) and `usage` (with cached input tokens).
+- **Streaming** sends the Responses events: `response.created`, `response.in_progress`, `response.output_item.added`, `response.content_part.added`, `response.output_text.delta`, `response.function_call_arguments.delta`, the matching `.done` events, and `response.completed` (or `response.incomplete`) with the full response. Each event has a `sequence_number`.
+- **Not supported**, and refused with a `400 invalid_request_error`: stored and stateful responses (`store: true`, `previous_response_id`) and hosted tools (web search, file search, code interpreter). Send the whole conversation in `input` instead.
+- **Errors** use OpenAI's shape, `{"error": {"message", "type", "code", "param"}}`.
+
 ## Anthropic Messages API
 
 The gateway also speaks Anthropic's native Messages API, so the Anthropic SDKs and Claude Code work unchanged when pointed at it:
