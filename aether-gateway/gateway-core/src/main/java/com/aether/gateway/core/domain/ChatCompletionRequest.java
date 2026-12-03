@@ -13,7 +13,7 @@ import java.util.List;
  */
 public record ChatCompletionRequest(
         String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
-        ThinkingConfig thinking) {
+        ThinkingConfig thinking, GenerationOptions options) {
 
     /** F9.4: bounds a conversation's length so an unbounded message array can't be used to exhaust memory/CPU per request. */
     public static final int MAX_MESSAGES = 100;
@@ -30,6 +30,13 @@ public record ChatCompletionRequest(
         }
         messages = List.copyOf(messages);
         tools = tools == null ? List.of() : List.copyOf(tools);
+        options = options == null ? GenerationOptions.NONE : options;
+    }
+
+    public ChatCompletionRequest(
+            String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
+            ThinkingConfig thinking) {
+        this(model, messages, stream, temperature, tools, toolChoice, thinking, GenerationOptions.NONE);
     }
 
     public ChatCompletionRequest(
@@ -46,7 +53,7 @@ public record ChatCompletionRequest(
     }
 
     public ChatCompletionRequest withModel(String upstreamModel) {
-        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking);
+        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options);
     }
 
     public boolean usesTools() {

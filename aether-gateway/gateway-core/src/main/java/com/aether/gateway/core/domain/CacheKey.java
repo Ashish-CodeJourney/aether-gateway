@@ -27,7 +27,13 @@ public final class CacheKey {
                 + ";tools=" + toolsPart
                 + ";toolChoice=" + request.toolChoice()
                 + thinkingPart(request.thinking())
+                + optionsPart(request.options())
                 + ";messages=" + messagesPart;
+    }
+
+    private static String optionsPart(GenerationOptions options) {
+        return options.isEmpty() ? "" : ";maxTokens=" + options.maxTokens() + ";stop=" + String.join("\u0000", options.stop())
+                + ";topP=" + options.topP() + ";topK=" + options.topK() + ";seed=" + options.seed();
     }
 
     private static String thinkingPart(ThinkingConfig thinking) {
