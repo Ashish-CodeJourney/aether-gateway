@@ -11,6 +11,8 @@ The `push-images` job in `.github/workflows/ci.yml` runs on every `v*` tag and e
 | Full | `X.Y.Z`, `X.Y`, `latest`, and the commit SHA |
 | Lite (gateway only) | `X.Y.Z-lite`, `X.Y-lite`, `lite`, and the commit SHA with `-lite` |
 
+The `cli-release` job, which runs on `v*` tags after the same chain, attaches the CLI to the GitHub release: `aether-cli-X.Y.Z.tar.gz` (launcher, jar, LICENSE, README) and `aether-cli-X.Y.Z.tar.gz.sha256`. If the release already exists (step 6 ran before the job finished), it uploads to it, replacing assets of the same name. If not, it creates a **draft** release for the tag with the assets attached; edit that draft with the real title and notes and publish it (`gh release edit vX.Y.Z --title ... --notes-file ... --draft=false`) instead of running `gh release create`.
+
 Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials come from the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets.
 
 ## Checklist
@@ -60,7 +62,7 @@ Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials
    docker pull ashishvaghelaa/aether-gateway-proxy:X.Y.Z
    docker run --rm -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_check ashishvaghelaa/aether-gateway-proxy:lite
    ```
-   Send the README quickstart request to the lite container and expect `Echo: hello`.
+   Send the README quickstart request to the lite container and expect `Echo: hello`. Check the CLI in the image with `docker exec <container> aether --version`, and that the release lists `aether-cli-X.Y.Z.tar.gz` and its `.sha256` (`gh release view vX.Y.Z`).
 
 ## If the tag's CI run fails
 
