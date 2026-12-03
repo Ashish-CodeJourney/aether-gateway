@@ -47,11 +47,12 @@ public class AnthropicMessagesController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-Aether-No-Cache", required = false) String noCacheHeader,
             @RequestHeader(value = "X-Aether-Cache-Threshold", required = false) String thresholdHeader,
+            @RequestHeader(value = "X-Aether-Session-Id", required = false) String sessionIdHeader,
             @RequestBody JsonNode body,
             ServerHttpRequest httpRequest) {
         ChatCompletionRequestDto request = AnthropicRequestTranslation.toChatRequest(body);
         return chatCompletionController
-                .complete(bearer(apiKey, authorization), noCacheHeader, thresholdHeader, null, null, request, httpRequest)
+                .complete(bearer(apiKey, authorization), noCacheHeader, thresholdHeader, null, sessionIdHeader, request, httpRequest)
                 .map(response -> toAnthropic(response, request.model()));
     }
 
