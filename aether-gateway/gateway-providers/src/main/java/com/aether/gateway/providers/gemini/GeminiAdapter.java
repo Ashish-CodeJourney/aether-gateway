@@ -1,5 +1,8 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.providers.gemini.wire.WireGeminiThinkingConfig;
+import com.aether.gateway.providers.gemini.wire.WireGeminiGenerationConfig;
+import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -183,7 +186,8 @@ public class GeminiAdapter implements ProviderAdapter {
                     // they must run the tools.
                     String finishReason = last && toolCallOrdinal.get() > 0 ? "tool_calls" : null;
                     return new ProviderResponse.StreamChunk(
-                            responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas, finishReason, usage);
+                            responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas, finishReason, usage,
+                            thoughtText(parts).map(text -> ThinkingBlock.thinking(text, null)).orElse(null));
                 });
 
         return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
@@ -237,7 +241,9 @@ public class GeminiAdapter implements ProviderAdapter {
                 contents,
                 systemInstruction,
                 GeminiRequestTranslation.tools(request.tools()),
-                GeminiRequestTranslation.toolConfig(request.toolChoice()));
+                GeminiRequestTranslation.toolConfig(request.toolChoice()),
+                request.thinking() == null ? null
+                        : new WireGeminiGenerationConfig(new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true)));
     }
 
     private ChatCompletionResponse toDomainResponse(String model, WireGeminiResponse wire) {
@@ -252,7 +258,10 @@ public class GeminiAdapter implements ProviderAdapter {
                 .toList();
         String finishReason = toolCalls.isEmpty() ? mapFinishReason(candidate.finishReason()) : "tool_calls";
         var choice = new ChatCompletionChoice(
-                candidate.index(), new ChatMessage("assistant", replyText(parts), toolCalls, null), finishReason);
+                candidate.index(),
+                new ChatMessage("assistant", replyText(parts), toolCalls, null, null, thoughtText(parts)
+                        .map(text -> List.of(ThinkingBlock.thinking(text, null))).orElse(List.<ThinkingBlock>of())),
+                finishReason);
         Usage usage = wire.usageMetadata() == null ? Usage.of(0, 0) : toUsage(wire.usageMetadata());
         return new ChatCompletionResponse(
                 providerName + "-" + System.nanoTime(), "chat.completion", System.currentTimeMillis() / 1000,
@@ -261,6 +270,14 @@ public class GeminiAdapter implements ProviderAdapter {
 
     private static List<WireGeminiPart> partsOf(WireGeminiCandidate candidate) {
         return candidate.content() == null || candidate.content().parts() == null ? List.of() : candidate.content().parts();
+    }
+
+    private static java.util.Optional<String> thoughtText(List<WireGeminiPart> parts) {
+        String thoughts = parts.stream()
+                .filter(part -> part.text() != null && Boolean.TRUE.equals(part.thought()))
+                .map(WireGeminiPart::text)
+                .collect(Collectors.joining());
+        return thoughts.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(thoughts);
     }
 
     /** Every text part, joined; reasoning-summary ("thought") parts are not reply text. */
@@ -291,7 +308,8 @@ public class GeminiAdapter implements ProviderAdapter {
     private static Usage toUsage(WireGeminiUsageMetadata usageMeta) {
         return Usage.of(
                 usageMeta.promptTokenCount() != null ? usageMeta.promptTokenCount() : 0,
-                usageMeta.candidatesTokenCount() != null ? usageMeta.candidatesTokenCount() : 0);
+                (usageMeta.candidatesTokenCount() != null ? usageMeta.candidatesTokenCount() : 0)
+                        + (usageMeta.thoughtsTokenCount() != null ? usageMeta.thoughtsTokenCount() : 0));
     }
 
     /** Gemini's finishReason values ("STOP", "MAX_TOKENS", ...) are uppercase; normalise to the OpenAI-style lowercase the rest of this project's domain model expects. */
