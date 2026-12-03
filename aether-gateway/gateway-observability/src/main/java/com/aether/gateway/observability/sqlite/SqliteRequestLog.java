@@ -1,5 +1,6 @@
 package com.aether.gateway.observability.sqlite;
 
+import com.aether.gateway.core.domain.RequestLogCursor;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.domain.UsageAggregate;
@@ -55,6 +56,11 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
             }
             return null;
         });
+    }
+
+    @Override
+    public List<RequestLogEntry> olderThan(RequestLogCursor cursor, int limit) {
+        return List.of();
     }
 
     @Override

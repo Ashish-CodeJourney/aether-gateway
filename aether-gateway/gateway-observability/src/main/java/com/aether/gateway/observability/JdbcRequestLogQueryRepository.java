@@ -1,5 +1,6 @@
 package com.aether.gateway.observability;
 
+import com.aether.gateway.core.domain.RequestLogCursor;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.port.RequestLogQueryPort;
@@ -18,6 +19,11 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
 
     public JdbcRequestLogQueryRepository(JdbcClient jdbcClient) {
         this.jdbcClient = jdbcClient;
+    }
+
+    @Override
+    public List<RequestLogEntry> olderThan(RequestLogCursor cursor, int limit) {
+        return List.of();
     }
 
     @Override

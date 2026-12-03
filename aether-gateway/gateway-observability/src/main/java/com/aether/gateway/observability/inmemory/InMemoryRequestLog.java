@@ -1,5 +1,6 @@
 package com.aether.gateway.observability.inmemory;
 
+import com.aether.gateway.core.domain.RequestLogCursor;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.domain.UsageAggregate;
@@ -49,6 +50,11 @@ public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, 
 
     private synchronized List<RequestLogEntry> snapshot() {
         return List.copyOf(entries);
+    }
+
+    @Override
+    public List<RequestLogEntry> olderThan(RequestLogCursor cursor, int limit) {
+        return List.of();
     }
 
     @Override
