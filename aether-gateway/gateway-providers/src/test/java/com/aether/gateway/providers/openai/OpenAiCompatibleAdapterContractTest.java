@@ -176,6 +176,25 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void sendsTheReasoningEffortWhenReasoningIsRequested() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("o-model", List.of(new ChatMessage("user", "think")), false, null, List.of(), null,
+                com.aether.gateway.core.domain.ThinkingConfig.fromReasoningEffort("high").orElseThrow()));
+
+        assertThat(sentBody().get("reasoning_effort").asString()).isEqualTo("high");
+    }
+
+    @Test
+    void sendsNoReasoningEffortWhenReasoningIsNotRequested() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), false));
+
+        assertThat(sentBody().has("reasoning_effort")).isFalse();
+    }
+
+    @Test
     void returnsTheAssistantsToolCallsAndToolCallsFinishReason() {
         server.enqueue(jsonResponse(200, """
                 {
