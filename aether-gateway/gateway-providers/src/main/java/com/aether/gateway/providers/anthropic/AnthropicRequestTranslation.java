@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ToolCall;
@@ -159,10 +160,13 @@ final class AnthropicRequestTranslation {
     }
 
     private static WireAnthropicMessage toWireMessage(ChatMessage message) {
-        if (message.toolCalls().isEmpty() && message.thinkingBlocks().isEmpty()) {
+        List<ThinkingBlock> replayable = message.thinkingBlocks().stream()
+                .filter(block -> block.isRedacted() || block.signature() != null)
+                .toList();
+        if (message.toolCalls().isEmpty() && replayable.isEmpty()) {
             return new WireAnthropicMessage(message.role(), message.content());
         }
-        Stream<WireAnthropicRequestBlock> thinking = message.thinkingBlocks().stream()
+        Stream<WireAnthropicRequestBlock> thinking = replayable.stream()
                 .map(WireAnthropicRequestBlock::thinking);
         Stream<WireAnthropicRequestBlock> text = message.content().isEmpty()
                 ? Stream.empty()
