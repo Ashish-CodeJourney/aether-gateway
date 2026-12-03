@@ -16,6 +16,7 @@ import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.ollama.wire.WireOllamaChatRequest;
+import com.aether.gateway.providers.ollama.wire.WireOllamaOptions;
 import com.aether.gateway.providers.ollama.wire.WireOllamaChatResponse;
 import com.aether.gateway.providers.ollama.wire.WireOllamaEmbedRequest;
 import com.aether.gateway.providers.ollama.wire.WireOllamaEmbedResponse;
@@ -205,7 +206,16 @@ public class OllamaAdapter implements ProviderAdapter {
                 request.model(),
                 OllamaToolTranslation.messages(request.messages()),
                 stream,
-                OllamaToolTranslation.tools(request.tools(), request.toolChoice()));
+                OllamaToolTranslation.tools(request.tools(), request.toolChoice()),
+                options(request));
+    }
+
+    private static WireOllamaOptions options(ChatCompletionRequest request) {
+        var options = request.options();
+        if (request.temperature() == null && options.isEmpty()) {
+            return null;
+        }
+        return new WireOllamaOptions(request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed());
     }
 
     private static List<WireOllamaToolCall> toolCallsOf(WireOllamaMessage message) {
