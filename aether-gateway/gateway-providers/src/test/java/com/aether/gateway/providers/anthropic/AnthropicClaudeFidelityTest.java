@@ -274,6 +274,20 @@ class AnthropicClaudeFidelityTest {
     }
 
     @Test
+    void dropsUnsignedThinkingFromAnotherProviderWhenReplayingAnAssistantTurn() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+        var assistant = new ChatMessage(
+                "assistant", "", List.of(new ToolCall("toolu_1", "function", "get_weather", "{}")), null, null,
+                List.of(ThinkingBlock.thinking("a Gemini thought", null)));
+
+        adapter().invoke(thinkingRequest(2048,
+                new ChatMessage("user", "weather?"), assistant, new ChatMessage("tool", "sunny", List.of(), "toolu_1")));
+
+        assertThat(sentBody().get("messages").get(1).get("content")).isEqualTo(JSON.readTree("""
+                [{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}]"""));
+    }
+
+    @Test
     void streamsThinkingAndSignatureDeltasAsReasoningChunks() {
         server.enqueue(sse("""
                 event: message_start
