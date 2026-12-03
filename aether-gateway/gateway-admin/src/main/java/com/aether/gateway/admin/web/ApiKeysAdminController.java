@@ -37,7 +37,8 @@ public class ApiKeysAdminController {
                         request.tags() != null ? request.tags() : List.of(),
                         request.rpsLimit(),
                         request.concurrencyLimit(),
-                        request.monthlyTokenBudget()))
+                        request.monthlyTokenBudget(),
+                        null))
                 .subscribeOn(virtualThreadScheduler)
                 .map(created -> ResponseEntity.status(HttpStatus.CREATED).body((Object) toCreatedDto(created)));
     }
@@ -52,7 +53,7 @@ public class ApiKeysAdminController {
     @PatchMapping("/admin/api-keys/{id}")
     public Mono<ResponseEntity<Object>> update(@PathVariable("id") String id, @RequestBody UpdateApiKeyRequestDto request) {
         return Mono.fromCallable(() -> apiKeyAdminPort.update(
-                        id, request.enabled(), request.rpsLimit(), request.concurrencyLimit(), request.monthlyTokenBudget()))
+                        id, request.enabled(), request.rpsLimit(), request.concurrencyLimit(), request.monthlyTokenBudget(), null))
                 .subscribeOn(virtualThreadScheduler)
                 .map(this::toUpdateResponse);
     }

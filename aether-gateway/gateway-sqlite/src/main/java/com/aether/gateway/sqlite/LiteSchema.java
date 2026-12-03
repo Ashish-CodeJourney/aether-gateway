@@ -121,6 +121,9 @@ public final class LiteSchema {
                         alert_id TEXT NOT NULL,
                         PRIMARY KEY (month, key_id, alert_id)
                     );
+                    """),
+            new SqliteMigration(9, """
+                    ALTER TABLE api_key ADD COLUMN max_reasoning_budget_tokens INTEGER;
                     """));
 
     private LiteSchema() {

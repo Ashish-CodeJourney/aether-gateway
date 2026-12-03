@@ -76,8 +76,8 @@ class ChatCompletionControllerClaudeFidelityTest {
     private final CostModelPort costModelPort = mock(CostModelPort.class);
     private final PromptRegistryPort promptRegistryPort = mock(PromptRegistryPort.class);
 
-    private WebTestClient client(Integer maxThinkingBudget) {
-        var key = new ApiKeyContext(KEY_ID, 10, 5, 10_000_000L, maxThinkingBudget);
+    private WebTestClient client(Integer maxReasoningBudget) {
+        var key = new ApiKeyContext(KEY_ID, 10, 5, 10_000_000L, maxReasoningBudget);
         when(apiKeyLookupPort.findByRawKey("aeth_real")).thenReturn(Optional.of(key));
         when(tokenEstimator.estimatePessimisticTotal(any())).thenReturn(50L);
         when(quotaPort.checkAndReserve(eq(key), anyString(), anyLong())).thenReturn(new QuotaDecision.Allowed("req-1", 9_000_000, false));
