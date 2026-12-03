@@ -1,0 +1,145 @@
+package com.aether.gateway.proxy.web.responses;
+
+import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
+import com.aether.gateway.proxy.web.ChatMessageDto;
+import com.aether.gateway.proxy.web.FunctionCallDto;
+import com.aether.gateway.proxy.web.ToolCallDto;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+public final class ResponsesRequestTranslation {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private ResponsesRequestTranslation() {
+    }
+
+    public static ChatCompletionRequestDto toChatRequest(JsonNode request) {
+        refuseUnsupported(request);
+        List<ChatMessageDto> messages = Stream.concat(
+                        instructions(request.path("instructions")),
+                        input(request.path("input")).stream())
+                .toList();
+        return new ChatCompletionRequestDto(
+                request.path("model").asString(null),
+                messages,
+                request.path("stream").asBoolean(false),
+                number(request.path("temperature")),
+                request.path("tools").valueStream().map(ResponsesRequestTranslation::toChatTool).toList(),
+                null,
+                toolChoice(request.path("tool_choice")),
+                null,
+                request.path("reasoning").path("effort").asString(null),
+                request.path("max_output_tokens").isInt() ? request.path("max_output_tokens").asInt() : null,
+                null,
+                null,
+                number(request.path("top_p")),
+                null,
+                null);
+    }
+
+    private static void refuseUnsupported(JsonNode request) {
+        if (request.hasNonNull("previous_response_id")) {
+            throw new IllegalArgumentException("previous_response_id is not supported: the gateway does not store responses; "
+                    + "send the whole conversation in input instead");
+        }
+        if (request.path("store").asBoolean(false)) {
+            throw new IllegalArgumentException("store: true is not supported: the gateway does not store responses");
+        }
+        request.path("tools").valueStream()
+                .map(tool -> tool.path("type").asString(""))
+                .filter(type -> !"function".equals(type))
+                .findFirst()
+                .ifPresent(type -> {
+                    throw new IllegalArgumentException("Hosted tool type '" + type + "' is not supported; only function tools are");
+                });
+    }
+
+    private static Double number(JsonNode node) {
+        return node.isNumber() ? node.asDouble() : null;
+    }
+
+    private static Stream<ChatMessageDto> instructions(JsonNode instructions) {
+        return instructions.isString() ? Stream.of(new ChatMessageDto("system", instructions.asString())) : Stream.empty();
+    }
+
+    private static List<ChatMessageDto> input(JsonNode input) {
+        if (input.isString()) {
+            return List.of(new ChatMessageDto("user", input.asString()));
+        }
+        return input.valueStream().reduce(List.<ChatMessageDto>of(), ResponsesRequestTranslation::append, (a, b) -> b);
+    }
+
+    private static List<ChatMessageDto> append(List<ChatMessageDto> messages, JsonNode item) {
+        String type = item.path("type").asString("message");
+        return switch (type) {
+            case "function_call" -> appendFunctionCall(messages, item);
+            case "function_call_output" -> plus(messages, new ChatMessageDto(
+                    "tool", item.path("output").asString(""), null, item.path("call_id").asString(null)));
+            case "message" -> plus(messages, new ChatMessageDto(role(item.path("role").asString("user")), text(item.path("content"))));
+            default -> throw new IllegalArgumentException("Input item type '" + type + "' is not supported");
+        };
+    }
+
+    private static List<ChatMessageDto> appendFunctionCall(List<ChatMessageDto> messages, JsonNode item) {
+        var call = new ToolCallDto(null, item.path("call_id").asString(null), "function",
+                new FunctionCallDto(item.path("name").asString(null), item.path("arguments").asString("{}")));
+        ChatMessageDto last = messages.isEmpty() ? null : messages.getLast();
+        if (last != null && "assistant".equals(last.role()) && last.toolCalls() != null && !last.toolCalls().isEmpty()) {
+            List<ToolCallDto> calls = Stream.concat(last.toolCalls().stream(), Stream.of(call)).toList();
+            return plus(messages.subList(0, messages.size() - 1), new ChatMessageDto("assistant", last.content(), calls, null));
+        }
+        return plus(messages, new ChatMessageDto("assistant", "", List.of(call), null));
+    }
+
+    private static List<ChatMessageDto> plus(List<ChatMessageDto> messages, ChatMessageDto message) {
+        return Stream.concat(messages.stream(), Stream.of(message)).toList();
+    }
+
+    private static String role(String role) {
+        return "developer".equals(role) ? "system" : role;
+    }
+
+    private static String text(JsonNode content) {
+        if (content.isString()) {
+            return content.asString();
+        }
+        return content.valueStream()
+                .filter(part -> part.has("text"))
+                .map(part -> part.path("text").asString(""))
+                .collect(Collectors.joining());
+    }
+
+    private static JsonNode toChatTool(JsonNode tool) {
+        ObjectNode function = JSON.createObjectNode().put("name", tool.path("name").asString(null));
+        if (tool.has("description")) {
+            function.put("description", tool.path("description").asString());
+        }
+        if (tool.has("parameters")) {
+            function.set("parameters", tool.get("parameters"));
+        }
+        if (tool.has("strict")) {
+            function.put("strict", tool.path("strict").asBoolean());
+        }
+        ObjectNode chatTool = JSON.createObjectNode().put("type", "function");
+        chatTool.set("function", function);
+        return chatTool;
+    }
+
+    private static JsonNode toolChoice(JsonNode choice) {
+        if (choice.isMissingNode() || choice.isNull()) {
+            return null;
+        }
+        if (choice.isString()) {
+            return choice;
+        }
+        ObjectNode translated = JSON.createObjectNode().put("type", "function");
+        translated.putObject("function").put("name", choice.path("name").asString(null));
+        return translated;
+    }
+}
