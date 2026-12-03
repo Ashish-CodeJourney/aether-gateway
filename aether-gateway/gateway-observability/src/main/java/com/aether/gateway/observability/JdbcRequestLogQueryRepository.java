@@ -9,11 +9,22 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
 /** Read-only counterpart to {@link JdbcRequestLogWriter}; the console's request explorer screen. */
 public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, SessionQueryPort {
+
+    private static final String SELECT_ENTRIES = """
+            SELECT id, api_key_id, trace_id, route_alias, provider, model,
+                   prompt_id, prompt_version, streamed, cache_outcome, similarity,
+                   input_tokens, output_tokens, cost_usd, saved_usd,
+                   ttfb_ms, total_ms, attempt_count, failover_chain,
+                   status, error_code, created_at, session_id, tool_calls
+            FROM request_log
+            """;
 
     private final JdbcClient jdbcClient;
 
@@ -23,19 +34,22 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
 
     @Override
     public List<RequestLogEntry> olderThan(RequestLogCursor cursor, int limit) {
-        return List.of();
+        return jdbcClient.sql(SELECT_ENTRIES + """
+                        WHERE (created_at, id) < (:createdAt, :id)
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT :limit
+                        """)
+                .param("createdAt", OffsetDateTime.ofInstant(cursor.createdAt(), ZoneOffset.UTC))
+                .param("id", cursor.id())
+                .param("limit", limit)
+                .query(this::toEntry)
+                .list();
     }
 
     @Override
     public List<RequestLogEntry> recent(int limit) {
-        return jdbcClient.sql("""
-                        SELECT id, api_key_id, trace_id, route_alias, provider, model,
-                               prompt_id, prompt_version, streamed, cache_outcome, similarity,
-                               input_tokens, output_tokens, cost_usd, saved_usd,
-                               ttfb_ms, total_ms, attempt_count, failover_chain,
-                               status, error_code, created_at, session_id, tool_calls
-                        FROM request_log
-                        ORDER BY created_at DESC
+        return jdbcClient.sql(SELECT_ENTRIES + """
+                        ORDER BY created_at DESC, id DESC
                         LIMIT :limit
                         """)
                 .param("limit", limit)

@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * ADR-010 lite mode: the request log as a bounded ring buffer in process
@@ -31,6 +32,11 @@ import java.util.stream.Collectors;
  * request it describes (F6.2).
  */
 public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort {
+
+    private static final Comparator<RequestLogCursor> NEWEST_FIRST = Comparator
+            .comparing(RequestLogCursor::createdAt)
+            .thenComparing(c -> c.id().toString())
+            .reversed();
 
     private final int capacity;
     private final Deque<RequestLogEntry> entries;
@@ -54,15 +60,20 @@ public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, 
 
     @Override
     public List<RequestLogEntry> olderThan(RequestLogCursor cursor, int limit) {
-        return List.of();
+        return newestFirst().filter(e -> NEWEST_FIRST.compare(cursorOf(e), cursor) > 0).limit(limit).toList();
     }
 
     @Override
     public List<RequestLogEntry> recent(int limit) {
-        return snapshot().stream()
-                .sorted(Comparator.comparing(RequestLogEntry::createdAt).reversed())
-                .limit(limit)
-                .toList();
+        return newestFirst().limit(limit).toList();
+    }
+
+    private Stream<RequestLogEntry> newestFirst() {
+        return snapshot().stream().sorted(Comparator.comparing(InMemoryRequestLog::cursorOf, NEWEST_FIRST));
+    }
+
+    private static RequestLogCursor cursorOf(RequestLogEntry entry) {
+        return new RequestLogCursor(entry.createdAt(), entry.id());
     }
 
     @Override
