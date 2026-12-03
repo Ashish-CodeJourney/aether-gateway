@@ -32,7 +32,8 @@ class BudgetForecastServiceTest {
 
     private record Keys(List<ApiKeySummary> summaries) implements ApiKeyAdminPort {
         @Override
-        public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+        public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                    Integer maxReasoningBudgetTokens) {
             throw new UnsupportedOperationException();
         }
 
@@ -42,7 +43,8 @@ class BudgetForecastServiceTest {
         }
 
         @Override
-        public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+        public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                    Integer maxReasoningBudgetTokens) {
             throw new UnsupportedOperationException();
         }
 

@@ -6,16 +6,16 @@ public record ApiKeyContext(
         Integer rpsLimit,
         Integer concurrencyLimit,
         Long monthlyTokenBudget,
-        Integer maxThinkingBudgetTokens) {
+        Integer maxReasoningBudgetTokens) {
 
     public ApiKeyContext(String keyId, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
         this(keyId, rpsLimit, concurrencyLimit, monthlyTokenBudget, null);
     }
 
     public void requireThinkingWithinCap(ThinkingConfig thinking) {
-        if (thinking != null && maxThinkingBudgetTokens != null && thinking.exceeds(maxThinkingBudgetTokens)) {
-            throw new IllegalArgumentException("thinking budget_tokens " + thinking.budgetTokens()
-                    + " exceeds this API key's maximum thinking budget of " + maxThinkingBudgetTokens);
+        if (thinking != null && maxReasoningBudgetTokens != null && thinking.exceeds(maxReasoningBudgetTokens)) {
+            throw new IllegalArgumentException("reasoning budget of " + thinking.budgetTokens()
+                    + " tokens exceeds this API key's maximum reasoning budget of " + maxReasoningBudgetTokens);
         }
     }
 }

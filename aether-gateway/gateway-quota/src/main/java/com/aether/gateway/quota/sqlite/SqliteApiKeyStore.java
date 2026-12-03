@@ -31,10 +31,10 @@ import java.util.stream.Stream;
 public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, PiiPolicyLookupPort, PiiPolicyAdminPort {
 
     private static final String COLUMNS =
-            "id, name, key_prefix, rps_limit, concurrency_limit, monthly_token_budget, enabled, created_at";
+            "id, name, key_prefix, rps_limit, concurrency_limit, monthly_token_budget, enabled, created_at, max_reasoning_budget_tokens";
 
     private record NewKey(String name, String rawKey, List<String> tags, Integer rpsLimit, Integer concurrencyLimit,
-                          Long monthlyTokenBudget) {
+                          Long monthlyTokenBudget, Integer maxReasoningBudgetTokens) {
     }
 
     private final SqliteDatabase database;
@@ -46,9 +46,11 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
     }
 
     @Override
-    public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                Integer maxReasoningBudgetTokens) {
         String rawKey = ApiKeyGenerator.generateRawKey();
-        ApiKeySummary summary = database.write(c -> insert(c, new NewKey(name, rawKey, tags, rpsLimit, concurrencyLimit, monthlyTokenBudget)));
+        ApiKeySummary summary = database.write(c -> insert(c,
+                new NewKey(name, rawKey, tags, rpsLimit, concurrencyLimit, monthlyTokenBudget, maxReasoningBudgetTokens)));
         return new CreatedApiKey(summary, rawKey);
     }
 
@@ -92,17 +94,18 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
 
     public ApiKeySummary registerBootstrapKey(String name, String rawKey) {
         return database.write(c -> findSummaryByHash(c, ApiKeyHasher.hash(rawKey))
-                .orElseGet(() -> unchecked(() -> insert(c, new NewKey(name, rawKey, List.of(), null, null, null)))));
+                .orElseGet(() -> unchecked(() -> insert(c, new NewKey(name, rawKey, List.of(), null, null, null, null)))));
     }
 
     private ApiKeySummary insert(Connection c, NewKey key) throws SQLException {
         var summary = new ApiKeySummary(
                 UUID.randomUUID().toString(), key.name(), ApiKeyGenerator.prefixOf(key.rawKey()), List.copyOf(key.tags()),
-                key.rpsLimit(), key.concurrencyLimit(), key.monthlyTokenBudget(), null, true, clock.instant());
+                key.rpsLimit(), key.concurrencyLimit(), key.monthlyTokenBudget(), null, true, clock.instant(),
+                key.maxReasoningBudgetTokens());
         try (PreparedStatement insert = c.prepareStatement("""
                 INSERT INTO api_key (id, name, key_prefix, key_hash, rps_limit, concurrency_limit, monthly_token_budget,
-                                     enabled, created_at, sequence)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, (SELECT coalesce(max(sequence), 0) + 1 FROM api_key))
+                                     enabled, created_at, max_reasoning_budget_tokens, sequence)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, (SELECT coalesce(max(sequence), 0) + 1 FROM api_key))
                 """)) {
             insert.setString(1, summary.id());
             insert.setString(2, summary.name());
@@ -112,6 +115,7 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
             setNullable(insert, 6, summary.concurrencyLimit());
             setNullable(insert, 7, summary.monthlyTokenBudget());
             insert.setString(8, summary.createdAt().toString());
+            setNullable(insert, 9, summary.maxReasoningBudgetTokens());
             insert.executeUpdate();
         }
         insertTags(c, summary.id(), summary.tags());
@@ -134,7 +138,7 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
     public Optional<ApiKeyContext> findByRawKey(String rawKey) {
         return database.read(c -> findSummaryByHash(c, ApiKeyHasher.hash(rawKey)))
                 .filter(ApiKeySummary::enabled)
-                .map(s -> new ApiKeyContext(s.id(), s.rpsLimit(), s.concurrencyLimit(), s.monthlyTokenBudget()));
+                .map(s -> new ApiKeyContext(s.id(), s.rpsLimit(), s.concurrencyLimit(), s.monthlyTokenBudget(), s.maxReasoningBudgetTokens()));
     }
 
     @Override
@@ -143,21 +147,24 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
     }
 
     @Override
-    public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                          Integer maxReasoningBudgetTokens) {
         return database.write(c -> {
             try (PreparedStatement update = c.prepareStatement("""
                     UPDATE api_key SET
                         enabled = coalesce(?, enabled),
                         rps_limit = coalesce(?, rps_limit),
                         concurrency_limit = coalesce(?, concurrency_limit),
-                        monthly_token_budget = coalesce(?, monthly_token_budget)
+                        monthly_token_budget = coalesce(?, monthly_token_budget),
+                        max_reasoning_budget_tokens = coalesce(?, max_reasoning_budget_tokens)
                     WHERE id = ?
                     """)) {
                 setNullable(update, 1, enabled == null ? null : enabled ? 1 : 0);
                 setNullable(update, 2, rpsLimit);
                 setNullable(update, 3, concurrencyLimit);
                 setNullable(update, 4, monthlyTokenBudget);
-                update.setString(5, id);
+                setNullable(update, 5, maxReasoningBudgetTokens);
+                update.setString(6, id);
                 update.executeUpdate();
             }
             return query(c, "SELECT " + COLUMNS + " FROM api_key WHERE id = ?", id).stream().findFirst();
@@ -198,7 +205,8 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
         return new ApiKeySummary(
                 id, rs.getString("name"), rs.getString("key_prefix"), tagsOf(c, id),
                 nullableInt(rs, "rps_limit"), nullableInt(rs, "concurrency_limit"), nullableLong(rs, "monthly_token_budget"),
-                null, rs.getInt("enabled") == 1, Instant.parse(rs.getString("created_at")));
+                null, rs.getInt("enabled") == 1, Instant.parse(rs.getString("created_at")),
+                nullableInt(rs, "max_reasoning_budget_tokens"));
     }
 
     private static List<String> tagsOf(Connection c, String keyId) throws SQLException {

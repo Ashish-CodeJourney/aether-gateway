@@ -15,5 +15,11 @@ public record ApiKeySummary(
         Long monthlyTokenBudget,
         BigDecimal monthlyUsdBudget,
         boolean enabled,
-        Instant createdAt) {
+        Instant createdAt,
+        Integer maxReasoningBudgetTokens) {
+
+    public ApiKeySummary(String id, String name, String keyPrefix, List<String> tags, Integer rpsLimit, Integer concurrencyLimit,
+                         Long monthlyTokenBudget, BigDecimal monthlyUsdBudget, boolean enabled, Instant createdAt) {
+        this(id, name, keyPrefix, tags, rpsLimit, concurrencyLimit, monthlyTokenBudget, monthlyUsdBudget, enabled, createdAt, null);
+    }
 }

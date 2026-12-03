@@ -23,15 +23,17 @@ public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
     }
 
     @Override
-    public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                               Integer maxReasoningBudgetTokens) {
         String rawKey = ApiKeyGenerator.generateRawKey();
         String hash = ApiKeyHasher.hash(rawKey);
         String keyPrefix = ApiKeyGenerator.prefixOf(rawKey);
         UUID id = UUID.randomUUID();
 
         jdbcClient.sql("""
-                        INSERT INTO api_key (id, name, key_hash, key_prefix, tags, rps_limit, concurrency_limit, monthly_token_budget)
-                        VALUES (:id, :name, :hash, :prefix, :tags, :rps, :concurrency, :budget)
+                        INSERT INTO api_key (id, name, key_hash, key_prefix, tags, rps_limit, concurrency_limit, monthly_token_budget,
+                                             max_reasoning_budget_tokens)
+                        VALUES (:id, :name, :hash, :prefix, :tags, :rps, :concurrency, :budget, :reasoning)
                         """)
                 .param("id", id)
                 .param("name", name)
@@ -41,6 +43,7 @@ public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
                 .param("rps", rpsLimit)
                 .param("concurrency", concurrencyLimit)
                 .param("budget", monthlyTokenBudget)
+                .param("reasoning", maxReasoningBudgetTokens)
                 .update();
 
         ApiKeySummary summary = findById(id.toString())
@@ -52,7 +55,7 @@ public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
     public List<ApiKeySummary> list() {
         return jdbcClient.sql("""
                         SELECT id, name, key_prefix, tags, rps_limit, concurrency_limit,
-                               monthly_token_budget, monthly_usd_budget, enabled, created_at
+                               monthly_token_budget, monthly_usd_budget, enabled, created_at, max_reasoning_budget_tokens
                         FROM api_key
                         ORDER BY created_at DESC
                         """)
@@ -61,19 +64,22 @@ public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
     }
 
     @Override
-    public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                         Integer maxReasoningBudgetTokens) {
         int updated = jdbcClient.sql("""
                         UPDATE api_key SET
                             enabled = COALESCE(:enabled, enabled),
                             rps_limit = COALESCE(:rps, rps_limit),
                             concurrency_limit = COALESCE(:concurrency, concurrency_limit),
-                            monthly_token_budget = COALESCE(:budget, monthly_token_budget)
+                            monthly_token_budget = COALESCE(:budget, monthly_token_budget),
+                            max_reasoning_budget_tokens = COALESCE(:reasoning, max_reasoning_budget_tokens)
                         WHERE id = :id
                         """)
                 .param("enabled", enabled)
                 .param("rps", rpsLimit)
                 .param("concurrency", concurrencyLimit)
                 .param("budget", monthlyTokenBudget)
+                .param("reasoning", maxReasoningBudgetTokens)
                 .param("id", UUID.fromString(id))
                 .update();
         return updated == 0 ? Optional.empty() : findById(id);
@@ -90,7 +96,7 @@ public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
     private Optional<ApiKeySummary> findById(String id) {
         return jdbcClient.sql("""
                         SELECT id, name, key_prefix, tags, rps_limit, concurrency_limit,
-                               monthly_token_budget, monthly_usd_budget, enabled, created_at
+                               monthly_token_budget, monthly_usd_budget, enabled, created_at, max_reasoning_budget_tokens
                         FROM api_key
                         WHERE id = :id
                         """)
@@ -112,6 +118,7 @@ public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
                 (Long) rs.getObject("monthly_token_budget"),
                 rs.getBigDecimal("monthly_usd_budget"),
                 rs.getBoolean("enabled"),
-                createdAt);
+                createdAt,
+                (Integer) rs.getObject("max_reasoning_budget_tokens"));
     }
 }

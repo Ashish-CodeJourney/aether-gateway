@@ -51,20 +51,23 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
     }
 
     @Override
-    public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    public CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                Integer maxReasoningBudgetTokens) {
         String rawKey = ApiKeyGenerator.generateRawKey();
-        return new CreatedApiKey(store(name, rawKey, tags, rpsLimit, concurrencyLimit, monthlyTokenBudget), rawKey);
+        return new CreatedApiKey(
+                store(name, rawKey, tags, rpsLimit, concurrencyLimit, monthlyTokenBudget, maxReasoningBudgetTokens), rawKey);
     }
 
     /** Lite mode only: registers a raw key the operator chose up front, since keys created at runtime do not survive a restart. */
     public ApiKeySummary registerBootstrapKey(String name, String rawKey) {
-        return store(name, rawKey, List.of(), null, null, null);
+        return store(name, rawKey, List.of(), null, null, null, null);
     }
 
-    private ApiKeySummary store(String name, String rawKey, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    private ApiKeySummary store(String name, String rawKey, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                Integer maxReasoningBudgetTokens) {
         var summary = new ApiKeySummary(
                 UUID.randomUUID().toString(), name, ApiKeyGenerator.prefixOf(rawKey), List.copyOf(tags),
-                rpsLimit, concurrencyLimit, monthlyTokenBudget, null, true, clock.instant());
+                rpsLimit, concurrencyLimit, monthlyTokenBudget, null, true, clock.instant(), maxReasoningBudgetTokens);
         String hash = ApiKeyHasher.hash(rawKey);
         keysByHash.put(hash, new StoredKey(summary, hash, sequence.incrementAndGet(), PiiPolicy.OFF));
         return summary;
@@ -75,7 +78,8 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
         return Optional.ofNullable(keysByHash.get(ApiKeyHasher.hash(rawKey)))
                 .filter(k -> k.summary().enabled())
                 .map(k -> new ApiKeyContext(
-                        k.summary().id(), k.summary().rpsLimit(), k.summary().concurrencyLimit(), k.summary().monthlyTokenBudget()));
+                        k.summary().id(), k.summary().rpsLimit(), k.summary().concurrencyLimit(), k.summary().monthlyTokenBudget(),
+                        k.summary().maxReasoningBudgetTokens()));
     }
 
     @Override
@@ -84,7 +88,8 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
     }
 
     @Override
-    public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+    public Optional<ApiKeySummary> update(String id, Boolean enabled, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,
+                                          Integer maxReasoningBudgetTokens) {
         Optional<String> hash = hashOf(id);
         if (hash.isEmpty()) {
             return Optional.empty();
@@ -98,7 +103,8 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
                     coalesce(monthlyTokenBudget, s.monthlyTokenBudget()),
                     s.monthlyUsdBudget(),
                     coalesce(enabled, s.enabled()),
-                    s.createdAt()));
+                    s.createdAt(),
+                    coalesce(maxReasoningBudgetTokens, s.maxReasoningBudgetTokens())));
         });
         return Optional.ofNullable(updated).map(StoredKey::summary);
     }
