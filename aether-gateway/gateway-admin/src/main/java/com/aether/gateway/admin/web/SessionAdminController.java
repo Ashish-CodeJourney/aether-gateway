@@ -45,9 +45,6 @@ public class SessionAdminController {
     public record SessionLimitsDto(BigDecimal maxSpendUsd, Long maxTurns, Long maxTokens, Integer toolLoopThreshold) {
     }
 
-    private record ProblemDto(String type, String title, int status, String detail) {
-    }
-
     private final SessionQueryPort sessionQueryPort;
     private final SessionLimitsPort sessionLimitsPort;
     private final ApiKeyAdminPort apiKeyAdminPort;

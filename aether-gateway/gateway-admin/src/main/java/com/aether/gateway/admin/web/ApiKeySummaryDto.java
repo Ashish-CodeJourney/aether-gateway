@@ -14,5 +14,6 @@ public record ApiKeySummaryDto(
         Long monthlyTokenBudget,
         BigDecimal monthlyUsdBudget,
         boolean enabled,
-        Instant createdAt) {
+        Instant createdAt,
+        Integer maxReasoningBudgetTokens) {
 }
