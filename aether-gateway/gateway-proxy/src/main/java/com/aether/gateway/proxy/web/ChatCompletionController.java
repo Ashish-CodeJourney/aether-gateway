@@ -327,9 +327,7 @@ public class ChatCompletionController {
         List<ChatMessageDto> renderedMessages = rendered.stream()
                 .map(m -> new ChatMessageDto(m.role(), m.content()))
                 .toList();
-        return new ChatCompletionRequestDto(
-                requestDto.model(), renderedMessages, requestDto.stream(), requestDto.temperature(), requestDto.tools(), requestDto.variables(),
-                requestDto.toolChoice(), requestDto.thinking(), requestDto.reasoningEffort());
+        return requestDto.withMessages(renderedMessages);
     }
 
     private ResponseEntity<Object> promptErrorResponse(HttpStatus status, String errorCode, String message) {
