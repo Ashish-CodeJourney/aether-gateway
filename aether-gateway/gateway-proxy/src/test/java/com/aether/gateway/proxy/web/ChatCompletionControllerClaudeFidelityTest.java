@@ -107,6 +107,10 @@ class ChatCompletionControllerClaudeFidelityTest {
                 thinkingJson == null ? null : JSON.readTree(thinkingJson), null);
     }
 
+    private static ChatCompletionRequestDto effortRequest(String effort) {
+        return new ChatCompletionRequestDto("claude", List.of(new ChatMessageDto("user", "hi")), false, null, null, null, null, null, effort);
+    }
+
     private WebTestClient.ResponseSpec post(WebTestClient client, ChatCompletionRequestDto body) {
         return client.post()
                 .uri("/v1/chat/completions")
@@ -178,6 +182,29 @@ class ChatCompletionControllerClaudeFidelityTest {
 
         verify(quotaPort, never()).checkAndReserve(any(), anyString(), anyLong());
         verify(chatCompletionUseCase, never()).complete(any());
+    }
+
+    @Test
+    void rejectsAReasoningEffortWhoseBudgetExceedsTheKeysMaximumWhicheverProviderServesIt() {
+        post(client(8192), effortRequest("high"))
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.detail").value(detail -> assertThat(detail.toString()).contains("16384").contains("8192"));
+
+        verify(quotaPort, never()).checkAndReserve(any(), anyString(), anyLong());
+        verify(chatCompletionUseCase, never()).complete(any());
+    }
+
+    @Test
+    void allowsAReasoningEffortWhoseBudgetFitsTheKeysMaximum() {
+        when(chatCompletionUseCase.complete(any())).thenReturn(completion(Usage.of(1, 1)));
+
+        post(client(8192), effortRequest("medium")).expectStatus().isOk();
+    }
+
+    @Test
+    void aZeroMaximumRefusesAnyReasoning() {
+        post(client(0), effortRequest("low")).expectStatus().isBadRequest();
     }
 
     @Test
