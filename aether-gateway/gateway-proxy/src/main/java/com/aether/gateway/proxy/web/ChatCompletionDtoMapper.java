@@ -7,6 +7,7 @@ import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ThinkingBlock;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
@@ -44,7 +45,22 @@ public class ChatCompletionDtoMapper {
                 .map(JsonNode::toString)
                 .toList();
         String toolChoice = dto.toolChoice() == null || dto.toolChoice().isNull() ? null : dto.toolChoice().toString();
-        return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice, thinking(dto));
+        return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice, thinking(dto), options(dto));
+    }
+
+    private static GenerationOptions options(ChatCompletionRequestDto dto) {
+        Integer maxTokens = dto.maxCompletionTokens() != null ? dto.maxCompletionTokens() : dto.maxTokens();
+        return new GenerationOptions(maxTokens, stopSequences(dto.stop()), dto.topP(), dto.topK(), dto.seed());
+    }
+
+    private static List<String> stopSequences(JsonNode stop) {
+        if (stop == null || stop.isNull()) {
+            return List.of();
+        }
+        if (stop.isString()) {
+            return List.of(stop.asString());
+        }
+        return stop.valueStream().map(JsonNode::asString).toList();
     }
 
     private static ThinkingConfig thinking(ChatCompletionRequestDto dto) {
