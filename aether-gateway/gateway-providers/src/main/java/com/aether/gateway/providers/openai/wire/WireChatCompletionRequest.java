@@ -18,5 +18,6 @@ public record WireChatCompletionRequest(
         boolean stream,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<JsonNode> tools,
         @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode toolChoice,
-        @JsonInclude(JsonInclude.Include.NON_NULL) WireStreamOptions streamOptions) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) WireStreamOptions streamOptions,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String reasoningEffort) {
 }
