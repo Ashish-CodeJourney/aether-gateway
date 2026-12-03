@@ -9,7 +9,7 @@ final class CloudProviderDefaults {
 
     static CloudSettings cloudSettings(String providerName, String type, Map<String, Object> providerMap) {
         return switch (type) {
-            case "bedrock" -> new CloudSettings(
+            case "bedrock", "bedrock-converse" -> new CloudSettings(
                     required(providerName, providerMap, "region"),
                     null,
                     (String) providerMap.getOrDefault("awsAccessKeyIdEnvVar", "AWS_ACCESS_KEY_ID"),
@@ -29,7 +29,7 @@ final class CloudProviderDefaults {
 
     static String baseUrl(String type, String region) {
         return switch (type) {
-            case "bedrock" -> "https://bedrock-runtime." + region + ".amazonaws.com";
+            case "bedrock", "bedrock-converse" -> "https://bedrock-runtime." + region + ".amazonaws.com";
             case "vertex" -> "global".equals(region)
                     ? "https://aiplatform.googleapis.com"
                     : "https://" + region + "-aiplatform.googleapis.com";

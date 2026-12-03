@@ -19,6 +19,7 @@ import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.providers.bedrock.AwsCredentials;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
+import com.aether.gateway.providers.bedrock.BedrockConverseAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
 import com.aether.gateway.providers.vertex.ServiceAccountKey;
 import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
@@ -171,6 +172,10 @@ public class GatewayConfig {
                     providerConfig.name(), providerConfig.baseUrl(), apiKey, anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars,
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
+                    new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
+                            awsCredentials(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                    Clock.systemUTC(), RestClient.builder(), WebClient.builder());
+            case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
                             awsCredentials(providerConfig.cloud()), anthropicDefaultMaxTokens),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
