@@ -40,7 +40,25 @@ public final class ResponsesRequestTranslation {
                 null,
                 number(request.path("top_p")),
                 null,
-                null);
+                null,
+                responseFormat(request.path("text").path("format")));
+    }
+
+    private static JsonNode responseFormat(JsonNode format) {
+        String type = format.path("type").asString("text");
+        return switch (type) {
+            case "text" -> null;
+            case "json_object" -> JSON.createObjectNode().put("type", "json_object");
+            case "json_schema" -> {
+                ObjectNode chatFormat = JSON.createObjectNode().put("type", "json_schema");
+                ObjectNode schema = chatFormat.putObject("json_schema")
+                        .put("name", format.path("name").asString("response"))
+                        .put("strict", format.path("strict").asBoolean(false));
+                schema.set("schema", format.path("schema"));
+                yield chatFormat;
+            }
+            default -> throw new IllegalArgumentException("text.format.type must be text, json_object or json_schema (got " + type + ")");
+        };
     }
 
     private static void refuseUnsupported(JsonNode request) {
