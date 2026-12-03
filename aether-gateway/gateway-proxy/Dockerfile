@@ -8,7 +8,7 @@ WORKDIR /workspace
 COPY db ./db
 COPY aether-gateway ./aether-gateway
 WORKDIR /workspace/aether-gateway
-RUN ./gradlew :gateway-proxy:bootJar --no-daemon -x test
+RUN ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --no-daemon -x test
 
 # Phase 08 (M5) fix: `extract --layers` on Spring Boot 4.1 produces an
 # empty spring-boot-loader/ directory (a real, reproduced upstream
@@ -59,6 +59,10 @@ RUN mkdir -p /onnx-cache && chown aether:aether /onnx-cache
 WORKDIR /app
 COPY --from=extracted /extracted/lib/ ./lib/
 COPY --from=extracted /extracted/gateway-proxy.jar ./gateway-proxy.jar
+# The aether CLI (docs/cli.md), so `docker exec <container> aether ...`
+# works. The launcher finds the jar at ../lib/aether-cli.jar.
+COPY --from=build /workspace/aether-gateway/gateway-cli/build/libs/aether-cli.jar /usr/local/lib/aether-cli.jar
+COPY aether-gateway/gateway-cli/bin/aether /usr/local/bin/aether
 USER aether
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
