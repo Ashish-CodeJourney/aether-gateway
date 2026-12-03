@@ -2,6 +2,7 @@ package com.aether.gateway.providers.gemini;
 
 import com.aether.gateway.providers.gemini.wire.WireGeminiThinkingConfig;
 import com.aether.gateway.providers.gemini.wire.WireGeminiGenerationConfig;
+import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
@@ -247,12 +248,15 @@ public class GeminiAdapter implements ProviderAdapter {
 
     private static WireGeminiGenerationConfig generationConfig(ChatCompletionRequest request) {
         var options = request.options();
-        if (request.temperature() == null && options.isEmpty() && request.thinking() == null) {
+        ResponseFormat format = request.responseFormat();
+        if (request.temperature() == null && options.isEmpty() && request.thinking() == null && format instanceof ResponseFormat.Text) {
             return null;
         }
         return new WireGeminiGenerationConfig(
                 request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed(),
-                request.thinking() == null ? null : new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true));
+                request.thinking() == null ? null : new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true),
+                format instanceof ResponseFormat.Text ? null : "application/json",
+                format instanceof ResponseFormat.JsonSchema schema ? GeminiSchemaConversion.responseSchema(schema.schemaJson()) : null);
     }
 
     private ChatCompletionResponse toDomainResponse(String model, WireGeminiResponse wire) {

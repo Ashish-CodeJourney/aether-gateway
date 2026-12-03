@@ -12,5 +12,7 @@ public record WireGeminiGenerationConfig(
         Double topP,
         Integer topK,
         Long seed,
-        WireGeminiThinkingConfig thinkingConfig) {
+        WireGeminiThinkingConfig thinkingConfig,
+        String responseMimeType,
+        tools.jackson.databind.JsonNode responseSchema) {
 }
