@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
@@ -46,16 +47,22 @@ public final class AnthropicMessages {
     public static WireAnthropicRequest toWireRequest(
             ChatCompletionRequest request, int maxTokens, int autoCacheSystemMinChars, boolean stream) {
         ThinkingConfig thinking = request.thinking();
+        GenerationOptions options = request.options();
+        int outputTokens = options.maxTokens() != null ? options.maxTokens() : maxTokens;
         return new WireAnthropicRequest(
                 null,
                 request.model(),
                 AnthropicRequestTranslation.messages(request.messages()),
-                thinking == null ? maxTokens : maxTokens + thinking.budgetTokens(),
+                thinking == null ? outputTokens : outputTokens + thinking.budgetTokens(),
                 AnthropicRequestTranslation.system(request.messages(), autoCacheSystemMinChars),
                 stream,
                 AnthropicRequestTranslation.tools(request.tools()),
                 AnthropicRequestTranslation.toolChoice(request.toolChoice()),
-                thinking == null ? null : WireThinking.enabled(thinking.budgetTokens()));
+                thinking == null ? null : WireThinking.enabled(thinking.budgetTokens()),
+                thinking == null ? request.temperature() : null,
+                options.stop().isEmpty() ? null : options.stop(),
+                options.topP(),
+                thinking == null ? options.topK() : null);
     }
 
     public static ChatCompletionResponse toDomainResponse(WireAnthropicResponse wire) {

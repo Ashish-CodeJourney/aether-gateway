@@ -19,10 +19,15 @@ public record WireAnthropicRequest(
         Boolean stream,
         List<WireAnthropicTool> tools,
         JsonNode toolChoice,
-        WireThinking thinking) {
+        WireThinking thinking,
+        Double temperature,
+        List<String> stopSequences,
+        Double topP,
+        Integer topK) {
 
     public WireAnthropicRequest forHostedPlatform(String platformVersion, boolean sendStreamFlag) {
         return new WireAnthropicRequest(
-                platformVersion, null, messages, maxTokens, system, sendStreamFlag ? stream : null, tools, toolChoice, thinking);
+                platformVersion, null, messages, maxTokens, system, sendStreamFlag ? stream : null, tools, toolChoice, thinking,
+                temperature, stopSequences, topP, topK);
     }
 }
