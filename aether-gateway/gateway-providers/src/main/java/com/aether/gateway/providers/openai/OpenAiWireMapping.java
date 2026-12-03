@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.providers.openai.wire.WireUsage;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -49,7 +50,13 @@ public final class OpenAiWireMapping {
         JsonNode toolChoice = request.toolChoice() == null ? null : RAW_JSON.readTree(request.toolChoice());
         WireStreamOptions streamOptions = stream ? new WireStreamOptions(true) : null;
         String reasoningEffort = request.thinking() == null ? null : request.thinking().effort();
-        return new WireChatCompletionRequest(request.model(), messages, stream, tools, toolChoice, streamOptions, reasoningEffort);
+        GenerationOptions options = request.options();
+        boolean reasoning = request.thinking() != null;
+        return new WireChatCompletionRequest(request.model(), messages, stream, tools, toolChoice, streamOptions, reasoningEffort,
+                request.temperature(),
+                reasoning ? null : options.maxTokens(),
+                reasoning ? options.maxTokens() : null,
+                options.stop(), options.topP(), options.seed());
     }
 
     private static WireChatMessage toWireMessage(ChatMessage message) {
