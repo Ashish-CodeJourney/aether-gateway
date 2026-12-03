@@ -167,6 +167,38 @@ class ChatCompletionControllerCostTest {
     }
 
     @Test
+    void flagsAndCountsARequestServedByAModelWithNoPrice() {
+        when(chatCompletionUseCase.complete(any())).thenReturn(
+                new ProviderResponse.Completion(claudeResponse(), "unpriced-main", 1, List.of("unpriced-main")));
+
+        clientWithClaudeRoute(new CacheDecision.Miss()).post()
+                .uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(claudeRequest())
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Cost-USD", "0")
+                .expectHeader().valueEquals("X-Aether-Cost-Unpriced", "true");
+
+        verify(metricsPort).unpricedRequest("unpriced-main", "claude");
+    }
+
+    @Test
+    void aPricedRequestCarriesNoUnpricedFlag() {
+        when(chatCompletionUseCase.complete(any())).thenReturn(
+                new ProviderResponse.Completion(claudeResponse(), "anthropic-main", 1, List.of("anthropic-main")));
+
+        clientWithClaudeRoute(new CacheDecision.Miss()).post()
+                .uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(claudeRequest())
+                .exchange()
+                .expectHeader().doesNotExist("X-Aether-Cost-Unpriced");
+
+        verify(metricsPort, org.mockito.Mockito.never()).unpricedRequest(anyString(), anyString());
+    }
+
+    @Test
     void listsEveryProviderTriedWhenARequestFailedOver() {
         when(chatCompletionUseCase.complete(any())).thenReturn(
                 new ProviderResponse.Completion(claudeResponse(), "anthropic-main", 1, List.of("mock-primary", "anthropic-main")));
