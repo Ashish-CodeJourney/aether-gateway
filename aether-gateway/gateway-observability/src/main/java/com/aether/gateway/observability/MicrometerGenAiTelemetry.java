@@ -25,6 +25,7 @@ import java.util.function.Supplier;
 
 public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
 
+    private static final String EMBEDDINGS = "embeddings";
     private static final Logger log = LoggerFactory.getLogger(MicrometerGenAiTelemetry.class);
     private static final double[] TOKEN_BUCKETS = {1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864};
     private static final Duration[] DURATION_BUCKETS = {
@@ -136,6 +137,9 @@ public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
             return;
         }
         tokenUsage(base, "input").record(operation.inputTokens());
+        if (EMBEDDINGS.equals(operation.operationName())) {
+            return;
+        }
         tokenUsage(base, "output").record(operation.outputTokens());
     }
 

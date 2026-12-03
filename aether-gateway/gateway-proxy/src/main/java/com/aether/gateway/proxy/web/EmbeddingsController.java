@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.CostCalculator;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.GenAiOperation;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
@@ -12,6 +13,7 @@ import com.aether.gateway.core.domain.pii.PiiScreening;
 import com.aether.gateway.core.domain.pii.PiiShield;
 import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.EmbeddingUseCase;
+import com.aether.gateway.core.port.GenAiTelemetryPort;
 import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.PiiPolicyLookupPort;
 import com.aether.gateway.core.port.RequestLogPort;
@@ -59,6 +61,7 @@ public class EmbeddingsController {
     private final RequestLogPort requestLogPort;
     private final CostModelPort costModelPort;
     private final Scheduler virtualThreadScheduler;
+    private final GenAiTelemetryPort genAiTelemetry;
 
     public EmbeddingsController(
             EmbeddingUseCase embeddingUseCase,
@@ -67,7 +70,8 @@ public class EmbeddingsController {
             MetricsPort metricsPort,
             RequestLogPort requestLogPort,
             CostModelPort costModelPort,
-            Scheduler virtualThreadScheduler) {
+            Scheduler virtualThreadScheduler,
+            GenAiTelemetryPort genAiTelemetry) {
         this.embeddingUseCase = embeddingUseCase;
         this.requestAdmission = requestAdmission;
         this.piiPolicyLookupPort = piiPolicyLookupPort;
@@ -75,6 +79,7 @@ public class EmbeddingsController {
         this.requestLogPort = requestLogPort;
         this.costModelPort = costModelPort;
         this.virtualThreadScheduler = virtualThreadScheduler;
+        this.genAiTelemetry = genAiTelemetry;
     }
 
     private record Outcome(String provider, String model, long inputTokens, BigDecimal costUsd, int attempts,
@@ -216,6 +221,10 @@ public class EmbeddingsController {
         metricsPort.recordRequest(new RequestMetrics(
                 outcome.provider(), outcome.model(), request.model(), key != null ? key.keyId() : ANONYMOUS_TAG,
                 NO_CACHE, outcome.status(), totalMs, outcome.inputTokens(), 0, outcome.costUsd().doubleValue(), 0));
+        genAiTelemetry.record(new GenAiOperation(
+                "embeddings", outcome.provider(), request.model(), outcome.provider() != null ? outcome.model() : null,
+                outcome.inputTokens(), 0, List.of(), null, null, outcome.costUsd(), NO_CACHE,
+                outcome.attempts(), outcome.failoverChain(), outcome.status(), totalMs, null, null));
     }
 
     /** Remote address only, never X-Forwarded-For, for the same reason as the chat endpoint. */
