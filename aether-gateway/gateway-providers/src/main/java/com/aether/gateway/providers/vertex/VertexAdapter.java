@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import java.util.Optional;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -47,6 +48,10 @@ public class VertexAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
+        if (unsupportedFormat.isPresent()) {
+            return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
+        }
         String token;
         try {
             token = accessToken();
@@ -73,6 +78,11 @@ public class VertexAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
+        if (unsupportedFormat.isPresent()) {
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
+                    400, AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), false)));
+        }
         Flux<WireAnthropicStreamEvent> events = Mono.fromCallable(this::accessToken)
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(token -> webClient.post()
