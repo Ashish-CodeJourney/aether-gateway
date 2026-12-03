@@ -320,6 +320,92 @@ class AnthropicClaudeFidelityTest {
         assertThat(body.get("stop_sequences")).isEqualTo(JSON.readTree("[\"END\"]"));
     }
 
+    private static final String WEATHER_SCHEMA = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}";
+
+    private static ChatCompletionRequest formatted(com.aether.gateway.core.domain.ResponseFormat format, List<String> tools,
+                                                   com.aether.gateway.core.domain.ThinkingConfig thinking, boolean stream) {
+        return new ChatCompletionRequest("claude-x", List.of(new ChatMessage("user", "weather in Paris as JSON")), stream, null, tools,
+                null, thinking, com.aether.gateway.core.domain.GenerationOptions.NONE, format);
+    }
+
+    private static final com.aether.gateway.core.domain.ResponseFormat WEATHER =
+            new com.aether.gateway.core.domain.ResponseFormat.JsonSchema("weather", WEATHER_SCHEMA, true);
+
+    @Test
+    void asksForAJsonSchemaByForcingAnOutputToolWithThatSchema() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+
+        adapter().invoke(formatted(WEATHER, List.of(), null, false));
+
+        var body = sentBody();
+        assertThat(body.at("/tools/0/name").asString()).isEqualTo("aether_json_output");
+        assertThat(body.at("/tools/0/input_schema")).isEqualTo(JSON.readTree(WEATHER_SCHEMA));
+        assertThat(body.get("tool_choice")).isEqualTo(JSON.readTree("{\"type\":\"tool\",\"name\":\"aether_json_output\"}"));
+    }
+
+    @Test
+    void returnsTheOutputToolsInputAsTheMessageTextWithAStopFinish() {
+        server.enqueue(json("""
+                {"id":"msg_1","type":"message","role":"assistant","model":"claude-x",
+                 "content":[{"type":"tool_use","id":"toolu_1","name":"aether_json_output","input":{"city":"Paris"}}],
+                 "stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":5}}
+                """));
+
+        var completion = (ProviderResponse.Completion) adapter().invoke(formatted(WEATHER, List.of(), null, false));
+
+        var choice = completion.response().choices().getFirst();
+        assertThat(JSON.readTree(choice.message().content())).isEqualTo(JSON.readTree("{\"city\":\"Paris\"}"));
+        assertThat(choice.message().toolCalls()).isEmpty();
+        assertThat(choice.finishReason()).isEqualTo("stop");
+    }
+
+    @Test
+    void streamsTheOutputToolsInputAsTextDeltas() {
+        server.enqueue(sse("""
+                event: message_start
+                data: {"type":"message_start","message":{"id":"msg_01","usage":{"input_tokens":3,"output_tokens":1}}}
+
+                event: content_block_start
+                data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"aether_json_output","input":{}}}
+
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\":"}}
+
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\"Paris\\"}"}}
+
+                event: message_delta
+                data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}}
+
+                event: message_stop
+                data: {"type":"message_stop"}
+
+                """));
+
+        var chunks = stream(adapter(), formatted(WEATHER, List.of(), null, true));
+
+        assertThat(chunks.stream().map(ProviderResponse.StreamChunk::deltaContent).reduce("", String::concat)).isEqualTo("{\"city\":\"Paris\"}");
+        assertThat(chunks).allSatisfy(chunk -> assertThat(chunk.toolCallDeltas()).isEmpty());
+        assertThat(chunks.getLast().finishReason()).isEqualTo("stop");
+    }
+
+    @Test
+    void refusesAJsonFormatTogetherWithThinkingOrTheClientsOwnTools() {
+        server.enqueue(json(TEXT_RESPONSE));
+        server.enqueue(json(TEXT_RESPONSE));
+        var withThinking = adapter().invoke(formatted(WEATHER, List.of(), new com.aether.gateway.core.domain.ThinkingConfig(2048), false));
+        var withTools = adapter().invoke(formatted(WEATHER,
+                List.of("{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"type\":\"object\"}}}"), null, false));
+
+        assertThat(withThinking).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.httpStatus()).isEqualTo(400);
+            assertThat(error.errorCode()).isEqualTo("response_format_not_supported");
+        });
+        assertThat(withTools).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                error -> assertThat(error.errorCode()).isEqualTo("response_format_not_supported"));
+        assertThat(server.getRequestCount()).isZero();
+    }
+
     @Test
     void streamsThinkingAndSignatureDeltasAsReasoningChunks() {
         server.enqueue(sse("""
