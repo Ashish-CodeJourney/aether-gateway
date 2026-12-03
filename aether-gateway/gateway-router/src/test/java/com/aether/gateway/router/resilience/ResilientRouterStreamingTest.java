@@ -361,4 +361,40 @@ class ResilientRouterStreamingTest {
         assertThat(outcome.contents()).containsExactly("ok");
         assertThat(primary.streamInvocations.get()).isEqualTo(invocationsWhenOpen);
     }
+
+    @Test
+    void reportsEachStreamingAttemptAsItStartsAndEndsAcrossAFailover() {
+        var primary = new StreamingAdapter("mock-primary", () -> failing(503, true));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("Hel", "lo"));
+        var attempts = new RecordingAttemptObserver();
+
+        drain(router(primary, fallback).stream(streamingRequest(), attempts));
+
+        assertThat(attempts.events()).containsExactly(
+                "start mock-primary#1", "end mock-primary#1 failed_over provider_error",
+                "start mock-primary#2", "end mock-primary#2 failed_over provider_error",
+                "start mock-fallback#3", "end mock-fallback#3 served");
+    }
+
+    @Test
+    void reportsATerminalStreamingFailureAsAFailedAttempt() {
+        var primary = new StreamingAdapter("mock-primary", () -> failing(400, false));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+        var attempts = new RecordingAttemptObserver();
+
+        drain(router(primary, fallback).stream(streamingRequest(), attempts));
+
+        assertThat(attempts.events()).containsExactly("start mock-primary#1", "end mock-primary#1 failed provider_error");
+    }
+
+    @Test
+    void reportsAFailureAfterTheFirstChunkAsAFailedAttempt() {
+        var primary = new StreamingAdapter("mock-primary", () -> serving("Hel").concatWith(failing(503, true)));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+        var attempts = new RecordingAttemptObserver();
+
+        drain(router(primary, fallback).stream(streamingRequest(), attempts));
+
+        assertThat(attempts.events()).containsExactly("start mock-primary#1", "end mock-primary#1 failed provider_error");
+    }
 }
