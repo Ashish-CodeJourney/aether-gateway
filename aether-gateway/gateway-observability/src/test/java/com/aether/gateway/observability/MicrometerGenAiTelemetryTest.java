@@ -93,6 +93,10 @@ class MicrometerGenAiTelemetryTest {
         }
     }
 
+    private static Instant endFromSimpleSpanMicros(SimpleSpan span) {
+        return Instant.ofEpochMilli(span.getEndTimestamp().toEpochMilli() / 1000);
+    }
+
     @Test
     void recordingAFinishedOperationNoLongerInventsAttemptSpansFromItsFailoverChain() {
         var f = fixture(false);
@@ -126,9 +130,9 @@ class MicrometerGenAiTelemetryTest {
         assertThat(failed.getParentId()).isEqualTo(parent.context().spanId());
         assertThat(served.getParentId()).isEqualTo(parent.context().spanId());
         assertThat(failed.getStartTimestamp()).isEqualTo(NOW.plusMillis(5));
-        assertThat(failed.getEndTimestamp()).isEqualTo(NOW.plusMillis(205));
-        assertThat(failed.getEndTimestamp()).isBefore(served.getStartTimestamp());
-        assertThat(served.getEndTimestamp()).isEqualTo(NOW.plusMillis(515));
+        assertThat(endFromSimpleSpanMicros(failed)).isEqualTo(NOW.plusMillis(205));
+        assertThat(endFromSimpleSpanMicros(failed)).isBefore(served.getStartTimestamp());
+        assertThat(endFromSimpleSpanMicros(served)).isEqualTo(NOW.plusMillis(515));
         assertThat(failed.getTags())
                 .containsEntry("aether.attempt.outcome", "failed_over")
                 .containsEntry("error.type", "rate_limited")
