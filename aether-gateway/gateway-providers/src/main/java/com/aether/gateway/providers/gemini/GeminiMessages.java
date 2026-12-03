@@ -1,0 +1,179 @@
+package com.aether.gateway.providers.gemini;
+
+import com.aether.gateway.core.domain.ChatCompletionChoice;
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.ResponseFormat;
+import com.aether.gateway.core.domain.ThinkingBlock;
+import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.ToolCallDelta;
+import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.providers.gemini.wire.WireGeminiCandidate;
+import com.aether.gateway.providers.gemini.wire.WireGeminiFunctionCall;
+import com.aether.gateway.providers.gemini.wire.WireGeminiGenerationConfig;
+import com.aether.gateway.providers.gemini.wire.WireGeminiPart;
+import com.aether.gateway.providers.gemini.wire.WireGeminiRequest;
+import com.aether.gateway.providers.gemini.wire.WireGeminiResponse;
+import com.aether.gateway.providers.gemini.wire.WireGeminiSystemInstruction;
+import com.aether.gateway.providers.gemini.wire.WireGeminiThinkingConfig;
+import com.aether.gateway.providers.gemini.wire.WireGeminiUsageMetadata;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+public final class GeminiMessages {
+
+    public static final String INVALID_REQUEST = "invalid_request";
+
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+
+    private GeminiMessages() {
+    }
+
+    public static JsonMapper mapper() {
+        return MAPPER;
+    }
+
+    public static boolean isRetryable(int status) {
+        return status == 429 || status == 503 || status == 504;
+    }
+
+    public static WireGeminiRequest toWireRequest(ChatCompletionRequest request) {
+        try {
+            return new WireGeminiRequest(
+                    GeminiRequestTranslation.contents(request.messages()),
+                    systemInstruction(request.messages()),
+                    GeminiRequestTranslation.tools(request.tools()),
+                    GeminiRequestTranslation.toolConfig(request.toolChoice()),
+                    generationConfig(request));
+        } catch (GeminiRequestTranslation.UnknownToolCallIdException e) {
+            throw new ProviderStreamException(400, INVALID_REQUEST, e.getMessage(), false);
+        }
+    }
+
+    public static ChatCompletionResponse toDomainResponse(String providerName, String model, WireGeminiResponse wire) {
+        var candidate = wire.candidates().get(0);
+        List<WireGeminiPart> parts = partsOf(candidate);
+        List<WireGeminiFunctionCall> functionCalls = parts.stream()
+                .map(WireGeminiPart::functionCall)
+                .filter(Objects::nonNull)
+                .toList();
+        List<ToolCall> toolCalls = IntStream.range(0, functionCalls.size())
+                .mapToObj(i -> toToolCall(i, functionCalls.get(i)))
+                .toList();
+        String finishReason = toolCalls.isEmpty() ? mapFinishReason(candidate.finishReason()) : "tool_calls";
+        var choice = new ChatCompletionChoice(
+                candidate.index(),
+                new ChatMessage("assistant", replyText(parts), toolCalls, null, null, thoughtText(parts)
+                        .map(text -> List.of(ThinkingBlock.thinking(text, null))).orElse(List.<ThinkingBlock>of())),
+                finishReason);
+        Usage usage = wire.usageMetadata() == null ? Usage.of(0, 0) : toUsage(wire.usageMetadata());
+        return new ChatCompletionResponse(
+                providerName + "-" + System.nanoTime(), "chat.completion", System.currentTimeMillis() / 1000,
+                model, List.of(choice), usage);
+    }
+
+    public static Flux<ProviderResponse.StreamChunk> chunks(Flux<WireGeminiResponse> responses, String responseId) {
+        return Flux.defer(() -> {
+            AtomicInteger index = new AtomicInteger(0);
+            AtomicInteger toolCallOrdinal = new AtomicInteger(0);
+            AtomicReference<WireGeminiUsageMetadata> latestUsage = new AtomicReference<>();
+            return responses.map(chunk -> {
+                var candidate = chunk.candidates().get(0);
+                boolean last = candidate.finishReason() != null;
+                List<WireGeminiPart> parts = partsOf(candidate);
+                List<ToolCallDelta> toolCallDeltas = parts.stream()
+                        .filter(part -> part.functionCall() != null)
+                        .map(part -> toToolCallDelta(toolCallOrdinal.getAndIncrement(), part.functionCall()))
+                        .toList();
+                if (chunk.usageMetadata() != null) {
+                    latestUsage.set(chunk.usageMetadata());
+                }
+                Usage usage = last && latestUsage.get() != null ? toUsage(latestUsage.get()) : null;
+                String finishReason = last && toolCallOrdinal.get() > 0 ? "tool_calls" : null;
+                return new ProviderResponse.StreamChunk(
+                        responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas, finishReason, usage,
+                        thoughtText(parts).map(text -> ThinkingBlock.thinking(text, null)).orElse(null));
+            });
+        });
+    }
+
+    private static WireGeminiSystemInstruction systemInstruction(List<ChatMessage> messages) {
+        String systemText = messages.stream()
+                .filter(m -> "system".equals(m.role()))
+                .map(ChatMessage::content)
+                .collect(Collectors.joining("\n"));
+        return systemText.isBlank() ? null : new WireGeminiSystemInstruction(List.of(new WireGeminiPart(systemText)));
+    }
+
+    private static WireGeminiGenerationConfig generationConfig(ChatCompletionRequest request) {
+        var options = request.options();
+        ResponseFormat format = request.responseFormat();
+        if (request.temperature() == null && options.isEmpty() && request.thinking() == null && format instanceof ResponseFormat.Text) {
+            return null;
+        }
+        return new WireGeminiGenerationConfig(
+                request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed(),
+                request.thinking() == null ? null : new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true),
+                format instanceof ResponseFormat.Text ? null : "application/json",
+                format instanceof ResponseFormat.JsonSchema schema ? GeminiSchemaConversion.responseSchema(schema.schemaJson()) : null);
+    }
+
+    private static List<WireGeminiPart> partsOf(WireGeminiCandidate candidate) {
+        return candidate.content() == null || candidate.content().parts() == null ? List.of() : candidate.content().parts();
+    }
+
+    private static Optional<String> thoughtText(List<WireGeminiPart> parts) {
+        String thoughts = parts.stream()
+                .filter(part -> part.text() != null && Boolean.TRUE.equals(part.thought()))
+                .map(WireGeminiPart::text)
+                .collect(Collectors.joining());
+        return thoughts.isEmpty() ? Optional.empty() : Optional.of(thoughts);
+    }
+
+    private static String replyText(List<WireGeminiPart> parts) {
+        return parts.stream()
+                .filter(part -> part.text() != null && !Boolean.TRUE.equals(part.thought()))
+                .map(WireGeminiPart::text)
+                .collect(Collectors.joining());
+    }
+
+    private static ToolCall toToolCall(int ordinal, WireGeminiFunctionCall call) {
+        String id = call.id() != null && !call.id().isBlank() ? call.id() : "call_" + ordinal + "_" + call.name();
+        String arguments = call.args() == null || call.args().isNull() ? "{}" : call.args().toString();
+        return new ToolCall(id, "function", call.name(), arguments);
+    }
+
+    private static ToolCallDelta toToolCallDelta(int ordinal, WireGeminiFunctionCall functionCall) {
+        ToolCall call = toToolCall(ordinal, functionCall);
+        return new ToolCallDelta(ordinal, call.id(), call.functionName(), call.argumentsJson());
+    }
+
+    private static Usage toUsage(WireGeminiUsageMetadata usageMeta) {
+        int prompt = usageMeta.promptTokenCount() != null ? usageMeta.promptTokenCount() : 0;
+        int cached = usageMeta.cachedContentTokenCount() != null ? usageMeta.cachedContentTokenCount() : 0;
+        int completion = (usageMeta.candidatesTokenCount() != null ? usageMeta.candidatesTokenCount() : 0)
+                + (usageMeta.thoughtsTokenCount() != null ? usageMeta.thoughtsTokenCount() : 0);
+        return Usage.withCache(prompt - cached, completion, 0, cached);
+    }
+
+    private static String mapFinishReason(String geminiFinishReason) {
+        if (geminiFinishReason == null) {
+            return null;
+        }
+        return switch (geminiFinishReason) {
+            case "MAX_TOKENS" -> "length";
+            default -> "stop";
+        };
+    }
+}
