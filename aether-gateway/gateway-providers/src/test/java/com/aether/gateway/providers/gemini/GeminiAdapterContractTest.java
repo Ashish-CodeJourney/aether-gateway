@@ -300,6 +300,21 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void reportsCachedContentTokensAsCacheReadsWithinThePromptTokens() {
+        server.enqueue(jsonResponse(200, """
+                {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"finishReason":"STOP","index":0}],
+                 "usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":10,"cachedContentTokenCount":750,"totalTokenCount":1010}}
+                """));
+
+        var usage = ((ProviderResponse.Completion) adapter.invoke(
+                new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false))).response().usage();
+
+        assertThat(usage.promptTokens()).isEqualTo(1000);
+        assertThat(usage.cacheReadTokens()).isEqualTo(750);
+        assertThat(usage.uncachedInputTokens()).isEqualTo(250);
+    }
+
+    @Test
     void sendsNoToolFieldsOrNullsForAPlainRequest() throws InterruptedException {
         server.enqueue(successResponse());
 
