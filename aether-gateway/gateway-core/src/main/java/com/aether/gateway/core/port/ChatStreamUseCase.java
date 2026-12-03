@@ -21,4 +21,8 @@ import java.util.concurrent.Flow;
  */
 public interface ChatStreamUseCase {
     Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request);
+
+    default Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
+        return stream(request);
+    }
 }

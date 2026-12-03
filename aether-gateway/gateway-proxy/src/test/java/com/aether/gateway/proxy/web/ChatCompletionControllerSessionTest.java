@@ -66,8 +66,8 @@ class ChatCompletionControllerSessionTest {
     private static final String RAW_KEY = "sk-test";
     private static final String KEY_ID = "6a2f4c1e-0000-4000-8000-000000000001";
 
-    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class);
-    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final CachePort cachePort = mock(CachePort.class);

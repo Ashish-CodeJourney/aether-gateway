@@ -4,7 +4,7 @@ title: "GenAI telemetry and budget alerts"
 
 This doc covers two features that build on the existing observability and quota modules:
 
-1. OpenTelemetry GenAI spans and histograms for every chat request.
+1. OpenTelemetry GenAI spans and histograms for every chat and embeddings request.
 2. Month-end budget forecasts per API key, plus threshold alerts delivered by webhook.
 
 Configuration and examples are in [usage](/docs/usage#opentelemetry-genai-traces). This page explains how they are built and why.
@@ -29,9 +29,23 @@ flowchart LR
 
 ### Span shape
 
-The parent span is `chat {request model}`, kind `CLIENT`. Its start is the end time minus the measured duration, taken from an injected `Clock`. Each provider in the failover chain becomes a child span `attempt {provider}`, numbered from 1. The last attempt is `served` if the request succeeded, otherwise `failed`. Earlier attempts are `failed_over`.
+The parent span is `chat {request model}`, kind `CLIENT`. When the controller dispatches to a provider it opens the span live (`GenAiTelemetryPort.start`) and ends it in `recordObservability`. Requests that never reach a provider (rejections, cache hits) still go through `record`, which backdates the start by the measured duration.
 
-Attempt spans are built after the request finishes, from the failover chain the router already reports. That keeps the router free of tracing code, but every attempt span has the same timing as the request (see Gaps).
+Each provider call becomes a child span `attempt {provider}` with its own start and end. The live request span is passed to the router as a `ProviderAttemptObserver` (gateway-core port) through `ChatCompletionUseCase.complete(request, attempts)` and `ChatStreamUseCase.stream(request, attempts)`. `ResilientRouter` calls `started` just before each provider call and `ended` as soon as its outcome is known, so a failed attempt's span always ends before the next attempt's span starts. The router depends only on the port; Micrometer stays in gateway-observability.
+
+Outcomes:
+
+- `served`: the provider answered (for a stream, it completed or the client cancelled after the first chunk).
+- `failed_over`: a retryable failure, a circuit breaker rejection (`circuit_open`) or a full bulkhead (`bulkhead_full`), with the gateway trying again.
+- `failed`: a terminal provider error, a failure after a stream's first chunk, or the last retryable failure of the last chain member or of an exhausted timeout budget.
+
+`error.type` carries the provider error code (or the exception's simple name) on every non-served attempt. For streams, an attempt span starts only once the breaker and bulkhead have let the call through; a member skipped by either has no span.
+
+Streamed responses take `gen_ai.response.finish_reasons` from the last chunk that carried a finish reason.
+
+### Embeddings
+
+`EmbeddingsController` records an `embeddings {request model}` operation through the same port for every outcome. Token usage records the input type only, since embeddings have no output tokens.
 
 ### Export
 
@@ -105,6 +119,7 @@ All 35 mutants are now killed.
 
 ## Gaps
 
-- Attempt child spans share the request's timing. Timing each attempt properly would mean opening spans inside `ResilientRouter`.
-- Streamed responses do not report finish reasons, and the embeddings endpoint does not emit GenAI spans yet.
+- Embeddings requests have no per-attempt child spans; `ResilientEmbeddingRouter` does not take an attempt observer yet.
+- A chat request whose provider call throws an unexpected exception (rather than returning a `ProviderError`) leaves its live request span unended, so the tracer drops it. Its attempt span is still ended as `failed`.
+- `gen_ai.client.token.usage` is exported to Prometheus as `gen_ai_client_token_usage__token__*` because Micrometer appends the `{token}` unit to the name.
 - In-memory lite mode keeps dedupe in memory: a restart can send an alert again within the same month. Durable lite mode does not have this problem.

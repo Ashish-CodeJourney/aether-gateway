@@ -1,10 +1,14 @@
 package com.aether.gateway.observability;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.GenAiOperation;
+import com.aether.gateway.core.domain.ProviderAttempt;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
+import io.micrometer.tracing.test.simple.SimpleSpanBuilder;
 import io.micrometer.tracing.test.simple.SimpleSpan;
 import io.micrometer.tracing.test.simple.SimpleTracer;
 import org.junit.jupiter.api.Test;
@@ -68,17 +72,92 @@ class MicrometerGenAiTelemetryTest {
         assertThat(spanNamed(f.tracer(), "chat gpt-4o").getTags()).containsEntry("gen_ai.input.messages", "prompt");
     }
 
+    private static final class SteppingClock extends Clock {
+        private Instant now = NOW;
+
+        void advanceMillis(long millis) {
+            now = now.plusMillis(millis);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+    }
+
+    private static Instant endFromSimpleSpanMicros(SimpleSpan span) {
+        return Instant.ofEpochMilli(span.getEndTimestamp().toEpochMilli() / 1000);
+    }
+
+    private static final class ParentRecordingTracer extends SimpleTracer {
+        private final List<TraceContext> parents = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public SimpleSpanBuilder spanBuilder() {
+            return new SimpleSpanBuilder(this) {
+                @Override
+                public Span.Builder setParent(TraceContext context) {
+                    parents.add(context);
+                    return super.setParent(context);
+                }
+            };
+        }
+    }
+
     @Test
-    void emitsOneChildSpanPerProviderAttemptUnderTheOperationSpan() {
+    void recordingAFinishedOperationNoLongerInventsAttemptSpansFromItsFailoverChain() {
         var f = fixture(false);
 
         f.telemetry().record(operation("OK", List.of("anthropic", "openai")));
 
-        var parent = spanNamed(f.tracer(), "chat gpt-4o");
-        var attempts = f.tracer().getSpans().stream().filter(s -> s.getName().startsWith("attempt ")).toList();
-        assertThat(attempts).extracting(SimpleSpan::getName).containsExactlyInAnyOrder("attempt anthropic", "attempt openai");
-        assertThat(attempts).allSatisfy(a -> assertThat(a.getParentId()).isEqualTo(parent.context().spanId()));
-        assertThat(spanNamed(f.tracer(), "attempt anthropic").getTags()).containsEntry("aether.failover.attempt", "1");
+        assertThat(f.tracer().getSpans()).extracting(SimpleSpan::getName).containsExactly("chat gpt-4o");
+    }
+
+    @Test
+    void eachProviderAttemptIsAChildSpanTimedFromItsOwnStartToItsOwnEnd() {
+        var clock = new SteppingClock();
+        var tracer = new ParentRecordingTracer();
+        var telemetry = new MicrometerGenAiTelemetry(tracer, new SimpleMeterRegistry(), clock, false);
+
+        var request = telemetry.start("chat", "gpt-4o");
+        clock.advanceMillis(5);
+        var first = request.started(new ProviderAttempt("anthropic", "claude-haiku-5-5", 1));
+        clock.advanceMillis(200);
+        first.ended(AttemptOutcome.failedOver("rate_limited"));
+        clock.advanceMillis(10);
+        var second = request.started(new ProviderAttempt("openai", "gpt-4o", 2));
+        clock.advanceMillis(300);
+        second.ended(AttemptOutcome.served());
+        request.end(operation("OK", List.of("anthropic", "openai")));
+
+        var parent = spanNamed(tracer, "chat gpt-4o");
+        var failed = spanNamed(tracer, "attempt anthropic");
+        var served = spanNamed(tracer, "attempt openai");
+        assertThat(parent.getStartTimestamp()).isEqualTo(NOW);
+        assertThat(tracer.parents).containsExactly(parent.context(), parent.context());
+        assertThat(failed.getParentId()).isEqualTo(parent.context().spanId());
+        assertThat(served.getParentId()).isEqualTo(parent.context().spanId());
+        assertThat(failed.getStartTimestamp()).isEqualTo(NOW.plusMillis(5));
+        assertThat(endFromSimpleSpanMicros(failed)).isEqualTo(NOW.plusMillis(205));
+        assertThat(endFromSimpleSpanMicros(failed)).isBefore(served.getStartTimestamp());
+        assertThat(endFromSimpleSpanMicros(served)).isEqualTo(NOW.plusMillis(515));
+        assertThat(failed.getTags())
+                .containsEntry("aether.attempt.outcome", "failed_over")
+                .containsEntry("error.type", "rate_limited")
+                .containsEntry("aether.failover.attempt", "1")
+                .containsEntry("aether.upstream.model", "claude-haiku-5-5");
+        assertThat(served.getTags()).containsEntry("aether.attempt.outcome", "served").doesNotContainKey("error.type");
+        assertThat(parent.getTags()).containsEntry("aether.failover.attempt_count", "2");
     }
 
     @Test
@@ -135,5 +214,18 @@ class MicrometerGenAiTelemetryTest {
         telemetry.record(operation("OK", List.of("openai")));
 
         assertThat(registry.find("gen_ai.client.operation.duration").timers()).hasSize(1);
+    }
+
+    @Test
+    void anEmbeddingsOperationIsNamedAfterItsModelAndRecordsOnlyInputTokenUsage() {
+        var f = fixture(false);
+        var embeddings = new GenAiOperation("embeddings", "openai", "embed", "text-embedding-3-small", 12, 0, List.of(), null, null,
+                BigDecimal.ZERO, "BYPASS", 1, List.of("openai"), "OK", 40, null, null);
+
+        f.telemetry().record(embeddings);
+
+        assertThat(spanNamed(f.tracer(), "embeddings embed").getTags()).containsEntry("gen_ai.operation.name", "embeddings");
+        assertThat(f.registry().get("gen_ai.client.token.usage").tag("gen_ai.token.type", "input").summary().totalAmount()).isEqualTo(12);
+        assertThat(f.registry().find("gen_ai.client.token.usage").tag("gen_ai.token.type", "output").summary()).isNull();
     }
 }

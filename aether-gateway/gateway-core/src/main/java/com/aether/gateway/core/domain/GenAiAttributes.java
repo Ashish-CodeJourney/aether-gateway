@@ -2,9 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.stream.IntStream;
 
 public final class GenAiAttributes {
 
@@ -35,28 +33,20 @@ public final class GenAiAttributes {
         return Map.copyOf(attributes);
     }
 
-    public static List<Map<String, Object>> forAttempts(GenAiOperation op) {
-        List<String> chain = op.failoverChain();
-        return IntStream.range(0, chain.size())
-                .mapToObj(i -> attempt(op, chain.get(i), i + 1, attemptOutcome(op, i == chain.size() - 1)))
-                .toList();
-    }
-
-    private static Map<String, Object> attempt(GenAiOperation op, String provider, int number, String outcome) {
+    public static Map<String, Object> forAttempt(String operationName, String requestModel, ProviderAttempt attempt) {
         return Map.of(
-                "gen_ai.operation.name", op.operationName(),
-                "gen_ai.provider.name", provider,
-                "gen_ai.system", provider,
-                "gen_ai.request.model", op.requestModel(),
-                "aether.failover.attempt", (long) number,
-                "aether.attempt.outcome", outcome);
+                "gen_ai.operation.name", operationName,
+                "gen_ai.provider.name", attempt.provider(),
+                "gen_ai.system", attempt.provider(),
+                "gen_ai.request.model", requestModel,
+                "aether.upstream.model", attempt.model(),
+                "aether.failover.attempt", (long) attempt.number());
     }
 
-    private static String attemptOutcome(GenAiOperation op, boolean last) {
-        if (!last) {
-            return "failed_over";
-        }
-        return op.succeeded() ? "served" : "failed";
+    public static Map<String, Object> forAttemptOutcome(AttemptOutcome outcome) {
+        return outcome.errorType()
+                .<Map<String, Object>>map(error -> Map.of("aether.attempt.outcome", outcome.outcome(), "error.type", error))
+                .orElseGet(() -> Map.of("aether.attempt.outcome", outcome.outcome()));
     }
 
     private static void putIfPresent(Map<String, Object> attributes, String key, Object value) {

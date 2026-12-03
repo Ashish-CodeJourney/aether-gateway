@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.Embedding;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.EmbeddingResponse;
+import com.aether.gateway.core.domain.GenAiOperation;
 import com.aether.gateway.core.domain.ModelPricing;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.QuotaDecision;
@@ -50,6 +51,7 @@ class EmbeddingsControllerTest {
     private final MetricsPort metricsPort = mock(MetricsPort.class);
     private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
     private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final List<GenAiOperation> genAiOperations = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private WebTestClient client(boolean allowAnonymous) {
         when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
@@ -60,7 +62,8 @@ class EmbeddingsControllerTest {
                 metricsPort,
                 requestLogPort,
                 costModelPort,
-                Schedulers.immediate());
+                Schedulers.immediate(),
+                genAiOperations::add);
         return WebTestClient.bindToController(controller).build();
     }
 
@@ -390,5 +393,44 @@ class EmbeddingsControllerTest {
         assertThat(entry.status()).isEqualTo("OK");
         assertThat(entry.attemptCount()).isEqualTo(2);
         assertThat(entry.failoverChain()).containsExactly("primary", "fallback");
+    }
+
+    @Test
+    void recordsAGenAiEmbeddingsOperationForTheServedRequest() {
+        providerReturns(servedBy("fallback", List.of(new Embedding(0, List.of(0.25f))), 3));
+
+        post(anonymousClient(), """
+                {"model": "embed", "input": "hello world"}
+                """).expectStatus().isOk();
+
+        assertThat(genAiOperations).singleElement().satisfies(op -> {
+            assertThat(op.operationName()).isEqualTo("embeddings");
+            assertThat(op.providerName()).isEqualTo("fallback");
+            assertThat(op.requestModel()).isEqualTo("embed");
+            assertThat(op.responseModel()).isEqualTo("upstream-embed");
+            assertThat(op.inputTokens()).isEqualTo(3);
+            assertThat(op.outputTokens()).isZero();
+            assertThat(op.attemptCount()).isEqualTo(2);
+            assertThat(op.failoverChain()).containsExactly("primary", "fallback");
+            assertThat(op.cacheStatus()).isEqualTo("BYPASS");
+            assertThat(op.status()).isEqualTo("OK");
+        });
+    }
+
+    @Test
+    void recordsAFailedGenAiEmbeddingsOperationWhenNoProviderServesIt() {
+        providerReturns(new EmbeddingOutcome.Failure(
+                new ProviderResponse.ProviderError("no_healthy_provider", "down", 502, false, 1, List.of("primary"))));
+
+        post(anonymousClient(), """
+                {"model": "embed", "input": "hello world"}
+                """).expectStatus().isEqualTo(502);
+
+        assertThat(genAiOperations).singleElement().satisfies(op -> {
+            assertThat(op.operationName()).isEqualTo("embeddings");
+            assertThat(op.status()).isEqualTo("FAILED");
+            assertThat(op.providerName()).isNull();
+            assertThat(op.responseModel()).isNull();
+        });
     }
 }
