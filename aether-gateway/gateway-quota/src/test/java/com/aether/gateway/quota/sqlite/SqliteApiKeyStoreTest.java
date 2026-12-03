@@ -45,22 +45,22 @@ class SqliteApiKeyStoreTest extends ApiKeyStoreContract {
 
     @Test
     void keysSurviveARestartWithEveryFieldIntact() {
-        CreatedApiKey created = store.create("durable", List.of("b", "a"), 7, 3, 5_000L);
-        store.update(created.summary().id(), null, 9, null, null);
+        CreatedApiKey created = store.create("durable", List.of("b", "a"), 7, 3, 5_000L, 4_096);
+        store.update(created.summary().id(), null, 9, null, null, null);
         ApiKeySummary before = store.list().getFirst();
 
         restart();
 
         assertThat(store.list()).containsExactly(before);
         assertThat(before.tags()).containsExactly("b", "a");
-        assertThat(store.findByRawKey(created.rawKey())).contains(new ApiKeyContext(created.summary().id(), 9, 3, 5_000L));
+        assertThat(store.findByRawKey(created.rawKey())).contains(new ApiKeyContext(created.summary().id(), 9, 3, 5_000L, 4_096));
     }
 
     @Test
     void aDisabledOrDeletedKeyStaysThatWayAfterARestart() {
-        CreatedApiKey disabled = store.create("disabled", List.of(), null, null, null);
-        CreatedApiKey deleted = store.create("deleted", List.of(), null, null, null);
-        store.update(disabled.summary().id(), false, null, null, null);
+        CreatedApiKey disabled = store.create("disabled", List.of(), null, null, null, null);
+        CreatedApiKey deleted = store.create("deleted", List.of(), null, null, null, null);
+        store.update(disabled.summary().id(), false, null, null, null, null);
         store.delete(deleted.summary().id());
 
         restart();
@@ -72,7 +72,7 @@ class SqliteApiKeyStoreTest extends ApiKeyStoreContract {
 
     @Test
     void theRawKeyItselfIsNeverWrittenToDisk() throws IOException {
-        CreatedApiKey created = store.create("secret", List.of(), null, null, null);
+        CreatedApiKey created = store.create("secret", List.of(), null, null, null, null);
         database.close();
 
         byte[] file = Files.readAllBytes(dataDir.resolve(SqliteDatabase.FILE_NAME));
@@ -99,18 +99,18 @@ class SqliteApiKeyStoreTest extends ApiKeyStoreContract {
 
     @Test
     void togglingEnabledKeepsEveryLimit() {
-        CreatedApiKey created = store.create("limited", List.of(), 7, 3, 5_000L);
+        CreatedApiKey created = store.create("limited", List.of(), 7, 3, 5_000L, null);
 
-        store.update(created.summary().id(), false, null, null, null);
-        store.update(created.summary().id(), true, null, null, null);
+        store.update(created.summary().id(), false, null, null, null, null);
+        store.update(created.summary().id(), true, null, null, null, null);
 
         assertThat(store.findByRawKey(created.rawKey())).contains(new ApiKeyContext(created.summary().id(), 7, 3, 5_000L));
     }
 
     @Test
     void keysCreatedAtTheSameInstantStillListNewestFirst() {
-        var first = store.create("first", List.of(), null, null, null);
-        var second = store.create("second", List.of(), null, null, null);
+        var first = store.create("first", List.of(), null, null, null, null);
+        var second = store.create("second", List.of(), null, null, null, null);
 
         assertThat(store.list()).extracting(ApiKeySummary::id).containsExactly(second.summary().id(), first.summary().id());
     }

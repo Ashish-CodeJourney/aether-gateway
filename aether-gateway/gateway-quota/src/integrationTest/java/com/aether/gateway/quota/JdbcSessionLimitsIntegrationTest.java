@@ -47,6 +47,6 @@ class JdbcSessionLimitsIntegrationTest extends SessionLimitsContract {
 
     @Override
     protected String existingKeyId() {
-        return keys.create("session-limits", List.of(), null, null, null).summary().id();
+        return keys.create("session-limits", List.of(), null, null, null, null).summary().id();
     }
 }

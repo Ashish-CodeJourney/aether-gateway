@@ -28,7 +28,7 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void createReturnsTheRawKeyOnceAlongsideItsSummary() {
-        CreatedApiKey created = store().admin().create("contract-key", List.of("team-a"), 10, 5, 100_000L);
+        CreatedApiKey created = store().admin().create("contract-key", List.of("team-a"), 10, 5, 100_000L, null);
 
         assertThat(created.rawKey()).startsWith("aeth_").hasSizeGreaterThan(30);
         assertThat(created.summary().name()).isEqualTo("contract-key");
@@ -45,8 +45,8 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void everyCreatedKeyIsDistinct() {
-        CreatedApiKey first = store().admin().create("first", List.of(), null, null, null);
-        CreatedApiKey second = store().admin().create("second", List.of(), null, null, null);
+        CreatedApiKey first = store().admin().create("first", List.of(), null, null, null, null);
+        CreatedApiKey second = store().admin().create("second", List.of(), null, null, null, null);
 
         assertThat(first.rawKey()).isNotEqualTo(second.rawKey());
         assertThat(first.summary().id()).isNotEqualTo(second.summary().id());
@@ -54,7 +54,7 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void aCreatedKeyIsFoundByItsRawKeyWithItsLimits() {
-        CreatedApiKey created = store().admin().create("lookup-key", List.of(), 7, 3, 5_000L);
+        CreatedApiKey created = store().admin().create("lookup-key", List.of(), 7, 3, 5_000L, null);
 
         assertThat(store().lookup().findByRawKey(created.rawKey()))
                 .contains(new ApiKeyContext(created.summary().id(), 7, 3, 5_000L));
@@ -62,7 +62,7 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void absentLimitsAreNull() {
-        CreatedApiKey created = store().admin().create("unlimited-key", List.of(), null, null, null);
+        CreatedApiKey created = store().admin().create("unlimited-key", List.of(), null, null, null, null);
 
         assertThat(store().lookup().findByRawKey(created.rawKey()))
                 .contains(new ApiKeyContext(created.summary().id(), null, null, null));
@@ -75,8 +75,8 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void listIncludesCreatedKeysNewestFirst() {
-        CreatedApiKey older = store().admin().create("older-" + UUID.randomUUID(), List.of(), null, null, null);
-        CreatedApiKey newer = store().admin().create("newer-" + UUID.randomUUID(), List.of(), null, null, null);
+        CreatedApiKey older = store().admin().create("older-" + UUID.randomUUID(), List.of(), null, null, null, null);
+        CreatedApiKey newer = store().admin().create("newer-" + UUID.randomUUID(), List.of(), null, null, null, null);
 
         List<String> ids = store().admin().list().stream().map(ApiKeySummary::id).toList();
 
@@ -85,9 +85,9 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void updateChangesOnlyTheFieldsSupplied() {
-        CreatedApiKey created = store().admin().create("updatable-key", List.of("x"), 10, 5, 100_000L);
+        CreatedApiKey created = store().admin().create("updatable-key", List.of("x"), 10, 5, 100_000L, null);
 
-        ApiKeySummary updated = store().admin().update(created.summary().id(), null, 20, null, null).orElseThrow();
+        ApiKeySummary updated = store().admin().update(created.summary().id(), null, 20, null, null, null).orElseThrow();
 
         assertThat(updated.rpsLimit()).isEqualTo(20);
         assertThat(updated.concurrencyLimit()).isEqualTo(5);
@@ -101,14 +101,14 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void updateOfAnUnknownIdIsEmpty() {
-        assertThat(store().admin().update(UUID.randomUUID().toString(), false, null, null, null)).isEmpty();
+        assertThat(store().admin().update(UUID.randomUUID().toString(), false, null, null, null, null)).isEmpty();
     }
 
     @Test
     void aDisabledKeyIsNoLongerFoundButStillListed() {
-        CreatedApiKey created = store().admin().create("disabled-key", List.of(), null, null, null);
+        CreatedApiKey created = store().admin().create("disabled-key", List.of(), null, null, null, null);
 
-        store().admin().update(created.summary().id(), false, null, null, null);
+        store().admin().update(created.summary().id(), false, null, null, null, null);
 
         assertThat(store().lookup().findByRawKey(created.rawKey())).isEmpty();
         assertThat(store().admin().list())
@@ -119,22 +119,56 @@ public abstract class ApiKeyStoreContract {
 
     @Test
     void aReEnabledKeyIsFoundAgain() {
-        CreatedApiKey created = store().admin().create("re-enabled-key", List.of(), null, null, null);
-        store().admin().update(created.summary().id(), false, null, null, null);
+        CreatedApiKey created = store().admin().create("re-enabled-key", List.of(), null, null, null, null);
+        store().admin().update(created.summary().id(), false, null, null, null, null);
 
-        store().admin().update(created.summary().id(), true, null, null, null);
+        store().admin().update(created.summary().id(), true, null, null, null, null);
 
         assertThat(store().lookup().findByRawKey(created.rawKey())).isPresent();
     }
 
     @Test
     void deleteRemovesTheKeyFromListAndLookup() {
-        CreatedApiKey created = store().admin().create("deletable-key", List.of(), null, null, null);
+        CreatedApiKey created = store().admin().create("deletable-key", List.of(), null, null, null, null);
 
         assertThat(store().admin().delete(created.summary().id())).isTrue();
 
         assertThat(store().lookup().findByRawKey(created.rawKey())).isEmpty();
         assertThat(store().admin().list()).noneSatisfy(k -> assertThat(k.id()).isEqualTo(created.summary().id()));
+    }
+
+    @Test
+    void aReasoningBudgetCapIsStoredAndEnforcedOnLookup() {
+        CreatedApiKey created = store().admin().create("capped-key", List.of(), null, null, null, 8_192);
+
+        assertThat(created.summary().maxReasoningBudgetTokens()).isEqualTo(8_192);
+        assertThat(store().admin().list())
+                .filteredOn(k -> k.id().equals(created.summary().id()))
+                .singleElement()
+                .satisfies(k -> assertThat(k.maxReasoningBudgetTokens()).isEqualTo(8_192));
+        assertThat(store().lookup().findByRawKey(created.rawKey()))
+                .contains(new ApiKeyContext(created.summary().id(), null, null, null, 8_192));
+    }
+
+    @Test
+    void aKeyWithoutAReasoningBudgetCapHasNone() {
+        CreatedApiKey created = store().admin().create("uncapped-key", List.of(), null, null, null, null);
+
+        assertThat(created.summary().maxReasoningBudgetTokens()).isNull();
+        assertThat(store().lookup().findByRawKey(created.rawKey()).orElseThrow().maxReasoningBudgetTokens()).isNull();
+    }
+
+    @Test
+    void updateChangesTheReasoningBudgetCapAndKeepsItWhenNotSupplied() {
+        CreatedApiKey created = store().admin().create("recapped-key", List.of(), 10, null, null, 4_096);
+
+        ApiKeySummary raised = store().admin().update(created.summary().id(), null, null, null, null, 16_384).orElseThrow();
+        ApiKeySummary untouched = store().admin().update(created.summary().id(), null, 11, null, null, null).orElseThrow();
+
+        assertThat(raised.maxReasoningBudgetTokens()).isEqualTo(16_384);
+        assertThat(untouched.maxReasoningBudgetTokens()).isEqualTo(16_384);
+        assertThat(store().lookup().findByRawKey(created.rawKey()))
+                .contains(new ApiKeyContext(created.summary().id(), 11, null, null, 16_384));
     }
 
     @Test
