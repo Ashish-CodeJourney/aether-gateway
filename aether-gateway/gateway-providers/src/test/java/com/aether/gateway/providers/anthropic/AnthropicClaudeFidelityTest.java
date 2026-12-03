@@ -287,6 +287,39 @@ class AnthropicClaudeFidelityTest {
                 [{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}]"""));
     }
 
+    private static ChatCompletionRequest sampled(com.aether.gateway.core.domain.ThinkingConfig thinking) {
+        return new ChatCompletionRequest("claude-x", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null, thinking,
+                new com.aether.gateway.core.domain.GenerationOptions(256, List.of("END"), 0.9, 40, 7L));
+    }
+
+    @Test
+    void forwardsTheClientsMaxTokensTemperatureAndSamplingOptions() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+
+        adapter().invoke(sampled(null));
+
+        var body = sentBody();
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(256);
+        assertThat(body.get("temperature").asDouble()).isEqualTo(0.3);
+        assertThat(body.get("stop_sequences")).isEqualTo(JSON.readTree("[\"END\"]"));
+        assertThat(body.get("top_p").asDouble()).isEqualTo(0.9);
+        assertThat(body.get("top_k").asInt()).isEqualTo(40);
+        assertThat(body.has("seed")).isFalse();
+    }
+
+    @Test
+    void withThinkingTheBudgetIsAddedToMaxTokensAndTemperatureAndTopKAreLeftOut() throws InterruptedException {
+        server.enqueue(json(TEXT_RESPONSE));
+
+        adapter().invoke(sampled(new com.aether.gateway.core.domain.ThinkingConfig(2048)));
+
+        var body = sentBody();
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(256 + 2048);
+        assertThat(body.has("temperature")).isFalse();
+        assertThat(body.has("top_k")).isFalse();
+        assertThat(body.get("stop_sequences")).isEqualTo(JSON.readTree("[\"END\"]"));
+    }
+
     @Test
     void streamsThinkingAndSignatureDeltasAsReasoningChunks() {
         server.enqueue(sse("""
