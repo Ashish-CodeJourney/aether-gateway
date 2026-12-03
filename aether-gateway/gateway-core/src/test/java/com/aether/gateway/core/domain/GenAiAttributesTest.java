@@ -68,29 +68,31 @@ class GenAiAttributesTest {
     }
 
     @Test
-    void attemptSpansNumberEachProviderAndMarkOnlyTheServingOneAsSuccessful() {
-        var attempts = GenAiAttributes.forAttempts(operation());
+    void attemptSpanNamesTheProviderModelAndAttemptNumberItWasStartedWith() {
+        var attributes = GenAiAttributes.forAttempt("chat", "gpt-4o", new ProviderAttempt("anthropic", "claude-haiku-5-5", 2));
 
-        assertThat(attempts).hasSize(2);
-        assertThat(attempts.get(0))
+        assertThat(attributes)
+                .containsEntry("gen_ai.operation.name", "chat")
                 .containsEntry("gen_ai.provider.name", "anthropic")
+                .containsEntry("gen_ai.system", "anthropic")
                 .containsEntry("gen_ai.request.model", "gpt-4o")
-                .containsEntry("aether.failover.attempt", 1L)
-                .containsEntry("aether.attempt.outcome", "failed_over");
-        assertThat(attempts.get(1))
-                .containsEntry("gen_ai.provider.name", "openai")
-                .containsEntry("aether.failover.attempt", 2L)
-                .containsEntry("aether.attempt.outcome", "served");
+                .containsEntry("aether.upstream.model", "claude-haiku-5-5")
+                .containsEntry("aether.failover.attempt", 2L);
     }
 
     @Test
-    void everyAttemptOfAFailedRequestIsMarkedFailed() {
-        var failed = new GenAiOperation(
-                "chat", null, "gpt-4o", null, 0, 0, List.of(), null, null,
-                BigDecimal.ZERO, "MISS", 2, List.of("a", "b"), "FAILED", 10, null, null);
+    void aServedAttemptCarriesItsOutcomeAndNoErrorType() {
+        assertThat(GenAiAttributes.forAttemptOutcome(AttemptOutcome.served()))
+                .containsExactlyEntriesOf(java.util.Map.of("aether.attempt.outcome", "served"));
+    }
 
-        assertThat(GenAiAttributes.forAttempts(failed))
-                .extracting(a -> a.get("aether.attempt.outcome"))
-                .containsExactly("failed_over", "failed");
+    @Test
+    void aFailedAttemptCarriesItsOutcomeAndErrorType() {
+        assertThat(GenAiAttributes.forAttemptOutcome(AttemptOutcome.failedOver("rate_limited")))
+                .containsEntry("aether.attempt.outcome", "failed_over")
+                .containsEntry("error.type", "rate_limited");
+        assertThat(GenAiAttributes.forAttemptOutcome(AttemptOutcome.failed("bad_request")))
+                .containsEntry("aether.attempt.outcome", "failed")
+                .containsEntry("error.type", "bad_request");
     }
 }
