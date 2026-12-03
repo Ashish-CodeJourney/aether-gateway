@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.openai;
 
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.providers.openai.wire.WireUsage;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -56,7 +57,7 @@ public final class OpenAiWireMapping {
                 request.temperature(),
                 reasoning ? null : options.maxTokens(),
                 reasoning ? options.maxTokens() : null,
-                options.stop(), options.topP(), options.seed());
+                options.stop(), options.topP(), options.seed(), responseFormat(request.responseFormat()));
     }
 
     private static WireChatMessage toWireMessage(ChatMessage message) {
@@ -142,5 +143,20 @@ public final class OpenAiWireMapping {
     private static Usage toUsage(WireUsage usage) {
         int cached = usage.cachedTokens();
         return Usage.withCache(usage.promptTokens() - cached, usage.completionTokens(), 0, cached);
+    }
+
+    private static JsonNode responseFormat(ResponseFormat format) {
+        return switch (format) {
+            case ResponseFormat.Text ignored -> null;
+            case ResponseFormat.JsonObject ignored -> RAW_JSON.createObjectNode().put("type", "json_object");
+            case ResponseFormat.JsonSchema schema -> {
+                var node = RAW_JSON.createObjectNode().put("type", "json_schema");
+                node.putObject("json_schema")
+                        .put("name", schema.name())
+                        .put("strict", schema.strict())
+                        .set("schema", RAW_JSON.readTree(schema.schemaJson()));
+                yield node;
+            }
+        };
     }
 }
