@@ -10,4 +10,8 @@ import com.aether.gateway.core.domain.ProviderResponse;
  */
 public interface ChatCompletionUseCase {
     ProviderResponse complete(ChatCompletionRequest request);
+
+    default ProviderResponse complete(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
+        return complete(request);
+    }
 }
