@@ -9,5 +9,6 @@ public record WireGeminiRequest(
         List<WireGeminiContent> contents,
         WireGeminiSystemInstruction systemInstruction,
         List<WireGeminiTool> tools,
-        WireGeminiToolConfig toolConfig) {
+        WireGeminiToolConfig toolConfig,
+        WireGeminiGenerationConfig generationConfig) {
 }
