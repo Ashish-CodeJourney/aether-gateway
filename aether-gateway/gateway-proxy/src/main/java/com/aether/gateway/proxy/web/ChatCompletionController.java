@@ -103,6 +103,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ChatCompletionController {
 
     private static final Logger log = LoggerFactory.getLogger(ChatCompletionController.class);
+    private final java.util.Set<String> warnedUnpriced = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final String QUOTA_REMAINING_HEADER = "X-Aether-Quota-Remaining";
     private static final String CACHE_HEADER = "X-Aether-Cache";
     private static final String SIMILARITY_HEADER = "X-Aether-Similarity";
@@ -110,6 +111,7 @@ public class ChatCompletionController {
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
     private static final String COST_HEADER = "X-Aether-Cost-USD";
+    private static final String COST_UNPRICED_HEADER = "X-Aether-Cost-Unpriced";
     private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
     private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
@@ -722,6 +724,9 @@ public class ChatCompletionController {
                         .header(PROVIDER_CACHE_WRITE_HEADER, String.valueOf(usage.cacheWriteTokens()))
                         .header(ATTEMPTS_HEADER, String.valueOf(completion.attemptCount()))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
+                if (cost.unpriced()) {
+                    builder.header(COST_UNPRICED_HEADER, "true");
+                }
                 if (completion.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, completion.servedByProvider());
                 }
@@ -950,7 +955,7 @@ public class ChatCompletionController {
 
     // ---- F6.1/F6.2/F6.3/F6.4: metrics + async request log, shared by every terminal outcome above ----
 
-    private record CostOutcome(BigDecimal costUsd, BigDecimal savedUsd, Optional<SessionTotals> sessionTotals) {
+    private record CostOutcome(BigDecimal costUsd, BigDecimal savedUsd, Optional<SessionTotals> sessionTotals, boolean unpriced) {
     }
 
     /**
@@ -992,6 +997,11 @@ public class ChatCompletionController {
         // keys by cost" / spend-avoided panels attribute correctly
         // instead of grouping every cache hit under "unknown".
         String attributedProvider = servedByProvider != null ? servedByProvider : (pricing != null ? pricing.provider() : null);
+        boolean unpriced = servedByProvider != null && pricing == null && !isCacheHit;
+        if (unpriced) {
+            metricsPort.unpricedRequest(servedByProvider, upstreamModel);
+            warnOnceUnpriced(servedByProvider, upstreamModel);
+        }
 
         UUID apiKeyId = key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID;
         String apiKeyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
@@ -1016,7 +1026,14 @@ public class ChatCompletionController {
                 costUsd, cacheOutcomeLabel, attemptCount, failoverChain, status, totalMs,
                 inputContent(domainRequest), outputContent(response)));
 
-        return new CostOutcome(costUsd, savedUsd, sessionGate.record(session, inputTokens + outputTokens, costUsd));
+        return new CostOutcome(costUsd, savedUsd, sessionGate.record(session, inputTokens + outputTokens, costUsd), unpriced);
+    }
+
+    private void warnOnceUnpriced(String provider, String model) {
+        if (warnedUnpriced.add(provider + "|" + model)) {
+            log.warn("No price for provider '{}' model '{}' in the cost model; its requests are recorded at $0. "
+                    + "Add it to cost-model.yaml and POST /admin/cost-model/reload.", provider, model);
+        }
     }
 
     /**

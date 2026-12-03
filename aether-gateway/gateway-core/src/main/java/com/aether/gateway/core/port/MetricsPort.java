@@ -20,5 +20,7 @@ public interface MetricsPort {
 
     void sessionRejected(String reason);
 
+    void unpricedRequest(String provider, String model);
+
     void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action);
 }
