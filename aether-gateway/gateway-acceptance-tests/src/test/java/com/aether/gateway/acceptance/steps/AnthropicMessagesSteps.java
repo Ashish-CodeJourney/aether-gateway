@@ -118,6 +118,13 @@ public class AnthropicMessagesSteps {
         assertThat(lastResponse.headers().firstValue("X-Aether-Quota-Remaining")).isPresent();
     }
 
+    @Then("the stream's message_delta reports non-zero input and output tokens")
+    public void theStreamsMessageDeltaReportsNonZeroInputAndOutputTokens() {
+        JsonNode usage = eventData.get(eventNames.indexOf("message_delta")).path("usage");
+        assertThat(usage.path("input_tokens").asInt()).as(usage.toString()).isPositive();
+        assertThat(usage.path("output_tokens").asInt()).as(usage.toString()).isPositive();
+    }
+
     @Then("the stream opens with {string} then {string}")
     public void theStreamOpensWithThen(String first, String second) {
         assertThat(eventNames).startsWith(first, second);

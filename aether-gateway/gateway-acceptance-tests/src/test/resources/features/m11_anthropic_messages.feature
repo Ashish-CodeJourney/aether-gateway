@@ -18,6 +18,7 @@ Feature: Anthropic SDK clients talk to the gateway through the native Messages A
     Then the stream opens with "message_start" then "ping"
     And the stream's text deltas reassemble to text starting with "Mock streaming response for model mock"
     And the stream closes with "message_delta" then "message_stop"
+    And the stream's message_delta reports non-zero input and output tokens
 
   @m11 @anthropic-messages
   Scenario: A Messages request offering a tool gets a tool_use block back
