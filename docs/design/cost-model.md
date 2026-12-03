@@ -59,6 +59,36 @@ embeddings endpoint looks an entry up by the serving chain member's
 upstream model first, then by the route alias, and reports `0` for a
 model with no entry.
 
+## Built-in catalogue and unpriced models
+
+An entry's `provider` is normally a provider name from `routing.yaml`
+(`openai-main`). An entry with `provider: "*"` prices that model ID for
+any provider name, so the shipped file can price vendor models whatever
+an operator calls their providers. The lookup tries the exact
+(provider, model) pair first, then `("*", model)`: write an entry for
+your own provider name to override a catalogue price, for example a
+negotiated rate.
+
+`cost-model.yaml` ships a catalogue of standard list prices for OpenAI,
+Google Gemini, Anthropic, xAI, DeepSeek and Groq models, read from each
+vendor's pricing page on 2026-12-03; each vendor block names its page.
+It models the standard tier only: long-context surcharges, batch and
+off-peak discounts, regional premiums and Gemini's per-hour cache
+storage are not modelled. Mistral is not in the catalogue yet because
+its pricing page does not show API model IDs. Local models (Ollama) have
+no list price; add your own entries at `0` if you want them counted as
+priced.
+
+When a provider serves a request and no entry matches, the request is
+recorded at `$0` and flagged rather than silently treated as free:
+
+- the response carries `X-Aether-Cost-Unpriced: true` (non-streamed);
+- `aether_gateway_unpriced_requests_total{provider,model}` increases;
+- the gateway logs one warning per (provider, model) naming the model to
+  add.
+
+Cache hits and failed requests are never flagged.
+
 ## `cost_usd`: the math
 
 `CostCalculator.costUsd(pricing, inputTokens, outputTokens)`
