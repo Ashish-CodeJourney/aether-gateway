@@ -25,5 +25,6 @@ public record WireChatCompletionRequest(
         @JsonInclude(JsonInclude.Include.NON_NULL) Integer maxCompletionTokens,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> stop,
         @JsonInclude(JsonInclude.Include.NON_NULL) Double topP,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Long seed) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) Long seed,
+        @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode responseFormat) {
 }
