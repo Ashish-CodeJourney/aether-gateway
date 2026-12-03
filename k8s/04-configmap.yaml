@@ -100,6 +100,8 @@ data:
         model: gpt-4o-mini
         inputPricePerMillion: 0.15
         outputPricePerMillion: 0.60
+        # OpenAI caches long prompts automatically and bills cached input at half price.
+        cacheReadPricePerMillion: 0.075
       # Embedding models use the same entry shape: input price only, output
       # always 0 (an embedding has no completion tokens). Prices are
       # OpenAI's published rates; the provider name must match a provider

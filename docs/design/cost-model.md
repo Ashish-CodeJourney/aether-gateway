@@ -22,7 +22,10 @@ models:
 
 Two optional fields price a provider's prompt cache:
 `cacheWritePricePerMillion` (Anthropic `cache_creation_input_tokens`)
-and `cacheReadPricePerMillion` (`cache_read_input_tokens`). Either one
+and `cacheReadPricePerMillion` (Anthropic `cache_read_input_tokens`,
+OpenAI `prompt_tokens_details.cached_tokens`, Gemini
+`cachedContentTokenCount`; OpenAI and Gemini include those tokens in
+their prompt count, and the gateway splits them out). Either one
 left out falls back to `inputPricePerMillion`, so existing entries and
 providers with no prompt cache price exactly as before:
 
