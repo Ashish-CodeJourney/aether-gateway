@@ -6,8 +6,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -50,7 +48,7 @@ final class ClaudeCodeCommands {
         return base.resolve(".claude").resolve(fileName);
     }
 
-    private static CliException invalid(Path source, String reason) {
+    static CliException invalid(Path source, String reason) {
         return new CliException("SETTINGS_INVALID", "Refusing to modify " + source + ": " + reason,
                 "Fix or move the file, then re-run", CliException.DOMAIN_FAILURE);
     }
@@ -83,7 +81,7 @@ final class ClaudeCodeCommands {
             List<String> diff = LineDiff.diff(lines(before.map(node -> redacted(node, file))), lines(Optional.of(redacted(after, file))));
             boolean written = changed && !dryRun;
             if (written) {
-                write(file, Json.pretty(after));
+                ConfigFiles.write(file, Json.pretty(after));
             }
             context.output().result(Output.Result.of(data(file, changed, written, diff), table(file, diff)));
             notes(context.output(), url, changed);
@@ -125,26 +123,8 @@ final class ClaudeCodeCommands {
         }
 
         private static Optional<JsonNode> read(Path file) {
-            if (!Files.exists(file)) {
-                return Optional.empty();
-            }
-            try {
-                String text = Files.readString(file);
-                return text.isBlank() ? Optional.empty() : Optional.of(Json.tryParse(text).orElseThrow(() -> invalid(file, "it is not valid JSON")));
-            } catch (IOException e) {
-                throw new CliException("SETTINGS_UNREADABLE", "Cannot read " + file + ": " + e.getMessage(),
-                        "Check the file's permissions", CliException.DOMAIN_FAILURE);
-            }
-        }
-
-        private static void write(Path file, String content) {
-            try {
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, content);
-            } catch (IOException e) {
-                throw new CliException("SETTINGS_UNWRITABLE", "Cannot write " + file + ": " + e.getMessage(),
-                        "Check the directory's permissions", CliException.DOMAIN_FAILURE);
-            }
+            return ConfigFiles.read(file).filter(text -> !text.isBlank())
+                    .map(text -> Json.tryParse(text).orElseThrow(() -> invalid(file, "it is not valid JSON")));
         }
     }
 }
