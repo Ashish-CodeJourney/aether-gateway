@@ -17,8 +17,8 @@ kubectl apply -f k8s/
 ```
 
 The manifests pull pinned release images from Docker Hub:
-`ashishvaghelaa/aether-gateway-proxy:1.3.0` for the gateway and
-`ashishvaghelaa/aether-mock-provider:1.3.0` for both mock providers.
+`ashishvaghelaa/aether-gateway-proxy:1.3.1` for the gateway and
+`ashishvaghelaa/aether-mock-provider:1.3.1` for both mock providers.
 Releases are also tagged `1.3` (latest patch), `latest` (latest release)
 and `edge` (latest `trunk` build); the manifests stay on an exact version
 so every replica, and every rollback, runs the same build. To run a
@@ -26,7 +26,7 @@ local build instead, build the image, load it into the cluster (for kind,
 `kind load docker-image <tag>`), and change the `image:` lines.
 
 Flyway applies any new database migrations when the gateway starts
-(1.3.0 adds V8 to V10, all additive), so upgrading needs no manual
+(1.3.0 added V8 to V10, all additive; 1.3.1 adds none), so upgrading needs no manual
 schema step.
 
 Routing and prices come from the `gateway-config` ConfigMap
