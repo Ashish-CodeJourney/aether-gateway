@@ -417,7 +417,10 @@ public class ChatCompletionController {
         QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
         return switch (decision) {
             case QuotaDecision.Allowed allowed -> new QuotaOutcome.Proceed(key, allowed, estimatedTokens, session);
-            case QuotaDecision.Rejected rejected -> new QuotaOutcome.Rejected(rejected, session);
+            case QuotaDecision.Rejected rejected -> {
+                sessionGate.release(session);
+                yield new QuotaOutcome.Rejected(rejected, session);
+            }
         };
     }
 
