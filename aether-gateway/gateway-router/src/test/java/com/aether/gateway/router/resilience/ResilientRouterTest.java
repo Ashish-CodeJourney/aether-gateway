@@ -445,4 +445,47 @@ class ResilientRouterTest {
         // has local history — proven indirectly by primary actually
         // having been called instead of skipped.
     }
+
+    @Test
+    void reportsEachProviderAttemptAsItStartsAndEndsAcrossAFailover() {
+        var primary = new FakeAdapter("mock-primary", new ProviderResponse.ProviderError("service_unavailable", "down", 503, true));
+        var fallback = new FakeAdapter("mock-fallback", new ProviderResponse.Completion(fakeSuccess("fallback")));
+        var route = new RouteConfig("mock", List.of(
+                new ChainMember("mock-primary", "mock", 100),
+                new ChainMember("mock-fallback", "mock", null)));
+        var attempts = new RecordingAttemptObserver();
+
+        buildRouter(Map.of("mock-primary", primary, "mock-fallback", fallback), route)
+                .complete(new ChatCompletionRequest("mock", List.of(new ChatMessage("user", "hi")), false), attempts);
+
+        assertThat(attempts.events()).containsExactly(
+                "start mock-primary#1", "end mock-primary#1 failed_over service_unavailable",
+                "start mock-primary#2", "end mock-primary#2 failed_over service_unavailable",
+                "start mock-primary#3", "end mock-primary#3 failed_over service_unavailable",
+                "start mock-fallback#4", "end mock-fallback#4 served");
+    }
+
+    @Test
+    void reportsATerminalProviderErrorAsAFailedAttempt() {
+        var primary = new FakeAdapter("mock-primary", new ProviderResponse.ProviderError("invalid_request", "bad", 400, false));
+        var route = new RouteConfig("mock", List.of(new ChainMember("mock-primary", "mock", 100)));
+        var attempts = new RecordingAttemptObserver();
+
+        buildRouter(Map.of("mock-primary", primary), route)
+                .complete(new ChatCompletionRequest("mock", List.of(new ChatMessage("user", "hi")), false), attempts);
+
+        assertThat(attempts.events()).containsExactly("start mock-primary#1", "end mock-primary#1 failed invalid_request");
+    }
+
+    @Test
+    void reportsTheLastAttemptOfAnExhaustedChainAsFailed() {
+        var primary = new FakeAdapter("mock-primary", new ProviderResponse.ProviderError("service_unavailable", "down", 503, true));
+        var route = new RouteConfig("mock", List.of(new ChainMember("mock-primary", "mock", 100)));
+        var attempts = new RecordingAttemptObserver();
+
+        buildRouter(Map.of("mock-primary", primary), route)
+                .complete(new ChatCompletionRequest("mock", List.of(new ChatMessage("user", "hi")), false), attempts);
+
+        assertThat(attempts.events()).last().isEqualTo("end mock-primary#3 failed service_unavailable");
+    }
 }
