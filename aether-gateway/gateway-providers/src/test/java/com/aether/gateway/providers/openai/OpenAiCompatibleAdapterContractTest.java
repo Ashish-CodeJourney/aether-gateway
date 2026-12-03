@@ -230,6 +230,52 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(usage.cacheReadTokens()).isEqualTo(400);
     }
 
+    private static ChatCompletionRequest sampled(com.aether.gateway.core.domain.ThinkingConfig thinking) {
+        return new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null, thinking,
+                new com.aether.gateway.core.domain.GenerationOptions(256, List.of("END"), 0.9, 40, 7L));
+    }
+
+    @Test
+    void forwardsTemperatureAndSamplingOptionsInOpenAiForm() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(sampled(null));
+
+        var body = sentBody();
+        assertThat(body.get("temperature").asDouble()).isEqualTo(0.3);
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(256);
+        assertThat(body.get("stop")).isEqualTo(JSON.readTree("[\"END\"]"));
+        assertThat(body.get("top_p").asDouble()).isEqualTo(0.9);
+        assertThat(body.get("seed").asLong()).isEqualTo(7L);
+        assertThat(body.has("top_k")).isFalse();
+        assertThat(body.has("max_completion_tokens")).isFalse();
+    }
+
+    @Test
+    void sendsMaxCompletionTokensInsteadOfMaxTokensForAReasoningRequest() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(sampled(com.aether.gateway.core.domain.ThinkingConfig.fromReasoningEffort("low").orElseThrow()));
+
+        var body = sentBody();
+        assertThat(body.get("max_completion_tokens").asInt()).isEqualTo(256);
+        assertThat(body.has("max_tokens")).isFalse();
+    }
+
+    @Test
+    void sendsNoSamplingFieldsWhenTheClientSetNone() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), false));
+
+        var body = sentBody();
+        assertThat(body.has("temperature")).isFalse();
+        assertThat(body.has("max_tokens")).isFalse();
+        assertThat(body.has("stop")).isFalse();
+        assertThat(body.has("top_p")).isFalse();
+        assertThat(body.has("seed")).isFalse();
+    }
+
     @Test
     void returnsTheAssistantsToolCallsAndToolCallsFinishReason() {
         server.enqueue(jsonResponse(200, """
