@@ -84,6 +84,12 @@ public class SessionGate {
         return Optional.empty();
     }
 
+    public void release(Check check) {
+        if (check instanceof Check.Tracked tracked) {
+            guard.releaseTurn(tracked.keyId(), tracked.sessionId());
+        }
+    }
+
     public static List<String> toolCallNames(List<ChatMessage> messages) {
         return messages.stream()
                 .flatMap(message -> message.toolCalls().stream())
