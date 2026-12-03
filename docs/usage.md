@@ -140,7 +140,7 @@ curl http://localhost:8080/v1/responses \
 ```
 
 - **Same pipeline as chat.** A Responses request is translated into the gateway's internal chat request, so routing, failover to any provider, quotas, caching, PII redaction, sessions (`X-Aether-Session-Id`) and every `X-Aether-*` header behave exactly as for `/v1/chat/completions`. `model` is a route alias from `routing.yaml`.
-- **Request.** `input` (a string, or a list of messages, `function_call` and `function_call_output` items), `instructions`, function `tools`, `tool_choice`, `temperature`, `top_p`, `max_output_tokens` and `reasoning.effort`.
+- **Request.** `input` (a string, or a list of messages, `function_call` and `function_call_output` items), `instructions`, function `tools`, `tool_choice`, `temperature`, `top_p`, `max_output_tokens`, `reasoning.effort` and `text.format` (structured output, translated for every provider as described in [Structured output](#structured-output)).
 - **Response.** A `response` object with `message` and `function_call` items in `output`, `output_text`, `status` (`incomplete` when the token limit cut it off) and `usage` (with cached input tokens).
 - **Streaming** sends the Responses events: `response.created`, `response.in_progress`, `response.output_item.added`, `response.content_part.added`, `response.output_text.delta`, `response.function_call_arguments.delta`, the matching `.done` events, and `response.completed` (or `response.incomplete`) with the full response. Each event has a `sequence_number`.
 - **Not supported**, and refused with a `400 invalid_request_error`: stored and stateful responses (`store: true`, `previous_response_id`) and hosted tools (web search, file search, code interpreter). Send the whole conversation in `input` instead.
