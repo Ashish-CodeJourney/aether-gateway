@@ -195,6 +195,19 @@ class ChatCompletionControllerSessionTest {
     }
 
     @Test
+    void aTurnRefusedByTheMonthlyQuotaDoesNotUseUpASessionTurn() {
+        sessionLimits.update(KEY_ID, new SessionLimits(null, 1L, null, null));
+        WebTestClient client = client();
+        when(quotaPort.checkAndReserve(any(), anyString(), anyLong()))
+                .thenReturn(new QuotaDecision.Rejected("monthly_budget_exhausted", 0))
+                .thenAnswer(call -> new QuotaDecision.Allowed(call.getArgument(1), Long.MAX_VALUE, false));
+        Map<String, String> session = Map.of("X-Aether-Session-Id", "run-quota");
+        send(client, userTurn(), session).expectStatus().isEqualTo(429);
+
+        send(client, userTurn(), session).expectStatus().isOk();
+    }
+
+    @Test
     void aSessionOverItsSpendCapIsRejectedAsABudgetBreach() {
         sessionLimits.update(KEY_ID, new SessionLimits(new BigDecimal("0.50"), null, null, null));
         WebTestClient client = client();
