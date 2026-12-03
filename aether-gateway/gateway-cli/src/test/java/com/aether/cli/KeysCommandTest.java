@@ -90,6 +90,17 @@ class KeysCommandTest {
     }
 
     @Test
+    void createSendsTheMaximumReasoningBudget() {
+        String created = "{\"summary\":{\"id\":\"k-9\"},\"rawKey\":\"aeth_zz_secret\"}";
+        try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys", 201, created)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "create", "--name", "ci", "--max-reasoning-budget", "8192");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(server.requests().getFirst().body()).contains("\"max_reasoning_budget_tokens\":8192");
+        }
+    }
+
+    @Test
     void createAsJsonReturnsTheWholeServerResponse() {
         String created = "{\"summary\":{\"id\":\"k-9\"},\"rawKey\":\"aeth_zz_secret\"}";
         try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys", 201, created)) {
