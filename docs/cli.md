@@ -114,7 +114,7 @@ aether tail --model claude --key ci    # filter; --model matches the model or th
 aether tail --json | jq 'select(.status != "OK")'
 ```
 
-There is no streaming endpoint, so `tail` polls `GET /admin/requests` every `--interval` (default `2s`) and prints only entries it has not printed before, oldest first. Each poll fetches up to `--limit` (default 100) entries. If a poll returns a full page with no overlap with the previous one, some requests may have been missed, and `tail` warns on stderr. If that happens, raise `--limit` or lower `--interval`. Temporary failures are reported on stderr and polling continues. A rejected admin key stops `tail` with exit code 77.
+There is no streaming endpoint, so `tail` polls `GET /admin/requests` every `--interval` (default `2s`) and prints only entries it has not printed before, oldest first. Each poll fetches up to `--limit` (default 100) entries. If that page is full and holds nothing `tail` has already seen, it pages further back (`before`/`beforeId`) until it reaches an entry it has seen or a short page, so a burst of traffic between polls is not skipped. Paging stops after `--max-pages` pages per poll (default 10); only then may requests have been missed, and `tail` warns on stderr. If that happens, raise `--limit` or `--max-pages`, or lower `--interval`. Temporary failures are reported on stderr and polling continues. A rejected admin key stops `tail` with exit code 77.
 
 Plain columns are: createdAt, id, status, apiKeyId, routeAlias, provider, model, cacheOutcome, inputTokens, outputTokens, costUsd, totalMs.
 
