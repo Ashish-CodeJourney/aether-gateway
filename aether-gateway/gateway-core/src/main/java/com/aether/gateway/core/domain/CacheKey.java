@@ -28,7 +28,17 @@ public final class CacheKey {
                 + ";toolChoice=" + request.toolChoice()
                 + thinkingPart(request.thinking())
                 + optionsPart(request.options())
+                + formatPart(request.responseFormat())
                 + ";messages=" + messagesPart;
+    }
+
+    private static String formatPart(ResponseFormat format) {
+        return switch (format) {
+            case ResponseFormat.Text ignored -> "";
+            case ResponseFormat.JsonObject ignored -> ";format=json_object";
+            case ResponseFormat.JsonSchema schema -> ";format=json_schema;name=" + schema.name() + ";strict=" + schema.strict()
+                    + ";schema=" + schema.schemaJson();
+        };
     }
 
     private static String optionsPart(GenerationOptions options) {
