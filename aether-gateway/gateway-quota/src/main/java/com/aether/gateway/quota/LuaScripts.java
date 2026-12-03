@@ -15,6 +15,7 @@ final class LuaScripts {
     static final RedisScript<Long> CONCURRENCY_ACQUIRE = load("lua/concurrency_acquire.lua", Long.class);
     static final RedisScript<List> SESSION_ADMIT = load("lua/session_admit.lua", List.class);
     static final RedisScript<List> SESSION_USAGE = load("lua/session_usage.lua", List.class);
+    static final RedisScript<Long> SESSION_RELEASE = load("lua/session_release.lua", Long.class);
 
     private LuaScripts() {
     }

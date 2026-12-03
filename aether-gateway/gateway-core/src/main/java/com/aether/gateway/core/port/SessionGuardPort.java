@@ -13,4 +13,6 @@ public interface SessionGuardPort {
     SessionAdmission admit(String keyId, SessionId sessionId, SessionLimits limits);
 
     Optional<SessionTotals> recordUsage(String keyId, SessionId sessionId, long tokens, BigDecimal costUsd);
+
+    void releaseTurn(String keyId, SessionId sessionId);
 }

@@ -65,6 +65,15 @@ public class RedisSessionGuard implements SessionGuardPort {
         }
     }
 
+    @Override
+    public void releaseTurn(String keyId, SessionId sessionId) {
+        try {
+            redisTemplate.execute(LuaScripts.SESSION_RELEASE, List.of(keyOf(keyId, sessionId)));
+        } catch (DataAccessException e) {
+            return;
+        }
+    }
+
     static String keyOf(String keyId, SessionId sessionId) {
         return "sess:" + keyId + ":" + sessionId.value();
     }

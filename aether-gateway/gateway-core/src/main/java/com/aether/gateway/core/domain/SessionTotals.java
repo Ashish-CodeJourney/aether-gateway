@@ -14,6 +14,10 @@ public record SessionTotals(long turns, long tokens, BigDecimal costUsd) {
         return new SessionTotals(turns + 1, tokens, costUsd);
     }
 
+    public SessionTotals minusTurn() {
+        return new SessionTotals(Math.max(0, turns - 1), tokens, costUsd);
+    }
+
     public SessionTotals plusUsage(long addedTokens, BigDecimal addedCostUsd) {
         return new SessionTotals(turns, tokens + addedTokens, costUsd.add(addedCostUsd));
     }

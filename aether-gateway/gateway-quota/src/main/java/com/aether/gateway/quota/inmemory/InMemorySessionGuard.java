@@ -53,6 +53,13 @@ public class InMemorySessionGuard implements SessionGuardPort {
                 .totals());
     }
 
+    @Override
+    public void releaseTurn(String keyId, SessionId sessionId) {
+        Instant now = clock.instant();
+        sessions.computeIfPresent(keyOf(keyId, sessionId), (ignored, current) ->
+                new Tracked(liveTotals(current, now).minusTurn(), current.expiresAt()));
+    }
+
     private static SessionTotals liveTotals(Tracked current, Instant now) {
         return current == null || !current.expiresAt().isAfter(now) ? SessionTotals.EMPTY : current.totals();
     }
