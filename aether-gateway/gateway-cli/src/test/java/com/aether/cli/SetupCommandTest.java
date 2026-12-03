@@ -57,6 +57,13 @@ class SetupCommandTest {
         assertThat(exports("powershell")).isEqualTo("$env:OPENAI_BASE_URL = 'http://gw/v1'\n$env:OPENAI_API_KEY = 'a''b'\n");
     }
 
+    @Test
+    void fishEscapesBackslashesInsideQuotes() {
+        CliRunner.Result result = CliRunner.run(env(Map.of()), "setup", "openai-sdk", "--key", "a\\b", "--gateway-url", "http://gw", "--shell", "fish");
+
+        assertThat(result.stdout()).endsWith("set -gx OPENAI_API_KEY 'a\\\\b'\n");
+    }
+
     private String exports(String shell) {
         return CliRunner.run(env(Map.of()), "setup", "openai-sdk", "--key", "a'b", "--gateway-url", "http://gw", "--shell", shell).stdout();
     }
