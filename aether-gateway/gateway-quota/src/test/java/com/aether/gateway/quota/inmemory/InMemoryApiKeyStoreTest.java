@@ -31,8 +31,8 @@ class InMemoryApiKeyStoreTest extends ApiKeyStoreContract {
 
     @Test
     void keysCreatedAtTheSameInstantStillListNewestFirst() {
-        var first = store.create("first", List.of(), null, null, null);
-        var second = store.create("second", List.of(), null, null, null);
+        var first = store.create("first", List.of(), null, null, null, null);
+        var second = store.create("second", List.of(), null, null, null, null);
 
         assertThat(store.list()).extracting(k -> k.id()).containsExactly(second.summary().id(), first.summary().id());
     }

@@ -22,7 +22,7 @@ public abstract class PiiPolicyStoreContract {
     protected abstract PiiPolicyStore store();
 
     private String newKeyId() {
-        return store().keys().create("pii-contract", List.of(), null, null, null).summary().id();
+        return store().keys().create("pii-contract", List.of(), null, null, null, null).summary().id();
     }
 
     @Test

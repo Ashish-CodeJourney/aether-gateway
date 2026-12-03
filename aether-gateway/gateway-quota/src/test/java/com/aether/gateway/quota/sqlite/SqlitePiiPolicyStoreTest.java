@@ -40,7 +40,7 @@ class SqlitePiiPolicyStoreTest extends PiiPolicyStoreContract {
 
     @Test
     void aKeysPiiPolicySurvivesARestart() {
-        String keyId = store.create("durable-pii", List.of(), null, null, null).summary().id();
+        String keyId = store.create("durable-pii", List.of(), null, null, null, null).summary().id();
         var policy = new PiiPolicy(PiiMode.REDACT, EnumSet.of(PiiCategory.EMAIL, PiiCategory.IBAN));
         store.update(keyId, policy);
 
