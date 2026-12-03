@@ -1,10 +1,25 @@
 package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.domain.ProviderStreamException;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.Map;
 
 final class BedrockStreamExceptions {
 
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
     private BedrockStreamExceptions() {
+    }
+
+    static EventStreamDecoder.Message rejectingFailures(EventStreamDecoder.Message message) {
+        Map<String, String> headers = message.headers();
+        String messageType = headers.get(":message-type");
+        if ("exception".equals(messageType) || "error".equals(messageType)) {
+            String type = headers.getOrDefault(":exception-type", headers.get(":error-code"));
+            throw toFailure(type, JSON.readTree(message.payload()).path("message").asString(""));
+        }
+        return message;
     }
 
     static ProviderStreamException toFailure(String exceptionType, String message) {
