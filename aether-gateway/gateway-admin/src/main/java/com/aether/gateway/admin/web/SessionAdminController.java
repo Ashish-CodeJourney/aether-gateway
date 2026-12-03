@@ -1,8 +1,10 @@
 package com.aether.gateway.admin.web;
 
+import com.aether.gateway.core.domain.ApiKeySummary;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionLimits;
 import com.aether.gateway.core.domain.SessionSummary;
+import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.SessionLimitsPort;
 import com.aether.gateway.core.port.SessionQueryPort;
 import org.springframework.http.HttpStatus;
@@ -19,6 +21,7 @@ import reactor.core.scheduler.Scheduler;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -47,11 +50,15 @@ public class SessionAdminController {
 
     private final SessionQueryPort sessionQueryPort;
     private final SessionLimitsPort sessionLimitsPort;
+    private final ApiKeyAdminPort apiKeyAdminPort;
     private final Scheduler virtualThreadScheduler;
 
-    public SessionAdminController(SessionQueryPort sessionQueryPort, SessionLimitsPort sessionLimitsPort, Scheduler virtualThreadScheduler) {
+    public SessionAdminController(
+            SessionQueryPort sessionQueryPort, SessionLimitsPort sessionLimitsPort, ApiKeyAdminPort apiKeyAdminPort,
+            Scheduler virtualThreadScheduler) {
         this.sessionQueryPort = sessionQueryPort;
         this.sessionLimitsPort = sessionLimitsPort;
+        this.apiKeyAdminPort = apiKeyAdminPort;
         this.virtualThreadScheduler = virtualThreadScheduler;
     }
 
@@ -76,9 +83,10 @@ public class SessionAdminController {
 
     @GetMapping("/admin/api-keys/{id}/session-limits")
     public Mono<ResponseEntity<Object>> limits(@PathVariable("id") String id) {
-        return Mono.fromCallable(() -> sessionLimitsPort.limitsFor(UUID.fromString(id).toString()))
+        return Mono.fromCallable(() -> existingKey(id).map(sessionLimitsPort::limitsFor))
                 .subscribeOn(virtualThreadScheduler)
-                .map(limits -> ResponseEntity.ok((Object) toDto(limits)))
+                .map(limits -> limits.map(found -> ResponseEntity.ok((Object) toDto(found)))
+                        .orElseGet(() -> ResponseEntity.notFound().build()))
                 .onErrorResume(IllegalArgumentException.class, SessionAdminController::badRequest);
     }
 
@@ -86,13 +94,20 @@ public class SessionAdminController {
     public Mono<ResponseEntity<Object>> updateLimits(@PathVariable("id") String id, @RequestBody SessionLimitsDto request) {
         return Mono.fromCallable(() -> {
                     SessionLimits limits = validated(request);
-                    String keyId = UUID.fromString(id).toString();
-                    sessionLimitsPort.update(keyId, limits);
-                    return limits;
+                    return existingKey(id).map(keyId -> {
+                        sessionLimitsPort.update(keyId, limits);
+                        return limits;
+                    });
                 })
                 .subscribeOn(virtualThreadScheduler)
-                .map(limits -> ResponseEntity.ok((Object) toDto(limits)))
+                .map(limits -> limits.map(stored -> ResponseEntity.ok((Object) toDto(stored)))
+                        .orElseGet(() -> ResponseEntity.notFound().build()))
                 .onErrorResume(IllegalArgumentException.class, SessionAdminController::badRequest);
+    }
+
+    private Optional<String> existingKey(String id) {
+        String keyId = UUID.fromString(id).toString();
+        return apiKeyAdminPort.list().stream().map(ApiKeySummary::id).filter(keyId::equals).findFirst();
     }
 
     private static SessionLimits validated(SessionLimitsDto request) {
