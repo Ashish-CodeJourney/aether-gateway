@@ -197,4 +197,17 @@ class MicrometerGenAiTelemetryTest {
 
         assertThat(registry.find("gen_ai.client.operation.duration").timers()).hasSize(1);
     }
+
+    @Test
+    void anEmbeddingsOperationIsNamedAfterItsModelAndRecordsOnlyInputTokenUsage() {
+        var f = fixture(false);
+        var embeddings = new GenAiOperation("embeddings", "openai", "embed", "text-embedding-3-small", 12, 0, List.of(), null, null,
+                BigDecimal.ZERO, "BYPASS", 1, List.of("openai"), "OK", 40, null, null);
+
+        f.telemetry().record(embeddings);
+
+        assertThat(spanNamed(f.tracer(), "embeddings embed").getTags()).containsEntry("gen_ai.operation.name", "embeddings");
+        assertThat(f.registry().get("gen_ai.client.token.usage").tag("gen_ai.token.type", "input").summary().totalAmount()).isEqualTo(12);
+        assertThat(f.registry().find("gen_ai.client.token.usage").tag("gen_ai.token.type", "output").summary()).isNull();
+    }
 }

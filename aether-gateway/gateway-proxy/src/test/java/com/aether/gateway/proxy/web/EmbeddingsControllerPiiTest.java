@@ -59,7 +59,8 @@ class EmbeddingsControllerPiiTest {
                 embeddingUseCase,
                 new RequestAdmission(apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class), false),
                 keyId -> policy,
-                metricsPort, requestLogPort, costModelPort, Schedulers.immediate());
+                metricsPort, requestLogPort, costModelPort, Schedulers.immediate(),
+                com.aether.gateway.core.port.GenAiTelemetryPort.NOOP);
         return WebTestClient.bindToController(controller).build();
     }
 
