@@ -55,6 +55,10 @@ final class GeminiSchemaConversion {
     }
 
     /** Null when the function takes no arguments, so the declaration omits {@code parameters}. */
+    static JsonNode responseSchema(String jsonSchema) {
+        return convert(RAW_JSON.readTree(jsonSchema));
+    }
+
     static JsonNode parameters(JsonNode jsonSchema) {
         if (jsonSchema == null || !jsonSchema.isObject()) {
             return null;
