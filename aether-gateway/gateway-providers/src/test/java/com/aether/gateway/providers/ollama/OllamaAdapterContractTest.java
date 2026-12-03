@@ -326,4 +326,25 @@ class OllamaAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(body.at("/messages/2/tool_name").asString()).isEqualTo("get_weather");
         assertThat(body.at("/messages/1/tool_calls/0/function/arguments").isObject()).isTrue();
     }
+
+    @Test
+    void forwardsTemperatureAndSamplingOptionsAsOllamaOptions() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("llama3", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null, null,
+                new com.aether.gateway.core.domain.GenerationOptions(256, List.of("END"), 0.9, 40, 7L)));
+
+        assertThat(sentBody().get("options")).isEqualTo(JSON.readTree("""
+                {"temperature":0.3,"num_predict":256,"stop":["END"],"top_p":0.9,"top_k":40,"seed":7}
+                """));
+    }
+
+    @Test
+    void sendsNoOptionsWhenTheClientSetNone() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("llama3", List.of(new ChatMessage("user", "hi")), false));
+
+        assertThat(sentBody().has("options")).isFalse();
+    }
 }
