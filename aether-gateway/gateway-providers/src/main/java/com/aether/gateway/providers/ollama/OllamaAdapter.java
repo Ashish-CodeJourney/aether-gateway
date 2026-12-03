@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.ollama;
 
+import tools.jackson.databind.JsonNode;
+import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -61,6 +63,8 @@ import java.util.stream.IntStream;
  * {@code tool_choice} Ollama cannot enforce.
  */
 public class OllamaAdapter implements ProviderAdapter {
+
+    private static final JsonMapper FORMAT_JSON = JsonMapper.builder().build();
 
     private final String providerName;
     private final RestClient restClient;
@@ -207,7 +211,16 @@ public class OllamaAdapter implements ProviderAdapter {
                 OllamaToolTranslation.messages(request.messages()),
                 stream,
                 OllamaToolTranslation.tools(request.tools(), request.toolChoice()),
-                options(request));
+                options(request),
+                format(request.responseFormat()));
+    }
+
+    private static JsonNode format(ResponseFormat format) {
+        return switch (format) {
+            case ResponseFormat.Text ignored -> null;
+            case ResponseFormat.JsonObject ignored -> FORMAT_JSON.stringNode("json");
+            case ResponseFormat.JsonSchema schema -> FORMAT_JSON.readTree(schema.schemaJson());
+        };
     }
 
     private static WireOllamaOptions options(ChatCompletionRequest request) {
