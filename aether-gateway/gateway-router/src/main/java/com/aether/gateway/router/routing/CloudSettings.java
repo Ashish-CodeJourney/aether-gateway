@@ -6,7 +6,8 @@ public record CloudSettings(
         String awsAccessKeyIdEnvVar,
         String awsSecretAccessKeyEnvVar,
         String awsSessionTokenEnvVar,
-        String serviceAccountEnvVar) {
+        String serviceAccountEnvVar,
+        String publisher) {
 
-    public static final CloudSettings NONE = new CloudSettings(null, null, null, null, null, null);
+    public static final CloudSettings NONE = new CloudSettings(null, null, null, null, null, null, null);
 }
