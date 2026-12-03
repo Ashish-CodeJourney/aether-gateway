@@ -56,7 +56,7 @@ Reasoning (extended thinking) is sent to every provider that supports it, in tha
 | `anthropic`, `bedrock`, `vertex` | `thinking` with the budget | Yes, with signatures | Inside `output_tokens` |
 | `ollama` | Nothing yet | No | No |
 
-Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` provider types only. A request that fails over to a provider without a feature is still answered, without that feature.
+Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` provider types only. OpenAI and Gemini cache long prompts on their own; the gateway reads how many prompt tokens they served from cache (OpenAI `prompt_tokens_details.cached_tokens`, Gemini `cachedContentTokenCount`) and prices and reports them the same way. A request that fails over to a provider without a feature is still answered, without that feature.
 
 ### Prompt caching
 
@@ -181,7 +181,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included) |
 | `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget for the attached API key |
-| `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`); `0` when none. Non-streamed responses only |
+| `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`, OpenAI `cached_tokens`, Gemini `cachedContentTokenCount`); `0` when none. Non-streamed responses only |
 | `X-Aether-Provider-Cache-Write-Tokens` | Input tokens the provider wrote to its prompt cache (Anthropic `cache_creation_input_tokens`); `0` when none. Non-streamed responses only |
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, whose cost is only known once the stream ends |
