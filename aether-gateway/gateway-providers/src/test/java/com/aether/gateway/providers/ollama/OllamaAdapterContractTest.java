@@ -347,4 +347,30 @@ class OllamaAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(sentBody().has("options")).isFalse();
     }
+
+    private static ChatCompletionRequest formatted(com.aether.gateway.core.domain.ResponseFormat format) {
+        return new ChatCompletionRequest("llama3", List.of(new ChatMessage("user", "hi")), false, null, List.of(), null, null,
+                com.aether.gateway.core.domain.GenerationOptions.NONE, format);
+    }
+
+    @Test
+    void sendsTheJsonSchemaAsOllamasFormat() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonSchema(
+                "weather", "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}", true)));
+
+        assertThat(sentBody().get("format")).isEqualTo(JSON.readTree("""
+                {"type":"object","properties":{"city":{"type":"string"}}}
+                """));
+    }
+
+    @Test
+    void sendsJsonFormatForJsonObjectMode() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonObject()));
+
+        assertThat(sentBody().get("format").asString()).isEqualTo("json");
+    }
 }
