@@ -43,7 +43,11 @@ chat() {
 }
 
 start
-docker logs "$NAME" 2>&1 | grep -q "Restricted methods will be blocked" \
+# Capture output before searching it: with pipefail, `producer | grep -q`
+# fails whenever grep exits early and the producer gets SIGPIPE.
+contains() { grep -qi -- "$2" <<< "$1"; }
+
+contains "$(docker logs "$NAME" 2>&1)" "Restricted methods will be blocked" \
   && fail "the JVM warns about native access; the image should enable it for the SQLite driver"
 
 RAW_KEY=$(curl -sf -X POST "${BASE}/admin/api-keys" -H "X-Aether-Admin-Key: ${ADMIN_KEY}" \
@@ -51,14 +55,14 @@ RAW_KEY=$(curl -sf -X POST "${BASE}/admin/api-keys" -H "X-Aether-Admin-Key: ${AD
   | sed -n 's/.*"raw_key":"\([^"]*\)".*/\1/p')
 [ -n "$RAW_KEY" ] || fail "could not create an API key"
 
-chat "$RAW_KEY" | grep -qi '^x-aether-cache: MISS' || fail "first request was not a cache miss"
+contains "$(chat "$RAW_KEY")" '^x-aether-cache: MISS' || fail "first request was not a cache miss"
 
 docker restart "$NAME" > /dev/null
 for _ in $(seq 1 60); do curl -sf "${BASE}/healthz" > /dev/null && break; sleep 2; done
 
-chat "$RAW_KEY" | grep -qi '^x-aether-cache: EXACT_HIT' \
+contains "$(chat "$RAW_KEY")" '^x-aether-cache: EXACT_HIT' \
   || fail "after a restart the key or the cached reply was lost"
-curl -sf "${BASE}/admin/requests?limit=10" -H "X-Aether-Admin-Key: ${ADMIN_KEY}" | grep -q '"echo' \
+contains "$(curl -sf "${BASE}/admin/requests?limit=10" -H "X-Aether-Admin-Key: ${ADMIN_KEY}")" '"echo' \
   || fail "after a restart the request log was empty"
 
 echo "durable lite mode survived a restart: key, cached reply and request log intact"
