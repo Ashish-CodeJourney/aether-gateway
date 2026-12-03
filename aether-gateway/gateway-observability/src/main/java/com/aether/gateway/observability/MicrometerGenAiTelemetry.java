@@ -54,12 +54,6 @@ public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
         if (!operation.succeeded()) {
             parent.tag("error.type", operation.status());
         }
-        GenAiAttributes.forAttempts(operation).forEach(attributes -> {
-            Span child = startSpan(tracer.spanBuilder().setParent(parent.context()),
-                    "attempt " + attributes.get("gen_ai.provider.name"), start);
-            applyAll(child, attributes);
-            child.end(end.toEpochMilli(), TimeUnit.MILLISECONDS);
-        });
         parent.end(end.toEpochMilli(), TimeUnit.MILLISECONDS);
     }
 
