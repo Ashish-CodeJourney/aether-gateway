@@ -5,6 +5,9 @@ import java.util.Optional;
 public record ThinkingConfig(int budgetTokens) {
 
     public static final int MIN_BUDGET_TOKENS = 1024;
+    private static final int LOW_BUDGET = 2048;
+    private static final int MEDIUM_BUDGET = 8192;
+    private static final int HIGH_BUDGET = 16384;
 
     public ThinkingConfig {
         if (budgetTokens < MIN_BUDGET_TOKENS) {
@@ -17,11 +20,18 @@ public record ThinkingConfig(int budgetTokens) {
             return Optional.empty();
         }
         return Optional.of(new ThinkingConfig(switch (effort) {
-            case "low" -> 2048;
-            case "medium" -> 8192;
-            case "high" -> 16384;
+            case "low" -> LOW_BUDGET;
+            case "medium" -> MEDIUM_BUDGET;
+            case "high" -> HIGH_BUDGET;
             default -> throw new IllegalArgumentException("reasoning_effort must be one of none, low, medium, high (got " + effort + ")");
         }));
+    }
+
+    public String effort() {
+        if (budgetTokens <= LOW_BUDGET) {
+            return "low";
+        }
+        return budgetTokens <= MEDIUM_BUDGET ? "medium" : "high";
     }
 
     public boolean exceeds(int maxBudgetTokens) {
