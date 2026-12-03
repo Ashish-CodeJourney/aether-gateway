@@ -4,6 +4,8 @@ sidebar:
   order: 3
 ---
 
+To point Claude Code, the OpenAI SDKs, Codex CLI or Aider at the gateway without editing their configuration by hand, use [`aether setup <client>`](cli.md#setup).
+
 ## Making a request
 
 `POST /v1/chat/completions` - the standard OpenAI chat completions shape, non-streaming or streaming:

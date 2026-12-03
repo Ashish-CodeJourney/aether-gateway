@@ -65,7 +65,7 @@ The admin key is sent as `X-Aether-Admin-Key`. It must match the gateway's `AETH
 | 2 | Invalid usage (unknown command, bad or missing flag) |
 | 75 | Temporary failure: the gateway is unreachable or returned a 5xx. A retry may help. |
 | 77 | The admin key was rejected (401/403) |
-| 78 | Configuration missing or unreadable (no admin key, no API key for `claude-code setup`) |
+| 78 | Configuration missing or unreadable (no admin key, no API key for `setup`) |
 
 ## Commands
 
@@ -118,22 +118,96 @@ There is no streaming endpoint, so `tail` polls `GET /admin/requests` every `--i
 
 Plain columns are: createdAt, id, status, apiKeyId, routeAlias, provider, model, cacheOutcome, inputTokens, outputTokens, costUsd, totalMs.
 
-### claude-code setup
+### setup
 
-Points [Claude Code](https://docs.claude.com/en/docs/claude-code) at the gateway by setting `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` in the `env` block of its `settings.json`. Claude Code then sends its Anthropic Messages API traffic (`POST /v1/messages`) to the gateway, using a gateway API key.
+`aether setup <client>` points an AI client at the gateway, configured the way that client's own documentation says to point it at a custom endpoint. Clients that read a config file get a non-destructive merge into that file. Clients that are configured only through environment variables get shell export lines on stdout, and no file is touched.
+
+| Client | How it is configured | Gateway endpoint it calls |
+|---|---|---|
+| `claude-code` | `env` block of `settings.json` (merged) | `POST /v1/messages` |
+| `openai-sdk` | `OPENAI_BASE_URL`, `OPENAI_API_KEY` (exports) | `POST /v1/chat/completions` |
+| `codex` | `~/.codex/config.toml` (merged) | `POST /v1/responses` |
+| `aider` | `OPENAI_API_BASE`, `OPENAI_API_KEY` (exports) | `POST /v1/chat/completions` |
+
+Common flags:
+
+- `--gateway-url` defaults to the configured `aether` URL. A trailing `/` is dropped.
+- `--key` defaults to `AETHER_API_KEY`. Without either, the command exits 78 with `CONFIG_MISSING` (Codex is the exception, see below).
+- `--dry-run` prints the exact change: a diff for file-based clients, the export lines for environment-based ones. Nothing is written.
+- `--shell bash|zsh|fish|powershell` (environment-based clients only) picks the export syntax. The default comes from the basename of `$SHELL`, falling back to `bash`. Values are single-quoted and escaped for the chosen shell, so the output can be passed to `eval` (or `Invoke-Expression` in PowerShell).
+- `--json` returns the change as data: `path`, `changed`, `written` and `diff` for file-based clients, `shell` and `variables` for environment-based ones.
+
+Gemini CLI is not supported. It can be pointed at another host (through the Google GenAI SDK's `GOOGLE_GEMINI_BASE_URL`), but it then speaks the Gemini API (`/v1beta/models/{model}:generateContent`), which the gateway does not serve. Use it with the gateway once a Gemini-shaped endpoint exists.
+
+#### setup claude-code
+
+Points [Claude Code](https://docs.claude.com/en/docs/claude-code) at the gateway by setting `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` in the `env` block of its `settings.json` ([settings](https://docs.claude.com/en/docs/claude-code/settings), [LLM gateway configuration](https://docs.claude.com/en/docs/claude-code/llm-gateway)). Claude Code then sends its Anthropic Messages API traffic (`POST /v1/messages`) to the gateway, using a gateway API key. `aether claude-code setup` is an alias and takes the same flags.
 
 ```bash
-aether claude-code setup --key "$KEY" --dry-run     # show the diff, change nothing
-aether claude-code setup --key "$KEY"               # ~/.claude/settings.json
-aether claude-code setup --scope local              # ./.claude/settings.local.json (not committed), key from $AETHER_API_KEY
-aether claude-code setup --scope project            # ./.claude/settings.json, key from $AETHER_API_KEY
-aether claude-code setup --gateway-url https://gateway.internal:8080
+aether setup claude-code --key "$KEY" --dry-run     # show the diff, change nothing
+aether setup claude-code --key "$KEY"               # ~/.claude/settings.json
+aether setup claude-code --scope local              # ./.claude/settings.local.json (not committed), key from $AETHER_API_KEY
+aether setup claude-code --scope project            # ./.claude/settings.json, key from $AETHER_API_KEY
+aether setup claude-code --gateway-url https://gateway.internal:8080
 ```
 
-- `--key` defaults to `AETHER_API_KEY`. `--gateway-url` defaults to the configured `aether` URL.
 - The setting is merged into the existing file. Other settings and other `env` entries are kept, and only the two gateway variables are set. Re-running with the same values changes nothing.
 - A settings file that isn't valid JSON, or whose `env` isn't an object, is left untouched, and the command exits 1 with `SETTINGS_INVALID`.
-- `--dry-run` prints a diff with the token redacted. Combine it with `--json` to get the planned change as data.
+- `--dry-run` prints a diff with the token redacted.
 - Project settings are usually committed to version control, so `--scope project` warns that the file now contains an API key. Prefer `--scope local` for a per-repository setup: Claude Code reads `.claude/settings.local.json` and it is not meant to be committed.
 
 Restart Claude Code after running setup.
+
+#### setup openai-sdk
+
+The official OpenAI SDKs read their base URL from `OPENAI_BASE_URL` and their key from `OPENAI_API_KEY` ([Python](https://github.com/openai/openai-python), [Node](https://github.com/openai/openai-node)), and so do the many tools built on them. There is no config file, so the command prints exports. The base URL is the gateway URL plus `/v1`, and the SDK's chat calls then go to `POST /v1/chat/completions`. Use a route alias from `routing.yaml` as the model.
+
+```bash
+eval "$(aether setup openai-sdk --shell bash)"                 # key from $AETHER_API_KEY
+aether setup openai-sdk --key "$KEY" --shell fish | source
+aether setup openai-sdk --key $KEY --shell powershell | Invoke-Expression
+```
+
+The output for `--shell bash` looks like this:
+
+```bash
+export OPENAI_BASE_URL='http://localhost:8080/v1'
+export OPENAI_API_KEY='aeth_...'
+```
+
+The key is printed in clear, because the lines are meant to be evaluated. Don't paste them into shared logs.
+
+#### setup codex
+
+[Codex CLI](https://developers.openai.com/codex) is configured in `config.toml` under `$CODEX_HOME` (default `~/.codex`). Custom endpoints are declared as a `[model_providers.<id>]` table and selected with the top-level `model_provider` key ([advanced configuration](https://developers.openai.com/codex/config-advanced)). Codex only speaks the OpenAI Responses API to custom providers (`wire_api = "responses"`; the older `"chat"` value has been removed, see [openai/codex#7782](https://github.com/openai/codex/discussions/7782)), so Codex traffic goes to `POST /v1/responses`.
+
+```bash
+aether setup codex --dry-run                                  # show the diff, change nothing
+aether setup codex --gateway-url https://gateway.internal:8080
+export AETHER_API_KEY=aeth_...                                # Codex reads the key from here
+```
+
+The command sets `model_provider = "aether"` and writes this table:
+
+```toml
+[model_providers.aether]
+name = "Aether Gateway"
+base_url = "http://localhost:8080/v1"
+env_key = "AETHER_API_KEY"
+wire_api = "responses"
+```
+
+- The key is never written to the file. Codex reads it from the variable named by `env_key`, so `--key` is not taken and no key is needed to run the command.
+- Everything else in `config.toml` is kept. An existing `model_provider` line is replaced, an existing `[model_providers.aether]` table is replaced, and other tables (profiles, MCP servers, other providers) are left as they are. Re-running with the same URL changes nothing.
+- Codex ignores provider settings in project-level `.codex/config.toml`, so there is no `--scope`.
+- The edit is line-based. A file with a malformed table header, or with multi-line strings (`"""` or `'''`), is left untouched and the command exits 1 with `SETTINGS_INVALID`.
+- Set the model in Codex to a route alias from `routing.yaml`.
+
+#### setup aider
+
+[Aider](https://aider.chat/docs/llms/openai-compat.html) talks to OpenAI-compatible endpoints through `OPENAI_API_BASE` and `OPENAI_API_KEY`, so the command prints exports. Aider then sends `POST /v1/chat/completions` to the gateway. Run Aider with `--model openai/<route-alias>`, where the `openai/` prefix tells it to use the OpenAI-compatible endpoint.
+
+```bash
+eval "$(aether setup aider)"
+aider --model openai/default
+```
