@@ -16,6 +16,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 @Command(name = "tail", description = "Follow the gateway request log (polls GET /admin/requests). Ctrl-C to stop.")
@@ -41,6 +42,10 @@ final class TailCommand extends Leaf {
     @Option(names = "--limit", defaultValue = "100", description = "Entries fetched per poll. Default: ${DEFAULT-VALUE}.")
     int limit;
 
+    @Option(names = "--max-pages", defaultValue = "10",
+            description = "Pages fetched per poll while catching up on a burst of requests. Default: ${DEFAULT-VALUE}.")
+    int maxPages;
+
     record Window(boolean started, Set<String> seen) {
 
         static final Window START = new Window(false, Set.of());
@@ -53,16 +58,31 @@ final class TailCommand extends Leaf {
     record Step(List<JsonNode> fresh, Window next, boolean gap) {
     }
 
-    static Step advance(Window window, List<JsonNode> batch, int limit, int backlog, Predicate<JsonNode> filter) {
+    record Catchup(List<JsonNode> entries, boolean truncated) {
+
+        Catchup {
+            entries = List.copyOf(entries);
+        }
+    }
+
+    static boolean reachesSeen(Window window, List<JsonNode> page, int limit) {
+        return !window.started() || page.size() < limit || page.stream().anyMatch(entry -> window.seen().contains(Json.text(entry, "id")));
+    }
+
+    static String olderThan(JsonNode oldest, int limit) {
+        return "/admin/requests?limit=" + limit + "&before=" + Json.text(oldest, "createdAt") + "&beforeId=" + Json.text(oldest, "id");
+    }
+
+    static Step advance(Window window, Catchup catchup, int backlog, Predicate<JsonNode> filter) {
+        List<JsonNode> batch = catchup.entries();
         List<JsonNode> unseen = batch.stream()
                 .sorted(Comparator.comparing(entry -> Instant.parse(Json.text(entry, "createdAt"))))
                 .filter(entry -> !window.seen().contains(Json.text(entry, "id")))
                 .filter(filter)
                 .toList();
-        boolean gap = window.started() && batch.size() >= limit && batch.stream().noneMatch(entry -> window.seen().contains(Json.text(entry, "id")));
         List<JsonNode> fresh = window.started() ? unseen : unseen.subList(Math.max(0, unseen.size() - backlog), unseen.size());
         Set<String> ids = batch.stream().map(entry -> Json.text(entry, "id")).collect(Collectors.toUnmodifiableSet());
-        return new Step(fresh, new Window(true, ids), gap);
+        return new Step(fresh, new Window(true, ids), catchup.truncated());
     }
 
     static Predicate<JsonNode> filter(Optional<String> keyId, Optional<String> model) {
@@ -95,10 +115,9 @@ final class TailCommand extends Leaf {
 
     private Window poll(Context context, AdminClient admin, Predicate<JsonNode> filter, Window window) {
         try {
-            List<JsonNode> batch = StreamSupport.stream(admin.get("/admin/requests?limit=" + limit).spliterator(), false).toList();
-            Step step = advance(window, batch, limit, lines, filter);
+            Step step = advance(window, catchUp(admin, window), lines, filter);
             if (step.gap()) {
-                context.output().note("Warning: more than " + limit + " requests arrived between polls; some may have been missed (raise --limit or lower --interval)");
+                context.output().note("Warning: more than " + limit * maxPages + " requests arrived between polls; some may have been missed (raise --limit or --max-pages, or lower --interval)");
             }
             step.fresh().forEach(entry -> context.output().record(entry, line(entry)));
             return step.next();
@@ -109,6 +128,26 @@ final class TailCommand extends Leaf {
             context.output().note("Warning: " + failure.code() + " - " + failure.getMessage() + "; retrying in " + interval.toMillis() + "ms");
             return window;
         }
+    }
+
+    private Catchup catchUp(AdminClient admin, Window window) {
+        List<JsonNode> newest = fetch(admin, "/admin/requests?limit=" + limit);
+        return catchUp(admin, window, newest, newest, 1);
+    }
+
+    private Catchup catchUp(AdminClient admin, Window window, List<JsonNode> entries, List<JsonNode> page, int pages) {
+        if (reachesSeen(window, page, limit)) {
+            return new Catchup(entries, false);
+        }
+        if (pages >= maxPages) {
+            return new Catchup(entries, true);
+        }
+        List<JsonNode> older = fetch(admin, olderThan(page.getLast(), limit));
+        return catchUp(admin, window, Stream.concat(entries.stream(), older.stream()).toList(), older, pages + 1);
+    }
+
+    private static List<JsonNode> fetch(AdminClient admin, String path) {
+        return StreamSupport.stream(admin.get(path).spliterator(), false).toList();
     }
 
     static final class IntervalConverter implements ITypeConverter<Duration> {
