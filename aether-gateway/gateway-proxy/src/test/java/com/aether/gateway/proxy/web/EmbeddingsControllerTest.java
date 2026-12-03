@@ -430,6 +430,7 @@ class EmbeddingsControllerTest {
             assertThat(op.operationName()).isEqualTo("embeddings");
             assertThat(op.status()).isEqualTo("FAILED");
             assertThat(op.providerName()).isNull();
+            assertThat(op.responseModel()).isNull();
         });
     }
 }
