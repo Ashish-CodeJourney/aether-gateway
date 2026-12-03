@@ -1,0 +1,64 @@
+package com.aether.gateway.providers.bedrock;
+
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.MediaType;
+import reactor.core.publisher.Flux;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.Map;
+
+final class BedrockTransport {
+
+    static final MediaType EVENT_STREAM = MediaType.parseMediaType("application/vnd.amazon.eventstream");
+    private static final String SERVICE = "bedrock";
+
+    private BedrockTransport() {
+    }
+
+    record SignedCall(URI uri, Map<String, String> headers, byte[] body) {
+    }
+
+    static SignedCall sign(BedrockSettings settings, Instant now, String model, String action, byte[] body) {
+        URI base = URI.create(settings.baseUrl());
+        String path = nullToEmpty(base.getRawPath()) + "/model/" + SigV4Signer.uriEncode(model) + action;
+        var toSign = new SigV4Request("POST", base.getRawAuthority(), path, "",
+                Map.of("Content-Type", MediaType.APPLICATION_JSON_VALUE), body);
+        Map<String, String> signed = SigV4Signer.sign(toSign, settings.credentials(), new SigV4Scope(settings.region(), SERVICE), now);
+        return new SignedCall(URI.create(base.getScheme() + "://" + base.getRawAuthority() + path), signed, body);
+    }
+
+    static String missingCredentialsMessage(BedrockSettings settings) {
+        return "No AWS credentials configured for provider '" + settings.providerName() + "'";
+    }
+
+    static Flux<EventStreamDecoder.Message> messages(Flux<DataBuffer> buffers) {
+        return buffers
+                .map(BedrockTransport::drain)
+                .scan(EventStreamDecoder.decode(new byte[0]), (previous, bytes) -> EventStreamDecoder.decode(concat(previous.remainder(), bytes)))
+                .concatMapIterable(EventStreamDecoder.Result::messages)
+                .map(BedrockStreamExceptions::rejectingFailures);
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static byte[] drain(DataBuffer buffer) {
+        try {
+            byte[] bytes = new byte[buffer.readableByteCount()];
+            buffer.read(bytes);
+            return bytes;
+        } finally {
+            DataBufferUtils.release(buffer);
+        }
+    }
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        byte[] joined = new byte[first.length + second.length];
+        System.arraycopy(first, 0, joined, 0, first.length);
+        System.arraycopy(second, 0, joined, first.length, second.length);
+        return joined;
+    }
+}
