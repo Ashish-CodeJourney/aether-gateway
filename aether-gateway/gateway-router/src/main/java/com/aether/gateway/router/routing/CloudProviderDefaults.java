@@ -1,8 +1,11 @@
 package com.aether.gateway.router.routing;
 
+import java.util.List;
 import java.util.Map;
 
 final class CloudProviderDefaults {
+
+    private static final List<String> VERTEX_PUBLISHERS = List.of("anthropic", "google");
 
     private CloudProviderDefaults() {
     }
@@ -24,7 +27,7 @@ final class CloudProviderDefaults {
                     null,
                     null,
                     (String) providerMap.get("serviceAccountEnvVar"),
-                    null);
+                    vertexPublisher(providerName, providerMap));
             default -> CloudSettings.NONE;
         };
     }
@@ -37,6 +40,15 @@ final class CloudProviderDefaults {
                     : "https://" + region + "-aiplatform.googleapis.com";
             default -> null;
         };
+    }
+
+    private static String vertexPublisher(String providerName, Map<String, Object> providerMap) {
+        Object publisher = providerMap.getOrDefault("publisher", "anthropic");
+        if (!VERTEX_PUBLISHERS.contains(publisher)) {
+            throw new IllegalArgumentException("Provider '" + providerName + "' has unknown publisher '" + publisher
+                    + "'; expected one of " + VERTEX_PUBLISHERS);
+        }
+        return (String) publisher;
     }
 
     private static String required(String providerName, Map<String, Object> providerMap, String key) {
