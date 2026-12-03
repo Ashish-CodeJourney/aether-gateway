@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.providers.openai.wire.WireUsage;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
@@ -64,7 +65,7 @@ public final class OpenAiWireMapping {
         List<ChatCompletionChoice> choices = wire.choices().stream()
                 .map(c -> new ChatCompletionChoice(c.index(), toDomainMessage(c.message()), c.finishReason()))
                 .toList();
-        Usage usage = Usage.of(wire.usage().promptTokens(), wire.usage().completionTokens());
+        Usage usage = toUsage(wire.usage());
         return new ChatCompletionResponse(wire.id(), wire.object(), wire.created(), wire.model(), choices, usage);
     }
 
@@ -89,7 +90,7 @@ public final class OpenAiWireMapping {
 
         Flux<ProviderResponse.StreamChunk> relayed = wireChunks.handle((wire, sink) -> {
             if (wire.usage() != null) {
-                usage.set(Usage.of(wire.usage().promptTokens(), wire.usage().completionTokens()));
+                usage.set(toUsage(wire.usage()));
             }
             if (wire.choices() == null || wire.choices().isEmpty()) {
                 return;
@@ -129,5 +130,10 @@ public final class OpenAiWireMapping {
                 fragment.id(),
                 function == null ? null : function.name(),
                 function == null ? null : function.arguments());
+    }
+
+    private static Usage toUsage(WireUsage usage) {
+        int cached = usage.cachedTokens();
+        return Usage.withCache(usage.promptTokens() - cached, usage.completionTokens(), 0, cached);
     }
 }
