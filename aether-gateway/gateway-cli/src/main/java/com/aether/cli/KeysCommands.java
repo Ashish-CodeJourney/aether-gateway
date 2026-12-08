@@ -22,7 +22,7 @@ final class KeysCommands {
         return List.of(
                 Json.text(key, "id"),
                 Json.text(key, "name"),
-                Json.text(key, "keyPrefix"),
+                Json.text(key, "key_prefix"),
                 key.path("enabled").asBoolean(false) ? "enabled" : "disabled",
                 String.join(",", StreamSupport.stream(key.path("tags").spliterator(), false).map(JsonNode::asString).toList()));
     }
@@ -61,11 +61,11 @@ final class KeysCommands {
         protected int execute(Context context) {
             ObjectNode body = Json.object().put("name", name);
             tags.forEach(body.putArray("tags")::add);
-            body.put("rpsLimit", rpsLimit).put("concurrencyLimit", concurrencyLimit).put("monthlyTokenBudget", monthlyTokenBudget)
+            body.put("rps_limit", rpsLimit).put("concurrency_limit", concurrencyLimit).put("monthly_token_budget", monthlyTokenBudget)
                     .put("max_reasoning_budget_tokens", maxReasoningBudget);
             JsonNode created = context.admin().post("/admin/api-keys", body);
             String id = Json.text(created.path("summary"), "id");
-            context.output().result(Output.Result.of(created, Table.single(Json.text(created, "rawKey")))
+            context.output().result(Output.Result.of(created, Table.single(Json.text(created, "raw_key")))
                     .withNote("Created API key " + id + " (" + name + "). Store the key now: it will not be shown again."));
             return 0;
         }

@@ -23,8 +23,8 @@ import java.util.stream.StreamSupport;
 final class TailCommand extends Leaf {
 
     private static final List<String> FIELDS = List.of(
-            "createdAt", "id", "status", "apiKeyId", "routeAlias", "provider", "model", "cacheOutcome",
-            "inputTokens", "outputTokens", "costUsd", "totalMs");
+            "created_at", "id", "status", "api_key_id", "route_alias", "provider", "model", "cache_outcome",
+            "input_tokens", "output_tokens", "cost_usd", "total_ms");
 
     @Option(names = "--key", paramLabel = "KEY", description = "Only requests made with this API key (id or name).")
     String key;
@@ -70,13 +70,13 @@ final class TailCommand extends Leaf {
     }
 
     static String olderThan(JsonNode oldest, int limit) {
-        return "/admin/requests?limit=" + limit + "&before=" + Json.text(oldest, "createdAt") + "&beforeId=" + Json.text(oldest, "id");
+        return "/admin/requests?limit=" + limit + "&before=" + Json.text(oldest, "created_at") + "&beforeId=" + Json.text(oldest, "id");
     }
 
     static Step advance(Window window, Catchup catchup, int backlog, Predicate<JsonNode> filter) {
         List<JsonNode> batch = catchup.entries();
         List<JsonNode> unseen = batch.stream()
-                .sorted(Comparator.comparing(entry -> Instant.parse(Json.text(entry, "createdAt"))))
+                .sorted(Comparator.comparing(entry -> Instant.parse(Json.text(entry, "created_at"))))
                 .filter(entry -> !window.seen().contains(Json.text(entry, "id")))
                 .filter(filter)
                 .toList();
@@ -86,8 +86,8 @@ final class TailCommand extends Leaf {
     }
 
     static Predicate<JsonNode> filter(Optional<String> keyId, Optional<String> model) {
-        Predicate<JsonNode> byKey = entry -> keyId.map(id -> id.equals(Json.text(entry, "apiKeyId"))).orElse(true);
-        Predicate<JsonNode> byModel = entry -> model.map(m -> m.equals(Json.text(entry, "model")) || m.equals(Json.text(entry, "routeAlias"))).orElse(true);
+        Predicate<JsonNode> byKey = entry -> keyId.map(id -> id.equals(Json.text(entry, "api_key_id"))).orElse(true);
+        Predicate<JsonNode> byModel = entry -> model.map(m -> m.equals(Json.text(entry, "model")) || m.equals(Json.text(entry, "route_alias"))).orElse(true);
         return byKey.and(byModel);
     }
 
