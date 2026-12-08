@@ -73,6 +73,22 @@ aether:
   telemetry:
     genai:
       capture-content: ${AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT:false}
+  audit:
+    enabled: ${AETHER_AUDIT_ENABLED:false}
+    prefix: ${AETHER_AUDIT_PREFIX:audit}
+    instance-id: ${AETHER_AUDIT_INSTANCE_ID:}
+    max-records-per-file: ${AETHER_AUDIT_MAX_RECORDS_PER_FILE:10000}
+    buffer-capacity: ${AETHER_AUDIT_BUFFER_CAPACITY:10000}
+    max-attempts: ${AETHER_AUDIT_MAX_ATTEMPTS:4}
+    backoff: ${AETHER_AUDIT_BACKOFF:PT1S}
+    capture-bodies-for-keys: ${AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS:}
+    s3:
+      endpoint: ${AETHER_AUDIT_S3_ENDPOINT:}
+      region: ${AETHER_AUDIT_S3_REGION:us-east-1}
+      bucket: ${AETHER_AUDIT_S3_BUCKET:}
+      access-key-id: ${AETHER_AUDIT_S3_ACCESS_KEY_ID:}
+      secret-access-key: ${AETHER_AUDIT_S3_SECRET_ACCESS_KEY:}
+      session-token: ${AETHER_AUDIT_S3_SESSION_TOKEN:}
   budget-alerts:
     webhook-urls: ${AETHER_BUDGET_ALERTS_WEBHOOK_URLS:}
     slack-webhook-urls: ${AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS:}
