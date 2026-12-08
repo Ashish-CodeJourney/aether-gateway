@@ -491,6 +491,30 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 
 `support-reply@production` resolves the `production` alias of the `support-reply` prompt to whichever version it currently points at - repointing that alias via the admin API takes effect on the *very next* request, no gateway restart. The response carries `X-Aether-Prompt-Version` confirming which version actually served it.
 
+### Evaluating a prompt version before promoting it
+
+Store a golden test set per prompt, run it against any version, and optionally block promotion until the version passes.
+
+```bash
+# 1. The test set: each case gives the template variables and one expected property of the reply.
+curl -X PUT http://localhost:8080/admin/prompts/support-reply/evaluation \
+  -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"gateRequired": true, "cases": [
+        {"name": "greets by name", "variables": {"customer_name": "Alex"}, "expect": {"type": "contains", "value": "Alex"}},
+        {"name": "has a ticket id", "variables": {"customer_name": "Sam"}, "expect": {"type": "regex", "value": "#\\d{4,}"}}
+      ]}'
+
+# 2. Run it against version 3 through a route of your choice.
+curl -X POST http://localhost:8080/admin/prompts/support-reply/versions/3/evaluate \
+  -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model": "fast", "minScore": 1.0}'
+```
+
+- **Expectation types:** `exact` (the whole reply equals `value`), `contains` (the reply includes `value`) and `regex` (`value` is found anywhere in the reply, Java regex syntax). An invalid regex or an unknown type is rejected with 400 when the set is saved.
+- **How cases run:** each case is sent to the gateway's own `/v1/chat/completions` with `X-Aether-Prompt: <name>@<version>` and the case's `variables`, so it goes through normal routing, failover, quotas, PII screening, cost accounting and the request log, with the cache bypassed. Set `AETHER_EVALUATION_API_KEY` to bill evaluation traffic to a dedicated API key (recommended); without it, cases are sent with no API key. Cases run one after another and the call returns when the last one finishes. The gateway reaches itself at `http://127.0.0.1:<server port>`; override that with `AETHER_EVALUATION_BASE_URL` if needed.
+- **Result:** `201` with the stored run: `id`, `score` (the share of cases that passed), `minScore` (default `1.0`), `passed` (`score >= minScore`) and, per case, `passed`, `output`, `failure` (why it failed, including gateway errors such as `gateway returned 400: prompt_variable_validation_failed: ...`), `latencyMs`, `costUsd` (`null` when the model is not priced in `cost-model.yaml`), `inputTokens` and `outputTokens`. `404` for an unknown prompt version, `409 evaluation_cases_missing` when the prompt has no cases, `400` without a `model`.
+- **Promotion gate:** with `"gateRequired": true`, `PUT /admin/prompts/{name}/aliases/{alias}` only accepts a version whose *latest* run passed; otherwise it answers `409 evaluation_gate_failed` and the alias stays where it was. This applies to every alias and to rollbacks too: re-run the evaluation for the old version, or save the set with `"gateRequired": false`, to roll back to a version that has no passing run.
+
 ## Admin API
 
 Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a blank or missing configured key rejects every admin request). The key is set via `AETHER_ADMIN_API_KEY`; the operator console (`console/`) is the friendlier way to reach all of these.
@@ -499,7 +523,9 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 |---|---|
 | `POST /admin/api-keys` · `GET /admin/api-keys` · `PATCH /admin/api-keys/{id}` · `DELETE /admin/api-keys/{id}` | Create, list, update, revoke API keys. Create and update take `name` (create only), `tags`, `rps_limit`, `concurrency_limit`, `monthly_token_budget`, `max_reasoning_budget_tokens` and (update only) `enabled`; a negative `max_reasoning_budget_tokens` is rejected with 400 |
 | `GET /admin/api-keys/{id}/pii-policy` · `PUT /admin/api-keys/{id}/pii-policy` | Read or set a key's PII redaction policy (see below) |
-| `POST /admin/prompts` · `POST /admin/prompts/{name}/versions` · `PUT /admin/prompts/{name}/aliases/{alias}` | Create a prompt, add a version, repoint an alias |
+| `POST /admin/prompts` · `POST /admin/prompts/{name}/versions` · `PUT /admin/prompts/{name}/aliases/{alias}` | Create a prompt, add a version, repoint an alias (409 `evaluation_gate_failed` when the prompt's evaluation gate is on and the version has no passing run) |
+| `PUT /admin/prompts/{name}/evaluation` · `GET /admin/prompts/{name}/evaluation` | Save or read a prompt's evaluation cases and promotion gate (see [evaluating a prompt version](#evaluating-a-prompt-version-before-promoting-it)) |
+| `POST /admin/prompts/{name}/versions/{v}/evaluate` · `GET /admin/prompts/{name}/versions/{v}/evaluations` · `GET /admin/evaluations/{id}` | Run the cases against a version; list that version's runs, newest first; fetch one run with every case's output, verdict, cost and latency |
 | `GET /admin/routes` · `POST /admin/routes/reload` | Inspect the live routing policy; hot-reload `routing.yaml` |
 | `POST /admin/cost-model/reload` | Hot-reload `cost-model.yaml` (an invalid file is rejected with 400 and the old prices stay in force) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
