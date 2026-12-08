@@ -278,7 +278,11 @@ All ADRs are on the [docs site](https://ashish-codejourney.github.io/aether-gate
 
 Done:
 
-- **Spring Boot starter** (`aether-spring-boot-starter`): routing, failover and resilience in-process inside an existing Spring application, configured from `aether.*` properties and `routing.yaml`. See [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/). Redis/Postgres adapters, automatic cache and cost composition, and Maven Central publishing are follow-ups.
+- **Spring Boot starter** (`aether-spring-boot-starter`): routing, failover and resilience in-process inside an existing Spring application, configured from `aether.*` properties and `routing.yaml`. See [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/). Redis/Postgres adapters and automatic cache and cost composition are follow-ups. Install it from Maven Central:
+
+  ```kotlin
+  implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.4.1")
+  ```
 
 Planned:
 

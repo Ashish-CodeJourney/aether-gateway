@@ -1,6 +1,7 @@
 plugins {
     id("java")
     alias(libs.plugins.springDependencyManagement) apply false
+    alias(libs.plugins.mavenPublish) apply false
 }
 
 allprojects {
@@ -85,6 +86,102 @@ subprojects {
         reports {
             xml.required.set(true)
             html.required.set(true)
+        }
+    }
+}
+
+// Maven Central: the Spring Boot starter and every module it pulls in
+// through project(...). The others (gateway-proxy, admin, cli, bench,
+// mock-provider, acceptance tests, registry) are never published.
+val publishedModules = mapOf(
+    "aether-spring-boot-starter" to "Spring Boot starter for Aether Gateway: in-process LLM routing, failover and resilience.",
+    "gateway-core" to "core",
+    "gateway-router" to "router",
+    "gateway-providers" to "providers",
+    "gateway-cache" to "cache",
+    "gateway-quota" to "quota",
+    "gateway-observability" to "observability",
+    "gateway-sqlite" to "sqlite",
+)
+
+val releaseVersion: String = providers.gradleProperty("releaseVersion")
+    .orElse(providers.environmentVariable("GITHUB_REF_NAME")
+        .filter { it.matches(Regex("v\\d+\\.\\d+\\.\\d+.*")) }
+        .map { it.removePrefix("v") })
+    .getOrElse("0.0.0-SNAPSHOT")
+
+// Central rejects a starter whose dependencies are missing, so fail any
+// build where the starter reaches a project module that is not published.
+gradle.projectsEvaluated {
+    fun projectDeps(path: String, seen: Set<String>): Set<String> {
+        val deps = project(path).configurations
+            .filter { it.name in setOf("api", "implementation", "runtimeOnly", "compileOnlyApi") }
+            .flatMap { it.dependencies.withType<ProjectDependency>() }
+            .map { it.path }
+            .filterNot { it in seen }
+            .toSet()
+        return deps.fold(seen + deps) { acc, dep -> projectDeps(dep, acc) }
+    }
+    val required = projectDeps(":aether-spring-boot-starter", emptySet()).map { it.removePrefix(":") }.toSet()
+    val missing = required - publishedModules.keys
+    check(missing.isEmpty()) { "aether-spring-boot-starter depends on unpublished modules: $missing. Add them to publishedModules." }
+}
+
+publishedModules.forEach { (moduleName, summary) ->
+    project(":$moduleName") {
+        apply(plugin = "com.vanniktech.maven.publish")
+        version = releaseVersion
+
+        tasks.withType<Javadoc>().configureEach {
+            (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")
+            isFailOnError = false
+        }
+
+        // Dependency versions come from the Spring Boot BOM via the
+        // dependency-management plugin, so publish the resolved ones.
+        configure<PublishingExtension> {
+            publications.withType<MavenPublication>().configureEach {
+                versionMapping {
+                    allVariants { fromResolutionResult() }
+                }
+            }
+        }
+
+        val artifact = if (moduleName.startsWith("aether-")) moduleName else "aether-$moduleName"
+        val pomDescription = if (moduleName.startsWith("aether-")) summary
+            else "Internal $summary module of aether-spring-boot-starter. Not a stable API: depend on the starter instead."
+
+        configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
+            publishToMavenCentral(automaticRelease = true)
+            if (providers.gradleProperty("signingInMemoryKey").isPresent) {
+                signAllPublications()
+            }
+            coordinates("io.github.ashish-codejourney", artifact, releaseVersion)
+            pom {
+                name.set(artifact)
+                description.set(pomDescription)
+                url.set("https://github.com/Ashish-CodeJourney/aether-gateway")
+                inceptionYear.set("2026")
+                licenses {
+                    license {
+                        name.set("MIT License")
+                        url.set("https://opensource.org/licenses/MIT")
+                        distribution.set("repo")
+                    }
+                }
+                developers {
+                    developer {
+                        id.set("Ashish-CodeJourney")
+                        name.set("Ashish Vaghela")
+                        url.set("https://github.com/Ashish-CodeJourney")
+                    }
+                }
+                scm {
+                    url.set("https://github.com/Ashish-CodeJourney/aether-gateway")
+                    connection.set("scm:git:git://github.com/Ashish-CodeJourney/aether-gateway.git")
+                    developerConnection.set("scm:git:ssh://git@github.com/Ashish-CodeJourney/aether-gateway.git")
+                }
+            }
         }
     }
 }
