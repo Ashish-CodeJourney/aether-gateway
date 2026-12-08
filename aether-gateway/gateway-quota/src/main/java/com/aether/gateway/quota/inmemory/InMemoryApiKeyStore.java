@@ -85,7 +85,7 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
                 .filter(k -> k.summary().enabled())
                 .map(k -> new ApiKeyContext(
                         k.summary().id(), k.summary().rpsLimit(), k.summary().concurrencyLimit(), k.summary().monthlyTokenBudget(),
-                        k.summary().maxReasoningBudgetTokens()));
+                        k.summary().maxReasoningBudgetTokens(), k.summary().tags()));
     }
 
     @Override
