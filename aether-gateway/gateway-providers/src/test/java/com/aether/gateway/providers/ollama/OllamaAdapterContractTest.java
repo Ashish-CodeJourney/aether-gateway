@@ -373,4 +373,10 @@ class OllamaAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(sentBody().get("format").asString()).isEqualTo("json");
     }
+
+    @Test
+    void hasNoTokenCountingApiSoReportsNoCountWithoutCallingOllama() {
+        assertThat(adapter.countInputTokens(new ChatCompletionRequest("llama3", List.of(new ChatMessage("user", "hi")), false))).isEmpty();
+        assertThat(server.getRequestCount()).isZero();
+    }
 }
