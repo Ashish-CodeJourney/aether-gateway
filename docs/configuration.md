@@ -1,0 +1,126 @@
+---
+title: Configuration reference
+sidebar:
+  order: 6
+---
+
+Every setting the gateway reads at startup, grouped by area. Each one is a Spring property; the environment variable next to it sets it. Any property can also be set through Spring Boot's relaxed binding (for example `aether.session.tool-loop-threshold` as `AETHER_SESSION_TOOL_LOOP_THRESHOLD`), and properties with no dedicated variable below are set that way. Durations use ISO-8601 (`PT5M`).
+
+Not listed here: the settings of the `mock-provider` test server and of the benchmark harness (`AETHER_BENCH_RESULTS_DIR`), which are for local testing only; provider credentials, whose variable names you choose in `routing.yaml` (see [routing policy](/docs/design/routing-policy)); and the cloud SDK variables read by `credentials: default` (see [cloud credentials](/docs/usage/#cloud-credentials-for-bedrock-and-vertex)). The [Spring Boot starter](/docs/spring-boot-starter/) has its own `aether.*` properties, documented on its page.
+
+## Server, storage and mode
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `GATEWAY_PORT` | `server.port` | `8080` | HTTP port |
+| `AETHER_MAX_REQUEST_BODY` | `spring.http.codecs.max-in-memory-size` | `16MB` | Largest request body the gateway buffers |
+| `GATEWAY_DB_URL` | `spring.datasource.url` | `jdbc:postgresql://localhost:5432/aether` | Postgres JDBC URL (full mode) |
+| `GATEWAY_DB_USER` / `GATEWAY_DB_PASSWORD` | `spring.datasource.username` / `password` | `postgres` / `postgres` | Postgres credentials (full mode) |
+| `SPRING_DATA_REDIS_HOST` / `SPRING_DATA_REDIS_PORT` | `spring.data.redis.host` / `port` | `localhost` / `6379` | Redis (full mode) |
+| `SPRING_PROFILES_ACTIVE=lite` | `aether.mode` | `full` | `lite` runs one process with no Postgres, Redis or ONNX model (see [lite mode](/docs/design/lite-mode)). `GET /actuator/info` reports the mode |
+| `ROUTING_CONFIG_PATH` | `aether.routing.config-path` | `routing.yaml` | Routes and providers file |
+| `COST_MODEL_CONFIG_PATH` | `aether.cost-model.config-path` | `cost-model.yaml` | Prices file |
+| `POLICIES_CONFIG_PATH` | `aether.policies.config-path` | `policies.yaml` | [Policy rules](/docs/usage/#policy-rules) file |
+| `AETHER_REQUEST_LOG_PARTITION_MONTHS_AHEAD` | `aether.request-log.partition-months-ahead` | `6` | Months of `request_log` partitions kept created ahead of the current one (full mode). The table has no default partition, so running out stops request logging |
+
+## Lite mode
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_LITE_DATA_DIR` | `aether.lite.data-dir` | *(empty)* | Empty keeps every store in memory; a directory persists them to one SQLite file there |
+| `AETHER_LITE_BOOTSTRAP_API_KEY` | `aether.lite.bootstrap-api-key` | *(none)* | Registered at startup as a working API key |
+| `AETHER_LITE_REQUEST_LOG_CAPACITY` | `aether.lite.request-log.capacity` | `10000` | Most recent requests kept for the request explorer and `/admin/usage` |
+| — | `aether.lite.mcp-tool-calls.capacity` | `10000` | Most recent MCP tool calls kept in memory |
+| `AETHER_LITE_CACHE_MAX_ENTRIES` | `aether.lite.cache.max-entries` | `10000` | Exact-match cache entry limit |
+| `AETHER_LITE_CACHE_MAX_BYTES` | `aether.lite.cache.max-bytes` | `67108864` | Exact-match cache size limit in bytes |
+| `AETHER_LITE_MAX_TRACKED_IPS` | `aether.lite.max-tracked-ips` | `100000` | Client IPs tracked by the anonymous per-IP rate limiter |
+
+## Security and admin
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_ADMIN_API_KEY` | `aether.admin.api-key` | *(empty)* | Key for `/admin/**` (`X-Aether-Admin-Key`). Empty rejects every admin request; in lite mode a key is generated and logged at startup instead |
+| `AETHER_ADMIN_CONSOLE_ORIGIN` | `aether.admin.console-origin` | `http://localhost:5173` | Browser origin of the operator console, the only origin allowed CORS access to `/admin/**` |
+| `AETHER_SECURITY_ALLOW_ANONYMOUS` | `aether.security.allow-anonymous` | `false` | Serve requests with no API key, or an unknown one. Such requests are unmetered and use your provider credentials; for local demos only |
+| `AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT` | `aether.security.anonymous-ip-rps-limit` | `5` | Requests per second per client IP on the anonymous path. Requests with a real API key use the key's own limit instead |
+
+## Requests, quotas and cache
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_ATTACHMENTS_MAX_BYTES` | `aether.attachments.max-bytes` | `10485760` | Decoded bytes of inline images and documents one request may carry; over it, `413 attachments_too_large` |
+| `AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS` | `aether.quota.assumed-max-output-tokens` | `500` | Output tokens assumed when reserving quota for a request that sets no `max_tokens` |
+| `AETHER_SESSION_TOOL_LOOP_THRESHOLD` | `aether.session.tool-loop-threshold` | `5` | Repeats of the same tool call that count as a loop in an [agent session](/docs/usage/#agent-sessions-and-runaway-guards); `0` turns detection off |
+| `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |
+| `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where the embedding model's ONNX resources are unpacked (full mode) |
+
+## Providers
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_PROVIDERS_ANTHROPIC_DEFAULT_MAX_TOKENS` | `aether.providers.anthropic.default-max-tokens` | `4096` | `max_tokens` sent to Anthropic-format providers (Anthropic, Bedrock, Vertex Anthropic) when the request sets none |
+| `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS` | `aether.providers.anthropic.auto-cache-system-min-chars` | `0` | System prompts at least this long get a prompt-cache breakpoint; `0` is off |
+| `AETHER_VERTEX_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Google token endpoints in credential files, comma-separated |
+
+## Prompt evaluation
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_EVALUATION_API_KEY` | `aether.evaluation.api-key` | *(none)* | API key that evaluation cases are sent with and billed to |
+| `AETHER_EVALUATION_BASE_URL` | `aether.evaluation.base-url` | `http://127.0.0.1:<server port>` | Where the gateway reaches its own chat endpoint to run cases |
+
+## Telemetry
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT` | `aether.telemetry.genai.capture-content` | `false` | Add prompt and completion text to GenAI spans |
+
+OTLP export uses the standard `OTEL_*` variables; see [OpenTelemetry GenAI traces](/docs/usage/#opentelemetry-genai-traces).
+
+## Budget alerts
+
+See [budget forecasts and alerts](/docs/usage/#budget-forecasts-and-alerts).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_BUDGET_ALERTS_WEBHOOK_URLS` | `aether.budget-alerts.webhook-urls` | *(none)* | Comma-separated JSON webhook URLs |
+| `AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS` | `aether.budget-alerts.slack-webhook-urls` | *(none)* | Comma-separated Slack-compatible webhook URLs |
+| `AETHER_BUDGET_ALERTS_THRESHOLDS` | `aether.budget-alerts.thresholds` | `50,80,100` | Budget percentages that trigger an alert |
+| `AETHER_BUDGET_ALERTS_FORECAST_ALERT` | `aether.budget-alerts.forecast-alert` | `true` | Also alert when the month-end projection exceeds a budget |
+| `AETHER_BUDGET_ALERTS_INITIAL_DELAY` | `aether.budget-alerts.initial-delay` | `PT1M` | Delay after startup before the first evaluation |
+| `AETHER_BUDGET_ALERTS_INTERVAL` | `aether.budget-alerts.interval` | `PT5M` | How often thresholds are evaluated |
+| `AETHER_BUDGET_ALERTS_MAX_ATTEMPTS` | `aether.budget-alerts.max-attempts` | `4` | Delivery attempts per webhook |
+| `AETHER_BUDGET_ALERTS_BACKOFF` | `aether.budget-alerts.backoff` | `PT1S` | First retry delay; doubles each retry |
+| `AETHER_BUDGET_ALERTS_TIMEOUT` | `aether.budget-alerts.timeout` | `PT5S` | Timeout of one webhook call |
+| `AETHER_BUDGET_ALERTS_ENABLED` | `aether.budget-alerts.enabled` | `true` | Set `false` to stop alerting even with webhooks configured |
+
+## Audit export
+
+See [audit export to object storage](/docs/usage/#audit-export-to-object-storage).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_AUDIT_ENABLED` | `aether.audit.enabled` | `false` | Turns audit export on |
+| `AETHER_AUDIT_S3_ENDPOINT` | `aether.audit.s3.endpoint` | *(required)* | `http`/`https` S3-compatible endpoint, path-style |
+| `AETHER_AUDIT_S3_REGION` | `aether.audit.s3.region` | `us-east-1` | SigV4 signing region |
+| `AETHER_AUDIT_S3_BUCKET` | `aether.audit.s3.bucket` | *(required)* | Destination bucket |
+| `AETHER_AUDIT_S3_ACCESS_KEY_ID` | `aether.audit.s3.access-key-id` | *(required)* | Access key id |
+| `AETHER_AUDIT_S3_SECRET_ACCESS_KEY` | `aether.audit.s3.secret-access-key` | *(required)* | Secret access key |
+| `AETHER_AUDIT_S3_SESSION_TOKEN` | `aether.audit.s3.session-token` | *(none)* | Session token for temporary credentials |
+| `AETHER_AUDIT_PREFIX` | `aether.audit.prefix` | `audit` | Object key prefix |
+| `AETHER_AUDIT_INSTANCE_ID` | `aether.audit.instance-id` | host name | Separates the chains of different replicas |
+| `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `aether.audit.max-records-per-file` | `10000` | Seals a file early at this many records |
+| `AETHER_AUDIT_BUFFER_CAPACITY` | `aether.audit.buffer-capacity` | `10000` | Records held in memory waiting to be written |
+| `AETHER_AUDIT_MAX_ATTEMPTS` | `aether.audit.max-attempts` | `4` | Upload attempts per file |
+| `AETHER_AUDIT_BACKOFF` | `aether.audit.backoff` | `PT1S` | First retry delay; doubles each retry |
+| `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | `aether.audit.capture-bodies-for-keys` | *(none)* | Comma-separated API key ids whose redacted bodies are exported |
+
+## CLI
+
+The [`aether` CLI](/docs/cli/) reads these from the environment of the machine it runs on, not the gateway's:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AETHER_URL` | `http://localhost:8080` | Gateway URL |
+| `AETHER_ADMIN_TOKEN` | *(none)* | Admin key; falls back to `AETHER_ADMIN_API_KEY` |
+| `AETHER_API_KEY` | *(none)* | API key written into client configuration by `aether setup` |
