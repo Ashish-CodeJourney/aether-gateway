@@ -145,7 +145,7 @@ public class ToolCallingSteps {
 
     @Then("the stream finishes with reason {string}")
     public void theStreamFinishesWithReason(String reason) {
-        JsonNode lastChoice = streamedChunks.getLast().get("choices").get(0);
+        JsonNode lastChoice = streamedChunks.reversed().stream().map(chunk -> chunk.path("choices").path(0)).filter(choice -> !choice.isMissingNode()).findFirst().orElseThrow();
         assertThat(lastChoice.get("finish_reason").asString()).isEqualTo(reason);
     }
 
@@ -172,7 +172,7 @@ public class ToolCallingSteps {
 
     private List<JsonNode> toolCallFragments() {
         return streamedChunks.stream()
-                .map(chunk -> chunk.get("choices").get(0).path("delta").path("tool_calls"))
+                .map(chunk -> chunk.path("choices").path(0).path("delta").path("tool_calls"))
                 .filter(JsonNode::isArray)
                 .flatMap(array -> array.valueStream())
                 .toList();
