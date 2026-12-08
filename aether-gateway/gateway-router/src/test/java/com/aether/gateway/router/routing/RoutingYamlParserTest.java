@@ -4,11 +4,114 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 
+import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
+import com.aether.gateway.core.domain.tiering.TierMode;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RoutingYamlParserTest {
 
     private final RoutingYamlParser parser = new RoutingYamlParser();
+
+    private static final String TIER_ROUTES = """
+            providers:
+              small:
+                baseUrl: http://localhost:8082
+              frontier:
+                baseUrl: http://localhost:8083
+            routes:
+              - alias: smart-cheap
+                chain:
+                  - { provider: small, model: small-model }
+              - alias: smart-strong
+                chain:
+                  - { provider: frontier, model: frontier-model }
+            """;
+
+    @Test
+    void parsesATieredRouteWithItsTierAliasesModeAndHeuristicThresholds() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    mode: shadow
+                    tiers:
+                      cheap: smart-cheap
+                      strong: smart-strong
+                    classifier:
+                      type: heuristic
+                      maxPromptChars: 500
+                      maxMessages: 3
+                """;
+
+        var tiering = parser.parse(yaml).routes().get("smart").tiering().orElseThrow();
+
+        assertThat(tiering.cheapAlias()).isEqualTo("smart-cheap");
+        assertThat(tiering.strongAlias()).isEqualTo("smart-strong");
+        assertThat(tiering.mode()).isEqualTo(TierMode.SHADOW);
+        assertThat(tiering.classifier()).isEqualTo(new HeuristicTierClassifier(500, 3));
+    }
+
+    @Test
+    void aTieredRouteDefaultsToActiveModeAndTheDefaultHeuristic() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: smart-cheap, strong: smart-strong }
+                """;
+
+        var tiering = parser.parse(yaml).routes().get("smart").tiering().orElseThrow();
+
+        assertThat(tiering.mode()).isEqualTo(TierMode.ACTIVE);
+        assertThat(tiering.classifier()).isEqualTo(HeuristicTierClassifier.defaults());
+    }
+
+    @Test
+    void aChainRouteHasNoTiering() {
+        assertThat(parser.parse(TIER_ROUTES).routes().get("smart-cheap").tiering()).isEmpty();
+    }
+
+    @Test
+    void refusesATieredRouteWhoseTierIsNotADefinedRoute() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: nowhere, strong: smart-strong }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("nowhere");
+    }
+
+    @Test
+    void refusesATieredRouteWhoseTierIsItselfTiered() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: smart-cheap, strong: smart-strong }
+                  - alias: smarter
+                    strategy: tiered
+                    tiers: { cheap: smart, strong: smart-strong }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'smart'");
+    }
+
+    @Test
+    void refusesAnUnknownRouteStrategy() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: lottery
+                    chain: []
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("lottery");
+    }
 
     @Test
     void parsesProviderBaseUrls() {
