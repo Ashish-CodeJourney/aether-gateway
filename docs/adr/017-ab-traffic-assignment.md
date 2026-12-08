@@ -32,8 +32,8 @@ store.
    `X-Aether-Session-Id` header with `sticky: session`, falling back to
    the key.
 4. **The arm is part of the request record.** `X-Aether-AB-Arm` on the
-   response, `ab_arm` in the request log (Flyway V17, SQLite lite schema
-   14), and `aether_gateway_ab_assignments_total{route, arm}`.
+   response, `ab_arm` in the request log (Flyway V16, SQLite lite schema
+   13), and `aether_gateway_ab_assignments_total{route, arm}`.
 
 ## Consequences
 
