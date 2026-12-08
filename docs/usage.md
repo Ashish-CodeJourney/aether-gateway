@@ -606,4 +606,4 @@ Docker Compose (above) is a complete, legitimate deployment target for a single 
 
 ## Embedding the gateway in a Spring Boot application
 
-To use routing, failover and resilience in-process instead of over HTTP, add `aether-spring-boot-starter`. See [Spring Boot starter](/docs/spring-boot-starter/).
+To use routing, failover and resilience in-process instead of over HTTP, add `aether-spring-boot-starter`. See [Spring Boot starter](/docs/spring-boot-starter/). The starter supports the same provider types as the gateway, including `bedrock-converse` and Vertex with `publisher: google`.
