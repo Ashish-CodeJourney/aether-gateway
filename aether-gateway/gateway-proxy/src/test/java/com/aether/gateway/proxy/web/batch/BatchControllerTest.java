@@ -333,6 +333,7 @@ class BatchControllerTest {
             assertThat(entry.outputTokens()).isEqualTo(500_000);
             assertThat(entry.costUsd()).isEqualByComparingTo(new BigDecimal("1.00"));
             assertThat(entry.status()).isEqualTo("OK");
+            assertThat(entry.cacheOutcome()).isEqualTo("BYPASS");
         });
         assertThat(fixture.quota()).containsExactly(new Reconciled(KEY_ID, "batch:" + outputFileId, 1_500_000));
     }
