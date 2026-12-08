@@ -213,6 +213,8 @@ guard work happens, when:
   output has no business being served a memoised answer.
 - Tools are present in the request - tool-calling responses are
   request-specific by nature.
+- Any message carries an image or document attachment
+  (`attachments_present`). See below.
 - The `X-Aether-No-Cache` header is present - an explicit per-request
   opt-out, honoured unconditionally and checked first (it wins even if
   temperature or tools would also have triggered a bypass).
@@ -220,6 +222,26 @@ guard work happens, when:
 A bypass is recorded as its own `CacheDecision` (`BYPASS`), distinct
 from `MISS`, so F4.9's per-request decision log can tell "the cache was
 never consulted" apart from "it was consulted and found nothing."
+
+### Why attachments bypass rather than being hashed
+
+Hashing the attachment bytes into the exact-match key was considered and
+rejected for this first version:
+
+- The semantic tier embeds text only. Two requests asking "what is in
+  this picture?" about different pictures embed identically, so a
+  semantic hit would hand one caller an answer about another caller's
+  image. Hashing would have to disable the semantic tier for these
+  requests anyway, leaving only exact repeats of the same bytes.
+- Attachments given by URL are never fetched by the gateway, so their
+  content (and whether it changed) is unknown; the URL is not a safe key.
+- Exact repeats of the same multimodal request are rare in practice, and
+  vision calls are where a wrong cached answer is hardest to notice.
+
+So requests with attachments are never looked up and never stored. If
+measured traffic shows real exact repeats, an exact-match-only key that
+includes a SHA-256 of each inline attachment can be added later without
+touching the semantic tier.
 
 ## Extended thinking and the exact-match key
 
