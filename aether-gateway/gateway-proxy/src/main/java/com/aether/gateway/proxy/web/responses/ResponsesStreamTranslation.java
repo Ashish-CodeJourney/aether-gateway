@@ -26,36 +26,41 @@ public final class ResponsesStreamTranslation {
     public record State(
             String responseId, String model, long createdAt, int sequence,
             String messageItemId, int messageOutputIndex, String text,
-            List<Call> calls, int nextOutputIndex, String finishReason, JsonNode usage) {
+            List<Call> calls, int nextOutputIndex, String finishReason, JsonNode usage, JsonNode aether) {
 
         State nextSequence() {
             return new State(responseId, model, createdAt, sequence + 1, messageItemId, messageOutputIndex, text, calls,
-                    nextOutputIndex, finishReason, usage);
+                    nextOutputIndex, finishReason, usage, aether);
         }
 
         State withText(String added) {
             return new State(responseId, model, createdAt, sequence, messageItemId, messageOutputIndex, text + added, calls,
-                    nextOutputIndex, finishReason, usage);
+                    nextOutputIndex, finishReason, usage, aether);
         }
 
         State withMessageOpened() {
             return new State(responseId, model, createdAt, sequence, "msg_" + responseId, nextOutputIndex, text, calls,
-                    nextOutputIndex + 1, finishReason, usage);
+                    nextOutputIndex + 1, finishReason, usage, aether);
         }
 
         State withCalls(List<Call> replaced, int outputIndex) {
             return new State(responseId, model, createdAt, sequence, messageItemId, messageOutputIndex, text, replaced,
-                    outputIndex, finishReason, usage);
+                    outputIndex, finishReason, usage, aether);
         }
 
         State withFinishReason(String reason) {
             return new State(responseId, model, createdAt, sequence, messageItemId, messageOutputIndex, text, calls,
-                    nextOutputIndex, reason, usage);
+                    nextOutputIndex, reason, usage, aether);
         }
 
         State withUsage(JsonNode latest) {
             return new State(responseId, model, createdAt, sequence, messageItemId, messageOutputIndex, text, calls,
-                    nextOutputIndex, finishReason, latest);
+                    nextOutputIndex, finishReason, latest, aether);
+        }
+
+        State withAether(JsonNode summary) {
+            return new State(responseId, model, createdAt, sequence, messageItemId, messageOutputIndex, text, calls,
+                    nextOutputIndex, finishReason, usage, summary);
         }
 
         Optional<Call> call(int index) {
@@ -77,7 +82,7 @@ public final class ResponsesStreamTranslation {
     }
 
     public static Step start(String responseId, String model, long createdAt) {
-        State initial = new State(responseId, model, createdAt, 0, null, -1, "", List.of(), 0, null, null);
+        State initial = new State(responseId, model, createdAt, 0, null, -1, "", List.of(), 0, null, null, null);
         return new Step(initial, List.of())
                 .then(state -> event(state, "response.created", node -> node.set("response", response(state, "in_progress"))))
                 .then(state -> event(state, "response.in_progress", node -> node.set("response", response(state, "in_progress"))));
@@ -94,9 +99,10 @@ public final class ResponsesStreamTranslation {
                     .put("message", chunk.path("error").path("message").asString("")));
         }
         State withUsage = chunk.hasNonNull("usage") ? state.withUsage(chunk.get("usage")) : state;
+        State withAether = chunk.hasNonNull("aether") ? withUsage.withAether(chunk.get("aether")) : withUsage;
         JsonNode choice = chunk.path("choices").path(0);
         String finishReason = choice.path("finish_reason").asString(null);
-        State withFinish = finishReason == null ? withUsage : withUsage.withFinishReason(finishReason);
+        State withFinish = finishReason == null ? withAether : withAether.withFinishReason(finishReason);
         Step afterText = textDelta(withFinish, choice.path("delta").path("content").asString(""));
         return choice.path("delta").path("tool_calls").valueStream()
                 .reduce(afterText, (step, toolCall) -> step.then(current -> toolCallDelta(current, toolCall)), (a, b) -> b);
@@ -200,6 +206,9 @@ public final class ResponsesStreamTranslation {
         state.calls().stream().map(ResponsesStreamTranslation::completedCall).forEach(output::add);
         response.put("output_text", state.text());
         response.set("usage", usage(state.usage()));
+        if (state.aether() != null) {
+            response.set("aether", state.aether());
+        }
         return response;
     }
 
