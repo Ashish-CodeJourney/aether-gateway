@@ -34,7 +34,9 @@ import java.util.stream.Stream;
  *   <li>{@code role: "tool"} turns become {@code tool_result} blocks in a
  *       user turn, with consecutive results merged into one turn: the API
  *       requires every result for an assistant turn's calls to arrive
- *       together in the very next user message.</li>
+ *       together in the very next user message;</li>
+ *   <li>attachments become {@code image}/{@code document} blocks placed
+ *       ahead of the turn's text, as Anthropic recommends.</li>
  * </ul>
  */
 final class AnthropicRequestTranslation {
@@ -163,9 +165,11 @@ final class AnthropicRequestTranslation {
         List<ThinkingBlock> replayable = message.thinkingBlocks().stream()
                 .filter(block -> block.isRedacted() || block.signature() != null)
                 .toList();
-        if (message.toolCalls().isEmpty() && replayable.isEmpty()) {
+        if (message.toolCalls().isEmpty() && replayable.isEmpty() && message.attachments().isEmpty()) {
             return new WireAnthropicMessage(message.role(), message.content());
         }
+        Stream<WireAnthropicRequestBlock> attachments = message.attachments().stream()
+                .map(WireAnthropicRequestBlock::attachment);
         Stream<WireAnthropicRequestBlock> thinking = replayable.stream()
                 .map(WireAnthropicRequestBlock::thinking);
         Stream<WireAnthropicRequestBlock> text = message.content().isEmpty()
@@ -173,7 +177,7 @@ final class AnthropicRequestTranslation {
                 : Stream.of(WireAnthropicRequestBlock.text(message.content()));
         Stream<WireAnthropicRequestBlock> toolUses = message.toolCalls().stream()
                 .map(AnthropicRequestTranslation::toToolUse);
-        return new WireAnthropicMessage(message.role(), Stream.of(thinking, text, toolUses).flatMap(blocks -> blocks).toList());
+        return new WireAnthropicMessage(message.role(), Stream.of(thinking, attachments, text, toolUses).flatMap(blocks -> blocks).toList());
     }
 
     private static WireAnthropicRequestBlock toToolUse(ToolCall call) {
