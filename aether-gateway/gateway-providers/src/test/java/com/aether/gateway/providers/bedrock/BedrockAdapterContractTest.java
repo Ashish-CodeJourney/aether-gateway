@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.sigv4.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.core.sigv4.SigV4Signer;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
@@ -47,6 +48,10 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     private static BedrockAdapter adapter(String baseUrl, AwsCredentials credentials) {
+        return adapter(baseUrl, AwsCredentialsProvider.fixed(credentials));
+    }
+
+    private static BedrockAdapter adapter(String baseUrl, AwsCredentialsProvider credentials) {
         return new BedrockAdapter(
                 new BedrockSettings("bedrock-test", baseUrl, "us-east-1", credentials, 4096),
                 Clock.fixed(NOW, ZoneOffset.UTC),
@@ -236,6 +241,53 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(error.httpStatus()).isEqualTo(400);
         assertThat(error.retryable()).isFalse();
+    }
+
+    @Test
+    void signsEachRequestWithTheCredentialsTheProviderCurrentlyResolves() throws InterruptedException {
+        var rotation = new java.util.concurrent.atomic.AtomicInteger();
+        var rotating = adapter(server.url("/").toString(), () -> java.util.Optional.of(
+                new AwsCredentials("ASIAROTATED" + rotation.incrementAndGet(), "secret", "token")));
+        server.enqueue(successResponse());
+        server.enqueue(successResponse());
+
+        rotating.invoke(request(false));
+        rotating.invoke(request(false));
+
+        assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).contains("Credential=ASIAROTATED1/");
+        assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).contains("Credential=ASIAROTATED2/");
+    }
+
+    @Test
+    void reportsAnUnreachableCredentialSourceAsARetryableAuthFailure() {
+        var unreachable = adapter(server.url("/").toString(), () -> {
+            throw new IllegalStateException("instance metadata unreachable");
+        });
+
+        var result = (ProviderResponse.ProviderError) unreachable.invoke(request(false));
+
+        assertThat(result.httpStatus()).isEqualTo(502);
+        assertThat(result.retryable()).isTrue();
+        assertThat(result.errorCode()).isEqualTo("provider_auth_unavailable");
+        assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
+    void failsAStreamRetryablyWhenTheCredentialSourceIsUnreachable() {
+        var unreachable = adapter(server.url("/").toString(), () -> {
+            throw new IllegalStateException("instance metadata unreachable");
+        });
+
+        Throwable failure = JdkFlowAdapter.flowPublisherToFlux(unreachable.invokeStreaming(request(true)))
+                .then()
+                .map(ignored -> (Throwable) new AssertionError("stream completed without an error"))
+                .onErrorResume(Mono::just)
+                .block(Duration.ofSeconds(10));
+
+        var error = (ProviderStreamException) failure;
+        assertThat(error.httpStatus()).isEqualTo(502);
+        assertThat(error.retryable()).isTrue();
+        assertThat(error.errorCode()).isEqualTo("provider_auth_unavailable");
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.sigv4.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
 import com.aether.gateway.core.sigv4.SigV4Signer;
@@ -54,7 +55,7 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
 
     private static BedrockConverseAdapter adapter(String baseUrl, AwsCredentials credentials) {
         return new BedrockConverseAdapter(
-                new BedrockSettings("bedrock-converse-test", baseUrl, "us-east-1", credentials, 4096),
+                new BedrockSettings("bedrock-converse-test", baseUrl, "us-east-1", AwsCredentialsProvider.fixed(credentials), 4096),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 RestClient.builder(),
                 WebClient.builder());
