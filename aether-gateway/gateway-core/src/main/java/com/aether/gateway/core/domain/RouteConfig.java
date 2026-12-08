@@ -1,17 +1,34 @@
 package com.aether.gateway.core.domain;
 
-import java.util.List;
+import com.aether.gateway.core.domain.tiering.TierPolicy;
 
-/** F2.3: a routing.yaml route entry, model alias to an ordered provider chain, plus F4.7's optional per-route cache config. */
-public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache) {
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * F2.3: a routing.yaml route entry, model alias to an ordered provider chain, plus F4.7's optional per-route cache config.
+ * Issue #28: a tiered route has no chain of its own; {@code tiering} names the cheap and strong routes it chooses between.
+ */
+public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering) {
     public RouteConfig {
         chain = List.copyOf(chain);
         if (cache == null) {
             cache = RouteCacheConfig.DISABLED;
         }
+        if (tiering == null) {
+            tiering = Optional.empty();
+        }
+    }
+
+    public RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache) {
+        this(alias, chain, cache, Optional.empty());
     }
 
     public RouteConfig(String alias, List<ChainMember> chain) {
         this(alias, chain, RouteCacheConfig.DISABLED);
+    }
+
+    public static RouteConfig tiered(String alias, TierPolicy policy) {
+        return new RouteConfig(alias, List.of(), RouteCacheConfig.DISABLED, Optional.of(policy));
     }
 }
