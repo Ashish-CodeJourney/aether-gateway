@@ -50,11 +50,13 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
     private final String apiKey;
     private final RestClient restClient;
     private final WebClient webClient;
+    private final OpenAiBatchClient batchClient;
 
     public OpenAiCompatibleAdapter(
             String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         this.providerName = providerName;
         this.apiKey = apiKey;
+        this.batchClient = new OpenAiBatchClient(providerName, baseUrl, apiKey, restBuilder.clone());
         var snakeCaseMapper = JsonMapper.builder()
                 .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
                 .build();
@@ -80,6 +82,11 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return providerName;
+    }
+
+    @Override
+    public java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+        return java.util.Optional.of(batchClient);
     }
 
     @Override
