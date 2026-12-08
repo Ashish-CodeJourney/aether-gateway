@@ -9,3 +9,9 @@ dependencies {
     testImplementation(libs.mockwebserver)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+tasks.test {
+    inputs.files(rootProject.file("../README.md"), rootProject.file("../docs/usage.md"))
+        .withPropertyName("providerSupportMatrices")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

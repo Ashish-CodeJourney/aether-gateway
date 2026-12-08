@@ -153,7 +153,7 @@ class ProviderSupportMatrixTest {
     }
 
     private static String rowKey(String label) {
-        return label.replace("`", "").replaceAll("\\[\\^?[^]]*]", "").replace("publisher ", "").trim().toLowerCase(Locale.ROOT);
+        return label.replace("`", "").replaceAll("\\[\\^?[^]]*]", "").replace("publisher ", "").replaceAll("\\(also [^)]*\\)", "").trim().toLowerCase(Locale.ROOT);
     }
 
     private static List<String> cells(String line) {
