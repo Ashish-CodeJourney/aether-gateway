@@ -143,6 +143,20 @@ response path:
   what makes `cache_savings_usd` meaningful as a genuine cost
   optimisation number rather than a notional one.
 
+## Batch usage
+
+Usage through the batch API (`/v1/batches`) is priced at the model's
+input and output prices less its `batchDiscount`, a fraction from `0`
+to `1` set per model in `cost-model.yaml`. Unset, it is `0.5`, the half
+price every provider with a batch API charges today:
+
+```
+batch_cost_usd = cost_usd(input_tokens, output_tokens) * (1 - batchDiscount)
+```
+
+A batch's tokens are summed from its results file and billed once, the
+first time that file is downloaded.
+
 ## `cache_savings_usd`: what a hit *would have* cost (F6.4)
 
 Same `CostCalculator.costUsd(...)` function, applied to the cached

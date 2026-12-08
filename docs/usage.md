@@ -297,6 +297,33 @@ Responses carry `X-Aether-Provider`, `X-Aether-Attempts` (every provider call ma
 
 Errors keep the gateway's RFC 9457 fields and add OpenAI's `error` object (`message`, `type`, `param`, `code`), so SDKs surface a real message.
 
+## Batch API
+
+Offline work (evaluations, backfills, classification) can go through a provider's batch API at about half the normal price, with the same keys, budgets and request log. The gateway speaks OpenAI's batch API, so `client.files.create(purpose="batch")` and `client.batches.create(...)` in any OpenAI SDK work against it:
+
+```bash
+# 1. Upload JSONL input. Every line's body.model is a route alias, and all lines must name the same one.
+curl http://localhost:8080/v1/files \
+  -H "Authorization: Bearer $AETHER_API_KEY" \
+  -F purpose=batch -F file=@input.jsonl
+# 2. Start the batch.
+curl http://localhost:8080/v1/batches \
+  -H "Authorization: Bearer $AETHER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"input_file_id": "file-...", "endpoint": "/v1/chat/completions", "completion_window": "24h"}'
+# 3. Poll it; once it is completed it has an output_file_id.
+curl http://localhost:8080/v1/batches/batch_... -H "Authorization: Bearer $AETHER_API_KEY"
+# 4. Download the results (OpenAI's batch output format, one JSON object per line).
+curl http://localhost:8080/v1/files/file-.../content -H "Authorization: Bearer $AETHER_API_KEY"
+```
+
+`POST /v1/batches/{id}/cancel` cancels a batch.
+
+- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `groq`, `openai-compatible`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
+- **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`.
+- **Billing.** Usage is counted when the results file is first downloaded: the tokens are added to the key's monthly token budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the summed tokens and the cost at batch prices. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading again does not charge again.
+
+Not there yet: the Anthropic Message Batches API (`/v1/messages/batches`) and batch adapters for Anthropic, Gemini, Vertex and Bedrock; reserving the estimated tokens when a batch is submitted (a batch is not checked against the remaining budget up front); a background poller (a batch's status is refreshed when you retrieve it); listing batches (`GET /v1/batches`) and an admin and console view; batch metrics.
+
 ## Authentication
 
 An `Authorization: Bearer <api-key>` header attaches the request to a real API key - its own rate limit, concurrency cap, and monthly token budget apply, and usage is attributed to it in the request log and cost dashboard.

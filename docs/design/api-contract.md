@@ -113,6 +113,15 @@ failover chain as chat. Embeddings are never cached. Responses carry
 `X-Aether-Quota-Remaining`. See the
 [Usage guide](../usage.md) for the supported providers.
 
+### Batch API: `POST /v1/files`, `POST /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/cancel`, `GET /v1/files/{id}/content`
+
+OpenAI's batch API. Uploaded JSONL names a route alias in every line's
+`body.model`; the gateway pins the batch to the first provider in that
+route with a batch API, rewrites the model, and hands out its own file
+and batch ids, owned by the uploading API key (any other key gets
+`404`). Results are billed at batch prices on first download. See the
+[Usage guide](../usage.md#batch-api).
+
 ## Custom request headers
 
 | Header | Effect |
