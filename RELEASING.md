@@ -62,7 +62,7 @@ Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials
    docker pull ashishvaghelaa/aether-gateway-proxy:X.Y.Z
    docker run --rm -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_check ashishvaghelaa/aether-gateway-proxy:lite
    ```
-   Send the README quickstart request to the lite container and expect `Echo: hello`. Check the CLI in the image with `docker exec <container> aether --version`, and that the release lists `aether-cli-X.Y.Z.tar.gz` and its `.sha256` (`gh release view vX.Y.Z`).
+   Send the README quickstart request to the lite container and expect `Echo: hello`. Check the CLI in the image with `docker exec <container> aether --version`: it must print `aether X.Y.Z`, the release version. Unpack the release tarball and check its `aether --version` prints the same. Also check that the release lists `aether-cli-X.Y.Z.tar.gz` and its `.sha256` (`gh release view vX.Y.Z`).
 
 ## If the tag's CI run fails
 

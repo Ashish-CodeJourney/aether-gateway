@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 @Command(
         name = "aether",
         mixinStandardHelpOptions = true,
-        version = "aether 0.1.0",
+        versionProvider = BuildVersion.class,
         description = "Operate an Aether Gateway through its admin API.",
         subcommands = {
                 CommandLine.HelpCommand.class,
