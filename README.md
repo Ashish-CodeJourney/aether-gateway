@@ -257,9 +257,12 @@ All ADRs are on the [docs site](https://ashish-codejourney.github.io/aether-gate
 
 ## Roadmap
 
+Done:
+
+- **Spring Boot starter** (`aether-spring-boot-starter`): routing, failover and resilience in-process inside an existing Spring application, configured from `aether.*` properties and `routing.yaml`. See [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/). Redis/Postgres adapters, automatic cache and cost composition, and Maven Central publishing are follow-ups.
+
 Planned:
 
-- **Spring Boot starter** for embedding the gateway in an existing Spring application.
 - **Entity guard improvements**: negation, spelled-out numbers, units and common opposites are done. Next are a held-out adversarial set measured with embeddings, and a model-based check (NER or a cross-encoder re-ranker) for opposites and common nouns that a word list can't cover.
 
 ## Non-goals
