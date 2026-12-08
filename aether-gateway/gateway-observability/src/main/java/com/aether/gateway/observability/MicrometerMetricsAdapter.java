@@ -2,6 +2,7 @@ package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.mcp.McpCallOutcome;
+import com.aether.gateway.core.domain.injection.InjectionMode;
 import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.domain.pii.PiiMode;
 import com.aether.gateway.core.port.MetricsPort;
@@ -85,6 +86,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     public void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action) {
         detections.forEach((category, count) -> Counter.builder("aether_gateway_pii_detections_total")
                 .tags("category", category.name().toLowerCase(Locale.ROOT), "action", action.wireName())
+                .register(registry)
+                .increment(count));
+    }
+
+    @Override
+    public void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
+        detections.forEach((rule, count) -> Counter.builder("aether_gateway_tool_result_injection_total")
+                .tags("rule", rule, "action", action.wireName())
                 .register(registry)
                 .increment(count));
     }
