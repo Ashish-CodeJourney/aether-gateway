@@ -46,12 +46,29 @@ failed); a failure after it ends the stream with a final
 `data: {"error": {...}}` event and no `[DONE]`. Token usage for a stream
 is the usage the provider reports at the end of it.
 
+A stream that completes normally ends with a cost summary chunk just
+before `[DONE]`: a `chat.completion.chunk` with `choices: []`, the
+provider's final `usage` repeated (when it reported one), and a vendor
+`aether` object - `cost_usd`, `session_cost_usd` (only for a request in a
+session), `provider_cache_read_tokens` and `provider_cache_write_tokens`.
+These are the values the `X-Aether-Cost-USD`,
+`X-Aether-Session-Cost-USD` and `X-Aether-Provider-Cache-*-Tokens`
+headers carry on a non-streamed response, which a stream cannot send
+because its headers precede the provider's usage. The cost is computed
+from the provider's final usage before the chunk is written. The chunk
+uses no SSE `event:` name: the OpenAI Python SDK treats a named event
+other than `error`/`thread.*` as a different payload shape, while unknown
+JSON fields on an ordinary chunk are kept as extras (Python) or passed
+through (JS), so the official SDKs keep working unchanged. A stream that
+fails or is cancelled has no summary chunk.
+
 ### `POST /v1/responses` (OpenAI Responses API)
 
 Stateless subset of OpenAI's Responses API, translated into the chat
 pipeline like `/v1/messages`: `input`, `instructions`, function tools,
 `tool_choice`, sampling, `max_output_tokens`, `reasoning.effort` and
-streaming events. `store: true`, `previous_response_id` and hosted tools
+streaming events (the streamed cost summary is set on the final
+`response.completed` / `response.incomplete` event's `response.aether`). `store: true`, `previous_response_id` and hosted tools
 are refused with `400`. Errors use OpenAI's `{"error": {...}}` shape. See
 the [Usage guide](../usage.md#openai-responses-api).
 
@@ -60,7 +77,8 @@ the [Usage guide](../usage.md#openai-responses-api).
 Anthropic Messages API request and response shape, including SSE
 streaming (`message_start`, `ping`, `content_block_start`,
 `content_block_delta`, `content_block_stop`, `message_delta`,
-`message_stop`, `error`). Authenticated with `x-api-key` or
+`message_stop`, `error`); the streamed cost summary is set on
+`message_delta` as a vendor `aether` field. Authenticated with `x-api-key` or
 `Authorization: Bearer`. Translated into the same internal request as
 `/v1/chat/completions`, so routing, failover, quotas, caching and every
 `X-Aether-*` response header apply unchanged. Errors use Anthropic's
@@ -107,7 +125,7 @@ failover chain as chat. Embeddings are never cached. Responses carry
 | `X-Aether-Provider` | Provider that actually served the request |
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included) |
 | `X-Aether-Failover-Chain` | Every provider tried, in order, comma-separated (absent when there is nothing to report) |
-| `X-Aether-Cost-USD` | Cost of this request; `0` for a cache hit, absent on a streamed miss |
+| `X-Aether-Cost-USD` | Cost of this request; `0` for a cache hit, absent on a streamed miss (whose final chunk carries `aether.cost_usd`) |
 | `X-Aether-Quota-Remaining` | Tokens remaining this budget period |
 | `X-Aether-Prompt-Version` | Prompt version that served the request, when one was referenced |
 
