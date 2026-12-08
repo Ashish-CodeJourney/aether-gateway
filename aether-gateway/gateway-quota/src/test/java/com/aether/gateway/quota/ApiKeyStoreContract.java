@@ -151,6 +151,14 @@ public abstract class ApiKeyStoreContract {
     }
 
     @Test
+    void lookupCarriesTheKeysTagsSoPolicyRulesCanMatchOnThem() {
+        CreatedApiKey created = store().admin().create("tagged-key", List.of("team:research", "env:prod"), null, null, null, null);
+
+        assertThat(store().lookup().findByRawKey(created.rawKey()).orElseThrow().tags())
+                .containsExactlyInAnyOrder("team:research", "env:prod");
+    }
+
+    @Test
     void aKeyWithoutAReasoningBudgetCapHasNone() {
         CreatedApiKey created = store().admin().create("uncapped-key", List.of(), null, null, null, null);
 
