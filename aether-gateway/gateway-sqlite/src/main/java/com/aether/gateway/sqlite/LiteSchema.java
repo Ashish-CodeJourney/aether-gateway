@@ -154,6 +154,36 @@ public final class LiteSchema {
             new SqliteMigration(11, """
                     ALTER TABLE request_log ADD COLUMN tier TEXT;
                     ALTER TABLE request_log ADD COLUMN tier_classified TEXT;
+                    """),
+            new SqliteMigration(12, """
+                    CREATE TABLE batch_file (
+                        id               TEXT PRIMARY KEY,
+                        api_key_id       TEXT NOT NULL,
+                        provider         TEXT NOT NULL,
+                        provider_file_id TEXT NOT NULL,
+                        purpose          TEXT NOT NULL,
+                        route_alias      TEXT NOT NULL,
+                        model            TEXT NOT NULL,
+                        usage_claimed    INTEGER NOT NULL DEFAULT 0,
+                        created_at       TEXT NOT NULL
+                    );
+                    CREATE TABLE batch_job (
+                        id                TEXT PRIMARY KEY,
+                        api_key_id        TEXT NOT NULL,
+                        provider          TEXT NOT NULL,
+                        provider_batch_id TEXT NOT NULL,
+                        route_alias       TEXT NOT NULL,
+                        model             TEXT NOT NULL,
+                        endpoint          TEXT NOT NULL,
+                        input_file_id     TEXT NOT NULL,
+                        output_file_id    TEXT,
+                        status            TEXT NOT NULL,
+                        total_count       INTEGER NOT NULL,
+                        completed_count   INTEGER NOT NULL,
+                        failed_count      INTEGER NOT NULL,
+                        created_at        TEXT NOT NULL
+                    );
+                    CREATE INDEX batch_job_key_created ON batch_job (api_key_id, created_at);
                     """));
 
     private LiteSchema() {
