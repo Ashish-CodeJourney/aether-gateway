@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.ollama;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import tools.jackson.databind.JsonNode;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.providers.StreamFailures;
@@ -64,6 +65,8 @@ import java.util.stream.IntStream;
  */
 public class OllamaAdapter implements ProviderAdapter {
 
+    private static final AttachmentSupport ATTACHMENTS = new AttachmentSupport(false, false, false);
+
     private static final JsonMapper FORMAT_JSON = JsonMapper.builder().build();
 
     private final String providerName;
@@ -107,6 +110,10 @@ public class OllamaAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         Optional<String> unsupportedToolChoice = OllamaToolTranslation.unsupportedToolChoice(providerName, request.toolChoice());
         if (unsupportedToolChoice.isPresent()) {
             return new ProviderResponse.ProviderError(OllamaToolTranslation.TOOL_CHOICE_NOT_SUPPORTED, unsupportedToolChoice.get(), 400, false);
@@ -130,6 +137,11 @@ public class OllamaAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         Optional<String> unsupportedToolChoice = OllamaToolTranslation.unsupportedToolChoice(providerName, request.toolChoice());
         if (unsupportedToolChoice.isPresent()) {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(

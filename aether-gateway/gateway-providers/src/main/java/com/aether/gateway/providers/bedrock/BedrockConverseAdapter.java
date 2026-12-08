@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -21,6 +22,8 @@ import java.util.concurrent.Flow;
 
 public class BedrockConverseAdapter implements ProviderAdapter {
 
+    private static final AttachmentSupport ATTACHMENTS = AttachmentSupport.INLINE_ONLY;
+
     private final BedrockSettings settings;
     private final Clock clock;
     private final RestClient restClient;
@@ -40,6 +43,10 @@ public class BedrockConverseAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         Optional<ConverseTranslation.Refusal> refusal = ConverseTranslation.refusal(request);
         if (refusal.isPresent()) {
             return new ProviderResponse.ProviderError(refusal.get().errorCode(), refusal.get().message(), 400, false);
@@ -71,6 +78,11 @@ public class BedrockConverseAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         Optional<ConverseTranslation.Refusal> refusal = ConverseTranslation.refusal(request);
         if (refusal.isPresent()) {
             return failed(new ProviderStreamException(400, refusal.get().errorCode(), refusal.get().message(), false));
