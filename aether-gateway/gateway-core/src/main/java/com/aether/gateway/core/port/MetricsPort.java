@@ -27,4 +27,8 @@ public interface MetricsPort {
     void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action);
 
     void recordMcpToolCall(String server, String tool, McpCallOutcome outcome, Duration duration);
+
+    /** Issue #35: bytes of older bulky content a key's trim-mode payload limits replaced with placeholders. */
+    default void recordPayloadTrimmed(long bytes) {
+    }
 }
