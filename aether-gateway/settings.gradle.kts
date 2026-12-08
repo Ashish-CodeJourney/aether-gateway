@@ -22,6 +22,7 @@ include(
     "mock-provider",
     "gateway-acceptance-tests",
     "gateway-cli",
+    "aether-spring-boot-starter",
 )
 
 dependencyResolutionManagement {

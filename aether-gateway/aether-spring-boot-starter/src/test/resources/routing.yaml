@@ -1,0 +1,8 @@
+providers:
+  echo:
+    type: echo
+routes:
+  - alias: echo
+    chain:
+      - provider: echo
+        model: echo-1
