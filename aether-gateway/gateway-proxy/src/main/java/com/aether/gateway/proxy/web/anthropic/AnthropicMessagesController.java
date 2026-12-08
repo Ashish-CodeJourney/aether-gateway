@@ -1,6 +1,11 @@
 package com.aether.gateway.proxy.web.anthropic;
 
+import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.core.port.TokenCountUseCase;
+import com.aether.gateway.proxy.web.ChatCompletionDtoMapper;
 import com.aether.gateway.proxy.web.ChatCompletionController;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatCompletionResponseDto;
@@ -20,24 +25,38 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
 public class AnthropicMessagesController {
 
+    static final String TOKEN_COUNT_HEADER = "X-Aether-Token-Count";
+    private static final String PROVIDER_HEADER = "X-Aether-Provider";
+
     private final ChatCompletionController chatCompletionController;
     private final ApiKeyLookupPort apiKeyLookupPort;
+    private final QuotaPort quotaPort;
+    private final TokenCountUseCase tokenCountUseCase;
+    private final ChatCompletionDtoMapper mapper;
     private final boolean allowAnonymous;
 
     public AnthropicMessagesController(
             ChatCompletionController chatCompletionController,
             ApiKeyLookupPort apiKeyLookupPort,
+            QuotaPort quotaPort,
+            TokenCountUseCase tokenCountUseCase,
+            ChatCompletionDtoMapper mapper,
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous) {
         this.chatCompletionController = chatCompletionController;
         this.apiKeyLookupPort = apiKeyLookupPort;
+        this.quotaPort = quotaPort;
+        this.tokenCountUseCase = tokenCountUseCase;
+        this.mapper = mapper;
         this.allowAnonymous = allowAnonymous;
     }
 
@@ -56,19 +75,53 @@ public class AnthropicMessagesController {
                 .map(response -> toAnthropic(response, request.model()));
     }
 
+    /**
+     * Asks the route's first healthy provider with a counting API for the
+     * real count; otherwise answers with the gateway's rough estimate.
+     * {@value #TOKEN_COUNT_HEADER} says which one the caller got. A known
+     * key's call counts toward its request rate limit but reserves and
+     * reconciles zero tokens, so it never consumes token quota.
+     */
     @PostMapping("/v1/messages/count_tokens")
-    public ResponseEntity<Object> countTokens(
+    public Mono<ResponseEntity<Object>> countTokens(
             @RequestHeader(value = "x-api-key", required = false) String apiKey,
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestBody JsonNode body) {
-        if (!allowAnonymous && !isKnownKey(bearer(apiKey, authorization))) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(AnthropicErrorDto.of("authentication_error", "A valid API key is required."));
+        Optional<ApiKeyContext> key = knownKey(bearer(apiKey, authorization));
+        if (!allowAnonymous && key.isEmpty()) {
+            return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(AnthropicErrorDto.of("authentication_error", "A valid API key is required.")));
         }
-        int inputTokens = AnthropicRequestTranslation.toChatRequest(body).messages().stream()
-                .mapToInt(AnthropicMessagesController::estimatedTokens)
-                .sum();
-        return ResponseEntity.ok(Map.of("input_tokens", inputTokens));
+        ChatCompletionRequestDto request = AnthropicRequestTranslation.toChatRequest(body);
+        return Mono.fromCallable(() -> countWithinRateLimit(key, request)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private ResponseEntity<Object> countWithinRateLimit(Optional<ApiKeyContext> key, ChatCompletionRequestDto request) {
+        if (key.isEmpty()) {
+            return count(request);
+        }
+        String requestId = UUID.randomUUID().toString();
+        if (quotaPort.checkAndReserve(key.get(), requestId, 0) instanceof QuotaDecision.Rejected rejected) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(AnthropicErrorDto.of("rate_limit_error", "Request rejected by quota: " + rejected.reason()));
+        }
+        try {
+            return count(request);
+        } finally {
+            quotaPort.reconcile(key.get().keyId(), requestId, 0);
+            quotaPort.releaseConcurrencySlot(key.get().keyId(), requestId);
+        }
+    }
+
+    private ResponseEntity<Object> count(ChatCompletionRequestDto request) {
+        return tokenCountUseCase.countInputTokens(mapper.toDomain(request))
+                .map(counted -> ResponseEntity.ok()
+                        .header(TOKEN_COUNT_HEADER, "provider")
+                        .header(PROVIDER_HEADER, counted.provider())
+                        .<Object>body(Map.of("input_tokens", counted.inputTokens())))
+                .orElseGet(() -> ResponseEntity.ok()
+                        .header(TOKEN_COUNT_HEADER, "estimate")
+                        .body(Map.of("input_tokens", estimatedTokens(request))));
     }
 
     @ExceptionHandler(ServerWebInputException.class)
@@ -77,13 +130,19 @@ public class AnthropicMessagesController {
                 .body(AnthropicErrorDto.of("invalid_request_error", "The request body is not valid JSON or is missing."));
     }
 
+    private static int estimatedTokens(ChatCompletionRequestDto request) {
+        return request.messages().stream().mapToInt(AnthropicMessagesController::estimatedTokens).sum();
+    }
+
     private static int estimatedTokens(ChatMessageDto message) {
         return Math.max(1, message.content() == null ? 0 : message.content().length() / 4);
     }
 
-    private boolean isKnownKey(String authorization) {
-        return authorization != null
-                && apiKeyLookupPort.findByRawKey(authorization.substring("Bearer ".length())).isPresent();
+    private Optional<ApiKeyContext> knownKey(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return Optional.empty();
+        }
+        return apiKeyLookupPort.findByRawKey(authorization.substring("Bearer ".length()));
     }
 
     private static String bearer(String apiKey, String authorization) {

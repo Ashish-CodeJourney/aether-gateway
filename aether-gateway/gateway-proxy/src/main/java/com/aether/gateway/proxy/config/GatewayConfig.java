@@ -11,6 +11,7 @@ import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.EmbeddingUseCase;
+import com.aether.gateway.core.port.TokenCountUseCase;
 import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.ModelCatalogUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
@@ -38,6 +39,7 @@ import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
 import com.aether.gateway.router.RouterBreakerStatus;
 import com.aether.gateway.router.RouterModelCatalog;
 import com.aether.gateway.router.resilience.BreakerHintGateway;
+import com.aether.gateway.router.resilience.ChainTokenCounter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
@@ -268,6 +270,12 @@ public class GatewayConfig {
                 1,
                 Duration.ofSeconds(10),
                 breakerHintGateway.getIfAvailable());
+    }
+
+    @Bean
+    public TokenCountUseCase tokenCountUseCase(
+            RoutingPolicyRepository routingPolicyRepository, CircuitBreakerRegistry circuitBreakerRegistry) {
+        return new ChainTokenCounter(routingPolicyRepository, circuitBreakerRegistry);
     }
 
     @Bean
