@@ -22,6 +22,9 @@ import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockConverseAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
+import com.aether.gateway.providers.cloudauth.AwsDefaultCredentialChain;
+import com.aether.gateway.providers.vertex.AccessTokens;
+import com.aether.gateway.providers.vertex.GoogleApplicationDefaultCredentials;
 import com.aether.gateway.providers.vertex.ServiceAccountKey;
 import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
 import com.aether.gateway.providers.vertex.ServiceAccountTokenSource;
@@ -175,11 +178,11 @@ public class GatewayConfig {
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            AwsCredentialsProvider.fixed(awsCredentials(providerConfig.cloud())), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            AwsCredentialsProvider.fixed(awsCredentials(providerConfig.cloud())), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
@@ -197,6 +200,12 @@ public class GatewayConfig {
         };
     }
 
+    private static AwsCredentialsProvider awsCredentialsProvider(CloudSettings cloud) {
+        return cloud.usesDefaultChain()
+                ? AwsDefaultCredentialChain.standard(System.getenv(), Path.of(System.getProperty("user.home")), Clock.systemUTC())
+                : AwsCredentialsProvider.fixed(awsCredentials(cloud));
+    }
+
     private static AwsCredentials awsCredentials(CloudSettings cloud) {
         String accessKeyId = envOrNull(cloud.awsAccessKeyIdEnvVar());
         String secretAccessKey = envOrNull(cloud.awsSecretAccessKeyEnvVar());
@@ -206,7 +215,11 @@ public class GatewayConfig {
         return new AwsCredentials(accessKeyId, secretAccessKey, envOrNull(cloud.awsSessionTokenEnvVar()));
     }
 
-    private static ServiceAccountTokenSource vertexTokens(CloudSettings cloud) {
+    private static AccessTokens vertexTokens(CloudSettings cloud) {
+        if (cloud.usesDefaultChain()) {
+            return GoogleApplicationDefaultCredentials.standard(System.getenv(), Path.of(System.getProperty("user.home")),
+                    TokenEndpointPolicy.fromSetting(System.getenv(TokenEndpointPolicy.SETTING)), Clock.systemUTC());
+        }
         String serviceAccount = envOrNull(cloud.serviceAccountEnvVar());
         if (serviceAccount == null) {
             return null;
