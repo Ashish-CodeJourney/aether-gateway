@@ -19,11 +19,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.List;
 
@@ -53,6 +56,31 @@ class AetherAutoConfigurationTest {
                             assertThat(completion.response().choices().getFirst().message().content())
                                     .isEqualTo("served by fallback");
                         });
+                    });
+        }
+    }
+
+    @Test
+    void streamsCompletionsFromAnHttpProvider() throws IOException {
+        try (MockWebServer primary = new MockWebServer(); MockWebServer fallback = new MockWebServer()) {
+            primary.enqueue(new MockResponse().setResponseCode(200).setHeader("Content-Type", "text/event-stream").setBody("""
+                    data: {"id":"s-1","object":"chat.completion.chunk","created":1700000000,"model":"m1","choices":[{"index":0,"delta":{"content":"streamed"},"finish_reason":null}]}
+
+                    data: {"id":"s-1","object":"chat.completion.chunk","created":1700000000,"model":"m1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+                    data: [DONE]
+
+                    """));
+            Path routing = writeRouting(primary, fallback);
+
+            runner.withPropertyValues("aether.routing.location=file:" + routing)
+                    .run(context -> {
+                        List<ProviderResponse.StreamChunk> chunks = Flux.from(JdkFlowAdapter.flowPublisherToFlux(
+                                        context.getBean(ChatStreamUseCase.class).stream(chat("smart"))))
+                                .collectList()
+                                .block(Duration.ofSeconds(10));
+
+                        assertThat(chunks).extracting(ProviderResponse.StreamChunk::deltaContent).contains("streamed");
                     });
         }
     }
