@@ -22,8 +22,10 @@ spring:
     # relying on WebFlux's own 256KB default - 1MB comfortably covers
     # MAX_MESSAGES (100, ChatCompletionRequest) worth of realistic chat
     # content while still bounding how much of a single request this
-    # process will buffer in memory.
-    max-in-memory-size: 1MB
+    # process will buffer in memory. Raised to 16MB so a request can carry
+    # base64 images and documents up to aether.attachments.max-bytes
+    # (10 MiB decoded, about 13.4MB encoded) and still get the clear 413.
+    max-in-memory-size: ${AETHER_MAX_REQUEST_BODY:16MB}
   datasource:
     url: ${GATEWAY_DB_URL:jdbc:postgresql://localhost:5432/aether}
     username: ${GATEWAY_DB_USER:postgres}
@@ -70,6 +72,9 @@ management:
       probability: 1.0
 
 aether:
+  attachments:
+    # Decoded bytes of inline images/documents one request may carry; over it, 413 attachments_too_large.
+    max-bytes: ${AETHER_ATTACHMENTS_MAX_BYTES:10485760}
   telemetry:
     genai:
       capture-content: ${AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT:false}
