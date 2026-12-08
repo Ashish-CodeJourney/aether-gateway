@@ -677,6 +677,45 @@ Not yet available: matching on the resolved provider or region, other request pa
 
 Grafana (`http://localhost:3000` under Docker Compose) ships with a pre-provisioned dashboard: request rate by route, p50/p95/p99 latency by provider, cache hit rate over time, cumulative spend vs. spend avoided, circuit breaker state timeline, in-flight streams, top API keys by cost, and error rate by provider. A "GenAI" row adds token usage by model and p50/p95/p99 GenAI operation duration from the `gen_ai_*` histograms. Prometheus (`http://localhost:9090`) scrapes `/actuator/prometheus` directly if you'd rather query the raw metrics yourself.
 
+### Health checks
+
+`GET /healthz` answers `200` with the plain-text body `ok` whenever the HTTP server is up. It checks nothing else and needs no API key. The gateway image's Docker `HEALTHCHECK` calls it.
+
+`GET /actuator/health` is Spring Boot's health endpoint. It reports `UP` or `DOWN` from the registered health indicators (in full mode these include the Postgres and Redis connections) with details hidden. Its `/actuator/health/liveness` and `/actuator/health/readiness` groups are what the Kubernetes manifests probe; readiness turns `DOWN` as soon as graceful shutdown starts, so a draining pod leaves the Service before it stops accepting connections. Use `/healthz` for a simple "is the process serving" check and the actuator endpoints when the answer should depend on the gateway's state.
+
+### Metrics reference
+
+Every metric the gateway registers, as Prometheus names them at `/actuator/prometheus`. Timers are exported in seconds as `_seconds_count`, `_seconds_sum` and `_seconds_max`, plus quantiles or buckets where noted. Spring Boot's own JVM, HTTP server and process metrics are exported too and are not listed here.
+
+| Prometheus name | Type | Labels | Meaning |
+|---|---|---|---|
+| `aether_gateway_requests_total` | counter | `provider`, `model`, `route`, `cache_outcome`, `status` | Completed chat requests |
+| `aether_gateway_request_duration_seconds` | timer (p50, p95, p99 quantiles) | `provider`, `model`, `route`, `cache_outcome`, `status` | End-to-end request latency |
+| `aether_gateway_input_tokens_total` | counter | `provider`, `model`, `route`, `cache_outcome`, `status` | Input tokens billed |
+| `aether_gateway_output_tokens_total` | counter | `provider`, `model`, `route`, `cache_outcome`, `status` | Output tokens billed |
+| `aether_gateway_cost_usd_total` | counter | `provider`, `model`, `api_key` | Spend in USD from `cost-model.yaml` |
+| `aether_gateway_savings_usd_total` | counter | `provider`, `model`, `api_key` | Spend avoided by gateway cache hits |
+| `aether_gateway_provider_cache_savings_usd_total` | counter | `provider`, `model`, `api_key` | Spend avoided by provider prompt caching |
+| `aether_gateway_provider_cache_read_tokens_total` | counter | `provider`, `model`, `route`, `cache_outcome`, `status` | Input tokens the provider read from its prompt cache |
+| `aether_gateway_provider_cache_write_tokens_total` | counter | `provider`, `model`, `route`, `cache_outcome`, `status` | Input tokens the provider wrote to its prompt cache |
+| `aether_gateway_unpriced_requests_total` | counter | `provider`, `model` | Requests served by a model with no price in `cost-model.yaml` |
+| `aether_gateway_breaker_state` | gauge | `provider`, `model`, `state` (`CLOSED`, `OPEN`, `HALF_OPEN`) | `1` for the circuit breaker's current state, `0` for the others. Refreshed every 5 seconds |
+| `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
+| `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
+| `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
+| `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
+| `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
+| `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
+| `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
+| `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
+| `aether_audit_records_exported_total` | counter | none | Records written to the audit bucket |
+| `aether_audit_records_failed_total` | counter | `reason` (`upload`, `buffer_full`) | Audit records dropped |
+| `gen_ai_client_operation_duration_seconds` | timer (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `error_type` | OpenTelemetry GenAI operation duration |
+| `gen_ai_client_token_usage__token_` | distribution summary (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `gen_ai_token_type` | OpenTelemetry GenAI token usage per operation (`input`, and `output` for chat) |
+
+The audit counters exist only when audit export is enabled.
+
 ### OpenTelemetry GenAI traces
 
 Every chat request produces a client span named `chat {model}` that follows the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): `gen_ai.operation.name`, `gen_ai.provider.name` (and the older `gen_ai.system`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons` and `gen_ai.request.temperature`. Aether adds `aether.cost_usd`, `aether.cache.status`, `aether.failover.attempt_count`, `aether.failover.chain` and `aether.status`. Each provider call the request made gets a child span, `attempt {provider}`, that starts when the call starts and ends when it ends, with `aether.failover.attempt` (1-based, counted across retries and failovers), `aether.upstream.model`, `aether.attempt.outcome` (`served`, `failed_over` or `failed`) and, for a failed attempt, `error.type`. Streamed responses take `gen_ai.response.finish_reasons` from the final chunk. `POST /v1/embeddings` produces an `embeddings {model}` span and input token usage.
