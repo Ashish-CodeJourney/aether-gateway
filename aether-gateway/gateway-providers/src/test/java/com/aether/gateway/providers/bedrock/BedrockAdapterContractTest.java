@@ -304,4 +304,28 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
             assertThat(error.errorCode()).isEqualTo("response_format_not_supported");
         });
     }
+
+    @Test
+    void countsInputTokensWithTheSignedCountTokensApiWrappingTheInvokeModelBody() throws InterruptedException {
+        server.enqueue(jsonResponse(200, "{\"inputTokens\": 88}"));
+
+        var count = adapter.countInputTokens(request(false));
+
+        assertThat(count).hasValue(88);
+        RecordedRequest recorded = server.takeRequest(5, TimeUnit.SECONDS);
+        assertThat(recorded.getPath()).isEqualTo("/model/anthropic.claude-sonnet-4-5-20250929-v1%3A0/count-tokens");
+        assertThat(recorded.getHeader("Authorization")).startsWith("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261130/us-east-1/bedrock/aws4_request");
+        JsonNode body = JSON.readTree(recorded.getBody().readUtf8());
+        JsonNode invokeModelBody = JSON.readTree(java.util.Base64.getDecoder().decode(body.at("/input/invokeModel/body").asString()));
+        assertThat(invokeModelBody.get("anthropic_version").asString()).isEqualTo("bedrock-2023-05-31");
+        assertThat(invokeModelBody.get("system").asString()).isEqualTo("Be brief.");
+    }
+
+    @Test
+    void reportsNoCountWithoutCallingAwsWhenNoCredentialsAreConfigured() {
+        var unconfigured = adapter(server.url("/").toString(), null);
+
+        assertThat(unconfigured.countInputTokens(request(false))).isEmpty();
+        assertThat(server.getRequestCount()).isZero();
+    }
 }
