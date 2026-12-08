@@ -7,7 +7,7 @@ package com.aether.gateway.core.domain;
  */
 public record AttachmentLimit(long maxBytes) {
 
-    public static final long DEFAULT_MAX_BYTES = 20L * 1024 * 1024;
+    public static final long DEFAULT_MAX_BYTES = 10L * 1024 * 1024;
 
     public AttachmentLimit {
         if (maxBytes <= 0) {
