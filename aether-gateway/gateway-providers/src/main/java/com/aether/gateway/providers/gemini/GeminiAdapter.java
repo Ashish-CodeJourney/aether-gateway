@@ -28,7 +28,10 @@ import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.concurrent.Flow;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import java.util.stream.IntStream;
 
 /**
@@ -96,6 +99,27 @@ public class GeminiAdapter implements ProviderAdapter {
             return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, GeminiMessages.isRetryable(status));
         } catch (RestClientException e) {
             return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+        }
+    }
+
+    /** Wraps the full generateContent request so system instructions and tools are counted too, not just contents. */
+    @Override
+    public OptionalInt countInputTokens(ChatCompletionRequest request) {
+        try {
+            ObjectNode generateContentRequest = GeminiMessages.mapper().valueToTree(GeminiMessages.toWireRequest(request));
+            generateContentRequest.put("model", "models/" + request.model());
+            ObjectNode body = GeminiMessages.mapper().createObjectNode().set("generateContentRequest", generateContentRequest);
+            JsonNode response = restClient.post()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/v1beta/models/{model}:countTokens")
+                            .queryParamIfPresent("key", java.util.Optional.ofNullable(apiKey))
+                            .build(request.model()))
+                    .body(body)
+                    .retrieve()
+                    .body(JsonNode.class);
+            return GeminiMessages.totalTokens(response);
+        } catch (RuntimeException e) {
+            return OptionalInt.empty();
         }
     }
 
