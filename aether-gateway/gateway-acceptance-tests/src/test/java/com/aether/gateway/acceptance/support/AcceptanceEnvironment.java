@@ -368,12 +368,20 @@ public final class AcceptanceEnvironment {
                     strategy: tiered
                     mode: shadow
                     tiers: { cheap: tier-cheap, strong: tier-strong }
+                  - alias: ab-control
+                    chain:
+                      - provider: mock-fallback
+                        model: mock-ab
+                  - alias: ab-candidate
+                    chain:
+                      - provider: mock-primary
+                        model: mock-ab
                   - alias: ab-split
                     strategy: ab
                     sticky: session
                     arms:
-                      - { name: control, route: tier-strong, weight: 50 }
-                      - { name: candidate, route: tier-cheap, weight: 50 }
+                      - { name: control, route: ab-control, weight: 50 }
+                      - { name: candidate, route: ab-candidate, weight: 50 }
                   - alias: mock-lenient-cache
                     chain:
                       - provider: mock-primary
