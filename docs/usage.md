@@ -180,7 +180,16 @@ curl -X POST http://localhost:8080/v1/messages \
 - **Responses** are Anthropic `message` objects with `text` and `tool_use` content blocks, a `stop_reason` (`end_turn`, `max_tokens` or `tool_use`) and `usage.input_tokens`/`output_tokens`.
 - **Streaming** sends Anthropic's events: `message_start`, `ping`, `content_block_start`, `content_block_delta` (`text_delta` or `input_json_delta`), `content_block_stop`, `message_delta` and `message_stop`. `message_delta` carries the provider's `input_tokens` and `output_tokens` once the provider reports them at the end of the stream; `message_start` shows `0`, because providers report usage only when they finish. A provider failure mid-stream ends the stream with an `error` event.
 - **Errors**, including a request body that is not valid JSON, use Anthropic's shape, `{"type": "error", "error": {"type": "...", "message": "..."}}`, with the type taken from the status: `invalid_request_error` (400 and other 4xx), `authentication_error` (401), `permission_error` (403), `not_found_error` (404), `request_too_large` (413), `rate_limit_error` (429), `overloaded_error` (503, 529) and `api_error` (other 5xx).
-- **`count_tokens`** returns `{"input_tokens": n}` from the gateway's own estimate (about four characters per token per message, system prompt included). It calls no provider and needs a valid key unless anonymous access is on.
+- **`count_tokens`** returns `{"input_tokens": n}`. The gateway walks the route's chain in order, skips members whose circuit breaker is open, and asks the first provider that has a counting API for the real count:
+
+  | Provider type | Counting endpoint used |
+  | --- | --- |
+  | `anthropic` | `POST /v1/messages/count_tokens` |
+  | `gemini` | `models/{model}:countTokens` (the full request, system instruction and tools included) |
+  | `vertex` with `publisher: google` | `publishers/google/models/{model}:countTokens` |
+  | `bedrock` (Anthropic models) | Bedrock `CountTokens` (`/model/{id}/count-tokens`) |
+
+  The response header `X-Aether-Token-Count` says where the number came from: `provider` (with `X-Aether-Provider` naming the provider that counted) or `estimate`. You get the estimate (about four characters per token per message, system prompt included) when no provider in the chain can count (OpenAI-compatible, Ollama, `bedrock-converse`, Vertex with `publisher: anthropic`, `echo`, `mock`) or when every counting call fails. A failed count never trips a breaker or affects chat traffic. A known key's `count_tokens` call counts toward its request rate limit (a rejected call gets `429 rate_limit_error`) but consumes no token quota. It needs a valid key unless anonymous access is on.
 
 `max_tokens`, `stop_sequences`, `temperature`, `top_p` and `top_k` are forwarded like the same fields on chat requests (see [Sampling and output length](#sampling-and-output-length)). Known limits: `metadata`, images and documents are accepted but not yet forwarded.
 

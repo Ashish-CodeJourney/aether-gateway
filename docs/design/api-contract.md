@@ -90,8 +90,13 @@ keeps its own error format for the same input. See the
 
 ### `POST /v1/messages/count_tokens`
 
-Returns `{"input_tokens": n}`, the gateway's own estimate of the
-request's input tokens. No provider is called.
+Returns `{"input_tokens": n}`. The count comes from the first healthy
+chain member whose provider has a counting API (Anthropic, Gemini,
+Vertex Gemini, Bedrock Anthropic); otherwise it is the gateway's own
+estimate. `X-Aether-Token-Count: provider|estimate` says which, and
+`X-Aether-Provider` names the counting provider. Counts toward the key's
+request rate limit (`429` when exceeded) but reserves zero tokens.
+See the [Usage guide](../usage.md#anthropic-messages-api).
 
 ### `GET /v1/models`
 
