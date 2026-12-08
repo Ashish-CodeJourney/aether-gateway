@@ -255,4 +255,52 @@ class ChatCompletionControllerSessionTest {
 
         send(client, userTurn(), session).expectHeader().valueEquals("X-Aether-Session-Cost-USD", "1.20");
     }
+
+    private static String streamedBody(WebTestClient.ResponseSpec response) {
+        return String.join("\n", response.expectStatus().isOk()
+                .returnResult(String.class).getResponseBody().collectList().block(Duration.ofSeconds(5)));
+    }
+
+    @Test
+    void aStreamedTurnEndsWithItsCostTheSessionsRunningCostAndTheProviderCacheTokensBeforeDone() {
+        var chunks = Flux.just(
+                new ProviderResponse.StreamChunk("s", 0, "hi", false, List.of(), null),
+                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", Usage.withCache(800_000, 1_000_000, 150_000, 50_000)));
+        when(chatStreamUseCase.stream(any())).thenReturn(JdkFlowAdapter.publisherToFlowPublisher(chunks));
+        WebTestClient client = client();
+        Map<String, String> session = Map.of("X-Aether-Session-Id", "run-1");
+        send(client, userTurn(), session).expectStatus().isOk();
+
+        String body = streamedBody(send(client, request(List.of(new ChatMessageDto("user", "hi")), true), session));
+
+        assertThat(body).contains("\"aether\":{\"cost_usd\":0.60,\"session_cost_usd\":1.20,"
+                + "\"provider_cache_read_tokens\":50000,\"provider_cache_write_tokens\":150000}");
+        assertThat(body.indexOf("\"aether\"")).isLessThan(body.indexOf("[DONE]"));
+    }
+
+    @Test
+    void theStreamedCostSummaryRepeatsTheProvidersUsageSoSdkSnapshotsKeepIt() {
+        var chunks = Flux.just(
+                new ProviderResponse.StreamChunk("s", 0, "hi", false, List.of(), null),
+                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", Usage.of(1_000_000, 1_000_000)));
+        when(chatStreamUseCase.stream(any())).thenReturn(JdkFlowAdapter.publisherToFlowPublisher(chunks));
+
+        String body = streamedBody(send(client(), request(List.of(new ChatMessageDto("user", "hi")), true), Map.of()));
+        String summary = body.lines().filter(line -> line.contains("\"aether\"")).findFirst().orElseThrow();
+
+        assertThat(summary).contains("\"choices\":[]");
+        assertThat(summary).contains("\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":1000000,\"total_tokens\":2000000}");
+        assertThat(summary).doesNotContain("session_cost_usd");
+    }
+
+    @Test
+    void aStreamThatFailsMidWayCarriesNoCostSummary() {
+        var chunks = Flux.just(new ProviderResponse.StreamChunk("s", 0, "hi", false, List.of(), null))
+                .concatWith(Flux.error(new com.aether.gateway.core.domain.ProviderStreamException(503, "provider_error", "down", true)));
+        when(chatStreamUseCase.stream(any())).thenReturn(JdkFlowAdapter.publisherToFlowPublisher(chunks));
+
+        String body = streamedBody(send(client(), request(List.of(new ChatMessageDto("user", "hi")), true), Map.of("X-Aether-Session-Id", "run-1")));
+
+        assertThat(body).doesNotContain("\"aether\"");
+    }
 }
