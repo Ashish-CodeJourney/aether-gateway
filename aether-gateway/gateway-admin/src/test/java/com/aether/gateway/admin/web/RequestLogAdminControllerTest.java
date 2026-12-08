@@ -20,7 +20,7 @@ class RequestLogAdminControllerTest {
     private static RequestLogEntry entry(String model) {
         return new RequestLogEntry(
                 UUID.randomUUID(), UUID.randomUUID(), null, "r", "p", model, null, null, false, "MISS", null,
-                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of(), "OK", null, AT);
+                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of(), "OK", null, AT, null, List.of(), "cheap", "strong");
     }
 
     private record FakeLog() implements RequestLogQueryPort {
@@ -45,6 +45,16 @@ class RequestLogAdminControllerTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody().jsonPath("$[0].model").isEqualTo("recent-7");
+    }
+
+    @Test
+    void eachEntryShowsTheTierThatServedItAndTheTierTheClassifierChose() {
+        client().get().uri("/admin/requests")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$[0].tier").isEqualTo("cheap")
+                .jsonPath("$[0].tierClassified").isEqualTo("strong");
     }
 
     @Test
