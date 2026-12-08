@@ -1,11 +1,15 @@
 package com.aether.gateway.admin.web;
 
+import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.annotation.JsonNaming;
+
 import com.aether.gateway.core.domain.eval.EvalCaseResult;
 import com.aether.gateway.core.domain.eval.EvalRun;
 
 import java.util.List;
 
 /** Issue #30: one stored evaluation run, with every case's output, verdict, cost and latency. */
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 record EvalRunDto(
         String id,
         String prompt,
@@ -17,6 +21,7 @@ record EvalRunDto(
         String createdAt,
         List<CaseResultDto> cases) {
 
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record CaseResultDto(String name, boolean passed, String output, String failure, long latencyMs,
                          String costUsd, Integer inputTokens, Integer outputTokens) {
 
