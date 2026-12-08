@@ -1,0 +1,356 @@
+package com.aether.gateway.proxy.web.batch;
+
+import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ModelPricing;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.batch.BatchCounts;
+import com.aether.gateway.core.domain.batch.BatchProviderException;
+import com.aether.gateway.core.domain.batch.BatchResults;
+import com.aether.gateway.core.domain.batch.ProviderBatch;
+import com.aether.gateway.core.port.BatchCapability;
+import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.observability.inmemory.InMemoryBatchStore;
+import com.aether.gateway.router.routing.RoutingSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.MultipartBodyBuilder;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.reactive.function.BodyInserters;
+import reactor.core.scheduler.Schedulers;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class BatchControllerTest {
+
+    private static final String RAW_KEY = "ak_live_owner";
+    private static final String OTHER_RAW_KEY = "ak_live_other";
+    private static final String KEY_ID = "11111111-1111-1111-1111-111111111111";
+    private static final String OTHER_KEY_ID = "22222222-2222-2222-2222-222222222222";
+    private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
+
+    private static final String INPUT = """
+            {"custom_id":"a","method":"POST","url":"/v1/chat/completions","body":{"model":"gpt","messages":[{"role":"user","content":"hi"}]}}
+            {"custom_id":"b","method":"POST","url":"/v1/chat/completions","body":{"model":"gpt","messages":[{"role":"user","content":"yo"}]}}
+            """;
+
+    private static final String OUTPUT = """
+            {"id":"r1","custom_id":"a","response":{"status_code":200,"body":{"usage":{"prompt_tokens":600000,"completion_tokens":200000}}}}
+            {"id":"r2","custom_id":"b","response":{"status_code":200,"body":{"usage":{"prompt_tokens":400000,"completion_tokens":300000}}}}
+            """;
+
+    /** A provider batch API held in memory: every batch completes as soon as it is retrieved. */
+    private static final class StubBatches implements BatchCapability {
+        private final Map<String, String> uploads = new ConcurrentHashMap<>();
+        private final List<String> cancelled = new CopyOnWriteArrayList<>();
+        private int results;
+
+        @Override
+        public String uploadInput(byte[] jsonl) {
+            String id = "file-up-" + uploads.size();
+            uploads.put(id, new String(jsonl, StandardCharsets.UTF_8));
+            return id;
+        }
+
+        @Override
+        public ProviderBatch create(String providerInputFileId, String endpoint, String completionWindow) {
+            if (!uploads.containsKey(providerInputFileId)) {
+                throw new BatchProviderException(400, "unknown file");
+            }
+            return new ProviderBatch("batch-up-1", "validating", null, new BatchCounts(2, 0, 0));
+        }
+
+        @Override
+        public ProviderBatch retrieve(String providerBatchId) {
+            return new ProviderBatch(providerBatchId, "completed", "file-up-out", new BatchCounts(2, 2, 0));
+        }
+
+        @Override
+        public ProviderBatch cancel(String providerBatchId) {
+            cancelled.add(providerBatchId);
+            return new ProviderBatch(providerBatchId, "cancelling", null, new BatchCounts(2, 0, 0));
+        }
+
+        @Override
+        public synchronized BatchResults results(String providerOutputFileId) {
+            results++;
+            return new BatchResults(OUTPUT.getBytes(StandardCharsets.UTF_8), 1_000_000, 500_000);
+        }
+    }
+
+    private static final class StubAdapter implements ProviderAdapter {
+        private final String name;
+        private final Optional<BatchCapability> batches;
+
+        StubAdapter(String name, Optional<BatchCapability> batches) {
+            this.name = name;
+            this.batches = batches;
+        }
+
+        @Override
+        public String providerName() {
+            return name;
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<BatchCapability> batches() {
+            return batches;
+        }
+    }
+
+    private record Reconciled(String keyId, String requestId, long tokens) {
+    }
+
+    private record Fixture(WebTestClient client, StubBatches batches, List<RequestLogEntry> requestLog, List<Reconciled> quota) {
+    }
+
+    private static Fixture fixture() {
+        var batches = new StubBatches();
+        Map<String, ProviderAdapter> adapters = Map.of(
+                "no-batches", new StubAdapter("no-batches", Optional.empty()),
+                "openai", new StubAdapter("openai", Optional.of(batches)));
+        Map<String, RouteConfig> routes = Map.of(
+                "gpt", new RouteConfig("gpt", List.of(new ChainMember("no-batches", "local-model", null),
+                        new ChainMember("openai", "gpt-4o-mini", null))),
+                "local", new RouteConfig("local", List.of(new ChainMember("no-batches", "local-model", null))));
+        RoutingSource routing = new RoutingSource() {
+            @Override
+            public Optional<RouteConfig> routeFor(String alias) {
+                return Optional.ofNullable(routes.get(alias));
+            }
+
+            @Override
+            public Optional<ProviderAdapter> adapterFor(String providerName) {
+                return Optional.ofNullable(adapters.get(providerName));
+            }
+
+            @Override
+            public Map<String, RouteConfig> allRoutes() {
+                return routes;
+            }
+        };
+        List<RequestLogEntry> requestLog = new CopyOnWriteArrayList<>();
+        List<Reconciled> quota = new CopyOnWriteArrayList<>();
+        QuotaPort quotaPort = new QuotaPort() {
+            @Override
+            public QuotaDecision checkAndReserve(ApiKeyContext key, String requestId, long estimatedTokens) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void reconcile(String keyId, String requestId, long actualTokens) {
+                quota.add(new Reconciled(keyId, requestId, actualTokens));
+            }
+
+            @Override
+            public void releaseConcurrencySlot(String keyId, String requestId) {
+            }
+        };
+        Map<String, ApiKeyContext> keys = Map.of(
+                RAW_KEY, new ApiKeyContext(KEY_ID, null, null, null),
+                OTHER_RAW_KEY, new ApiKeyContext(OTHER_KEY_ID, null, null, null));
+        var pricing = new ModelPricing("openai", "gpt-4o-mini", new BigDecimal("1.00"), new BigDecimal("2.00"));
+        var controller = new BatchController(
+                raw -> Optional.ofNullable(keys.get(raw)), routing, new InMemoryBatchStore(),
+                (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
+                quotaPort, requestLog::add, InstantSource.fixed(NOW), Schedulers.immediate());
+        return new Fixture(WebTestClient.bindToController(controller).build(), batches, requestLog, quota);
+    }
+
+    private static WebTestClient.ResponseSpec upload(Fixture fixture, String rawKey, String jsonl) {
+        var parts = new MultipartBodyBuilder();
+        parts.part("purpose", "batch");
+        parts.part("file", jsonl.getBytes(StandardCharsets.UTF_8)).filename("input.jsonl");
+        return fixture.client().post().uri("/v1/files")
+                .header("Authorization", "Bearer " + rawKey)
+                .body(BodyInserters.fromMultipartData(parts.build()))
+                .exchange();
+    }
+
+    private static String uploadedFileId(Fixture fixture) {
+        return upload(fixture, RAW_KEY, INPUT).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+    }
+
+    private static WebTestClient.ResponseSpec createBatch(Fixture fixture, String rawKey, String inputFileId) {
+        return fixture.client().post().uri("/v1/batches")
+                .header("Authorization", "Bearer " + rawKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("input_file_id", inputFileId, "endpoint", "/v1/chat/completions", "completion_window", "24h"))
+                .exchange();
+    }
+
+    private static String createdBatchId(Fixture fixture) {
+        return createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+    }
+
+    private static WebTestClient.ResponseSpec get(Fixture fixture, String rawKey, String uri) {
+        return fixture.client().get().uri(uri).header("Authorization", "Bearer " + rawKey).exchange();
+    }
+
+    private static String outputFileId(Fixture fixture, String batchId) {
+        return get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("output_file_id").toString();
+    }
+
+    @Test
+    void everyBatchEndpointNeedsAnApiKey() {
+        var fixture = fixture();
+
+        fixture.client().post().uri("/v1/batches").contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
+                .expectStatus().isUnauthorized();
+        fixture.client().get().uri("/v1/batches/batch_x").header("Authorization", "Bearer wrong").exchange()
+                .expectStatus().isUnauthorized();
+        fixture.client().get().uri("/v1/files/file-x/content").exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void anUploadIsSentToTheFirstProviderInTheRouteWithABatchApiWithTheAliasReplacedByItsModel() {
+        var fixture = fixture();
+
+        upload(fixture, RAW_KEY, INPUT).expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.object").isEqualTo("file")
+                .jsonPath("$.purpose").isEqualTo("batch")
+                .jsonPath("$.id").value(id -> assertThat(id.toString()).startsWith("file-").isNotEqualTo("file-up-0"));
+
+        String sent = fixture.batches().uploads.get("file-up-0");
+        assertThat(sent).contains("\"model\":\"gpt-4o-mini\"").doesNotContain("\"model\":\"gpt\"");
+        assertThat(sent.lines()).hasSize(2);
+    }
+
+    @Test
+    void anUploadIsRefusedWhenItsLinesNameDifferentRoutesOrNoProviderHasABatchApi() {
+        var fixture = fixture();
+        String mixed = INPUT.replaceFirst("\"model\":\"gpt\"", "\"model\":\"local\"");
+
+        upload(fixture, RAW_KEY, mixed).expectStatus().isBadRequest();
+        upload(fixture, RAW_KEY, INPUT.replace("\"gpt\"", "\"local\"")).expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.detail").value(detail -> assertThat(detail.toString()).contains("batch"));
+        upload(fixture, RAW_KEY, INPUT.replace("\"gpt\"", "\"nope\"")).expectStatus().isBadRequest();
+        upload(fixture, RAW_KEY, "not json\n").expectStatus().isBadRequest();
+
+        assertThat(fixture.batches().uploads).isEmpty();
+    }
+
+    @Test
+    void aBatchIsCreatedFromAnUploadedFileAndAnsweredInOpenAiShapeWithGatewayIds() {
+        var fixture = fixture();
+        String fileId = uploadedFileId(fixture);
+
+        createBatch(fixture, RAW_KEY, fileId).expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.object").isEqualTo("batch")
+                .jsonPath("$.id").value(id -> assertThat(id.toString()).startsWith("batch_").isNotEqualTo("batch-up-1"))
+                .jsonPath("$.input_file_id").isEqualTo(fileId)
+                .jsonPath("$.endpoint").isEqualTo("/v1/chat/completions")
+                .jsonPath("$.status").isEqualTo("validating")
+                .jsonPath("$.request_counts.total").isEqualTo(2);
+    }
+
+    @Test
+    void anotherKeysFilesAndBatchesLookLikeTheyDoNotExist() {
+        var fixture = fixture();
+        String fileId = uploadedFileId(fixture);
+        String batchId = createdBatchId(fixture);
+
+        createBatch(fixture, OTHER_RAW_KEY, fileId).expectStatus().isNotFound();
+        get(fixture, OTHER_RAW_KEY, "/v1/batches/" + batchId).expectStatus().isNotFound();
+        fixture.client().post().uri("/v1/batches/" + batchId + "/cancel").header("Authorization", "Bearer " + OTHER_RAW_KEY)
+                .exchange().expectStatus().isNotFound();
+        get(fixture, RAW_KEY, "/v1/batches/batch_missing").expectStatus().isNotFound();
+        assertThat(fixture.batches().cancelled).isEmpty();
+    }
+
+    @Test
+    void retrievingACompletedBatchReportsItsOutputFileUnderAGatewayId() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+
+        get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo("completed")
+                .jsonPath("$.request_counts.completed").isEqualTo(2)
+                .jsonPath("$.output_file_id").value(id -> assertThat(id.toString()).startsWith("file-").isNotEqualTo("file-up-out"));
+        assertThat(outputFileId(fixture, batchId)).isEqualTo(outputFileId(fixture, batchId));
+    }
+
+    @Test
+    void aBatchCanBeCancelled() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+
+        fixture.client().post().uri("/v1/batches/" + batchId + "/cancel").header("Authorization", "Bearer " + RAW_KEY)
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("cancelling");
+        assertThat(fixture.batches().cancelled).containsExactly("batch-up-1");
+    }
+
+    @Test
+    void downloadingResultsReturnsTheOutputAndBillsTheKeyOnceAtBatchPrices() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+        String outputFileId = outputFileId(fixture, batchId);
+
+        get(fixture, RAW_KEY, "/v1/files/" + outputFileId + "/content").expectStatus().isOk()
+                .expectBody(String.class).isEqualTo(OUTPUT);
+        get(fixture, RAW_KEY, "/v1/files/" + outputFileId + "/content").expectStatus().isOk();
+
+        assertThat(fixture.requestLog()).singleElement().satisfies(entry -> {
+            assertThat(entry.apiKeyId()).hasToString(KEY_ID);
+            assertThat(entry.routeAlias()).isEqualTo("gpt");
+            assertThat(entry.provider()).isEqualTo("openai");
+            assertThat(entry.model()).isEqualTo("gpt-4o-mini");
+            assertThat(entry.traceId()).isEqualTo(batchId);
+            assertThat(entry.inputTokens()).isEqualTo(1_000_000);
+            assertThat(entry.outputTokens()).isEqualTo(500_000);
+            assertThat(entry.costUsd()).isEqualByComparingTo(new BigDecimal("1.00"));
+            assertThat(entry.status()).isEqualTo("OK");
+        });
+        assertThat(fixture.quota()).containsExactly(new Reconciled(KEY_ID, "batch:" + outputFileId, 1_500_000));
+    }
+
+    @Test
+    void anotherKeyCannotDownloadResults() {
+        var fixture = fixture();
+        String outputFileId = outputFileId(fixture, createdBatchId(fixture));
+
+        get(fixture, OTHER_RAW_KEY, "/v1/files/" + outputFileId + "/content").expectStatus().isNotFound();
+        assertThat(fixture.batches().results).isZero();
+        assertThat(fixture.requestLog()).isEmpty();
+    }
+
+    @Test
+    void aBatchFromAnUnknownFileIsNotFound() {
+        var fixture = fixture();
+
+        createBatch(fixture, RAW_KEY, "file-unknown").expectStatus().isNotFound();
+    }
+}
