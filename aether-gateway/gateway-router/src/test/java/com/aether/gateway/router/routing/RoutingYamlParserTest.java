@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 
+import com.aether.gateway.core.domain.experiment.AbArm;
+import com.aether.gateway.core.domain.experiment.AbStickiness;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
 import com.aether.gateway.core.domain.tiering.TierMode;
 
@@ -98,6 +100,72 @@ class RoutingYamlParserTest {
         assertThatThrownBy(() -> parser.parse(yaml))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("'smart'");
+    }
+
+    @Test
+    void parsesAnAbRouteWithWeightedArmsAndStickiness() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart-ab
+                    strategy: ab
+                    sticky: session
+                    arms:
+                      - { name: control, route: smart-strong, weight: 90 }
+                      - { name: candidate, route: smart-cheap, weight: 10 }
+                """;
+
+        var split = parser.parse(yaml).routes().get("smart-ab").abSplit().orElseThrow();
+
+        assertThat(split.arms()).containsExactly(
+                new AbArm("control", "smart-strong", 90),
+                new AbArm("candidate", "smart-cheap", 10));
+        assertThat(split.stickiness()).isEqualTo(AbStickiness.SESSION);
+    }
+
+    @Test
+    void anAbRouteIsStickyPerKeyByDefaultAndChainRoutesHaveNoSplit() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart-ab
+                    strategy: ab
+                    arms:
+                      - { name: a, route: smart-strong, weight: 1 }
+                      - { name: b, route: smart-cheap, weight: 1 }
+                """;
+
+        var routes = parser.parse(yaml).routes();
+
+        assertThat(routes.get("smart-ab").abSplit().orElseThrow().stickiness()).isEqualTo(AbStickiness.KEY);
+        assertThat(routes.get("smart-cheap").abSplit()).isEmpty();
+    }
+
+    @Test
+    void refusesAnAbArmThatIsNotAChainRoute() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart-ab
+                    strategy: ab
+                    arms:
+                      - { name: a, route: smart-strong, weight: 1 }
+                      - { name: b, route: nowhere, weight: 1 }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("nowhere");
+    }
+
+    @Test
+    void refusesAnUnknownAbStickiness() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart-ab
+                    strategy: ab
+                    sticky: moon
+                    arms:
+                      - { name: a, route: smart-strong, weight: 1 }
+                      - { name: b, route: smart-cheap, weight: 1 }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("moon");
     }
 
     @Test
