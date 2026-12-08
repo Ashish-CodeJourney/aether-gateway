@@ -82,8 +82,10 @@ class ChatCompletionControllerAttachmentLimitTest {
                 true,
                 0.94,
                 TestSessionGates.unguarded());
+        WebTestClient client = WebTestClient.bindToController(controller).build();
+        // Set after binding: binding injects the configured default through the @Autowired setter.
         controller.setAttachmentLimit(new AttachmentLimit(maxBytes));
-        return WebTestClient.bindToController(controller).build();
+        return client;
     }
 
     private static String imageRequest(int base64Chars) {

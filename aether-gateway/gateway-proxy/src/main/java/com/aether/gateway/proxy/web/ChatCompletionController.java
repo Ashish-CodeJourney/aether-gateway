@@ -33,6 +33,8 @@ import com.aether.gateway.core.domain.ToolsNotSupportedException;
 import com.aether.gateway.core.domain.tiering.Tier;
 import com.aether.gateway.core.domain.tiering.TierDecision;
 import com.aether.gateway.core.domain.tiering.TierSelector;
+import com.aether.gateway.core.domain.AttachmentLimit;
+import com.aether.gateway.core.domain.AttachmentsTooLargeException;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.core.domain.pii.PiiScreening;
@@ -155,6 +157,7 @@ public class ChatCompletionController {
     private final GenAiTelemetryPort genAiTelemetry;
     private final AuditExportPort auditExport;
     private final PayloadLimitsPort payloadLimitsPort;
+    private AttachmentLimit attachmentLimit = new AttachmentLimit(AttachmentLimit.DEFAULT_MAX_BYTES);
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -277,6 +280,15 @@ public class ChatCompletionController {
         this.sessionGate = sessionGate;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setAttachmentLimit(@Value("${aether.attachments.max-bytes:" + AttachmentLimit.DEFAULT_MAX_BYTES + "}") long maxBytes) {
+        setAttachmentLimit(new AttachmentLimit(maxBytes));
+    }
+
+    public void setAttachmentLimit(AttachmentLimit limit) {
+        this.attachmentLimit = limit;
+    }
+
     /**
      * F5: quota enforcement only applies to requests that present a
      * recognized API key. Mandatory authentication on every request is
@@ -329,6 +341,7 @@ public class ChatCompletionController {
                         metricsPort.recordPayloadTrimmed(within.trimmedBytes());
                     }
                     ChatCompletionRequest domainRequest = within.request();
+                    attachmentLimit.check(domainRequest);
                     // Validated before any quota is reserved, so a rejected
                     // header never leaves a reservation behind.
                     RouteCacheConfig routeCache = routeCacheFor(domainRequest);
@@ -352,6 +365,8 @@ public class ChatCompletionController {
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
                 .map(response -> attachTierHeaders(response, resolvedTier.get()))
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
+                .onErrorResume(AttachmentsTooLargeException.class,
+                        e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_session_id", e.getMessage())))
                 .onErrorResume(PromptNotFoundException.class,
