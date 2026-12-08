@@ -485,7 +485,7 @@ Every Google token URL read from a credentials file must use `https` and a trust
 
 Credentials are fetched on the first request, not at startup. Temporary credentials and access tokens are cached, refreshed in the background from 5 minutes before they expire, and refreshed in-line if less than 1 minute remains. If no source yields credentials, calls fail with `401 provider_credentials_missing` and the chain is retried a few minutes later; if a source fails (STS down, unreadable token file), calls fail with a retryable `502 provider_auth_unavailable` so the router fails over. The metadata addresses are called only to fetch credentials: a provider `baseUrl` pointing at them is still rejected by the SSRF check.
 
-Not supported yet: AWS SSO and `role_arn`/`source_profile`/`credential_process` profiles, Google external accounts sourced from AWS or an executable, and the Spring Boot starter's `bedrock-converse` type.
+Not supported yet: AWS SSO and `role_arn`/`source_profile`/`credential_process` profiles, and Google external accounts sourced from AWS or an executable.
 
 ## Deploying
 
