@@ -113,6 +113,7 @@ public final class AcceptanceEnvironment {
         // every reconciliation a no-op, so admission is decided purely,
         // deterministically, by the atomic reservation step.
         gatewayEnv.put("AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS", "12");
+        gatewayEnv.put("AETHER_ATTACHMENTS_MAX_BYTES", "1048576");
         // Phase 07 (M4): point at the same shared, stable ONNX cache
         // directory used elsewhere in this project (see
         // gateway-cache's CacheAdapterIntegrationTest), so the

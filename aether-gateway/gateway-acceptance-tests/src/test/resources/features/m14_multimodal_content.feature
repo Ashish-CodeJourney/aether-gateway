@@ -23,8 +23,8 @@ Feature: Images and documents travel with the conversation instead of being drop
     And the Responses output reports 1 attachment
 
   @m14 @multimodal
-  Scenario: Attachments over the per-request limit get a 413 before any provider call
+  Scenario: Attachments over the per-request limit (1 MiB in this suite) get a 413 before any provider call
     Given the mock provider has no configured delay
-    When a client sends an OpenAI chat completion with an 11 MiB inline image
+    When a client sends an OpenAI chat completion with a 2 MiB inline image
     Then the multimodal response status is 413
     And the multimodal error is "attachments_too_large"
