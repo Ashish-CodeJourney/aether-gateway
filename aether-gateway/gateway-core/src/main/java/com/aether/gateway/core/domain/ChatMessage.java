@@ -9,9 +9,12 @@ import java.util.stream.Collectors;
  * result. An assistant turn that only calls tools has no text, which this
  * model represents as an empty {@code content} rather than null so every
  * existing content consumer (cache key, token estimate) keeps working.
+ * {@code content} holds the text parts; images and documents travel as
+ * {@code attachments}, which adapters place before the text.
  */
 public record ChatMessage(
-        String role, String content, List<ToolCall> toolCalls, String toolCallId, CacheControl cacheControl, List<ThinkingBlock> thinkingBlocks) {
+        String role, String content, List<ToolCall> toolCalls, String toolCallId, CacheControl cacheControl, List<ThinkingBlock> thinkingBlocks,
+        List<Attachment> attachments) {
     public ChatMessage {
         if (role == null || role.isBlank()) {
             throw new IllegalArgumentException("role must not be blank");
@@ -24,10 +27,16 @@ public record ChatMessage(
         }
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
         thinkingBlocks = thinkingBlocks == null ? List.of() : List.copyOf(thinkingBlocks);
+        attachments = attachments == null ? List.of() : List.copyOf(attachments);
+    }
+
+    public ChatMessage(
+            String role, String content, List<ToolCall> toolCalls, String toolCallId, CacheControl cacheControl, List<ThinkingBlock> thinkingBlocks) {
+        this(role, content, toolCalls, toolCallId, cacheControl, thinkingBlocks, List.of());
     }
 
     public ChatMessage(String role, String content, List<ToolCall> toolCalls, String toolCallId) {
-        this(role, content, toolCalls, toolCallId, null, List.of());
+        this(role, content, toolCalls, toolCallId, null, List.of(), List.of());
     }
 
     public ChatMessage(String role, String content) {
@@ -35,7 +44,11 @@ public record ChatMessage(
     }
 
     public ChatMessage withCacheControl(CacheControl marker) {
-        return new ChatMessage(role, content, toolCalls, toolCallId, marker, thinkingBlocks);
+        return new ChatMessage(role, content, toolCalls, toolCallId, marker, thinkingBlocks, attachments);
+    }
+
+    public ChatMessage withAttachments(List<Attachment> parts) {
+        return new ChatMessage(role, content, toolCalls, toolCallId, cacheControl, thinkingBlocks, parts);
     }
 
     public boolean hasToolContent() {
