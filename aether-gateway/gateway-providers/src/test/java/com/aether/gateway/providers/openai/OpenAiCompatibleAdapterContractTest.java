@@ -443,4 +443,22 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
     protected List<Attachment> refusedAttachments() {
         return List.of(Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/report.pdf"));
     }
+
+    @Test
+    void sendsImagesAsImageUrlPartsAndInlineDocumentsAsFileParts() throws InterruptedException {
+        server.enqueue(successResponse());
+        var pdf = Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "JVBERi0xLjQ=");
+
+        adapter.invoke(new ChatCompletionRequest("gpt-4o",
+                List.of(new ChatMessage("user", "describe").withAttachments(List.of(INLINE_PNG, pdf))), false));
+
+        var content = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8())
+                .path("messages").get(0).path("content");
+        assertThat(content.get(0).path("type").asString()).isEqualTo("image_url");
+        assertThat(content.get(0).path("image_url").path("url").asString()).isEqualTo(INLINE_PNG.toDataUrl());
+        assertThat(content.get(1).path("type").asString()).isEqualTo("file");
+        assertThat(content.get(1).path("file").path("file_data").asString()).isEqualTo("data:application/pdf;base64,JVBERi0xLjQ=");
+        assertThat(content.get(2).path("text").asString()).isEqualTo("describe");
+    }
 }

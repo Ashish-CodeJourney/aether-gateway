@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
@@ -567,5 +568,23 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
         var count = adapter.countInputTokens(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false));
 
         assertThat(count).isEmpty();
+    }
+
+    @Test
+    void sendsInlineImagesAsInlineDataAndUrlsAsFileDataBeforeTheText() throws InterruptedException {
+        server.enqueue(successResponse());
+        var url = Attachment.fromUrl(Attachment.Kind.DOCUMENT, "gs://bucket/report.pdf");
+
+        adapter.invoke(new ChatCompletionRequest("gemini-2.5-flash",
+                List.of(new ChatMessage("user", "describe").withAttachments(List.of(INLINE_PNG, url))), false));
+
+        var parts = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8())
+                .path("contents").get(0).path("parts");
+        assertThat(parts.get(0).path("inlineData").path("mimeType").asString()).isEqualTo("image/png");
+        assertThat(parts.get(0).path("inlineData").path("data").asString()).isEqualTo(INLINE_PNG.data());
+        assertThat(parts.get(1).path("fileData").path("mimeType").asString()).isEqualTo("application/pdf");
+        assertThat(parts.get(1).path("fileData").path("fileUri").asString()).isEqualTo("gs://bucket/report.pdf");
+        assertThat(parts.get(2).path("text").asString()).isEqualTo("describe");
     }
 }
