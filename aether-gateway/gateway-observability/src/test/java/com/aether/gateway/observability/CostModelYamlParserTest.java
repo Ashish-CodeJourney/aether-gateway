@@ -90,4 +90,35 @@ class CostModelYamlParserTest {
         assertThat(pricing.cacheWritePricePerMillion()).isEqualByComparingTo(new BigDecimal("0.50"));
         assertThat(pricing.cacheReadPricePerMillion()).isEqualByComparingTo(new BigDecimal("0.50"));
     }
+
+    @Test
+    void parsesABatchDiscount() {
+        String yaml = """
+                models:
+                  - provider: openai
+                    model: gpt-4o-mini
+                    inputPricePerMillion: 0.15
+                    outputPricePerMillion: 0.60
+                    batchDiscount: 0.4
+                """;
+
+        var pricing = parser.parse(yaml).get("openai:gpt-4o-mini");
+
+        assertThat(pricing.batchDiscount()).isEqualByComparingTo(new BigDecimal("0.4"));
+    }
+
+    @Test
+    void aMissingBatchDiscountDefaultsToHalfPrice() {
+        String yaml = """
+                models:
+                  - provider: openai
+                    model: gpt-4o-mini
+                    inputPricePerMillion: 0.15
+                    outputPricePerMillion: 0.60
+                """;
+
+        var pricing = parser.parse(yaml).get("openai:gpt-4o-mini");
+
+        assertThat(pricing.batchDiscount()).isEqualByComparingTo(new BigDecimal("0.5"));
+    }
 }
