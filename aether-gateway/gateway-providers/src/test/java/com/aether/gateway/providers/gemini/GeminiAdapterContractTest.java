@@ -543,4 +543,29 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
                 });
         assertThat(server.getRequestCount()).isZero();
     }
+
+    @Test
+    void countsInputTokensWithCountTokensWrappingTheFullGenerateContentRequest() throws InterruptedException {
+        server.enqueue(jsonResponse(200, "{\"totalTokens\": 31}"));
+
+        var count = adapter.countInputTokens(new ChatCompletionRequest("gemini-2.5-flash",
+                List.of(new ChatMessage("system", "Be brief."), new ChatMessage("user", "hi")), false));
+
+        assertThat(count).hasValue(31);
+        var recorded = server.takeRequest(5, TimeUnit.SECONDS);
+        assertThat(recorded.getPath()).isEqualTo("/v1beta/models/gemini-2.5-flash:countTokens?key=test-api-key");
+        var body = JsonMapper.builder().build().readTree(recorded.getBody().readUtf8());
+        assertThat(body.at("/generateContentRequest/model").asString()).isEqualTo("models/gemini-2.5-flash");
+        assertThat(body.at("/generateContentRequest/contents/0/parts/0/text").asString()).isEqualTo("hi");
+        assertThat(body.at("/generateContentRequest/systemInstruction/parts/0/text").asString()).isEqualTo("Be brief.");
+    }
+
+    @Test
+    void reportsNoCountWhenCountTokensFails() {
+        server.enqueue(serverErrorResponse());
+
+        var count = adapter.countInputTokens(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false));
+
+        assertThat(count).isEmpty();
+    }
 }

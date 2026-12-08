@@ -275,4 +275,17 @@ class VertexGeminiAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(settings.modelUri("claude", "rawPredict").toString())
                 .isEqualTo("https://x/v1/projects/p/locations/r/publishers/anthropic/models/claude:rawPredict");
     }
+
+    @Test
+    void countsInputTokensWithCountTokensOnTheGooglePublisherModel() throws InterruptedException {
+        server.enqueue(jsonResponse(200, "{\"totalTokens\": 17, \"totalBillableCharacters\": 40}"));
+
+        var count = adapter.countInputTokens(request(false));
+
+        assertThat(count).hasValue(17);
+        RecordedRequest recorded = recorded();
+        assertThat(recorded.getPath()).isEqualTo(MODEL_PATH + ":countTokens");
+        assertThat(recorded.getHeader("Authorization")).isEqualTo("Bearer ya29.vertex-token");
+        assertThat(JSON.readTree(recorded.getBody().readUtf8()).at("/contents/0/parts/0/text").asString()).isEqualTo("hi");
+    }
 }
