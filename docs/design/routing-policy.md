@@ -320,7 +320,7 @@ deterministic and needs no state. See
 Like tiering, the choice is made in the proxy before quota, cache and
 routing: the request's model becomes the arm's route alias, and the A/B
 alias is kept for the request log's `route_alias`, next to `ab_arm`
-(Flyway V17, SQLite lite schema 14). See
+(Flyway V16, SQLite lite schema 13). See
 [usage](../usage.md#ab-traffic-split-between-routes) for configuration.
 
 Not yet built: shadow mirroring to a candidate chain, A/B between prompt
