@@ -478,6 +478,30 @@ curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/pii-policy \
 
 Omit `categories` to act on every category. Each distinct value gets one placeholder per request, reused across messages. The mapping exists only in memory for the life of the request. Chat messages of every role (tool-call arguments included) and embeddings inputs are scanned. Images and documents are not scanned: they reach the provider as sent. Cached responses are stored in placeholder form, so a cache hit never returns another caller's values ([cache correctness](design/cache-correctness.md#pii-redaction-and-the-cache)). `aether_gateway_pii_detections_total{category,action}` counts detections; values are never logged or exported.
 
+## Tool-result screening (prompt injection)
+
+Agents feed tool output (web pages, files, API responses) back to the model, and injected instructions in that content are a major risk. On `POST /v1/chat/completions` (and `/v1/messages` and `/v1/responses`, which are translated into the same pipeline, so Anthropic `tool_result` blocks and Responses `function_call_output` items are covered), the gateway can screen every `role: "tool"` message of a keyed request before it reaches any provider. Other roles are not screened; anonymous requests are not screened.
+
+| Mode | Effect when a tool result looks like an injection |
+|---|---|
+| `off` (default) | Nothing is checked |
+| `flag` | The request goes on unchanged; the response carries `X-Aether-Tool-Result-Flagged: <rules>` (comma-separated, e.g. `hidden_unicode,ignore_instructions`) |
+| `block` | `400 tool_result_rejected`, naming the rules that fired, never the content. No provider is called, the quota reservation is released, and the request log records status `TOOL_RESULT_BLOCKED` |
+
+```yaml
+aether:
+  tool-screening:
+    default-mode: flag          # every key (AETHER_TOOL_SCREENING_DEFAULT_MODE)
+    keys:
+      6a2f4c1e-...-000000000031: block   # one key's override
+```
+
+The default detector is rule-based. Rules: `ignore_instructions` (an imperative such as "ignore/disregard all previous instructions"), `role_override` ("you are now ..."), `new_instructions` ("new instructions:"), `reveal_system_prompt` ("reveal the system prompt"), `chat_template_token` (`<|im_start|>`, `[INST]`, `<<SYS>>` and similar) and `hidden_unicode` (zero-width spaces, bidirectional overrides, Unicode tag characters; the zero-width joiner used by emoji is allowed). Phrases must read as an instruction to the model, so code identifiers and documentation that merely mention "instructions" or "system prompt" pass. `aether_gateway_tool_result_injection_total{rule,action}` counts detections.
+
+Where it runs: after prompt resolution, tier routing, [payload limits](#payload-limits-for-long-agent-conversations) (so a trimmed tool result is screened in its trimmed form), the attachment size cap and the quota reservation, and before [PII redaction](#pii-redaction), so the detector sees the text the client sent rather than PII placeholders. A blocked request never reaches the cache or a provider.
+
+Not yet available: a `strip` mode, a model-based classifier (the detector sits behind `PromptInjectionDetectorPort`, so one can be added) with a latency budget, per-key policy through the admin API, and detections in the session timeline.
+
 ## Observability
 
 Grafana (`http://localhost:3000` under Docker Compose) ships with a pre-provisioned dashboard: request rate by route, p50/p95/p99 latency by provider, cache hit rate over time, cumulative spend vs. spend avoided, circuit breaker state timeline, in-flight streams, top API keys by cost, and error rate by provider. A "GenAI" row adds token usage by model and p50/p95/p99 GenAI operation duration from the `gen_ai_*` histograms. Prometheus (`http://localhost:9090`) scrapes `/actuator/prometheus` directly if you'd rather query the raw metrics yourself.
