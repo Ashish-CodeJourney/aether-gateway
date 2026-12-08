@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
@@ -314,5 +315,10 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
             assertThat(error.httpStatus()).isEqualTo(400);
             assertThat(error.errorCode()).isEqualTo("response_format_not_supported");
         });
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"), Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/report.pdf"));
     }
 }
