@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RoutingYamlParserTest {
 
@@ -456,5 +457,48 @@ class RoutingYamlParserTest {
 
         assertThat(config.routes()).isEmpty();
         assertThat(config.providers()).isEmpty();
+    }
+
+    @Test
+    void cloudProvidersUseStaticCredentialsUnlessTheyAskForTheDefaultChain() {
+        String yaml = """
+                providers:
+                  bedrock-static:
+                    type: bedrock
+                    region: us-east-1
+                  bedrock-irsa:
+                    type: bedrock-converse
+                    region: us-east-1
+                    credentials: default
+                  vertex-wif:
+                    type: vertex
+                    region: us-east5
+                    project: p
+                    credentials: default
+                routes: []
+                """;
+
+        var providers = parser.parse(yaml).providers();
+
+        assertThat(providers.get("bedrock-static").cloud().credentials()).isEqualTo("static");
+        assertThat(providers.get("bedrock-irsa").cloud().credentials()).isEqualTo("default");
+        assertThat(providers.get("vertex-wif").cloud().credentials()).isEqualTo("default");
+    }
+
+    @Test
+    void refusesAnUnknownCredentialsMode() {
+        String yaml = """
+                providers:
+                  bedrock-x:
+                    type: bedrock
+                    region: us-east-1
+                    credentials: magic
+                routes: []
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("credentials")
+                .hasMessageContaining("magic");
     }
 }
