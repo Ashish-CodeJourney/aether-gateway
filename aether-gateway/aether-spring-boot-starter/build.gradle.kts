@@ -1,3 +1,10 @@
+configurations.all {
+    exclude(group = "org.springframework.boot", module = "spring-boot-starter-jdbc")
+    exclude(group = "org.springframework.boot", module = "spring-boot-starter-data-redis")
+    exclude(group = "org.springframework.ai", module = "spring-ai-transformers")
+    exclude(group = "org.postgresql", module = "postgresql")
+}
+
 dependencies {
     api(project(":gateway-core"))
     implementation(project(":gateway-router"))
