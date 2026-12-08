@@ -19,6 +19,7 @@ import com.aether.gateway.observability.CostModelRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.core.sigv4.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockConverseAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
@@ -176,11 +177,11 @@ public class GatewayConfig {
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentials(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            AwsCredentialsProvider.fixed(awsCredentials(providerConfig.cloud())), anthropicDefaultMaxTokens),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentials(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            AwsCredentialsProvider.fixed(awsCredentials(providerConfig.cloud())), anthropicDefaultMaxTokens),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),

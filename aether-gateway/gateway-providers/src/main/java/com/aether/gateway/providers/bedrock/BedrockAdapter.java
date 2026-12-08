@@ -57,11 +57,12 @@ public class BedrockAdapter implements ProviderAdapter {
         if (unsupportedFormat.isPresent()) {
             return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
         }
-        if (settings.credentials() == null) {
-            return new ProviderResponse.ProviderError(
-                    "provider_credentials_missing", BedrockTransport.missingCredentialsMessage(settings), 401, false);
+        BedrockTransport.SignedCall call;
+        try {
+            call = signedCall(request, "/invoke", false);
+        } catch (ProviderStreamException e) {
+            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
         }
-        var call = signedCall(request, "/invoke", false);
         try {
             byte[] responseBody = restClient.post()
                     .uri(call.uri())
@@ -88,11 +89,12 @@ public class BedrockAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
                     400, AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), false)));
         }
-        if (settings.credentials() == null) {
-            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
-                    401, "provider_credentials_missing", BedrockTransport.missingCredentialsMessage(settings), false)));
+        BedrockTransport.SignedCall call;
+        try {
+            call = signedCall(request, "/invoke-with-response-stream", true);
+        } catch (ProviderStreamException e) {
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
         }
-        var call = signedCall(request, "/invoke-with-response-stream", true);
         Flux<DataBuffer> body = webClient.post()
                 .uri(call.uri())
                 .headers(headers -> call.headers().forEach(headers::set))
@@ -136,7 +138,7 @@ public class BedrockAdapter implements ProviderAdapter {
     private BedrockTransport.SignedCall signedCall(ChatCompletionRequest request, String action, boolean stream) {
         byte[] body = AnthropicMessages.mapper().writeValueAsBytes(
                 AnthropicMessages.toWireRequest(request, settings.defaultMaxTokens(), stream).forHostedPlatform(PLATFORM_VERSION, false));
-        return BedrockTransport.sign(settings, clock.instant(), request.model(), action, body);
+        return BedrockTransport.sign(settings, BedrockTransport.credentials(settings), clock.instant(), request.model(), action, body);
     }
 
     private static WireAnthropicStreamEvent toAnthropicEvent(EventStreamDecoder.Message message) {

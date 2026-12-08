@@ -3,6 +3,7 @@ package com.aether.gateway.starter;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.core.sigv4.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
 import com.aether.gateway.providers.echo.EchoProviderAdapter;
@@ -37,7 +38,7 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic) implements Functio
                     anthropic.autoCacheSystemMinChars(), RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(config.name(), config.baseUrl(), config.cloud().region(),
-                            awsCredentials(config.cloud()), anthropic.defaultMaxTokens()),
+                            AwsCredentialsProvider.fixed(awsCredentials(config.cloud())), anthropic.defaultMaxTokens()),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(config.name(), config.baseUrl(), config.cloud().project(), config.cloud().region(),
