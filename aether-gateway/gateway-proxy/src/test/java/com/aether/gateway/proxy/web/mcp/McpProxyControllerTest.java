@@ -305,7 +305,7 @@ class McpProxyControllerTest {
         var fixture = fixture(StubMcpServer.json(), grant("*"));
 
         post(fixture, "github").header("X-Aether-Session-Id", "agent-run-7")
-                .bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk();
+                .bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk().expectBody().jsonPath("$.result").exists();
 
         assertThat(fixture.audit()).singleElement().satisfies(call -> assertThat(call.sessionId()).isEqualTo("agent-run-7"));
         assertThat(fixture.requestLog()).singleElement().satisfies(entry -> {

@@ -1,0 +1,311 @@
+package com.aether.gateway.proxy.web.mcp;
+
+import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.domain.SessionId;
+import com.aether.gateway.core.domain.mcp.McpAccessPolicy;
+import com.aether.gateway.core.domain.mcp.McpCallOutcome;
+import com.aether.gateway.core.domain.mcp.McpServer;
+import com.aether.gateway.core.domain.mcp.McpToolCall;
+import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.McpAccessPort;
+import com.aether.gateway.core.port.McpServerRegistryPort;
+import com.aether.gateway.core.port.McpToolCallLogPort;
+import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.port.RequestLogPort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.reactive.function.client.ClientResponse;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.InstantSource;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+
+@RestController
+public class McpProxyController {
+
+    private static final Logger log = LoggerFactory.getLogger(McpProxyController.class);
+    private static final String SESSION_HEADER = "X-Aether-Session-Id";
+    private static final int UNAUTHENTICATED = -32001;
+    private static final int HEADER_MISMATCH = -32020;
+
+    private record Target(ApiKeyContext key, McpServer server, McpAccessPolicy policy, Optional<SessionId> session) {
+    }
+
+    private record ToolCall(Target target, String tool, String argumentsSha256, long startNanos) {
+    }
+
+    private record Refusal(HttpStatus status, String idJson, int code, String message) {
+    }
+
+    private final ApiKeyLookupPort keys;
+    private final McpServerRegistryPort registry;
+    private final McpAccessPort access;
+    private final McpToolCallLogPort callLog;
+    private final RequestLogPort requestLog;
+    private final MetricsPort metrics;
+    private final WebClient webClient;
+    private final UnaryOperator<String> environment;
+    private final InstantSource clock;
+    private final Scheduler virtualThreadScheduler;
+
+    public McpProxyController(ApiKeyLookupPort keys, McpServerRegistryPort registry, McpAccessPort access, McpToolCallLogPort callLog,
+                              RequestLogPort requestLog, MetricsPort metrics, WebClient webClient, UnaryOperator<String> environment,
+                              InstantSource clock, Scheduler virtualThreadScheduler) {
+        this.keys = keys;
+        this.registry = registry;
+        this.access = access;
+        this.callLog = callLog;
+        this.requestLog = requestLog;
+        this.metrics = metrics;
+        this.webClient = webClient;
+        this.environment = environment;
+        this.clock = clock;
+        this.virtualThreadScheduler = virtualThreadScheduler;
+    }
+
+    @GetMapping("/mcp/{server}")
+    public Mono<Void> get(ServerWebExchange exchange) {
+        exchange.getResponse().getHeaders().setAllow(Set.of(HttpMethod.POST, HttpMethod.DELETE));
+        return writeError(exchange.getResponse(), new Refusal(HttpStatus.METHOD_NOT_ALLOWED, "null", McpJsonRpc.INVALID_REQUEST,
+                "This gateway does not offer a standalone SSE stream; send JSON-RPC messages with POST"));
+    }
+
+    @PostMapping("/mcp/{server}")
+    public Mono<Void> post(@PathVariable("server") String serverName, ServerWebExchange exchange) {
+        ServerHttpResponse response = exchange.getResponse();
+        return resolve(serverName, exchange.getRequest())
+                .flatMap(target -> target.isRight()
+                        ? body(exchange.getRequest()).flatMap(body -> handle(target.right(), body, exchange))
+                        : writeError(response, target.left()));
+    }
+
+    @DeleteMapping("/mcp/{server}")
+    public Mono<Void> delete(@PathVariable("server") String serverName, ServerWebExchange exchange) {
+        ServerHttpResponse response = exchange.getResponse();
+        return resolve(serverName, exchange.getRequest())
+                .flatMap(target -> target.isRight()
+                        ? forward(target.right(), HttpMethod.DELETE, new byte[0], exchange.getRequest(), "null",
+                        clientResponse -> relay(clientResponse, response, clientResponse.bodyToFlux(DataBuffer.class)))
+                        .onErrorResume(UpstreamUnavailable.class, e -> writeError(response, e.refusal()))
+                        : writeError(response, target.left()));
+    }
+
+    private record Either<L, R>(L left, R right) {
+        static <L, R> Either<L, R> left(L value) {
+            return new Either<>(value, null);
+        }
+
+        static <L, R> Either<L, R> right(R value) {
+            return new Either<>(null, value);
+        }
+
+        boolean isRight() {
+            return right != null;
+        }
+    }
+
+    private Mono<Either<Refusal, Target>> resolve(String serverName, ServerHttpRequest request) {
+        Optional<ApiKeyContext> key = bearer(request).flatMap(keys::findByRawKey);
+        if (key.isEmpty()) {
+            return Mono.just(Either.left(new Refusal(HttpStatus.UNAUTHORIZED, "null", UNAUTHENTICATED,
+                    "A valid API key is required. Send it as 'Authorization: Bearer <key>'.")));
+        }
+        Optional<SessionId> session;
+        try {
+            session = SessionId.fromHeader(request.getHeaders().getFirst(SESSION_HEADER));
+        } catch (IllegalArgumentException e) {
+            return Mono.just(Either.left(new Refusal(HttpStatus.BAD_REQUEST, "null", McpJsonRpc.INVALID_REQUEST, e.getMessage())));
+        }
+        return Mono.fromCallable(() -> target(key.get(), serverName, session))
+                .subscribeOn(virtualThreadScheduler);
+    }
+
+    private Either<Refusal, Target> target(ApiKeyContext key, String serverName, Optional<SessionId> session) {
+        McpAccessPolicy policy = access.mcpAccessFor(key.keyId()).orElse(McpAccessPolicy.NONE);
+        return registry.find(serverName)
+                .filter(server -> policy.allowsServer(server.name()))
+                .<Either<Refusal, Target>>map(server -> Either.right(new Target(key, server, policy, session)))
+                .orElseGet(() -> Either.left(new Refusal(HttpStatus.NOT_FOUND, "null", McpJsonRpc.INVALID_REQUEST,
+                        "No MCP server named '" + serverName + "' is available to this API key")));
+    }
+
+    private Mono<Void> handle(Target target, byte[] body, ServerWebExchange exchange) {
+        ServerHttpResponse response = exchange.getResponse();
+        return switch (McpJsonRpc.parse(body)) {
+            case McpJsonRpc.Invalid invalid ->
+                    writeError(response, new Refusal(HttpStatus.BAD_REQUEST, "null", invalid.code(), invalid.message()));
+            case McpJsonRpc.Message message -> headerMismatch(message, exchange.getRequest())
+                    .map(refusal -> writeError(response, refusal))
+                    .orElseGet(() -> dispatch(target, message, body, exchange));
+        };
+    }
+
+    private Mono<Void> dispatch(Target target, McpJsonRpc.Message message, byte[] body, ServerWebExchange exchange) {
+        ServerHttpRequest request = exchange.getRequest();
+        ServerHttpResponse response = exchange.getResponse();
+        if (McpJsonRpc.TOOLS_CALL.equals(message.method())) {
+            return toolCall(target, message, body, exchange);
+        }
+        Function<ClientResponse, Mono<Void>> relay = McpJsonRpc.TOOLS_LIST.equals(message.method())
+                ? clientResponse -> relayFilteredToolsList(target, clientResponse, response)
+                : clientResponse -> relay(clientResponse, response, clientResponse.bodyToFlux(DataBuffer.class));
+        return forward(target, HttpMethod.POST, body, request, message.idJson(), relay)
+                .onErrorResume(UpstreamUnavailable.class, e -> writeError(response, e.refusal()));
+    }
+
+    private Mono<Void> toolCall(Target target, McpJsonRpc.Message message, byte[] body, ServerWebExchange exchange) {
+        ServerHttpResponse response = exchange.getResponse();
+        String tool = message.toolName().orElseThrow();
+        var call = new ToolCall(target, tool, McpJsonRpc.argumentsSha256(message.arguments()), System.nanoTime());
+        if (!target.policy().allowsTool(target.server().name(), tool)) {
+            audit(call, McpCallOutcome.DENIED);
+            return writeJson(response, HttpStatus.OK, McpJsonRpc.error(message.idJson(), McpJsonRpc.INVALID_PARAMS,
+                    "Tool '" + tool + "' is not allowed for this API key"));
+        }
+        return forward(target, HttpMethod.POST, body, exchange.getRequest(), message.idJson(),
+                clientResponse -> relayToolCall(call, clientResponse, response))
+                .onErrorResume(UpstreamUnavailable.class, e -> {
+                    audit(call, McpCallOutcome.UPSTREAM_ERROR);
+                    return writeError(response, e.refusal());
+                });
+    }
+
+    private static final class UpstreamUnavailable extends RuntimeException {
+        private final transient Refusal refusal;
+
+        UpstreamUnavailable(Refusal refusal) {
+            super(refusal.message(), null, false, false);
+            this.refusal = refusal;
+        }
+
+        Refusal refusal() {
+            return refusal;
+        }
+    }
+
+    private Mono<Void> forward(Target target, HttpMethod method, byte[] body, ServerHttpRequest request, String idJson,
+                               Function<ClientResponse, Mono<Void>> relay) {
+        Optional<String> credentialName = target.server().credentialEnvName();
+        Optional<String> credential = credentialName.map(environment).filter(value -> !value.isBlank());
+        if (credentialName.isPresent() && credential.isEmpty()) {
+            return Mono.error(new UpstreamUnavailable(new Refusal(HttpStatus.BAD_GATEWAY, idJson, McpJsonRpc.INTERNAL_ERROR,
+                    "The gateway has no credential configured for MCP server '" + target.server().name() + "'")));
+        }
+        return webClient.method(method)
+                .uri(target.server().url())
+                .headers(headers -> McpHeaders.forwardRequestHeaders(request.getHeaders(), headers, credential))
+                .bodyValue(body)
+                .exchangeToMono(relay)
+                .onErrorMap(WebClientRequestException.class, e -> {
+                    log.warn("MCP server '{}' is unreachable: {}", target.server().name(), e.getMessage());
+                    return new UpstreamUnavailable(new Refusal(HttpStatus.BAD_GATEWAY, idJson, McpJsonRpc.INTERNAL_ERROR,
+                            "MCP server '" + target.server().name() + "' is unreachable"));
+                });
+    }
+
+    private Mono<Void> relayFilteredToolsList(Target target, ClientResponse clientResponse, ServerHttpResponse response) {
+        boolean sse = isSse(clientResponse);
+        return clientResponse.bodyToMono(byte[].class)
+                .defaultIfEmpty(new byte[0])
+                .flatMap(bytes -> relay(clientResponse, response, Flux.just(response.bufferFactory().wrap(
+                        McpJsonRpc.filterToolsList(bytes, sse, tool -> target.policy().allowsTool(target.server().name(), tool))))));
+    }
+
+    private Mono<Void> relayToolCall(ToolCall call, ClientResponse clientResponse, ServerHttpResponse response) {
+        boolean sse = isSse(clientResponse);
+        var copy = new BoundedCopy();
+        Flux<DataBuffer> body = clientResponse.bodyToFlux(DataBuffer.class)
+                .doOnNext(copy::append)
+                .doOnComplete(() -> audit(call, clientResponse.statusCode().is2xxSuccessful()
+                        ? McpJsonRpc.outcomeOf(copy.bytes(), sse)
+                        : McpCallOutcome.UPSTREAM_ERROR));
+        return relay(clientResponse, response, body);
+    }
+
+    private static Mono<Void> relay(ClientResponse clientResponse, ServerHttpResponse response, Flux<DataBuffer> body) {
+        response.setStatusCode(clientResponse.statusCode());
+        McpHeaders.relayResponseHeaders(clientResponse.headers().asHttpHeaders(), response.getHeaders());
+        return response.writeWith(body);
+    }
+
+    private static boolean isSse(ClientResponse clientResponse) {
+        return clientResponse.headers().contentType().filter(MediaType.TEXT_EVENT_STREAM::isCompatibleWith).isPresent();
+    }
+
+    private void audit(ToolCall call, McpCallOutcome outcome) {
+        Target target = call.target();
+        long durationMs = Duration.ofNanos(System.nanoTime() - call.startNanos()).toMillis();
+        String sessionId = target.session().map(SessionId::value).orElse(null);
+        var record = new McpToolCall(UUID.randomUUID(), target.key().keyId(), target.server().name(), call.tool(),
+                call.argumentsSha256(), durationMs, outcome, sessionId, clock.instant());
+        metrics.recordMcpToolCall(record.server(), record.tool(), outcome, Duration.ofMillis(durationMs));
+        Mono.fromRunnable(() -> persist(record))
+                .subscribeOn(virtualThreadScheduler)
+                .subscribe(null, e -> log.warn("Could not record MCP tool call {}: {}", record.id(), e.getMessage()));
+    }
+
+    private void persist(McpToolCall call) {
+        callLog.record(call);
+        if (call.sessionId() != null) {
+            requestLog.log(McpRequestLogEntries.of(call));
+        }
+    }
+
+    private Optional<Refusal> headerMismatch(McpJsonRpc.Message message, ServerHttpRequest request) {
+        return McpHeaders.mismatch(request.getHeaders(), message)
+                .map(detail -> new Refusal(HttpStatus.BAD_REQUEST, message.idJson(), HEADER_MISMATCH, detail));
+    }
+
+    private static Optional<String> bearer(ServerHttpRequest request) {
+        return Optional.ofNullable(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION))
+                .filter(value -> !value.isBlank())
+                .map(value -> value.startsWith("Bearer ") ? value.substring(7) : value);
+    }
+
+    private static Mono<byte[]> body(ServerHttpRequest request) {
+        return DataBufferUtils.join(request.getBody())
+                .map(buffer -> {
+                    byte[] bytes = new byte[buffer.readableByteCount()];
+                    buffer.read(bytes);
+                    DataBufferUtils.release(buffer);
+                    return bytes;
+                })
+                .defaultIfEmpty(new byte[0]);
+    }
+
+    private static Mono<Void> writeError(ServerHttpResponse response, Refusal refusal) {
+        return writeJson(response, refusal.status(), McpJsonRpc.error(refusal.idJson(), refusal.code(), refusal.message()));
+    }
+
+    private static Mono<Void> writeJson(ServerHttpResponse response, HttpStatusCode status, String json) {
+        response.setStatusCode(status);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        return response.writeWith(Mono.just(response.bufferFactory().wrap(json.getBytes(StandardCharsets.UTF_8))));
+    }
+}
