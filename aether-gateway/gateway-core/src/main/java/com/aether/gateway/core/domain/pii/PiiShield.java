@@ -65,6 +65,6 @@ public final class PiiShield {
         List<ToolCall> toolCalls = message.toolCalls().stream()
                 .map(call -> new ToolCall(call.id(), call.type(), call.functionName(), redacted.next()))
                 .toList();
-        return new ChatMessage(message.role(), content, toolCalls, message.toolCallId());
+        return new ChatMessage(message.role(), content, toolCalls, message.toolCallId()).withAttachments(message.attachments());
     }
 }
