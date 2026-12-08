@@ -78,6 +78,8 @@ class InfrastructureModeSelectionTest {
                     .hasSingleBean(LiteModeInfrastructureConfig.InMemoryStores.class)
                     .doesNotHaveBean(LiteModeInfrastructureConfig.DurableStores.class);
             assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(InMemoryBudgetAlertDedupe.class);
+            assertThat(context.getBean(com.aether.gateway.core.port.BatchStorePort.class))
+                    .isInstanceOf(com.aether.gateway.observability.inmemory.InMemoryBatchStore.class);
         });
     }
 
@@ -97,6 +99,8 @@ class InfrastructureModeSelectionTest {
             assertThat(context.getBean(RequestLogQueryPort.class)).isInstanceOf(SqliteRequestLog.class);
             assertThat(context.getBean(UsageQueryPort.class)).isInstanceOf(SqliteRequestLog.class);
             assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(SqliteBudgetAlertDedupe.class);
+            assertThat(context.getBean(com.aether.gateway.core.port.BatchStorePort.class))
+                    .isInstanceOf(com.aether.gateway.observability.sqlite.SqliteBatchStore.class);
             assertThat(dataDir.resolve(SqliteDatabase.FILE_NAME)).exists();
         });
     }
