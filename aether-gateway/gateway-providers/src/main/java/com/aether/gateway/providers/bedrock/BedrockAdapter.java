@@ -119,7 +119,7 @@ public class BedrockAdapter implements ProviderAdapter {
                     AnthropicMessages.toWireRequest(request, settings.defaultMaxTokens(), false).forHostedPlatform(PLATFORM_VERSION, false));
             byte[] body = AnthropicMessages.mapper().writeValueAsBytes(
                     Map.of("input", Map.of("invokeModel", Map.of("body", Base64.getEncoder().encodeToString(invokeBody)))));
-            var call = BedrockTransport.sign(settings, clock.instant(), request.model(), "/count-tokens", body);
+            var call = BedrockTransport.sign(settings, BedrockTransport.credentials(settings), clock.instant(), request.model(), "/count-tokens", body);
             byte[] responseBody = restClient.post()
                     .uri(call.uri())
                     .headers(headers -> call.headers().forEach(headers::set))
