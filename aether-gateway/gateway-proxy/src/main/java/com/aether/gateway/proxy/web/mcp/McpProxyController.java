@@ -75,13 +75,13 @@ public class McpProxyController {
     private final Scheduler virtualThreadScheduler;
 
     public McpProxyController(ApiKeyLookupPort keys, McpServerRegistryPort registry, McpAccessPort access, McpToolCallLogPort callLog,
-                              RequestLogPort requestLog, MetricsPort metrics, WebClient webClient, UnaryOperator<String> environment,
+                              RequestLogPort requestLogPort, MetricsPort metrics, WebClient webClient, UnaryOperator<String> environment,
                               InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
         this.keys = keys;
         this.registry = registry;
         this.access = access;
         this.callLog = callLog;
-        this.requestLog = requestLog;
+        this.requestLog = requestLogPort;
         this.metrics = metrics;
         this.webClient = webClient;
         this.environment = environment;
