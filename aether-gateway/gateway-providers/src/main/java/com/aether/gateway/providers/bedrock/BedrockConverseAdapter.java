@@ -44,11 +44,12 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         if (refusal.isPresent()) {
             return new ProviderResponse.ProviderError(refusal.get().errorCode(), refusal.get().message(), 400, false);
         }
-        if (settings.credentials() == null) {
-            return new ProviderResponse.ProviderError(
-                    "provider_credentials_missing", BedrockTransport.missingCredentialsMessage(settings), 401, false);
+        BedrockTransport.SignedCall call;
+        try {
+            call = signedCall(request, "/converse");
+        } catch (ProviderStreamException e) {
+            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
         }
-        var call = signedCall(request, "/converse");
         try {
             byte[] responseBody = restClient.post()
                     .uri(call.uri())
@@ -74,11 +75,12 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         if (refusal.isPresent()) {
             return failed(new ProviderStreamException(400, refusal.get().errorCode(), refusal.get().message(), false));
         }
-        if (settings.credentials() == null) {
-            return failed(new ProviderStreamException(
-                    401, "provider_credentials_missing", BedrockTransport.missingCredentialsMessage(settings), false));
+        BedrockTransport.SignedCall call;
+        try {
+            call = signedCall(request, "/converse-stream");
+        } catch (ProviderStreamException e) {
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
         }
-        var call = signedCall(request, "/converse-stream");
         Flux<DataBuffer> body = webClient.post()
                 .uri(call.uri())
                 .headers(headers -> call.headers().forEach(headers::set))
@@ -96,7 +98,7 @@ public class BedrockConverseAdapter implements ProviderAdapter {
     }
 
     private BedrockTransport.SignedCall signedCall(ChatCompletionRequest request, String action) {
-        return BedrockTransport.sign(settings, clock.instant(), request.model(), action, ConverseTranslation.requestBody(request));
+        return BedrockTransport.sign(settings, BedrockTransport.credentials(settings), clock.instant(), request.model(), action, ConverseTranslation.requestBody(request));
     }
 
     private String responseId() {

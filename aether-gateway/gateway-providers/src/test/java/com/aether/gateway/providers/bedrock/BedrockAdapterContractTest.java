@@ -292,7 +292,7 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
 
     @Test
     void failsTerminallyWithoutCallingAwsWhenNoCredentialsAreConfigured() {
-        var unconfigured = adapter(server.url("/").toString(), null);
+        var unconfigured = adapter(server.url("/").toString(), (AwsCredentials) null);
 
         var result = (ProviderResponse.ProviderError) unconfigured.invoke(request(false));
 
@@ -304,7 +304,7 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
 
     @Test
     void failsAStreamTerminallyWithoutCallingAwsWhenNoCredentialsAreConfigured() {
-        var unconfigured = adapter(server.url("/").toString(), null);
+        var unconfigured = adapter(server.url("/").toString(), (AwsCredentials) null);
 
         Throwable failure = JdkFlowAdapter.flowPublisherToFlux(unconfigured.invokeStreaming(request(true)))
                 .then()
