@@ -13,6 +13,16 @@ The `push-images` job in `.github/workflows/ci.yml` runs on every `v*` tag and e
 
 The `cli-release` job, which runs on `v*` tags after the same chain, attaches the CLI to the GitHub release: `aether-cli-X.Y.Z.tar.gz` (launcher, jar, LICENSE, README) and `aether-cli-X.Y.Z.tar.gz.sha256`. If the release already exists (step 6 ran before the job finished), it uploads to it, replacing assets of the same name. If not, it creates a **draft** release for the tag with the assets attached; edit that draft with the real title and notes and publish it (`gh release edit vX.Y.Z --title ... --notes-file ... --draft=false`) instead of running `gh release create`.
 
+The `maven-release` job, which runs on `v*` tags after the same chain, publishes the Spring Boot starter to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter:X.Y.Z`, together with the internal modules it depends on (`aether-gateway-core`, `-router`, `-providers`, `-cache`, `-quota`, `-observability`, `-sqlite`). It runs `./gradlew publishAndReleaseToMavenCentral`, which takes the version from the tag, signs every artifact, uploads to the Central Portal and releases the deployment once it validates. It is independent of `push-images`: if it fails, the images are still published. It fails with an error, rather than skipping, when any of these repository secrets is missing:
+
+| Secret | Value |
+|---|---|
+| `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` | Central Portal user token (central.sonatype.com, **View Account**, **Generate User Token**) |
+| `SIGNING_KEY` | ASCII-armoured GPG private key (`gpg --armor --export-secret-keys <KEY_ID>`), whose public key is on a public keyserver |
+| `SIGNING_KEY_PASSWORD` | Passphrase of that key |
+
+**A version published to Maven Central can never be deleted or replaced.** A broken release is fixed by publishing the next patch version.
+
 Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials come from the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets.
 
 ## Checklist
@@ -64,13 +74,15 @@ Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials
    ```
    Send the README quickstart request to the lite container and expect `Echo: hello`. Check the CLI in the image with `docker exec <container> aether --version`, and that the release lists `aether-cli-X.Y.Z.tar.gz` and its `.sha256` (`gh release view vX.Y.Z`).
 
+9. **Check Maven Central.** In the `maven-release` job log, confirm the deployment was released. Then check the Central Portal: the deployment shows as **Published** under **Deployments** on https://central.sonatype.com, and within about 30 minutes https://central.sonatype.com/artifact/io.github.ashish-codejourney/aether-spring-boot-starter lists `X.Y.Z`. If the job failed on missing secrets or a signing error, fix that and re-run only that job (`gh run rerun <run id> --job <job id>`); nothing was published.
+
 ## If the tag's CI run fails
 
-No images are published, because `push-images` only runs after every earlier job passes. Fix the problem on `trunk` through a PR, then move the tag to the fixed commit:
+No images or Maven Central artifacts are published, because `push-images` and `maven-release` only run after every earlier job passes. Fix the problem on `trunk` through a PR, then move the tag to the fixed commit:
 
 ```bash
 git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z
 git tag -a vX.Y.Z -m "<title>" && git push origin vX.Y.Z
 ```
 
-Only do this if no images were published for that tag. Once a version's images are on Docker Hub, release the fix as the next patch version instead.
+Only do this if no images and no Maven Central artifacts were published for that tag. Once a version's images are on Docker Hub or its artifacts are on Maven Central, release the fix as the next patch version instead.

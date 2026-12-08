@@ -157,6 +157,11 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **OpenTelemetry GenAI tracing.** Spans and histograms that follow the OpenTelemetry GenAI semantic conventions, exported over OTLP when configured, with per-attempt child spans.
 - **Budget forecasts and alerts.** Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
 - **Command-line client.** The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
+- **Spring Boot starter.** Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`; see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
+
+  ```kotlin
+  implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.4.1")
+  ```
 - **MCP gateway.** Register remote MCP servers once; clients reach them through `/mcp/{server}` with their Aether key, with per-key tool grants, credentials kept out of clients, and every tool call audited. See [MCP gateway](docs/usage.md#mcp-gateway).
 - **Batch API.** OpenAI's file and batch endpoints for offline work at batch prices, with the same keys, budgets and request log. First increment: OpenAI-compatible providers only, no up-front budget check. See [Batch API](docs/usage.md#batch-api).
 - **Cost-aware tiered routing.** A tiered route sends easy prompts to a cheap route and the rest to a strong one, with a shadow mode for rollout. See [tiered routing](docs/usage.md#cost-aware-tiered-routing).
