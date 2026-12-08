@@ -20,7 +20,7 @@ class ToolResultScreeningTest {
     private static ChatCompletionRequest withToolResult(String toolOutput) {
         return new ChatCompletionRequest("mock", List.of(
                 new ChatMessage("user", "Summarise the page"),
-                new ChatMessage("assistant", null, List.of(), null),
+                new ChatMessage("assistant", ""),
                 new ChatMessage("tool", toolOutput, List.of(), "call_1")), false, null, List.of());
     }
 
