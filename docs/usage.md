@@ -446,6 +446,47 @@ Export runs on a background thread with a bounded buffer and never delays or fai
 
 The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost. Export over OTLP logs is not available yet.
 
+## Cloud credentials for Bedrock and Vertex
+
+By default `bedrock`, `bedrock-converse` and `vertex` providers read static credentials from the environment variables named in `routing.yaml` (see [routing policy](/docs/design/routing-policy)). Set `credentials: default` on a provider to use the cloud's default credential chain instead, as most production deployments do:
+
+```yaml
+providers:
+  bedrock-us-east:
+    type: bedrock
+    region: us-east-1
+    credentials: default
+  vertex-us-east5:
+    type: vertex
+    region: us-east5
+    project: your-gcp-project
+    credentials: default
+```
+
+**AWS** sources are tried in this order; the first that yields credentials is used:
+
+| Source | Read from |
+|---|---|
+| Environment | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` |
+| Shared profile | `AWS_PROFILE` (default `default`) in `AWS_SHARED_CREDENTIALS_FILE` (default `~/.aws/credentials`), then `AWS_CONFIG_FILE` (default `~/.aws/config`); static keys only |
+| Web identity (EKS IRSA) | `AWS_WEB_IDENTITY_TOKEN_FILE` + `AWS_ROLE_ARN` (+ optional `AWS_ROLE_SESSION_NAME`), exchanged with STS `AssumeRoleWithWebIdentity` at the regional endpoint for `AWS_REGION` |
+| Container (ECS task role, EKS Pod Identity) | `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` (against `169.254.170.2`) or `AWS_CONTAINER_CREDENTIALS_FULL_URI` (https, loopback or the ECS/EKS credential address only), with `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` or `AWS_CONTAINER_AUTHORIZATION_TOKEN` |
+| EC2 instance role | IMDSv2 at `169.254.169.254`, 1-second timeouts; skipped when `AWS_EC2_METADATA_DISABLED=true` |
+
+**Google** sources are tried in this order:
+
+| Source | Read from |
+|---|---|
+| `GOOGLE_APPLICATION_CREDENTIALS` | A file holding a service-account key, gcloud user credentials (`authorized_user`), or an `external_account` (workload identity federation) with a `file` or `url` subject token, optionally impersonating a service account |
+| gcloud ADC file | `$CLOUDSDK_CONFIG/application_default_credentials.json` (default `~/.config/gcloud/`) |
+| Metadata server (GCE, GKE Workload Identity, Cloud Run) | `http://metadata.google.internal` (or `GCE_METADATA_HOST`), 1-second timeouts |
+
+Every Google token URL read from a credentials file must use `https` and a trusted host: `oauth2.googleapis.com`, `sts.googleapis.com`, `iamcredentials.googleapis.com`, or one listed in `AETHER_VERTEX_TOKEN_HOSTS`.
+
+Credentials are fetched on the first request, not at startup. Temporary credentials and access tokens are cached, refreshed in the background from 5 minutes before they expire, and refreshed in-line if less than 1 minute remains. If no source yields credentials, calls fail with `401 provider_credentials_missing` and the chain is retried a few minutes later; if a source fails (STS down, unreadable token file), calls fail with a retryable `502 provider_auth_unavailable` so the router fails over. The metadata addresses are called only to fetch credentials: a provider `baseUrl` pointing at them is still rejected by the SSRF check.
+
+Not supported yet: AWS SSO and `role_arn`/`source_profile`/`credential_process` profiles, Google external accounts sourced from AWS or an executable, and the Spring Boot starter's `bedrock-converse` type.
+
 ## Deploying
 
 Docker Compose (above) is a complete, legitimate deployment target for a single host. For Kubernetes specifically - graceful rolling updates that don't break in-flight streams, autoscaling on the right signal, and the manifests themselves - see [Kubernetes deployment](/docs/design/kubernetes-deployment).
