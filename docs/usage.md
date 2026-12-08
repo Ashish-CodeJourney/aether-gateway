@@ -502,6 +502,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/prompts` · `POST /admin/prompts/{name}/versions` · `PUT /admin/prompts/{name}/aliases/{alias}` | Create a prompt, add a version, repoint an alias |
 | `GET /admin/routes` · `POST /admin/routes/reload` | Inspect the live routing policy; hot-reload `routing.yaml` |
 | `POST /admin/cost-model/reload` | Hot-reload `cost-model.yaml` (an invalid file is rejected with 400 and the old prices stay in force) |
+| `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=` | Hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
 | `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`), optional `apiKeyId` to limit it to one key |
@@ -567,6 +568,51 @@ The default detector is rule-based. Rules: `ignore_instructions` (an imperative 
 Where it runs: after prompt resolution, tier routing, [payload limits](#payload-limits-for-long-agent-conversations) (so a trimmed tool result is screened in its trimmed form), the attachment size cap and the quota reservation, and before [PII redaction](#pii-redaction), so the detector sees the text the client sent rather than PII placeholders. A blocked request never reaches the cache or a provider.
 
 Not yet available: a `strip` mode, a model-based classifier (the detector sits behind `PromptInjectionDetectorPort`, so one can be added) with a latency budget, per-key policy through the admin API, and detections in the session timeline.
+
+## Policy rules
+
+Organisation-wide rules live in one file, `policies.yaml` (path from `POLICIES_CONFIG_PATH`, default `policies.yaml` in the working directory; a missing file means no rules). Edit it and `POST /admin/policies/reload`; no restart is needed. A file with an unknown field, action or mode, a duplicate rule `id`, or a `deny` rule without a `reason` is rejected with 400 and the previous rules stay in force.
+
+```yaml
+mode: enforce            # or dry-run
+rules:
+  - id: ops-exempt       # first matching rule wins, so exemptions go first
+    match:
+      keyTags: [team:ops]
+    action: allow
+  - id: research-routes
+    match:
+      keyTags: [team:research]                 # key has any of these tags
+      routeAliasNotIn: [research-small, research-large]
+    action: deny
+    reason: research keys may only use the research routes
+  - id: temperature-cap
+    match:
+      temperatureAbove: 1.2                    # strictly above
+    action: deny
+    reason: temperature above 1.2 is not allowed
+```
+
+| Condition | Matches when |
+|---|---|
+| `keyTags` | the API key has at least one of these tags (set with `tags` on `POST`/`PATCH /admin/api-keys`); anonymous requests have no tags |
+| `routeAlias` | the `model` the client asked for is one of these |
+| `routeAliasNotIn` | the `model` the client asked for is none of these |
+| `temperatureAbove` | the request sets `temperature` above this value |
+
+Every condition a rule sets must hold; a rule with an empty `match` matches every request. A request no rule matches is allowed. A denied request gets `403 policy_denied` with the rule ID and reason in `detail` and an `X-Aether-Policy-Rule: <id>` header, and the gateway logs the rule ID, key ID and route. With `mode: dry-run` no rule is enforced: the request goes ahead, the response carries `X-Aether-Policy-Dry-Run: <id>` naming the rule that would have denied it, and the match is logged.
+
+Check a rule before relying on it:
+
+```bash
+curl "localhost:8080/admin/policies/test?keyTags=team:research&routeAlias=frontier&temperature=0.7" \
+  -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY"
+# {"decision":"deny","ruleId":"research-routes","reason":"research keys may only use the research routes"}
+```
+
+Where it runs: on `POST /v1/chat/completions` (and `/v1/messages` and `/v1/responses`, which share that pipeline), right after the API key is resolved and before payload limits, the quota reservation, tool-result screening, PII redaction, the cache and routing. A denied request reserves no quota and reaches no provider. Rules see the alias the client asked for, before a [tiered route](#cost-aware-tiered-routing) picks a tier. Policies decide whether a request may run; the per-key controls (PII redaction, payload limits, tool-result screening, reasoning budget, session caps) still apply to every request a policy allows. See [ADR-016](adr/016-policy-rules-as-configuration.md).
+
+Not yet available: matching on the resolved provider or region, other request parameters, a "force parameter" action, rules on `/v1/embeddings`, denials in the request log, and a per-rule metric.
 
 ## Observability
 
