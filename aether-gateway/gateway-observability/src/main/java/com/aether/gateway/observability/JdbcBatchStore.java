@@ -1,0 +1,117 @@
+package com.aether.gateway.observability;
+
+import com.aether.gateway.core.domain.batch.BatchCounts;
+import com.aether.gateway.core.domain.batch.BatchFile;
+import com.aether.gateway.core.domain.batch.BatchFilePurpose;
+import com.aether.gateway.core.domain.batch.BatchJob;
+import com.aether.gateway.core.port.BatchStorePort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.List;
+import java.util.Optional;
+
+public class JdbcBatchStore implements BatchStorePort {
+
+    private static final String JOB_COLUMNS = """
+            id, api_key_id, provider, provider_batch_id, route_alias, model, endpoint, input_file_id, output_file_id,
+            status, total_count, completed_count, failed_count, created_at""";
+
+    private final JdbcClient jdbcClient;
+
+    public JdbcBatchStore(JdbcClient jdbcClient) {
+        this.jdbcClient = jdbcClient;
+    }
+
+    @Override
+    public void saveFile(BatchFile file) {
+        jdbcClient.sql("""
+                        INSERT INTO batch_file (id, api_key_id, provider, provider_file_id, purpose, route_alias, model, created_at)
+                        VALUES (:id, :apiKeyId, :provider, :providerFileId, :purpose, :routeAlias, :model, :createdAt)
+                        ON CONFLICT (id) DO NOTHING
+                        """)
+                .param("id", file.id())
+                .param("apiKeyId", file.apiKeyId())
+                .param("provider", file.provider())
+                .param("providerFileId", file.providerFileId())
+                .param("purpose", file.purpose().name())
+                .param("routeAlias", file.routeAlias())
+                .param("model", file.model())
+                .param("createdAt", Timestamp.from(file.createdAt()))
+                .update();
+    }
+
+    @Override
+    public Optional<BatchFile> findFile(String id) {
+        return jdbcClient.sql("""
+                        SELECT id, api_key_id, provider, provider_file_id, purpose, route_alias, model, created_at
+                        FROM batch_file WHERE id = :id
+                        """)
+                .param("id", id)
+                .query((rs, rowNum) -> new BatchFile(rs.getString("id"), rs.getString("api_key_id"), rs.getString("provider"),
+                        rs.getString("provider_file_id"), BatchFilePurpose.valueOf(rs.getString("purpose")),
+                        rs.getString("route_alias"), rs.getString("model"), rs.getTimestamp("created_at").toInstant()))
+                .optional();
+    }
+
+    @Override
+    public void saveJob(BatchJob job) {
+        jdbcClient.sql("INSERT INTO batch_job (" + JOB_COLUMNS + """
+                        ) VALUES (:id, :apiKeyId, :provider, :providerBatchId, :routeAlias, :model, :endpoint, :inputFileId,
+                                  :outputFileId, :status, :total, :completed, :failed, :createdAt)
+                        ON CONFLICT (id) DO UPDATE SET output_file_id = EXCLUDED.output_file_id, status = EXCLUDED.status,
+                            total_count = EXCLUDED.total_count, completed_count = EXCLUDED.completed_count,
+                            failed_count = EXCLUDED.failed_count, updated_at = now()
+                        """)
+                .param("id", job.id())
+                .param("apiKeyId", job.apiKeyId())
+                .param("provider", job.provider())
+                .param("providerBatchId", job.providerBatchId())
+                .param("routeAlias", job.routeAlias())
+                .param("model", job.model())
+                .param("endpoint", job.endpoint())
+                .param("inputFileId", job.inputFileId())
+                .param("outputFileId", job.outputFileId())
+                .param("status", job.status())
+                .param("total", job.counts().total())
+                .param("completed", job.counts().completed())
+                .param("failed", job.counts().failed())
+                .param("createdAt", Timestamp.from(job.createdAt()))
+                .update();
+    }
+
+    @Override
+    public Optional<BatchJob> findJob(String id) {
+        return jdbcClient.sql("SELECT " + JOB_COLUMNS + " FROM batch_job WHERE id = :id")
+                .param("id", id)
+                .query(JdbcBatchStore::toJob)
+                .optional();
+    }
+
+    @Override
+    public List<BatchJob> jobsForKey(String apiKeyId, int limit) {
+        return jdbcClient.sql("SELECT " + JOB_COLUMNS
+                        + " FROM batch_job WHERE api_key_id = :apiKeyId ORDER BY created_at DESC LIMIT :limit")
+                .param("apiKeyId", apiKeyId)
+                .param("limit", Math.max(0, limit))
+                .query(JdbcBatchStore::toJob)
+                .list();
+    }
+
+    @Override
+    public boolean claimUsage(String fileId) {
+        return jdbcClient.sql("UPDATE batch_file SET usage_claimed = TRUE WHERE id = :id AND NOT usage_claimed")
+                .param("id", fileId)
+                .update() == 1;
+    }
+
+    private static BatchJob toJob(ResultSet rs, int rowNum) throws SQLException {
+        return new BatchJob(rs.getString("id"), rs.getString("api_key_id"), rs.getString("provider"),
+                rs.getString("provider_batch_id"), rs.getString("route_alias"), rs.getString("model"), rs.getString("endpoint"),
+                rs.getString("input_file_id"), rs.getString("output_file_id"), rs.getString("status"),
+                new BatchCounts(rs.getInt("total_count"), rs.getInt("completed_count"), rs.getInt("failed_count")),
+                rs.getTimestamp("created_at").toInstant());
+    }
+}

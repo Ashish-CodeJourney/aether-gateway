@@ -1,0 +1,53 @@
+package com.aether.gateway.observability.inmemory;
+
+import com.aether.gateway.core.domain.batch.BatchFile;
+import com.aether.gateway.core.domain.batch.BatchJob;
+import com.aether.gateway.core.port.BatchStorePort;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class InMemoryBatchStore implements BatchStorePort {
+
+    private final Map<String, BatchFile> files = new ConcurrentHashMap<>();
+    private final Map<String, BatchJob> jobs = new ConcurrentHashMap<>();
+    private final Set<String> claimed = ConcurrentHashMap.newKeySet();
+
+    @Override
+    public void saveFile(BatchFile file) {
+        files.putIfAbsent(file.id(), file);
+    }
+
+    @Override
+    public Optional<BatchFile> findFile(String id) {
+        return Optional.ofNullable(files.get(id));
+    }
+
+    @Override
+    public void saveJob(BatchJob job) {
+        jobs.put(job.id(), job);
+    }
+
+    @Override
+    public Optional<BatchJob> findJob(String id) {
+        return Optional.ofNullable(jobs.get(id));
+    }
+
+    @Override
+    public List<BatchJob> jobsForKey(String apiKeyId, int limit) {
+        return jobs.values().stream()
+                .filter(job -> job.apiKeyId().equals(apiKeyId))
+                .sorted(Comparator.comparing(BatchJob::createdAt).reversed())
+                .limit(Math.max(0, limit))
+                .toList();
+    }
+
+    @Override
+    public boolean claimUsage(String fileId) {
+        return claimed.add(fileId);
+    }
+}
