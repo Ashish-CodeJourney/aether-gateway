@@ -191,6 +191,9 @@ public class MockChatController {
 
     private static String replyText(ChatCompletionRequestDto request, String defaultText) {
         ChatMessageDto last = request.messages().getLast();
+        if (last.attachmentCount() > 0) {
+            return MockToolCalling.replyToAttachments(request.model(), last.attachmentCount());
+        }
         return "tool".equals(last.role())
                 ? MockToolCalling.replyToToolResult(request.model(), last.toolCallId(), last.content())
                 : defaultText;
