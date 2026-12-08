@@ -27,6 +27,12 @@ public final class CostCalculator {
                 .add(priced(pricing.cacheReadPricePerMillion(), usage.cacheReadTokens()));
     }
 
+    /** Issue #26: batch API usage, at the model's prices less its batch discount. */
+    public static BigDecimal batchCostUsd(ModelPricing pricing, long inputTokens, long outputTokens) {
+        return costUsd(pricing, inputTokens, outputTokens)
+                .multiply(BigDecimal.ONE.subtract(pricing.batchDiscount()), MathContext.DECIMAL64);
+    }
+
     public static BigDecimal providerCacheSavingsUsd(ModelPricing pricing, Usage usage) {
         return priced(pricing.inputPricePerMillion().subtract(pricing.cacheReadPricePerMillion()), usage.cacheReadTokens());
     }
