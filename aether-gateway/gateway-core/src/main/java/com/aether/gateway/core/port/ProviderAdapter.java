@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.Flow;
 
@@ -43,5 +44,10 @@ public interface ProviderAdapter {
      */
     default OptionalInt countInputTokens(ChatCompletionRequest request) {
         return OptionalInt.empty();
+    }
+
+    /** Issue #26: this provider's batch API, empty when it has none (the default). */
+    default Optional<BatchCapability> batches() {
+        return Optional.empty();
     }
 }
