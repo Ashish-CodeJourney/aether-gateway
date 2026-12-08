@@ -10,9 +10,14 @@ public record StreamChunkResponseDto(
         long created,
         String model,
         List<StreamChoiceDto> choices,
-        @JsonInclude(JsonInclude.Include.NON_NULL) UsageDto usage) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) UsageDto usage,
+        @JsonInclude(JsonInclude.Include.NON_NULL) AetherUsageDto aether) {
 
     public StreamChunkResponseDto(String id, String object, long created, String model, List<StreamChoiceDto> choices) {
-        this(id, object, created, model, choices, null);
+        this(id, object, created, model, choices, null, null);
+    }
+
+    public StreamChunkResponseDto(String id, String object, long created, String model, List<StreamChoiceDto> choices, UsageDto usage) {
+        this(id, object, created, model, choices, usage, null);
     }
 }
