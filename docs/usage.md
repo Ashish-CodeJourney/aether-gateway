@@ -243,6 +243,8 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`, OpenAI `cached_tokens`, Gemini `cachedContentTokenCount`); `0` when none. Non-streamed responses only; a stream carries it in its final chunk |
 | `X-Aether-Provider-Cache-Write-Tokens` | Input tokens the provider wrote to its prompt cache (Anthropic `cache_creation_input_tokens`); `0` when none. Non-streamed responses only; a stream carries it in its final chunk |
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
+| `X-Aether-Tier` | Present only on a [tiered route](#cost-aware-tiered-routing): `cheap` or `strong`, the tier that served the request |
+| `X-Aether-Tier-Classified` | Present only on a tiered route: the tier the classifier chose. Differs from `X-Aether-Tier` in shadow mode and when the client forced a tier |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
 ### Cost and cache usage of a streamed response
@@ -292,6 +294,43 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 | `session_store_unavailable` | The session store (Redis) cannot be reached. Like quotas, session guards fail closed (ADR-005) |
 
 The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
+
+## Cost-aware tiered routing
+
+A tiered route sends easy prompts to a cheaper model and the rest to a more capable one. Each tier is an ordinary route in `routing.yaml`, with its own provider chain, weights and failover, so any provider can be on either side (a small Llama on Groq or Ollama against a frontier model on OpenAI, Anthropic, Gemini, Vertex or Bedrock):
+
+```yaml
+routes:
+  - alias: smart-cheap
+    chain:
+      - { provider: groq-main, model: llama-3.1-8b-instant }
+      - { provider: ollama-local, model: llama3.2 }
+  - alias: smart-strong
+    chain:
+      - { provider: openai-main, model: gpt-4.1 }
+      - { provider: gemini-main, model: gemini-2.5-pro }
+  - alias: smart
+    strategy: tiered
+    mode: shadow            # or active (the default)
+    tiers:
+      cheap: smart-cheap
+      strong: smart-strong
+    classifier:             # optional; these are the defaults
+      type: heuristic
+      maxPromptChars: 2000
+      maxMessages: 6
+```
+
+Clients call `"model": "smart"`. The heuristic classifier picks the strong tier when the request offers or uses tools, contains a code fence (```` ``` ````), has more than `maxPromptChars` characters of message content in total, or has more than `maxMessages` messages; anything else goes to the cheap tier. If the classifier fails, the strong tier is used.
+
+- **Shadow mode** (`mode: shadow`) is for rollout: every request is served by the strong tier, exactly as before, and the classifier's choice is only recorded. Watch `X-Aether-Tier-Classified`, the request log and the metric below, then switch to `mode: active`.
+- **Forcing a tier:** `X-Aether-Tier: cheap` or `X-Aether-Tier: strong` overrides the classifier, in either mode. Any other value is `400 invalid_request`. The header is ignored on a route that is not tiered.
+- **Failover** happens inside the chosen tier, following that tier's chain. A request is never moved to the other tier because its tier failed.
+- **Visibility:** the response carries `X-Aether-Tier` and `X-Aether-Tier-Classified`. The request log records the tiered alias as `route_alias` with `tier` and `tier_classified` (`GET /admin/requests`), and every decision increments `aether_gateway_tier_decisions_total{route, classified, tier, source}`, where `source` is `classifier`, `shadow` or `override`. Cost per tier comes from the existing cost metrics, which are tagged with the serving provider and model.
+- Caching follows the tier that serves the request (its `cache:` block). The tiered route itself has no chain and no cache of its own.
+- A tier must name a chain route defined in the same file; a tiered route cannot be a tier of another one. Both are checked when `routing.yaml` is loaded or reloaded.
+
+Tiering applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not.
 
 ## Controlling the cache per request
 
