@@ -48,6 +48,38 @@ Gemini specifics:
 
 Ollama returns tool call ids itself (0.24 does), and the gateway generates `call_<n>_<function name>` for older versions that don't. A `tool` result goes to Ollama with the `tool_name` taken from the matching earlier call. Tool calling needs a model that supports it, such as `llama3.1` or `qwen3`.
 
+## Images and documents
+
+Messages can carry images and documents (PDFs) next to their text, in any of the three client formats:
+
+| Endpoint | Image | Document |
+|---|---|---|
+| `/v1/chat/completions` | `{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}` or an `https://` URL | `{"type":"file","file":{"file_data":"data:application/pdf;base64,..."}}` |
+| `/v1/messages` | `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}` or `"source":{"type":"url","url":"..."}` | `{"type":"document","source":{...}}`, same source shapes |
+| `/v1/responses` | `{"type":"input_image","image_url":"data:...;base64,..."}` or an URL | `{"type":"input_file","file_data":"data:application/pdf;base64,..."}` |
+
+Each provider receives them in its own format, placed before the message's text: OpenAI-compatible `image_url`/`file` parts, Anthropic `image`/`document` blocks (also on Bedrock and Vertex), Gemini `inlineData`/`fileData` parts, Bedrock Converse `image`/`document` blocks, and Ollama's `images` list.
+
+**What each provider accepts.** When the provider picked for a request cannot take an attachment, the gateway answers `400 content_not_supported` naming the provider, before calling it. It does not drop the attachment, and it does not fail over to the next provider in the chain: a 400 ends the chain walk, so route vision traffic to a model alias whose providers all accept it.
+
+| Provider type | Inline images | Image URLs | Inline documents | Document URLs |
+|---|---|---|---|---|
+| `openai-compatible` | yes | yes | yes | no |
+| `anthropic` | yes | yes | yes | yes |
+| `bedrock`, `bedrock-converse`, `vertex` | yes | no | yes | no |
+| `gemini` | yes | yes (`fileData`, e.g. `gs://` or Files API URIs) | yes | yes |
+| `ollama` | yes | no | no | no |
+
+Whether the *model* can see images is up to the model; a text-only model behind a supporting provider returns the provider's own error.
+
+**Limits.** Inline attachments may total `aether.attachments.max-bytes` decoded bytes per request (default 10 MiB, env `AETHER_ATTACHMENTS_MAX_BYTES`). Over that, the gateway answers `413 attachments_too_large` before quota, cache or any provider call. The request body buffer (`spring.codec.max-in-memory-size`, env `AETHER_MAX_REQUEST_BODY`, default 16MB) must stay above the base64 size of that limit (about 4/3 of it). URLs count as zero: the gateway never fetches them.
+
+**Quota.** The pre-call token estimate reserves 1,600 tokens per image and 3,000 per started 100 KB of a document, deliberately above what providers charge, then reconciles against the provider's reported usage as usual.
+
+**Cache and PII.** Requests with attachments always bypass the cache (`X-Aether-Cache: BYPASS`; reasoning in [cache correctness](design/cache-correctness.md#why-attachments-bypass-rather-than-being-hashed)). PII redaction scans text only: images and documents are passed through unscanned.
+
+Not yet supported: attachments inside tool results, images in assistant turns, and audio.
+
 ## Sampling and output length
 
 Chat requests can set `temperature`, `max_tokens` (or OpenAI's newer `max_completion_tokens`, which wins if both are sent), `stop` (a string or a list), `top_p`, `top_k` and `seed`. Each provider receives them in its own form, so a request keeps its settings when it fails over:
@@ -363,7 +395,7 @@ curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/pii-policy \
 | `mask` | Placeholders | The reply with placeholders left in place |
 | `block` | Nothing | `400 pii_detected`, naming the categories found, never the values |
 
-Omit `categories` to act on every category. Each distinct value gets one placeholder per request, reused across messages. The mapping exists only in memory for the life of the request. Chat messages of every role (tool-call arguments included) and embeddings inputs are scanned. Cached responses are stored in placeholder form, so a cache hit never returns another caller's values ([cache correctness](design/cache-correctness.md#pii-redaction-and-the-cache)). `aether_gateway_pii_detections_total{category,action}` counts detections; values are never logged or exported.
+Omit `categories` to act on every category. Each distinct value gets one placeholder per request, reused across messages. The mapping exists only in memory for the life of the request. Chat messages of every role (tool-call arguments included) and embeddings inputs are scanned. Images and documents are not scanned: they reach the provider as sent. Cached responses are stored in placeholder form, so a cache hit never returns another caller's values ([cache correctness](design/cache-correctness.md#pii-redaction-and-the-cache)). `aether_gateway_pii_detections_total{category,action}` counts detections; values are never logged or exported.
 
 ## Observability
 
