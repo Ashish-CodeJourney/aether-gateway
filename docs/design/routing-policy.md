@@ -276,6 +276,28 @@ routes:
   other cloud adapters, it has been tested against stub HTTP servers
   only, not the live API.
 
+## Tiered routes (cost-aware routing)
+
+A route with `strategy: tiered` has no `chain`. Instead `tiers.cheap`
+and `tiers.strong` name two chain routes in the same file, and a
+`TierClassifier` (gateway-core, pure) picks one per request. The
+default `HeuristicTierClassifier` looks at tool use, code fences, total
+message length and conversation depth. `TierSelector` combines the
+classifier with the `X-Aether-Tier` override and the route's `mode`:
+`active` acts on the classifier, `shadow` always serves the strong tier
+and only records the choice. A classifier exception counts as a strong
+choice.
+
+The decision is made in the proxy before quota, cache and routing: the
+request's model becomes the chosen tier's alias, so the tier's chain,
+breakers, failover, cache settings and pricing all apply unchanged. The
+original alias is kept for the request log's `route_alias`, next to
+`tier` and `tier_classified` (Flyway V13, SQLite lite schema 11).
+See [usage](../usage.md#cost-aware-tiered-routing) for configuration.
+
+Not yet built: a model-based classifier with a time budget, and an
+estimated-savings figure against always using the strong tier.
+
 ## Reload
 
 `POST /admin/routes/reload` calls `RoutingPolicyRepository.reload()`,
