@@ -380,3 +380,7 @@ Alerting is off until at least one webhook URL is configured. Webhook URLs go th
 ## Deploying
 
 Docker Compose (above) is a complete, legitimate deployment target for a single host. For Kubernetes specifically - graceful rolling updates that don't break in-flight streams, autoscaling on the right signal, and the manifests themselves - see [Kubernetes deployment](/docs/design/kubernetes-deployment).
+
+## Embedding the gateway in a Spring Boot application
+
+To use routing, failover and resilience in-process instead of over HTTP, add `aether-spring-boot-starter`. See [Spring Boot starter](/docs/spring-boot-starter/).

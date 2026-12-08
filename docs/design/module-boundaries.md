@@ -17,6 +17,7 @@ aether-gateway/
 ├── gateway-observability/  driven adapter: RequestLogPort, metrics port. Depends on: gateway-core.
 ├── gateway-admin/          HTTP driving adapter, control plane. Depends on: gateway-core, gateway-router.
 ├── gateway-bench/          driving adapter: load generator, eval harness (see BENCHMARKS.md). Depends on: gateway-core (request/response shapes only, for building realistic load).
+├── aether-spring-boot-starter/  auto-configuration for embedding the gateway in-process. Depends on: gateway-core, gateway-router, gateway-providers, gateway-cache, gateway-quota, gateway-observability. MUST NOT depend on gateway-proxy or gateway-admin (StarterArchitectureTest).
 ├── mock-provider/          standalone Spring Boot app, NOT part of the hexagon. Depends on: nothing internal.
 └── gateway-acceptance-tests/  Cucumber-JVM suite, driving adapter. Depends on: an HTTP test client only. MUST NOT depend on gateway-core or any other internal module.
 ```
