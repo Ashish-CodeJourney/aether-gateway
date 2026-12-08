@@ -74,4 +74,13 @@ class CacheBypassRuleTest {
 
         assertThat(reason).hasValue("tools_present");
     }
+
+    @Test
+    void bypassesWhenAMessageCarriesAnAttachment() {
+        var image = Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.jpg");
+        var request = new ChatCompletionRequest("mock",
+                List.of(new ChatMessage("user", "what is this?").withAttachments(List.of(image))), false, null, null);
+
+        assertThat(CacheBypassRule.bypassReason(request, false)).hasValue("attachments_present");
+    }
 }
