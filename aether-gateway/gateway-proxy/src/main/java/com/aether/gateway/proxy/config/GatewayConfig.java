@@ -54,6 +54,9 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import com.aether.gateway.core.port.EvaluationTargetPort;
+import com.aether.gateway.proxy.eval.LoopbackEvaluationTarget;
 import org.springframework.boot.actuate.info.InfoContributor;
 import org.springframework.context.annotation.Bean;
 import io.micrometer.tracing.Tracer;
@@ -321,6 +324,18 @@ public class GatewayConfig {
     @Bean
     public MetricsPort metricsPort(MeterRegistry meterRegistry) {
         return new MicrometerMetricsAdapter(meterRegistry);
+    }
+
+    // Issue #30 (ADR-018): evaluation cases loop back through this gateway's
+    // own chat endpoint; the port is only known once the server is up.
+    @Bean
+    public EvaluationTargetPort evaluationTargetPort(
+            Environment environment,
+            @Value("${aether.evaluation.api-key:}") String evaluationApiKey) {
+        return new LoopbackEvaluationTarget(
+                () -> environment.getProperty("aether.evaluation.base-url",
+                        "http://127.0.0.1:" + environment.getProperty("local.server.port", "8080")),
+                evaluationApiKey);
     }
 
     @Bean
