@@ -6,6 +6,8 @@
 # stay in force. Prices for "mock" are illustrative ($0.50/$1.50 per 1M,
 # easy to check by hand); real providers' prices are from each vendor's
 # published rates - check current pricing before relying on them.
+# batchDiscount (optional, default 0.5) is the fraction taken off both
+# prices for usage through the batch API (POST /v1/batches).
 models:
   - provider: mock-primary
     model: mock
