@@ -48,11 +48,12 @@ public class AnthropicMessagesController {
             @RequestHeader(value = "X-Aether-No-Cache", required = false) String noCacheHeader,
             @RequestHeader(value = "X-Aether-Cache-Threshold", required = false) String thresholdHeader,
             @RequestHeader(value = "X-Aether-Session-Id", required = false) String sessionIdHeader,
+            @RequestHeader(value = "X-Aether-Tier", required = false) String tierHeader,
             @RequestBody JsonNode body,
             ServerHttpRequest httpRequest) {
         ChatCompletionRequestDto request = AnthropicRequestTranslation.toChatRequest(body);
         return chatCompletionController
-                .complete(bearer(apiKey, authorization), noCacheHeader, thresholdHeader, null, sessionIdHeader, request, httpRequest)
+                .complete(bearer(apiKey, authorization), noCacheHeader, thresholdHeader, null, sessionIdHeader, tierHeader, request, httpRequest)
                 .map(response -> toAnthropic(response, request.model()));
     }
 
