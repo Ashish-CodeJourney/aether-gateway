@@ -341,7 +341,7 @@ Register a remote MCP server once and point MCP clients at `/mcp/{server}` with 
 - **Access** is deny by default. A key sees a server only if it has a grant for it (otherwise 404), `tools/list` shows only granted tools, and a `tools/call` for any other tool is refused with JSON-RPC error `-32602` without reaching the server.
 - **Audit**: every `tools/call` is recorded with key, server, tool, a SHA-256 of its arguments, duration and outcome (`ok`, `tool_error`, `denied`, `upstream_error`), readable at `GET /admin/mcp/tool-calls`. Calls sent with `X-Aether-Session-Id` also appear in that session's timeline. Metrics: `aether_gateway_mcp_tool_calls_total` and `aether_gateway_mcp_tool_call_duration`, tagged by server, tool and outcome.
 
-See ADR-013 for the transport and security model.
+See ADR-014 for the transport and security model.
 ## PII redaction
 
 Each API key can strip personal data and secrets from requests before they reach any provider ([ADR-012](adr/012-reversible-pii-redaction.md)). Detected categories: `EMAIL`, `PHONE`, `CREDIT_CARD` (Luhn-checked), `IBAN` (mod-97-checked), `SSN`, `IP_ADDRESS` (IPv4 and IPv6) and `SECRET` (AWS access keys, GitHub tokens, OpenAI- and Anthropic-style keys, private key blocks, JWTs).

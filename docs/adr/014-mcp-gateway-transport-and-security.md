@@ -1,5 +1,5 @@
 ---
-title: "ADR-013: MCP gateway transport and security model"
+title: "ADR-014: MCP gateway transport and security model"
 slug: docs/adr/mcp-gateway-transport-and-security
 sidebar:
   order: 12
