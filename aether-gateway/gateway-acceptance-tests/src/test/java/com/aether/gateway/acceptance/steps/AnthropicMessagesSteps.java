@@ -37,7 +37,11 @@ public class AnthropicMessagesSteps {
     }
 
     private HttpResponse<String> post(String body) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/messages"))
+        return post("/v1/messages", body);
+    }
+
+    private HttpResponse<String> post(String path, String body) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(AcceptanceEnvironment.gatewayBaseUrl() + path))
                 .header("Content-Type", "application/json")
                 .header("x-api-key", apiKey)
                 .header("anthropic-version", "2023-06-01")
@@ -77,6 +81,21 @@ public class AnthropicMessagesSteps {
                            "input_schema":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}}],
                  "messages":[{"role":"user","content":"What is the weather like?"}]}
                 """.formatted(toolName));
+    }
+
+    @When("the Anthropic client counts the tokens of a Messages request for model {string}")
+    public void theAnthropicClientCountsTheTokensOfAMessagesRequestForModel(String model) throws Exception {
+        lastResponse = post("/v1/messages/count_tokens", messagesRequest(model, false));
+    }
+
+    @Then("the reply reports a positive input token count")
+    public void theReplyReportsAPositiveInputTokenCount() {
+        assertThat(body().get("input_tokens").asInt()).isPositive();
+    }
+
+    @Then("the token count is marked as {string}")
+    public void theTokenCountIsMarkedAs(String source) {
+        assertThat(lastResponse.headers().firstValue("X-Aether-Token-Count")).contains(source);
     }
 
     @When("the Anthropic client sends a Messages request with no messages")
