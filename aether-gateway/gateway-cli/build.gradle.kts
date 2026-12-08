@@ -1,8 +1,21 @@
-val cliVersion: String = providers.gradleProperty("releaseVersion")
+val cliVersion: String = providers.gradleProperty("releaseVersion").filter { it.isNotBlank() }
     .orElse(providers.environmentVariable("GITHUB_REF_NAME")
         .filter { it.startsWith("v") }
         .map { it.removePrefix("v") })
     .getOrElse("0.0.0-SNAPSHOT")
+
+val generateVersionResource = tasks.register("generateVersionResource") {
+    val outputDir = layout.buildDirectory.dir("generated/resources/version")
+    inputs.property("cliVersion", cliVersion)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().file("com/aether/cli/version.properties").asFile
+        file.parentFile.mkdirs()
+        file.writeText("version=$cliVersion\n")
+    }
+}
+
+sourceSets["main"].resources.srcDir(generateVersionResource)
 
 tasks.test {
     inputs.property("cliVersion", cliVersion)

@@ -12,7 +12,10 @@ WORKDIR /workspace
 COPY db ./db
 COPY aether-gateway ./aether-gateway
 WORKDIR /workspace/aether-gateway
-RUN --mount=type=cache,target=/root/.gradle ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --no-daemon -x test
+# Release builds pass RELEASE_VERSION (e.g. 1.4.1) so `aether --version`
+# reports it; left empty, the CLI reports the Gradle dev default.
+ARG RELEASE_VERSION=
+RUN --mount=type=cache,target=/root/.gradle ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --no-daemon -x test -PreleaseVersion="${RELEASE_VERSION}"
 
 # Phase 08 (M5) fix: `extract --layers` on Spring Boot 4.1 produces an
 # empty spring-boot-loader/ directory (a real, reproduced upstream

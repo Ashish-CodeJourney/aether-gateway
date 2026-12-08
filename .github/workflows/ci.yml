@@ -399,6 +399,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '' }}
           cache-from: type=gha,scope=${{ matrix.service }}${{ matrix.suffix }}
 
   # Release tags also publish the Spring Boot starter and the internal
@@ -471,7 +473,7 @@ jobs:
 
       - name: Build the CLI jar
         working-directory: aether-gateway
-        run: ./gradlew :gateway-cli:fatJar --no-daemon
+        run: ./gradlew :gateway-cli:fatJar --no-daemon -PreleaseVersion="${GITHUB_REF_NAME#v}"
 
       - name: Package the CLI
         env:
