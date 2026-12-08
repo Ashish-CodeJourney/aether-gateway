@@ -499,7 +499,7 @@ Store a golden test set per prompt, run it against any version, and optionally b
 # 1. The test set: each case gives the template variables and one expected property of the reply.
 curl -X PUT http://localhost:8080/admin/prompts/support-reply/evaluation \
   -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
-  -d '{"gateRequired": true, "cases": [
+  -d '{"gate_required": true, "cases": [
         {"name": "greets by name", "variables": {"customer_name": "Alex"}, "expect": {"type": "contains", "value": "Alex"}},
         {"name": "has a ticket id", "variables": {"customer_name": "Sam"}, "expect": {"type": "regex", "value": "#\\d{4,}"}}
       ]}'
@@ -507,13 +507,13 @@ curl -X PUT http://localhost:8080/admin/prompts/support-reply/evaluation \
 # 2. Run it against version 3 through a route of your choice.
 curl -X POST http://localhost:8080/admin/prompts/support-reply/versions/3/evaluate \
   -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
-  -d '{"model": "fast", "minScore": 1.0}'
+  -d '{"model": "fast", "min_score": 1.0}'
 ```
 
 - **Expectation types:** `exact` (the whole reply equals `value`), `contains` (the reply includes `value`) and `regex` (`value` is found anywhere in the reply, Java regex syntax). An invalid regex or an unknown type is rejected with 400 when the set is saved.
 - **How cases run:** each case is sent to the gateway's own `/v1/chat/completions` with `X-Aether-Prompt: <name>@<version>` and the case's `variables`, so it goes through normal routing, failover, quotas, PII screening, cost accounting and the request log, with the cache bypassed. Set `AETHER_EVALUATION_API_KEY` to bill evaluation traffic to a dedicated API key (recommended); without it, cases are sent with no API key. Cases run one after another and the call returns when the last one finishes. The gateway reaches itself at `http://127.0.0.1:<server port>`; override that with `AETHER_EVALUATION_BASE_URL` if needed.
-- **Result:** `201` with the stored run: `id`, `score` (the share of cases that passed), `minScore` (default `1.0`), `passed` (`score >= minScore`) and, per case, `passed`, `output`, `failure` (why it failed, including gateway errors such as `gateway returned 400: prompt_variable_validation_failed: ...`), `latencyMs`, `costUsd` (`null` when the model is not priced in `cost-model.yaml`), `inputTokens` and `outputTokens`. `404` for an unknown prompt version, `409 evaluation_cases_missing` when the prompt has no cases, `400` without a `model`.
-- **Promotion gate:** with `"gateRequired": true`, `PUT /admin/prompts/{name}/aliases/{alias}` only accepts a version whose *latest* run passed; otherwise it answers `409 evaluation_gate_failed` and the alias stays where it was. This applies to every alias and to rollbacks too: re-run the evaluation for the old version, or save the set with `"gateRequired": false`, to roll back to a version that has no passing run.
+- **Result:** `201` with the stored run: `id`, `score` (the share of cases that passed), `min_score` (default `1.0`), `passed` (`score >= min_score`) and, per case, `passed`, `output`, `failure` (why it failed, including gateway errors such as `gateway returned 400: prompt_variable_validation_failed: ...`), `latency_ms`, `cost_usd` (left out when the model is not priced in `cost-model.yaml`), `input_tokens` and `output_tokens`. `404` for an unknown prompt version, `409 evaluation_cases_missing` when the prompt has no cases, `400` without a `model`.
+- **Promotion gate:** with `"gate_required": true`, `PUT /admin/prompts/{name}/aliases/{alias}` only accepts a version whose *latest* run passed; otherwise it answers `409 evaluation_gate_failed` and the alias stays where it was. This applies to every alias and to rollbacks too: re-run the evaluation for the old version, or save the set with `"gate_required": false`, to roll back to a version that has no passing run.
 
 ## Admin API
 
