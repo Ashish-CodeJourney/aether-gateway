@@ -36,7 +36,13 @@ import com.aether.gateway.core.domain.tiering.TierSelector;
 import com.aether.gateway.core.domain.AttachmentLimit;
 import com.aether.gateway.core.domain.AttachmentsTooLargeException;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.injection.HeuristicInjectionDetector;
+import com.aether.gateway.core.domain.injection.InjectionMode;
+import com.aether.gateway.core.domain.injection.ToolResultScreener;
+import com.aether.gateway.core.domain.injection.ToolResultScreening;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
+import com.aether.gateway.core.port.PromptInjectionDetectorPort;
+import com.aether.gateway.core.port.ToolResultPolicyLookupPort;
 import com.aether.gateway.core.domain.pii.PiiScreening;
 import com.aether.gateway.core.domain.pii.PiiShield;
 import com.aether.gateway.core.domain.pii.PiiVault;
@@ -128,6 +134,7 @@ public class ChatCompletionController {
     private static final String TIER_HEADER = "X-Aether-Tier";
     private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
     private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
+    private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -158,6 +165,8 @@ public class ChatCompletionController {
     private final AuditExportPort auditExport;
     private final PayloadLimitsPort payloadLimitsPort;
     private AttachmentLimit attachmentLimit = new AttachmentLimit(AttachmentLimit.DEFAULT_MAX_BYTES);
+    private ToolResultPolicyLookupPort toolResultPolicy = ToolResultPolicyLookupPort.OFF;
+    private PromptInjectionDetectorPort injectionDetector = new HeuristicInjectionDetector();
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -289,6 +298,12 @@ public class ChatCompletionController {
         this.attachmentLimit = limit;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setToolResultScreening(ToolResultPolicyLookupPort policy, PromptInjectionDetectorPort detector) {
+        this.toolResultPolicy = policy;
+        this.injectionDetector = detector;
+    }
+
     /**
      * F5: quota enforcement only applies to requests that present a
      * recognized API key. Mandatory authentication on every request is
@@ -320,6 +335,7 @@ public class ChatCompletionController {
         java.util.concurrent.atomic.AtomicReference<PromptVersion> resolvedPromptVersion = new java.util.concurrent.atomic.AtomicReference<>();
         AtomicReference<TierRouting> resolvedTier = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
+        AtomicReference<String> flaggedToolRules = new AtomicReference<>();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
@@ -349,7 +365,15 @@ public class ChatCompletionController {
                             routeCache, CacheThresholdGate.effectiveThreshold(routeCache, defaultCacheThreshold, thresholdHeader));
                     return Mono.fromCallable(() -> checkQuota(resolvedKey, clientIp, domainRequest, sessionId))
                             .subscribeOn(virtualThreadScheduler)
-                            .flatMap(quotaOutcome -> Mono
+                            .flatMap(quotaOutcome -> {
+                                ToolResultScreening toolScreening = screenToolResults(quotaOutcome, domainRequest);
+                                if (toolScreening instanceof ToolResultScreening.Blocked blocked) {
+                                    return Mono.just(toolResultRejectedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
+                                }
+                                if (toolScreening instanceof ToolResultScreening.Flagged flagged) {
+                                    flaggedToolRules.set(String.join(",", new java.util.TreeSet<>(flagged.detections().keySet())));
+                                }
+                                return Mono
                                     .fromCallable(() -> screenForPii(quotaOutcome, domainRequest))
                                     .subscribeOn(virtualThreadScheduler)
                                     .flatMap(screening -> switch (screening) {
@@ -360,11 +384,13 @@ public class ChatCompletionController {
                                                         .withTier(tiering))
                                                 .subscribeOn(virtualThreadScheduler)
                                                 .flatMap(cacheLookup -> dispatch(quotaOutcome, passed.request(), cacheLookup, requestStartNanos, passed.vault()));
-                                    }));
+                                    });
+                            });
                 })
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
                 .map(response -> attachTierHeaders(response, resolvedTier.get()))
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
+                .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
@@ -431,6 +457,16 @@ public class ChatCompletionController {
         return ResponseEntity.status(response.getStatusCode())
                 .headers(response.getHeaders())
                 .header(TRIMMED_BYTES_HEADER, String.valueOf(trimmedBytes))
+                .body(response.getBody());
+    }
+
+    private static ResponseEntity<Object> attachToolResultFlaggedHeader(ResponseEntity<Object> response, String rules) {
+        if (rules == null) {
+            return response;
+        }
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header(TOOL_RESULT_FLAGGED_HEADER, rules)
                 .body(response.getBody());
     }
 
@@ -611,6 +647,41 @@ public class ChatCompletionController {
             metricsPort.recordPiiDetections(screening.detections(), policy.mode());
         }
         return screening;
+    }
+
+    /**
+     * Issue #31: runs after payload limits (#35), the attachment cap (#6) and the quota
+     * reservation (which identifies the key), and before PII screening, so the detector
+     * sees the tool output the client sent rather than PII placeholders. Only keyed
+     * requests are screened, matching PII.
+     */
+    private ToolResultScreening screenToolResults(QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest) {
+        if (!(quotaOutcome instanceof QuotaOutcome.Proceed proceed)) {
+            return new ToolResultScreening.Passed(Map.of());
+        }
+        InjectionMode mode = toolResultPolicy.modeFor(proceed.key().keyId());
+        ToolResultScreening screening = ToolResultScreener.screen(domainRequest, mode, injectionDetector);
+        if (!screening.detections().isEmpty()) {
+            metricsPort.recordToolResultInjection(screening.detections(), mode);
+        }
+        return screening;
+    }
+
+    private ResponseEntity<Object> toolResultRejectedResponse(
+            QuotaOutcome quotaOutcome, ToolResultScreening.Blocked blocked, ChatCompletionRequest domainRequest, long requestStartNanos) {
+        QuotaOutcome.Proceed proceed = (QuotaOutcome.Proceed) quotaOutcome;
+        reconcileAndReleaseOnFailure(proceed.key(), proceed.allowed());
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(proceed.session(), domainRequest, proceed.key(), null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), "TOOL_RESULT_BLOCKED", "tool_result_rejected");
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/tool_result_rejected", "tool_result_rejected", HttpStatus.BAD_REQUEST.value(),
+                "A tool result looks like a prompt injection (" + String.join(", ", new java.util.TreeSet<>(blocked.detections().keySet()))
+                        + "); the request was not sent to any provider.",
+                "/v1/chat/completions");
+        var builder = ResponseEntity.status(HttpStatus.BAD_REQUEST);
+        quotaHeader(builder, proceed.allowed());
+        return builder.body((Object) body);
     }
 
     private ResponseEntity<Object> piiBlockedResponse(
