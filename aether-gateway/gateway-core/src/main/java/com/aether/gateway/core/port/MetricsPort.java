@@ -2,6 +2,7 @@ package com.aether.gateway.core.port;
 
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.mcp.McpCallOutcome;
+import com.aether.gateway.core.domain.injection.InjectionMode;
 import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.domain.pii.PiiMode;
 import com.aether.gateway.core.domain.tiering.TierDecision;
@@ -35,5 +36,9 @@ public interface MetricsPort {
 
     /** Issue #35: bytes of older bulky content a key's trim-mode payload limits replaced with placeholders. */
     default void recordPayloadTrimmed(long bytes) {
+    }
+
+    /** Issue #31: prompt-injection signals found in tool results, counted per rule, with the action the key's policy took. */
+    default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
 }
