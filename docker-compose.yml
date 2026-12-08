@@ -39,6 +39,7 @@ services:
     build:
       context: .
       dockerfile: aether-gateway/mock-provider/Dockerfile
+    image: aether-mock-provider:local
     ports:
       - "8082:8081"
     environment:
@@ -48,6 +49,7 @@ services:
     build:
       context: .
       dockerfile: aether-gateway/mock-provider/Dockerfile
+    image: aether-mock-provider:local
     ports:
       - "8083:8081"
     environment:
@@ -57,6 +59,7 @@ services:
     build:
       context: .
       dockerfile: aether-gateway/gateway-proxy/Dockerfile
+    image: aether-gateway-proxy:local
     ports:
       - "8080:8080"
     environment:
