@@ -30,6 +30,8 @@ import com.aether.gateway.core.domain.SessionTotals;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.ToolsNotSupportedException;
+import com.aether.gateway.core.domain.experiment.AbArm;
+import com.aether.gateway.core.domain.experiment.AbAssigner;
 import com.aether.gateway.core.domain.tiering.Tier;
 import com.aether.gateway.core.domain.tiering.TierDecision;
 import com.aether.gateway.core.domain.tiering.TierSelector;
@@ -133,6 +135,7 @@ public class ChatCompletionController {
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
     private static final String TIER_HEADER = "X-Aether-Tier";
     private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
+    private static final String AB_ARM_HEADER = "X-Aether-AB-Arm";
     private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
@@ -333,20 +336,21 @@ public class ChatCompletionController {
         // request, no gateway restart. A fresh AtomicReference per call,
         // so no cross-request state leaks between concurrent requests.
         java.util.concurrent.atomic.AtomicReference<PromptVersion> resolvedPromptVersion = new java.util.concurrent.atomic.AtomicReference<>();
-        AtomicReference<TierRouting> resolvedTier = new AtomicReference<>();
+        AtomicReference<RouteSelection> resolvedSelection = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
                     ChatCompletionRequest requested = mapper.toDomain(effectiveDto);
-                    Optional<TierRouting> tiering = tierRoutingFor(requested, tierHeader);
-                    tiering.ifPresent(resolvedTier::set);
-                    ChatCompletionRequest mappedRequest = tiering
-                            .map(t -> requested.withModel(t.decision().targetAlias()))
-                            .orElse(requested);
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
+                    Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
+                            .or(() -> tierRoutingFor(requested, tierHeader));
+                    tiering.ifPresent(resolvedSelection::set);
+                    ChatCompletionRequest mappedRequest = tiering
+                            .map(t -> requested.withModel(t.targetAlias()))
+                            .orElse(requested);
                     PayloadOutcome payload = payloadLimitsPort.limitsFor(resolvedKey.map(ApiKeyContext::keyId).orElse(null)).apply(mappedRequest);
                     if (payload instanceof PayloadOutcome.Exceeded exceeded) {
                         return Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, exceeded.errorCode(), exceeded.message()));
@@ -388,7 +392,8 @@ public class ChatCompletionController {
                             });
                 })
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
-                .map(response -> attachTierHeaders(response, resolvedTier.get()))
+                .map(response -> attachTierHeaders(response, resolvedSelection.get()))
+                .map(response -> attachAbArmHeader(response, resolvedSelection.get()))
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
@@ -424,29 +429,60 @@ public class ChatCompletionController {
         }
     }
 
-    /** Issue #28: the tiered route the client asked for, and the decision that picked one of its tiers. */
-    private record TierRouting(String routeAlias, TierDecision decision) {
+    /**
+     * Issues #28 and #29: the tiered or A/B route the client asked for, the chain route chosen to serve it,
+     * and the tier decision or A/B arm that chose it (exactly one of the two is set).
+     */
+    private record RouteSelection(String routeAlias, String targetAlias, TierDecision decision, String abArm) {
+        Optional<TierDecision> tierDecision() {
+            return Optional.ofNullable(decision);
+        }
     }
 
     /** Issue #28: a tiered route picks its cheap or strong tier here; any other route is left alone and ignores X-Aether-Tier. */
-    private Optional<TierRouting> tierRoutingFor(ChatCompletionRequest request, String tierHeader) {
+    private Optional<RouteSelection> tierRoutingFor(ChatCompletionRequest request, String tierHeader) {
         return routingSource.routeFor(request.model())
                 .flatMap(RouteConfig::tiering)
                 .map(policy -> {
                     TierDecision decision = TierSelector.decide(policy, request, Tier.fromHeader(tierHeader));
                     metricsPort.recordTierDecision(request.model(), decision);
-                    return new TierRouting(request.model(), decision);
+                    return new RouteSelection(request.model(), decision.targetAlias(), decision, null);
                 });
     }
 
-    private static ResponseEntity<Object> attachTierHeaders(ResponseEntity<Object> response, TierRouting tiering) {
-        if (tiering == null) {
+    /** Issue #29: an A/B route assigns the caller a sticky arm, keyed on the API key (or client IP when anonymous) or the session. */
+    private Optional<RouteSelection> abRoutingFor(
+            ChatCompletionRequest request, Optional<SessionId> sessionId, Optional<ApiKeyContext> key, String clientIp) {
+        return routingSource.routeFor(request.model())
+                .flatMap(RouteConfig::abSplit)
+                .map(policy -> {
+                    String keyIdentity = key.map(ApiKeyContext::keyId).orElse("anonymous:" + clientIp);
+                    String sticky = policy.stickiness().stickyValue(sessionId.map(SessionId::value), keyIdentity);
+                    AbArm arm = AbAssigner.assign(policy, request.model(), sticky);
+                    metricsPort.recordAbAssignment(request.model(), arm.name());
+                    return new RouteSelection(request.model(), arm.routeAlias(), null, arm.name());
+                });
+    }
+
+    private static ResponseEntity<Object> attachAbArmHeader(ResponseEntity<Object> response, RouteSelection selection) {
+        if (selection == null || selection.abArm() == null) {
             return response;
         }
         return ResponseEntity.status(response.getStatusCode())
                 .headers(response.getHeaders())
-                .header(TIER_HEADER, tiering.decision().effective().label())
-                .header(TIER_CLASSIFIED_HEADER, tiering.decision().classified().label())
+                .header(AB_ARM_HEADER, selection.abArm())
+                .body(response.getBody());
+    }
+
+    private static ResponseEntity<Object> attachTierHeaders(ResponseEntity<Object> response, RouteSelection selection) {
+        if (selection == null || selection.decision() == null) {
+            return response;
+        }
+        TierDecision decision = selection.decision();
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header(TIER_HEADER, decision.effective().label())
+                .header(TIER_CLASSIFIED_HEADER, decision.classified().label())
                 .body(response.getBody());
     }
 
@@ -538,12 +574,12 @@ public class ChatCompletionController {
     }
 
     private record CacheLookup(
-            String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching, Optional<TierRouting> tier) {
+            String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching, Optional<RouteSelection> tier) {
         CacheLookup(String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching) {
             this(namespace, decision, routeCache, matching, Optional.empty());
         }
 
-        CacheLookup withTier(Optional<TierRouting> tiering) {
+        CacheLookup withTier(Optional<RouteSelection> tiering) {
             return new CacheLookup(namespace, decision, routeCache, matching, tiering);
         }
     }
@@ -1236,8 +1272,8 @@ public class ChatCompletionController {
             Usage usage, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode,
             ChatCompletionResponse response, List<String> finishReasons, GenAiTelemetryPort.GenAiSpan span,
-            Optional<TierRouting> tier) {
-        String routeAlias = tier.map(TierRouting::routeAlias).orElse(domainRequest.model());
+            Optional<RouteSelection> tier) {
+        String routeAlias = tier.map(RouteSelection::routeAlias).orElse(domainRequest.model());
         long inputTokens = usage.promptTokens();
         long outputTokens = usage.completionTokens();
 
@@ -1271,8 +1307,9 @@ public class ChatCompletionController {
                 status, errorCode, Instant.now(),
                 session.sessionIdIfAny().map(SessionId::value).orElse(null),
                 SessionGate.toolCallNames(domainRequest.messages()),
-                tier.map(t -> t.decision().effective().label()).orElse(null),
-                tier.map(t -> t.decision().classified().label()).orElse(null));
+                tier.flatMap(RouteSelection::tierDecision).map(d -> d.effective().label()).orElse(null),
+                tier.flatMap(RouteSelection::tierDecision).map(d -> d.classified().label()).orElse(null),
+                tier.map(RouteSelection::abArm).orElse(null));
         requestLogPort.log(entry);
         auditExport.export(entry, new RequestContent(inputContent(domainRequest), outputContent(response)));
 
