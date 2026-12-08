@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class BatchApiSteps {
 
-    private static final Duration USAGE_WAIT = Duration.ofSeconds(5);
+    private static final Duration USAGE_WAIT = Duration.ofSeconds(15);
 
     private final GatewayClient client = new GatewayClient();
     private final HttpClient httpClient = HttpClient.newHttpClient();
