@@ -3,6 +3,9 @@ package com.aether.gateway.router.routing;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.RouteCacheConfig;
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.experiment.AbArm;
+import com.aether.gateway.core.domain.experiment.AbPolicy;
+import com.aether.gateway.core.domain.experiment.AbStickiness;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
 import com.aether.gateway.core.domain.tiering.TierMode;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
@@ -49,14 +52,17 @@ public class RoutingYamlParser {
             switch (strategy) {
                 case "chain" -> routes.put(alias, parseChainRoute(alias, routeMap));
                 case "tiered" -> routes.put(alias, RouteConfig.tiered(alias, parseTierPolicy(alias, routeMap)));
+                case "ab" -> routes.put(alias, RouteConfig.ab(alias, parseAbPolicy(alias, routeMap)));
                 default -> throw new IllegalArgumentException(
-                        "Route '" + alias + "' has unknown strategy '" + strategy + "' (expected 'chain' or 'tiered')");
+                        "Route '" + alias + "' has unknown strategy '" + strategy + "' (expected 'chain', 'tiered' or 'ab')");
             }
         }
         routes.values().forEach(route -> route.tiering().ifPresent(policy -> {
             requireChainRoute(routes, route.alias(), policy.cheapAlias());
             requireChainRoute(routes, route.alias(), policy.strongAlias());
         }));
+        routes.values().forEach(route -> route.abSplit().ifPresent(policy ->
+                policy.arms().forEach(arm -> requireChainRoute(routes, route.alias(), arm.routeAlias()))));
 
         return new LoadedRoutingConfig(providers, routes);
     }
@@ -106,11 +112,33 @@ public class RoutingYamlParser {
         return new HeuristicTierClassifier(maxPromptChars, maxMessages);
     }
 
-    private static void requireChainRoute(Map<String, RouteConfig> routes, String tieredAlias, String tierAlias) {
-        RouteConfig tier = routes.get(tierAlias);
-        if (tier == null || tier.tiering().isPresent()) {
+    /** Issue #29: {@code strategy: ab} with two or more weighted {@code arms} and optional {@code sticky: key|session}. */
+    @SuppressWarnings("unchecked")
+    private AbPolicy parseAbPolicy(String alias, Map<String, Object> routeMap) {
+        List<Map<String, Object>> armsRaw = (List<Map<String, Object>>) routeMap.getOrDefault("arms", List.of());
+        List<AbArm> arms = armsRaw.stream()
+                .map(arm -> new AbArm((String) arm.get("name"), (String) arm.get("route"),
+                        ((Number) arm.getOrDefault("weight", 1)).intValue()))
+                .toList();
+        String sticky = (String) routeMap.getOrDefault("sticky", "key");
+        AbStickiness stickiness = switch (sticky) {
+            case "key" -> AbStickiness.KEY;
+            case "session" -> AbStickiness.SESSION;
+            default -> throw new IllegalArgumentException(
+                    "A/B route '" + alias + "' has unknown sticky '" + sticky + "' (expected 'key' or 'session')");
+        };
+        try {
+            return new AbPolicy(arms, stickiness);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("A/B route '" + alias + "': " + e.getMessage(), e);
+        }
+    }
+
+    private static void requireChainRoute(Map<String, RouteConfig> routes, String parentAlias, String childAlias) {
+        RouteConfig child = routes.get(childAlias);
+        if (child == null || !child.isChainRoute()) {
             throw new IllegalArgumentException(
-                    "Tiered route '" + tieredAlias + "' refers to '" + tierAlias + "', which is not a chain route in routing.yaml");
+                    "Route '" + parentAlias + "' refers to '" + childAlias + "', which is not a chain route in routing.yaml");
         }
     }
 
