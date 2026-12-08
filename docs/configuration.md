@@ -54,6 +54,19 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |
 | `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where the embedding model's ONNX resources are unpacked (full mode) |
 
+## Payload limits and tool-result screening
+
+`aether.payload-limits.default` and `aether.tool-screening.default-mode` apply to keys with no setting of their own, and to anonymous traffic. See [payload limits](/docs/usage/#payload-limits-for-long-agent-conversations) and [tool-result screening](/docs/usage/#tool-result-screening-prompt-injection).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` | `aether.payload-limits.default.max-tool-result-bytes` | *(no limit)* | Largest single tool result |
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_MESSAGES` | `aether.payload-limits.default.max-messages` | *(no limit)* | Most messages in one request |
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_ACTION` | `aether.payload-limits.default.action` | `reject` | `reject` (413) or `trim` old tool results |
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_KEEP_RECENT_TURNS` | `aether.payload-limits.default.keep-recent-turns` | `0` | In `trim` mode, user turns whose tool results are never trimmed |
+| `AETHER_TOOL_SCREENING_DEFAULT_MODE` | `aether.tool-screening.default-mode` | `off` | `off`, `flag` or `block` for every key |
+| — | `aether.tool-screening.keys` | *(none)* | Map of API key id to mode, overriding the default for that key |
+
 ## Providers
 
 | Variable | Property | Default | Meaning |
