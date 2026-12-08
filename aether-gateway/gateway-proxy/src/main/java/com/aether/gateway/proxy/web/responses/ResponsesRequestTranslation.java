@@ -1,5 +1,6 @@
 package com.aether.gateway.proxy.web.responses;
 
+import com.aether.gateway.proxy.web.ContentParts;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
@@ -99,7 +100,8 @@ public final class ResponsesRequestTranslation {
             case "function_call" -> appendFunctionCall(messages, item);
             case "function_call_output" -> plus(messages, new ChatMessageDto(
                     "tool", item.path("output").asString(""), null, item.path("call_id").asString(null)));
-            case "message" -> plus(messages, new ChatMessageDto(role(item.path("role").asString("user")), text(item.path("content"))));
+            case "message" -> plus(messages, new ChatMessageDto(role(item.path("role").asString("user")), text(item.path("content")))
+                    .withAttachments(ContentParts.attachments(item.path("content"))));
             default -> throw new IllegalArgumentException("Input item type '" + type + "' is not supported");
         };
     }

@@ -112,7 +112,8 @@ public class ChatCompletionDtoMapper {
         List<ThinkingBlock> thinkingBlocks = dto.thinkingBlocks() == null ? List.of() : dto.thinkingBlocks().stream()
                 .map(ChatCompletionDtoMapper::toDomain)
                 .toList();
-        return new ChatMessage(dto.role(), content, toolCalls, dto.toolCallId(), toDomain(dto.cacheControl()), thinkingBlocks);
+        return new ChatMessage(dto.role(), content, toolCalls, dto.toolCallId(), toDomain(dto.cacheControl()), thinkingBlocks,
+                dto.attachments());
     }
 
     public ChatCompletionResponseDto toDto(ChatCompletionResponse response) {
