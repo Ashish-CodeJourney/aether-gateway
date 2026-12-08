@@ -1,5 +1,8 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.sigv4.SigV4Request;
+import com.aether.gateway.core.sigv4.SigV4Scope;
+import com.aether.gateway.core.sigv4.SigV4Signer;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.MediaType;
