@@ -32,4 +32,8 @@ public interface MetricsPort {
     /** Issue #28: one tiered-route decision, including shadow-mode ones that were recorded but not acted on. */
     default void recordTierDecision(String routeAlias, TierDecision decision) {
     }
+
+    /** Issue #35: bytes of older bulky content a key's trim-mode payload limits replaced with placeholders. */
+    default void recordPayloadTrimmed(long bytes) {
+    }
 }
