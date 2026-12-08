@@ -5,6 +5,9 @@ import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.observability.audit.S3ObjectStore;
 
 import java.net.URI;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -12,6 +15,7 @@ import java.util.stream.Collectors;
 final class AuditExportWiring {
 
     private static final Set<String> ALLOWED_SCHEMES = Set.of("http", "https");
+    private static final DateTimeFormatter RUN_ID = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
 
     private AuditExportWiring() {
     }
@@ -26,9 +30,10 @@ final class AuditExportWiring {
                 .collect(Collectors.toUnmodifiableSet()));
     }
 
-    static String prefix(String prefix, String instanceId) {
+    static String prefix(String prefix, String instanceId, Instant processStart) {
         String trimmed = prefix == null ? "" : prefix.replaceAll("/+$", "");
-        return trimmed.isEmpty() ? instanceId : trimmed + "/" + instanceId;
+        String run = instanceId + "/" + RUN_ID.format(processStart);
+        return trimmed.isEmpty() ? run : trimmed + "/" + run;
     }
 
     static S3ObjectStore.Settings s3(

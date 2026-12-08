@@ -44,7 +44,7 @@ public class AuditExportConfig {
                 AuditExportWiring.s3(endpoint, region, bucket, accessKeyId, secretAccessKey, sessionToken),
                 Duration.ofSeconds(30), Clock.systemUTC());
         BufferedAuditExporter.Settings settings = new BufferedAuditExporter.Settings(
-                AuditExportWiring.prefix(prefix, instanceId.isBlank() ? hostname() : instanceId),
+                AuditExportWiring.prefix(prefix, instanceId.isBlank() ? hostname() : instanceId, Clock.systemUTC().instant()),
                 maxRecordsPerFile, bufferCapacity, maxAttempts, Duration.parse(backoff), Duration.ofSeconds(1),
                 AuditExportWiring.bodyCapture(captureBodiesForKeys));
         return new BufferedAuditExporter(store, settings, Clock.systemUTC(), Thread::sleep, meterRegistry);
