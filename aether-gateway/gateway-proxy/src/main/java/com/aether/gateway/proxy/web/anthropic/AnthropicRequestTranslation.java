@@ -1,6 +1,8 @@
 package com.aether.gateway.proxy.web.anthropic;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.proxy.web.CacheControlDto;
+import com.aether.gateway.proxy.web.ContentParts;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
@@ -68,9 +70,11 @@ public final class AnthropicRequestTranslation {
                         new ChatMessageDto("tool", text(block.path("content")), null, block.path("tool_use_id").asString()),
                         marker(block)));
         List<JsonNode> textBlocks = blocksOfType(content, "text").toList();
-        Stream<ChatMessageDto> userText = textBlocks.isEmpty()
+        List<Attachment> attachments = ContentParts.attachments(content);
+        Stream<ChatMessageDto> userText = textBlocks.isEmpty() && attachments.isEmpty()
                 ? Stream.empty()
-                : Stream.of(withCacheControl(new ChatMessageDto(role, joinText(textBlocks.stream())), lastMarker(content)));
+                : Stream.of(withCacheControl(
+                        new ChatMessageDto(role, joinText(textBlocks.stream())).withAttachments(attachments), lastMarker(content)));
         return Stream.concat(toolResults, userText);
     }
 
@@ -89,7 +93,7 @@ public final class AnthropicRequestTranslation {
             return message;
         }
         return new ChatMessageDto(message.role(), message.content(), message.toolCalls(), message.toolCallId(),
-                marker, message.reasoningContent(), message.thinkingBlocks());
+                marker, message.reasoningContent(), message.thinkingBlocks(), message.attachments());
     }
 
     private static CacheControlDto lastMarker(JsonNode content) {
