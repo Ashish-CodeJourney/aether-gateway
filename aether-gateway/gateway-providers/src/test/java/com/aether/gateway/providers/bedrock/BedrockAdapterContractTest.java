@@ -375,7 +375,7 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
 
     @Test
     void reportsNoCountWithoutCallingAwsWhenNoCredentialsAreConfigured() {
-        var unconfigured = adapter(server.url("/").toString(), null);
+        var unconfigured = adapter(server.url("/").toString(), (AwsCredentials) null);
 
         assertThat(unconfigured.countInputTokens(request(false))).isEmpty();
         assertThat(server.getRequestCount()).isZero();
