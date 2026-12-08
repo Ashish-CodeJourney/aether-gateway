@@ -5,6 +5,7 @@ import com.aether.gateway.observability.audit.S3ObjectStore;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,9 +30,11 @@ class AuditExportWiringTest {
     }
 
     @Test
-    void namespacesObjectsByInstanceSoReplicasKeepSeparateChains() {
-        assertThat(AuditExportWiring.prefix("audit/", "gw-1")).isEqualTo("audit/gw-1");
-        assertThat(AuditExportWiring.prefix("", "gw-1")).isEqualTo("gw-1");
+    void namespacesObjectsByInstanceAndProcessStartSoNoChainOverwritesAnother() {
+        Instant started = Instant.parse("2026-12-08T10:15:30Z");
+
+        assertThat(AuditExportWiring.prefix("audit/", "gw-1", started)).isEqualTo("audit/gw-1/20261208T101530Z");
+        assertThat(AuditExportWiring.prefix("", "gw-1", started)).isEqualTo("gw-1/20261208T101530Z");
     }
 
     @Test
