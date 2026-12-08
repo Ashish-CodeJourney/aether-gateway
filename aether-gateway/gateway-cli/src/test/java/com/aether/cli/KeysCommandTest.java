@@ -11,10 +11,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class KeysCommandTest {
 
     private static final String KEYS = """
-            [{"id":"k-1","name":"ci","keyPrefix":"aeth_ab","tags":["team-a"],"rpsLimit":5,"concurrencyLimit":null,
-              "monthlyTokenBudget":null,"monthlyUsdBudget":null,"enabled":true,"createdAt":"2026-11-01T10:00:00Z"},
-             {"id":"k-2","name":"batch","keyPrefix":"aeth_cd","tags":[],"rpsLimit":null,"concurrencyLimit":null,
-              "monthlyTokenBudget":1000,"monthlyUsdBudget":null,"enabled":false,"createdAt":"2026-11-02T10:00:00Z"}]
+            [{"id":"k-1","name":"ci","key_prefix":"aeth_ab","tags":["team-a"],"rps_limit":5,"concurrency_limit":null,
+              "monthly_token_budget":null,"monthly_usd_budget":null,"enabled":true,"created_at":"2026-11-01T10:00:00Z"},
+             {"id":"k-2","name":"batch","key_prefix":"aeth_cd","tags":[],"rps_limit":null,"concurrency_limit":null,
+              "monthly_token_budget":1000,"monthly_usd_budget":null,"enabled":false,"created_at":"2026-11-02T10:00:00Z"}]
             """;
 
     @TempDir
@@ -75,23 +75,25 @@ class KeysCommandTest {
     @Test
     void createPostsTheNameAndTagsAndPrintsTheRawKeyOnceWithAWarningOnStderr() {
         String created = """
-                {"summary":{"id":"k-9","name":"ci","keyPrefix":"aeth_zz","tags":["a","b"],"enabled":true,
-                 "createdAt":"2026-11-01T10:00:00Z"},"rawKey":"aeth_zz_secret"}
+                {"summary":{"id":"k-9","name":"ci","key_prefix":"aeth_zz","tags":["a","b"],"enabled":true,
+                 "created_at":"2026-11-01T10:00:00Z"},"raw_key":"aeth_zz_secret"}
                 """;
         try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys", 201, created)) {
-            CliRunner.Result result = CliRunner.run(env(server), "keys", "create", "--name", "ci", "--tag", "a", "--tag", "b", "--rps-limit", "7");
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "create", "--name", "ci", "--tag", "a", "--tag", "b", "--rps-limit", "7",
+                    "--concurrency-limit", "3", "--monthly-token-budget", "1000");
 
             assertThat(result.exitCode()).isZero();
             assertThat(result.stdout()).isEqualTo("aeth_zz_secret\n");
             assertThat(result.stderr()).contains("k-9").contains("will not be shown again");
             assertThat(server.requests().getFirst().body())
-                    .contains("\"name\":\"ci\"").contains("\"tags\":[\"a\",\"b\"]").contains("\"rpsLimit\":7");
+                    .contains("\"name\":\"ci\"").contains("\"tags\":[\"a\",\"b\"]").contains("\"rps_limit\":7")
+                    .contains("\"concurrency_limit\":3").contains("\"monthly_token_budget\":1000");
         }
     }
 
     @Test
     void createSendsTheMaximumReasoningBudget() {
-        String created = "{\"summary\":{\"id\":\"k-9\"},\"rawKey\":\"aeth_zz_secret\"}";
+        String created = "{\"summary\":{\"id\":\"k-9\"},\"raw_key\":\"aeth_zz_secret\"}";
         try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys", 201, created)) {
             CliRunner.Result result = CliRunner.run(env(server), "keys", "create", "--name", "ci", "--max-reasoning-budget", "8192");
 
@@ -102,7 +104,7 @@ class KeysCommandTest {
 
     @Test
     void createAsJsonReturnsTheWholeServerResponse() {
-        String created = "{\"summary\":{\"id\":\"k-9\"},\"rawKey\":\"aeth_zz_secret\"}";
+        String created = "{\"summary\":{\"id\":\"k-9\"},\"raw_key\":\"aeth_zz_secret\"}";
         try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys", 201, created)) {
             CliRunner.Result result = CliRunner.run(env(server), "keys", "create", "--name", "ci", "--json");
 
