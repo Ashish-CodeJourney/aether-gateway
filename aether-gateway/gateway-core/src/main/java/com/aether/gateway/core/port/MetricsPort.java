@@ -1,9 +1,11 @@
 package com.aether.gateway.core.port;
 
 import com.aether.gateway.core.domain.RequestMetrics;
+import com.aether.gateway.core.domain.mcp.McpCallOutcome;
 import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.domain.pii.PiiMode;
 
+import java.time.Duration;
 import java.util.Map;
 
 /** F6.1: driven port for metrics emission. gateway-observability implements this against Micrometer. */
@@ -23,4 +25,6 @@ public interface MetricsPort {
     void unpricedRequest(String provider, String model);
 
     void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action);
+
+    void recordMcpToolCall(String server, String tool, McpCallOutcome outcome, Duration duration);
 }
