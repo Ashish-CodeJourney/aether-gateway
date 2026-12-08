@@ -7,6 +7,8 @@ import java.util.Optional;
  * "Tools in play" covers tool definitions and any assistant tool call or tool result in the
  * conversation: an agent loop's next step depends on tool results the cache knows nothing
  * about, so tool-calling traffic is never cached (see also the controller's store guard).
+ * Requests carrying images or documents bypass too: keys and embeddings are text-only, so two
+ * different attachments under the same question would otherwise share an answer.
  */
 public final class CacheBypassRule {
 
@@ -24,6 +26,9 @@ public final class CacheBypassRule {
         }
         if (request.usesTools()) {
             return Optional.of("tools_present");
+        }
+        if (Attachment.anyIn(request)) {
+            return Optional.of("attachments_present");
         }
         return Optional.empty();
     }
