@@ -31,7 +31,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
     private static final String COLUMNS = """
             id, api_key_id, trace_id, route_alias, provider, model, prompt_id, prompt_version, streamed, cache_outcome,
             similarity, input_tokens, output_tokens, cost_usd, saved_usd, ttfb_ms, total_ms, attempt_count,
-            failover_chain, status, error_code, created_at, session_id, tool_calls""";
+            failover_chain, status, error_code, created_at, session_id, tool_calls, tier, tier_classified""";
 
     private final SqliteDatabase database;
     private final int capacity;
@@ -45,7 +45,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
     public void log(RequestLogEntry entry) {
         database.write(c -> {
             try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+                    "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
                 bind(insert, entry);
                 insert.executeUpdate();
             }
@@ -186,7 +186,9 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
         s.setString(22, e.createdAt().toString());
         s.setString(23, e.sessionId());
         s.setString(24, String.join(CHAIN_SEPARATOR, e.toolCalls()));
-        s.setLong(25, nanosOf(e.createdAt()));
+        s.setString(25, e.tier());
+        s.setString(26, e.tierClassified());
+        s.setLong(27, nanosOf(e.createdAt()));
     }
 
     private static List<RequestLogEntry> entries(PreparedStatement select) throws SQLException {
@@ -224,7 +226,9 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
                 rs.getString("error_code"),
                 Instant.parse(rs.getString("created_at")),
                 rs.getString("session_id"),
-                chainOf(rs.getString("tool_calls")));
+                chainOf(rs.getString("tool_calls")),
+                rs.getString("tier"),
+                rs.getString("tier_classified"));
     }
 
     private static List<String> chainOf(String stored) {

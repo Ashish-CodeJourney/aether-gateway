@@ -150,6 +150,10 @@ public final class LiteSchema {
                         session_id       TEXT,
                         created_at       TEXT NOT NULL
                     );
+                    """),
+            new SqliteMigration(11, """
+                    ALTER TABLE request_log ADD COLUMN tier TEXT;
+                    ALTER TABLE request_log ADD COLUMN tier_classified TEXT;
                     """));
 
     private LiteSchema() {

@@ -22,7 +22,7 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                    prompt_id, prompt_version, streamed, cache_outcome, similarity,
                    input_tokens, output_tokens, cost_usd, saved_usd,
                    ttfb_ms, total_ms, attempt_count, failover_chain,
-                   status, error_code, created_at, session_id, tool_calls
+                   status, error_code, created_at, session_id, tool_calls, tier, tier_classified
             FROM request_log
             """;
 
@@ -86,7 +86,9 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                 rs.getString("error_code"),
                 rs.getTimestamp("created_at").toInstant(),
                 rs.getString("session_id"),
-                List.of((String[]) rs.getArray("tool_calls").getArray()));
+                List.of((String[]) rs.getArray("tool_calls").getArray()),
+                rs.getString("tier"),
+                rs.getString("tier_classified"));
     }
 
     @Override
@@ -125,7 +127,7 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                                prompt_id, prompt_version, streamed, cache_outcome, similarity,
                                input_tokens, output_tokens, cost_usd, saved_usd,
                                ttfb_ms, total_ms, attempt_count, failover_chain,
-                               status, error_code, created_at, session_id, tool_calls
+                               status, error_code, created_at, session_id, tool_calls, tier, tier_classified
                         FROM request_log
                         WHERE api_key_id = :apiKeyId AND session_id = :sessionId
                         ORDER BY created_at
