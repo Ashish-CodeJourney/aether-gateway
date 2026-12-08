@@ -99,13 +99,22 @@ public abstract class RequestLogContract {
                 UUID.randomUUID(), 3, true, "SEMANTIC_HIT", 0.5,
                 12, 34, new BigDecimal("0.000123"), new BigDecimal("0.000045"),
                 7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW,
-                "agent-run-1", List.of("search", "fetch"));
+                "agent-run-1", List.of("search", "fetch"), "strong", "cheap");
 
         logAndAwait(List.of(logged));
 
         assertThat(store.query().recent(10))
                 .usingRecursiveFieldByFieldElementComparator(MONEY_BY_VALUE)
                 .containsExactly(logged);
+    }
+
+    @Test
+    void anEntryForAnUntieredRouteHasNoTier() {
+        logAndAwait(List.of(entryAt(NOW)));
+
+        RequestLogEntry read = store.query().recent(1).getFirst();
+        assertThat(read.tier()).isNull();
+        assertThat(read.tierClassified()).isNull();
     }
 
     @Test
