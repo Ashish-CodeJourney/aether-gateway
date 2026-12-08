@@ -377,6 +377,35 @@ Alerts fire when usage crosses a threshold percentage of either budget, and when
 
 Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
 
+### Audit export to object storage
+
+The gateway can copy every logged chat and embeddings request to an S3-compatible bucket (AWS S3, MinIO, Ceph, R2 and similar) as a tamper-evident audit trail. It works the same in full and lite mode and is off by default. See ADR-013 for the design.
+
+Each record carries request metadata only: API key id, route, provider, upstream model, input and output tokens, cost and savings, latency, attempt count, failover chain, status and error code (including quota, session and PII-block refusals), session id and cache status. Raw API keys and provider credentials are never exported.
+
+Records are written as JSON Lines, one file per hour (or sooner once a file reaches the record limit), under `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`. The first line of a file is a header naming the previous file's SHA-256; the last line is a trailer with the record count and the SHA-256 of every byte above it. The same two hashes are set as `x-amz-meta-sha256` and `x-amz-meta-previous-sha256`. The first file of a chain links to 64 zeros. To verify a chain, list one process-start prefix in key order, recompute each file's hash, compare it with the trailer, and check that each header names the previous file's hash. A missing, edited or reordered file breaks the chain.
+
+Prompt and response bodies are left out unless a key is listed in `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS`. For those keys the bodies are always passed through PII redaction with every category enabled before they are written, whatever the key's own PII policy is, so the export holds placeholders such as `[EMAIL_1]` and never the original values. Streamed responses and embeddings inputs are not captured.
+
+Export runs on a background thread with a bounded buffer and never delays or fails a request. Uploads are retried with exponential backoff. If the buffer is full or every attempt fails, the records are dropped and counted: watch `aether_audit_records_failed_total` (`reason="buffer_full"` or `"upload"`) next to `aether_audit_records_exported_total`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AETHER_AUDIT_ENABLED` | `false` | Turns audit export on |
+| `AETHER_AUDIT_S3_ENDPOINT` | *(required)* | `http`/`https` endpoint, for example `https://s3.eu-west-1.amazonaws.com` or `http://minio:9000`. Requests are path-style |
+| `AETHER_AUDIT_S3_REGION` | `us-east-1` | SigV4 signing region |
+| `AETHER_AUDIT_S3_BUCKET` | *(required)* | Destination bucket. It must already exist |
+| `AETHER_AUDIT_S3_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | *(required)* | Credentials with `s3:PutObject` on the bucket |
+| `AETHER_AUDIT_S3_SESSION_TOKEN` | *(none)* | For temporary credentials |
+| `AETHER_AUDIT_PREFIX` | `audit` | Key prefix |
+| `AETHER_AUDIT_INSTANCE_ID` | host name | Separates the chains of different replicas |
+| `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `10000` | Seals a file early once it holds this many records |
+| `AETHER_AUDIT_BUFFER_CAPACITY` | `10000` | Records held in memory waiting to be written |
+| `AETHER_AUDIT_MAX_ATTEMPTS` / `_BACKOFF` | `4` / `PT1S` | Upload retries per file. The backoff doubles each retry |
+| `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | *(none)* | Comma-separated API key ids whose redacted prompt and response bodies are exported |
+
+The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost. Export over OTLP logs is not available yet.
+
 ## Deploying
 
 Docker Compose (above) is a complete, legitimate deployment target for a single host. For Kubernetes specifically - graceful rolling updates that don't break in-flight streams, autoscaling on the right signal, and the manifests themselves - see [Kubernetes deployment](/docs/design/kubernetes-deployment).

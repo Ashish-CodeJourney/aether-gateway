@@ -52,6 +52,9 @@ Implement these in `gateway-providers` with the JDK only:
 - `ServiceAccountTokenSource` - mints and caches Vertex access tokens
   from a service-account JSON, refreshing 60 seconds before expiry.
 
+The signer now lives in `gateway-core` (`com.aether.gateway.core.sigv4`)
+so the S3 audit exporter can reuse it; see ADR-013.
+
 Credentials are referenced by environment variable name in
 `routing.yaml`, never inline (F9.2), and base URLs still pass the
 F9.3 SSRF check.
