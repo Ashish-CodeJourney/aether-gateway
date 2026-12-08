@@ -17,7 +17,7 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.observability.CostModelRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
-import com.aether.gateway.providers.bedrock.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
 import com.aether.gateway.providers.vertex.ServiceAccountKey;
