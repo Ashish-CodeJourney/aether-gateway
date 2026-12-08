@@ -1,0 +1,5 @@
+aether:
+  cost-model:
+    location: classpath:cost-model.yaml
+  cache:
+    max-entries: 1000
