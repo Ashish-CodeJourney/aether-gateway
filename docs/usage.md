@@ -328,7 +328,20 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
+| `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
+| `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
+| `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
 
+
+## MCP gateway
+
+Register a remote MCP server once and point MCP clients at `/mcp/{server}` with their Aether key as `Authorization: Bearer <key>`. The gateway implements the Streamable HTTP transport (MCP specification 2025-06-18): `POST` JSON-RPC messages and receive JSON or an SSE stream, `DELETE` to end a session; `GET` answers 405. `Mcp-Session-Id` and `MCP-Protocol-Version` pass through unchanged.
+
+- **Credentials** are referenced by environment variable name (`credential_env`); the gateway reads the variable at call time and sends it upstream as a bearer token. The secret is never stored, and a missing variable fails the call with 502.
+- **Access** is deny by default. A key sees a server only if it has a grant for it (otherwise 404), `tools/list` shows only granted tools, and a `tools/call` for any other tool is refused with JSON-RPC error `-32602` without reaching the server.
+- **Audit**: every `tools/call` is recorded with key, server, tool, a SHA-256 of its arguments, duration and outcome (`ok`, `tool_error`, `denied`, `upstream_error`), readable at `GET /admin/mcp/tool-calls`. Calls sent with `X-Aether-Session-Id` also appear in that session's timeline. Metrics: `aether_gateway_mcp_tool_calls_total` and `aether_gateway_mcp_tool_call_duration`, tagged by server, tool and outcome.
+
+See ADR-013 for the transport and security model.
 ## PII redaction
 
 Each API key can strip personal data and secrets from requests before they reach any provider ([ADR-012](adr/012-reversible-pii-redaction.md)). Detected categories: `EMAIL`, `PHONE`, `CREDIT_CARD` (Luhn-checked), `IBAN` (mod-97-checked), `SSN`, `IP_ADDRESS` (IPv4 and IPv6) and `SECRET` (AWS access keys, GitHub tokens, OpenAI- and Anthropic-style keys, private key blocks, JWTs).
