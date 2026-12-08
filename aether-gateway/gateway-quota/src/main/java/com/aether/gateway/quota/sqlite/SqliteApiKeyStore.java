@@ -5,6 +5,8 @@ import com.aether.gateway.core.domain.ApiKeySummary;
 import com.aether.gateway.core.domain.CreatedApiKey;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.McpAccessPort;
+import com.aether.gateway.core.domain.mcp.McpAccessPolicy;
 import com.aether.gateway.core.port.PiiPolicyAdminPort;
 import com.aether.gateway.core.port.PiiPolicyLookupPort;
 import com.aether.gateway.core.domain.pii.PiiCategory;
@@ -28,7 +30,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, PiiPolicyLookupPort, PiiPolicyAdminPort {
+public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, PiiPolicyLookupPort, PiiPolicyAdminPort, McpAccessPort {
 
     private static final String COLUMNS =
             "id, name, key_prefix, rps_limit, concurrency_limit, monthly_token_budget, enabled, created_at, max_reasoning_budget_tokens";
@@ -83,6 +85,59 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
                 return update.executeUpdate() == 1;
             }
         });
+    }
+
+    @Override
+    public Optional<McpAccessPolicy> mcpAccessFor(String keyId) {
+        return database.read(c -> keyExists(c, keyId) ? Optional.of(readMcpAccess(c, keyId)) : Optional.<McpAccessPolicy>empty());
+    }
+
+    @Override
+    public boolean updateMcpAccess(String keyId, McpAccessPolicy policy) {
+        return database.write(c -> {
+            if (!keyExists(c, keyId)) {
+                return false;
+            }
+            try (PreparedStatement delete = c.prepareStatement("DELETE FROM api_key_mcp_access WHERE api_key_id = ?")) {
+                delete.setString(1, keyId);
+                delete.executeUpdate();
+            }
+            try (PreparedStatement insert = c.prepareStatement(
+                    "INSERT INTO api_key_mcp_access (api_key_id, server_name, tools) VALUES (?, ?, ?)")) {
+                for (var grant : policy.toolsByServer().entrySet()) {
+                    insert.setString(1, keyId);
+                    insert.setString(2, grant.getKey());
+                    insert.setString(3, grant.getValue().stream().sorted().collect(Collectors.joining(",")));
+                    insert.addBatch();
+                }
+                insert.executeBatch();
+            }
+            return true;
+        });
+    }
+
+    private static boolean keyExists(Connection c, String keyId) throws SQLException {
+        try (PreparedStatement select = c.prepareStatement("SELECT 1 FROM api_key WHERE id = ?")) {
+            select.setString(1, keyId);
+            try (ResultSet rs = select.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static McpAccessPolicy readMcpAccess(Connection c, String keyId) throws SQLException {
+        try (PreparedStatement select = c.prepareStatement("SELECT server_name, tools FROM api_key_mcp_access WHERE api_key_id = ?")) {
+            select.setString(1, keyId);
+            var grants = new java.util.HashMap<String, java.util.Set<String>>();
+            try (ResultSet rs = select.executeQuery()) {
+                while (rs.next()) {
+                    grants.put(rs.getString(1), Stream.of(rs.getString(2).split(","))
+                            .filter(tool -> !tool.isEmpty())
+                            .collect(Collectors.toUnmodifiableSet()));
+                }
+            }
+            return new McpAccessPolicy(grants);
+        }
     }
 
     private static java.util.Set<PiiCategory> parseCategories(String joined) {

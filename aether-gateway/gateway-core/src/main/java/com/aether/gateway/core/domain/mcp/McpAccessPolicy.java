@@ -2,11 +2,13 @@ package com.aether.gateway.core.domain.mcp;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public record McpAccessPolicy(Map<String, Set<String>> toolsByServer) {
 
     public static final String ALL_TOOLS = "*";
+    private static final Pattern TOOL_NAME = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
     public static final McpAccessPolicy NONE = new McpAccessPolicy(Map.of());
 
     public McpAccessPolicy {
@@ -34,9 +36,11 @@ public record McpAccessPolicy(Map<String, Set<String>> toolsByServer) {
         if (tools == null) {
             return Set.of();
         }
-        if (tools.stream().anyMatch(t -> t == null || t.isBlank())) {
-            throw new IllegalArgumentException("a tool name must not be blank");
-        }
+        tools.stream().filter(t -> !ALL_TOOLS.equals(t) && (t == null || !TOOL_NAME.matcher(t).matches())).findFirst()
+                .ifPresent(t -> {
+                    throw new IllegalArgumentException(
+                            "tool name '" + t + "' must be 1-128 letters, digits, '_', '-' or '.', or '*' for every tool");
+                });
         return Set.copyOf(tools);
     }
 }
