@@ -214,7 +214,7 @@ public class FullModeInfrastructureConfig {
         return new JdbcPromptRegistry(jdbcClient);
     }
 
-    // Issue #30: evaluation suites and runs (V18).
+    // Issue #30: evaluation suites and runs (V17).
     @Bean
     public EvaluationStorePort evaluationStorePort(JdbcClient jdbcClient) {
         return new JdbcEvaluationStore(jdbcClient);

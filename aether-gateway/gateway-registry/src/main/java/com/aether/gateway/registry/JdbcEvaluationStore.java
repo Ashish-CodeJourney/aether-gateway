@@ -11,7 +11,7 @@ import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
 
-/** Issue #30: JdbcClient against db/migrations/V18__prompt_evaluation.sql. */
+/** Issue #30: JdbcClient against db/migrations/V17__prompt_evaluation.sql. */
 public class JdbcEvaluationStore implements EvaluationStorePort {
 
     private static final String SELECT_RUN =
