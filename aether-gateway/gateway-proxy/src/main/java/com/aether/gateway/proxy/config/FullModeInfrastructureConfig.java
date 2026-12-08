@@ -31,6 +31,8 @@ import com.aether.gateway.quota.RedisConcurrencyCap;
 import com.aether.gateway.quota.RedisIpRateLimitAdapter;
 import com.aether.gateway.quota.RedisMonthlyBudget;
 import com.aether.gateway.quota.JdbcSessionLimits;
+import com.aether.gateway.quota.JdbcPayloadLimitsStore;
+import com.aether.gateway.core.port.PayloadLimitsStorePort;
 import com.aether.gateway.quota.RedisQuotaAdapter;
 import com.aether.gateway.quota.RedisSessionGuard;
 import com.aether.gateway.core.port.SessionGuardPort;
@@ -107,6 +109,11 @@ public class FullModeInfrastructureConfig {
     @Bean
     public SessionGuardPort sessionGuardPort(StringRedisTemplate redisTemplate) {
         return new RedisSessionGuard(redisTemplate);
+    }
+
+    @Bean
+    public PayloadLimitsStorePort payloadLimitsStorePort(JdbcClient jdbcClient) {
+        return new JdbcPayloadLimitsStore(jdbcClient);
     }
 
     @Bean

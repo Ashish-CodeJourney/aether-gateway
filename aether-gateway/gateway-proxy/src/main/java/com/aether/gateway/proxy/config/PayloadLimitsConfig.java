@@ -2,20 +2,19 @@ package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.core.domain.PayloadLimits;
 import com.aether.gateway.core.port.PayloadLimitsPort;
-import org.springframework.boot.context.properties.bind.Bindable;
+import com.aether.gateway.core.port.PayloadLimitsStorePort;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
 import java.util.Locale;
-import java.util.Map;
-import java.util.stream.Collectors;
 
 /**
  * Issue #35: {@code aether.payload-limits.default.*} applies to every key
- * (and anonymous traffic); {@code aether.payload-limits.keys.<key-id>.*}
- * replaces the default for one key.
+ * and to anonymous traffic; limits an operator stored for a key through
+ * {@code PUT /admin/api-keys/{id}/payload-limits} replace the default for that key.
  */
 @Configuration(proxyBeanMethods = false)
 public class PayloadLimitsConfig {
@@ -31,15 +30,11 @@ public class PayloadLimitsConfig {
     }
 
     @Bean
-    public PayloadLimitsPort payloadLimitsPort(Environment environment) {
-        Binder binder = Binder.get(environment);
-        PayloadLimits defaults = binder.bind("aether.payload-limits.default", Entry.class)
+    public PayloadLimitsPort payloadLimitsPort(Environment environment, ObjectProvider<PayloadLimitsStorePort> store) {
+        PayloadLimits defaults = Binder.get(environment).bind("aether.payload-limits.default", Entry.class)
                 .map(Entry::toLimits)
                 .orElse(PayloadLimits.NONE);
-        Map<String, PayloadLimits> perKey = binder.bind("aether.payload-limits.keys", Bindable.mapOf(String.class, Entry.class))
-                .orElse(Map.of())
-                .entrySet().stream()
-                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().toLimits()));
-        return keyId -> keyId == null ? defaults : perKey.getOrDefault(keyId, defaults);
+        PayloadLimitsStorePort perKey = store.getIfAvailable(() -> PayloadLimitsStorePort.EMPTY);
+        return keyId -> keyId == null ? defaults : perKey.find(keyId).orElse(defaults);
     }
 }
