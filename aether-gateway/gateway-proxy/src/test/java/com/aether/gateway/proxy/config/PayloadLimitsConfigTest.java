@@ -2,6 +2,8 @@ package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.core.domain.PayloadLimits;
 import com.aether.gateway.core.port.PayloadLimitsPort;
+import com.aether.gateway.core.port.PayloadLimitsStorePort;
+import com.aether.gateway.quota.inmemory.InMemoryPayloadLimitsStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -35,15 +37,17 @@ class PayloadLimitsConfigTest {
     }
 
     @Test
-    void aKeyOverrideReplacesTheDefaultsForThatKeyOnly() {
-        runner.withPropertyValues(
-                        "aether.payload-limits.default.max-tool-result-bytes=1000",
-                        "aether.payload-limits.keys." + KEY_ID + ".max-tool-result-bytes=200000",
-                        "aether.payload-limits.keys." + KEY_ID + ".action=reject")
+    void limitsAnOperatorStoredForAKeyReplaceTheDefaultsForThatKeyOnly() {
+        InMemoryPayloadLimitsStore store = new InMemoryPayloadLimitsStore();
+        PayloadLimits stored = new PayloadLimits(200000, null, PayloadLimits.OverLimitAction.TRIM, 2);
+        store.save(KEY_ID, stored);
+        runner.withBean(PayloadLimitsStorePort.class, () -> store)
+                .withPropertyValues("aether.payload-limits.default.max-tool-result-bytes=1000")
                 .run(context -> {
                     PayloadLimitsPort port = context.getBean(PayloadLimitsPort.class);
-                    assertThat(port.limitsFor(KEY_ID)).isEqualTo(new PayloadLimits(200000, null, PayloadLimits.OverLimitAction.REJECT, 0));
-                    assertThat(port.limitsFor("another-key").maxToolResultBytes()).isEqualTo(1000);
+                    assertThat(port.limitsFor(KEY_ID)).isEqualTo(stored);
+                    assertThat(port.limitsFor("6a2f4c1e-0000-4000-8000-000000000099").maxToolResultBytes()).isEqualTo(1000);
+                    assertThat(port.limitsFor(null).maxToolResultBytes()).isEqualTo(1000);
                 });
     }
 
