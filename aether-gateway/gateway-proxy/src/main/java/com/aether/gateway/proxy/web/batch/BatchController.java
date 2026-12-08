@@ -88,13 +88,13 @@ public class BatchController {
     private final Scheduler virtualThreadScheduler;
 
     public BatchController(ApiKeyLookupPort keys, RoutingSource routing, BatchStorePort store, CostModelPort costs, QuotaPort quota,
-                           RequestLogPort requestLog, InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
+                           RequestLogPort requestLogPort, InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
         this.keys = keys;
         this.routing = routing;
         this.store = store;
         this.costs = costs;
         this.quota = quota;
-        this.requestLog = requestLog;
+        this.requestLog = requestLogPort;
         this.clock = gatewayClock;
         this.virtualThreadScheduler = virtualThreadScheduler;
     }
