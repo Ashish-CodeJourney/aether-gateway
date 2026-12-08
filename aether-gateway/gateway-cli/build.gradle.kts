@@ -1,3 +1,14 @@
+val cliVersion: String = providers.gradleProperty("releaseVersion")
+    .orElse(providers.environmentVariable("GITHUB_REF_NAME")
+        .filter { it.startsWith("v") }
+        .map { it.removePrefix("v") })
+    .getOrElse("0.0.0-SNAPSHOT")
+
+tasks.test {
+    inputs.property("cliVersion", cliVersion)
+    systemProperty("aether.buildVersion", cliVersion)
+}
+
 dependencies {
     implementation("info.picocli:picocli:4.7.7")
     implementation("tools.jackson.core:jackson-databind")
