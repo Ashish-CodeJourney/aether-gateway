@@ -3,9 +3,11 @@ package com.aether.gateway.quota.inmemory;
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.ApiKeySummary;
 import com.aether.gateway.core.domain.CreatedApiKey;
+import com.aether.gateway.core.domain.mcp.McpAccessPolicy;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.McpAccessPort;
 import com.aether.gateway.core.port.PiiPolicyAdminPort;
 import com.aether.gateway.core.port.PiiPolicyLookupPort;
 import com.aether.gateway.quota.ApiKeyGenerator;
@@ -25,15 +27,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * Like the Postgres store it keeps only the SHA-256 hash of each raw
  * key, never the key itself.
  */
-public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, PiiPolicyLookupPort, PiiPolicyAdminPort {
+public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, PiiPolicyLookupPort, PiiPolicyAdminPort, McpAccessPort {
 
-    private record StoredKey(ApiKeySummary summary, String keyHash, long sequence, PiiPolicy piiPolicy) {
+    private record StoredKey(ApiKeySummary summary, String keyHash, long sequence, PiiPolicy piiPolicy, McpAccessPolicy mcpAccess) {
         StoredKey withSummary(ApiKeySummary updated) {
-            return new StoredKey(updated, keyHash, sequence, piiPolicy);
+            return new StoredKey(updated, keyHash, sequence, piiPolicy, mcpAccess);
         }
 
         StoredKey withPiiPolicy(PiiPolicy updated) {
-            return new StoredKey(summary, keyHash, sequence, updated);
+            return new StoredKey(summary, keyHash, sequence, updated, mcpAccess);
+        }
+
+        StoredKey withMcpAccess(McpAccessPolicy updated) {
+            return new StoredKey(summary, keyHash, sequence, piiPolicy, updated);
         }
     }
 
@@ -69,7 +75,7 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
                 UUID.randomUUID().toString(), name, ApiKeyGenerator.prefixOf(rawKey), List.copyOf(tags),
                 rpsLimit, concurrencyLimit, monthlyTokenBudget, null, true, clock.instant(), maxReasoningBudgetTokens);
         String hash = ApiKeyHasher.hash(rawKey);
-        keysByHash.put(hash, new StoredKey(summary, hash, sequence.incrementAndGet(), PiiPolicy.OFF));
+        keysByHash.put(hash, new StoredKey(summary, hash, sequence.incrementAndGet(), PiiPolicy.OFF, McpAccessPolicy.NONE));
         return summary;
     }
 
@@ -128,6 +134,18 @@ public class InMemoryApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, P
     public boolean update(String keyId, PiiPolicy policy) {
         return hashOf(keyId)
                 .map(hash -> keysByHash.computeIfPresent(hash, (ignored, current) -> current.withPiiPolicy(policy)))
+                .isPresent();
+    }
+
+    @Override
+    public Optional<McpAccessPolicy> mcpAccessFor(String keyId) {
+        return hashOf(keyId).map(keysByHash::get).map(StoredKey::mcpAccess);
+    }
+
+    @Override
+    public boolean updateMcpAccess(String keyId, McpAccessPolicy policy) {
+        return hashOf(keyId)
+                .map(hash -> keysByHash.computeIfPresent(hash, (ignored, current) -> current.withMcpAccess(policy)))
                 .isPresent();
     }
 
