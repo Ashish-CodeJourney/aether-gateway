@@ -449,4 +449,22 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
     protected List<Attachment> refusedAttachments() {
         return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"), Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/report.pdf"));
     }
+
+    @Test
+    void sendsInlineImagesAndDocumentsAsConverseBlocks() throws InterruptedException {
+        server.enqueue(successResponse());
+        var pdf = Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "JVBERi0xLjQ=");
+
+        adapter.invoke(new ChatCompletionRequest("amazon.nova-pro-v1:0",
+                List.of(new ChatMessage("user", "describe").withAttachments(List.of(INLINE_PNG, pdf))), false));
+
+        var content = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8())
+                .path("messages").get(0).path("content");
+        assertThat(content.get(0).path("image").path("format").asString()).isEqualTo("png");
+        assertThat(content.get(0).path("image").path("source").path("bytes").asString()).isEqualTo(INLINE_PNG.data());
+        assertThat(content.get(1).path("document").path("format").asString()).isEqualTo("pdf");
+        assertThat(content.get(1).path("document").path("name").asString()).isNotBlank();
+        assertThat(content.get(2).path("text").asString()).isEqualTo("describe");
+    }
 }

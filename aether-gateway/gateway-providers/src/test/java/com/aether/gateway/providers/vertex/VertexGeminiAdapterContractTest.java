@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
@@ -274,5 +275,10 @@ class VertexGeminiAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(settings.publisher()).isEqualTo(VertexPublisher.ANTHROPIC);
         assertThat(settings.modelUri("claude", "rawPredict").toString())
                 .isEqualTo("https://x/v1/projects/p/locations/r/publishers/anthropic/models/claude:rawPredict");
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"));
     }
 }
