@@ -84,13 +84,13 @@ public class JdbcRequestLogWriter implements RequestLogPort {
                             prompt_id, prompt_version, streamed, cache_outcome, similarity,
                             input_tokens, output_tokens, cost_usd, saved_usd,
                             ttfb_ms, total_ms, attempt_count, failover_chain,
-                            status, error_code, created_at, session_id, tool_calls, tier, tier_classified
+                            status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm
                         ) VALUES (
                             :id, :apiKeyId, :traceId, :routeAlias, :provider, :model,
                             :promptId, :promptVersion, :streamed, :cacheOutcome, :similarity,
                             :inputTokens, :outputTokens, :costUsd, :savedUsd,
                             :ttfbMs, :totalMs, :attemptCount, :failoverChain,
-                            :status, :errorCode, :createdAt, :sessionId, :toolCalls, :tier, :tierClassified
+                            :status, :errorCode, :createdAt, :sessionId, :toolCalls, :tier, :tierClassified, :abArm
                         )
                         """)
                 .param("id", entry.id())
@@ -119,6 +119,7 @@ public class JdbcRequestLogWriter implements RequestLogPort {
                 .param("toolCalls", entry.toolCalls().toArray(new String[0]))
                 .param("tier", entry.tier())
                 .param("tierClassified", entry.tierClassified())
+                .param("abArm", entry.abArm())
                 .update();
     }
 }

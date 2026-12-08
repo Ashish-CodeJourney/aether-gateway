@@ -173,4 +173,13 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .register(registry)
                 .increment();
     }
+
+    @Override
+    public void recordAbAssignment(String routeAlias, String arm) {
+        Counter.builder("aether_gateway_ab_assignments_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .tag("arm", nullToUnknown(arm))
+                .register(registry)
+                .increment();
+    }
 }
