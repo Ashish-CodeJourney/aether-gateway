@@ -136,6 +136,11 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordPayloadTrimmed(long bytes) {
+        Counter.builder("aether_gateway_payload_trimmed_bytes_total").baseUnit("bytes").register(registry).increment(bytes);
+    }
+
+    @Override
     public void sessionRejected(String reason) {
         Counter.builder("aether_gateway_session_rejections_total").tag("reason", reason).register(registry).increment();
     }
