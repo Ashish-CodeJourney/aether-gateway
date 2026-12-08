@@ -76,7 +76,7 @@ public class McpProxyController {
 
     public McpProxyController(ApiKeyLookupPort keys, McpServerRegistryPort registry, McpAccessPort access, McpToolCallLogPort callLog,
                               RequestLogPort requestLog, MetricsPort metrics, WebClient webClient, UnaryOperator<String> environment,
-                              InstantSource clock, Scheduler virtualThreadScheduler) {
+                              InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
         this.keys = keys;
         this.registry = registry;
         this.access = access;
@@ -85,7 +85,7 @@ public class McpProxyController {
         this.metrics = metrics;
         this.webClient = webClient;
         this.environment = environment;
-        this.clock = clock;
+        this.clock = gatewayClock;
         this.virtualThreadScheduler = virtualThreadScheduler;
     }
 

@@ -5,6 +5,12 @@ import com.aether.gateway.cache.EmbeddingGenerator;
 import com.aether.gateway.cache.PgVectorCacheStore;
 import com.aether.gateway.cache.RedisExactMatchStore;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
+import com.aether.gateway.core.port.McpAccessPort;
+import com.aether.gateway.core.port.McpServerRegistryPort;
+import com.aether.gateway.core.port.McpToolCallLogPort;
+import com.aether.gateway.observability.JdbcMcpToolCallLog;
+import com.aether.gateway.quota.JdbcMcpAccessRepository;
+import com.aether.gateway.registry.JdbcMcpServerRegistry;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.IpRateLimitPort;
@@ -47,9 +53,25 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * embedding model for semantic caching. Active unless
  * {@code aether.mode} says otherwise.
  */
+
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "aether.mode", havingValue = "full", matchIfMissing = true)
 public class FullModeInfrastructureConfig {
+
+    @Bean
+    public McpServerRegistryPort mcpServerRegistryPort(JdbcClient jdbcClient) {
+        return new JdbcMcpServerRegistry(jdbcClient);
+    }
+
+    @Bean
+    public McpToolCallLogPort mcpToolCallLogPort(JdbcClient jdbcClient) {
+        return new JdbcMcpToolCallLog(jdbcClient);
+    }
+
+    @Bean
+    public McpAccessPort mcpAccessPort(JdbcClient jdbcClient) {
+        return new JdbcMcpAccessRepository(jdbcClient);
+    }
 
     @Bean
     public BreakerHintGateway breakerHintGateway(StringRedisTemplate redisTemplate) {

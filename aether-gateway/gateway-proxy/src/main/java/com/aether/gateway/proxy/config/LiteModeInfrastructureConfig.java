@@ -2,7 +2,11 @@ package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.cache.sqlite.SqliteExactMatchCache;
+import com.aether.gateway.observability.inmemory.InMemoryMcpToolCallLog;
 import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
+import com.aether.gateway.observability.sqlite.SqliteMcpToolCallLog;
+import com.aether.gateway.registry.inmemory.InMemoryMcpServerRegistry;
+import com.aether.gateway.registry.sqlite.SqliteMcpServerRegistry;
 import com.aether.gateway.observability.sqlite.SqliteRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryApiKeyStore;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
@@ -114,6 +118,16 @@ public class LiteModeInfrastructureConfig {
         public InMemoryRequestLog inMemoryRequestLog(@Value("${aether.lite.request-log.capacity:10000}") int capacity) {
             return new InMemoryRequestLog(capacity);
         }
+
+        @Bean
+        public InMemoryMcpServerRegistry inMemoryMcpServerRegistry() {
+            return new InMemoryMcpServerRegistry();
+        }
+
+        @Bean
+        public InMemoryMcpToolCallLog inMemoryMcpToolCallLog(@Value("${aether.lite.mcp-tool-calls.capacity:10000}") int capacity) {
+            return new InMemoryMcpToolCallLog(capacity);
+        }
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -167,6 +181,16 @@ public class LiteModeInfrastructureConfig {
                 SqliteDatabase liteDatabase,
                 @Value("${aether.lite.request-log.capacity:10000}") int capacity) {
             return new SqliteRequestLog(liteDatabase, capacity);
+        }
+
+        @Bean
+        public SqliteMcpServerRegistry sqliteMcpServerRegistry(SqliteDatabase liteDatabase) {
+            return new SqliteMcpServerRegistry(liteDatabase);
+        }
+
+        @Bean
+        public SqliteMcpToolCallLog sqliteMcpToolCallLog(SqliteDatabase liteDatabase) {
+            return new SqliteMcpToolCallLog(liteDatabase);
         }
     }
 }
