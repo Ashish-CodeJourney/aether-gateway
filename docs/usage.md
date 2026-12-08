@@ -243,6 +243,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`, OpenAI `cached_tokens`, Gemini `cachedContentTokenCount`); `0` when none. Non-streamed responses only; a stream carries it in its final chunk |
 | `X-Aether-Provider-Cache-Write-Tokens` | Input tokens the provider wrote to its prompt cache (Anthropic `cache_creation_input_tokens`); `0` when none. Non-streamed responses only; a stream carries it in its final chunk |
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
+| `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
 ### Cost and cache usage of a streamed response
@@ -293,6 +294,37 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 
 The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
 
+## Payload limits for long agent conversations
+
+Agent conversations grow with every tool result they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions` (`PUT /admin/api-keys/{id}/payload-limits`):
+
+```json
+{"max_tool_result_bytes": 65536, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
+```
+
+| Field | Meaning |
+|---|---|
+| `max_tool_result_bytes` | Largest single tool result (`role: "tool"` message content, in UTF-8 bytes). Omit or `null` for no limit |
+| `max_messages` | Most messages one request may carry, at most the gateway-wide ceiling of 100. Omit or `null` for no per-key limit |
+| `action` | `reject` (default) or `trim` |
+| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results intact (default `0`: trim them all) |
+
+In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original), the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
+
+Limits a key has no stored value for come from the gateway-wide default, which also applies to anonymous traffic:
+
+```yaml
+aether:
+  payload-limits:
+    default:
+      max-tool-result-bytes: 262144
+      max-messages: 100
+      action: reject       # or trim
+      keep-recent-turns: 0
+```
+
+(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
+
 ## Controlling the cache per request
 
 - `X-Aether-No-Cache: true` - bypass the cache entirely for this one request: it is never answered from the cache, and its response is not written back either. The header's presence is what counts, whatever its value.
@@ -332,6 +364,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
+| `GET /admin/api-keys/{id}/payload-limits` · `PUT /admin/api-keys/{id}/payload-limits` | Read or replace a key's payload limits (see [payload limits](#payload-limits-for-long-agent-conversations)); a negative limit or unknown `action` is rejected with 400, an unknown key with 404, and `GET` on a key with no stored limits returns 404 |
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
 | `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
