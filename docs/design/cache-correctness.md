@@ -300,6 +300,35 @@ off. What this cannot protect: PII the provider generates on its own
 (not taken from the request) is cached like any other response text, and
 values the detectors miss are hashed and stored as before.
 
+## Payload trimming and the cache key
+
+When a key's payload limits are in `trim` mode (issue #35), older tool
+results are replaced with a placeholder of the form
+`[trimmed by gateway: N bytes]` *before* the cache is consulted, in the
+same place PII redaction runs. The cache key, the semantic embedding,
+the entity/numeric guard and the stored prompt are all computed on the
+trimmed request, because:
+
+1. **The key must describe what the provider saw.** The provider answers
+   the trimmed conversation. Keying on the untrimmed one would let a hit
+   serve an answer to content the provider never read, or miss for a
+   request the provider would answer identically.
+2. **Trimming is deterministic.** The same conversation under the same
+   limits always trims to the same bytes (the placeholder carries only
+   the original length), so repeated requests still hit.
+3. **Two conversations that differ only in trimmed content share an
+   entry.** That is intended: the provider could not have told them
+   apart either. It never crosses keys, because namespace isolation
+   applies on top, and a key's limits are its own.
+4. **Changing a key's limits needs no flush.** Different limits trim to
+   different text, which hashes differently; untrimmed requests hash as
+   before.
+
+Requests refused with 413 never reach the cache. Tool-calling requests
+are bypassed by the existing rules anyway, so in practice this matters
+for a final, tool-free turn of an agent conversation whose history
+carries tool results.
+
 ## Chosen threshold: 0.94
 
 Experiment 2 (`benchmark/results/experiment-2-guard-ablation.md`) has
