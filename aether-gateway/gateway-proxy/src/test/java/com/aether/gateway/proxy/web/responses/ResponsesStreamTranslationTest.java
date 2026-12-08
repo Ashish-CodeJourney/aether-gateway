@@ -111,4 +111,30 @@ class ResponsesStreamTranslationTest {
         assertThat(events.getLast().path("type").asString()).isEqualTo("error");
         assertThat(events.getLast().path("message").asString()).isEqualTo("upstream down");
     }
+
+    private static final String COST_SUMMARY = """
+            {"id":"aether-1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],
+                 "usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16},
+                 "aether":{"cost_usd":0.0012,"session_cost_usd":0.0040,"provider_cache_read_tokens":8,"provider_cache_write_tokens":2}}
+            """;
+
+    @Test
+    void theCompletedResponseCarriesTheGatewaysCostSummaryUnderAVendorField() {
+        var events = translate(text("Hello", "stop"), COST_SUMMARY, "[DONE]");
+        var completed = events.getLast().path("response");
+
+        assertThat(types(events)).doesNotContain("aether");
+        assertThat(completed.at("/usage/input_tokens").asInt()).isEqualTo(12);
+        assertThat(completed.at("/aether/cost_usd").decimalValue()).isEqualByComparingTo("0.0012");
+        assertThat(completed.at("/aether/session_cost_usd").decimalValue()).isEqualByComparingTo("0.0040");
+        assertThat(completed.at("/aether/provider_cache_read_tokens").asInt()).isEqualTo(8);
+        assertThat(completed.at("/aether/provider_cache_write_tokens").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void aStreamWithoutACostSummaryHasNoVendorField() {
+        var completed = translate(text("Hello", "stop"), USAGE, "[DONE]").getLast().path("response");
+
+        assertThat(completed.has("aether")).isFalse();
+    }
 }
