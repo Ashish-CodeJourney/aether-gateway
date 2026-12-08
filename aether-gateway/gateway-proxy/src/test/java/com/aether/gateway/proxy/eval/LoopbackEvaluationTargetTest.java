@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.eval;
 
 import com.aether.gateway.core.domain.eval.CaseResponse;
+import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LoopbackEvaluationTargetTest {
 
-    private record Seen(String path, Map<String, List<String>> headers, String body) {
+    private record Seen(String path, Headers headers, String body) {
     }
 
     private final List<Seen> seen = new CopyOnWriteArrayList<>();
