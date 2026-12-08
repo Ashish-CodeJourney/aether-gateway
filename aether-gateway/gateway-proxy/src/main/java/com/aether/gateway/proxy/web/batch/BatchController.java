@@ -65,6 +65,7 @@ public class BatchController {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String DEFAULT_ENDPOINT = "/v1/chat/completions";
     private static final String DEFAULT_COMPLETION_WINDOW = "24h";
+    private static final String NO_CACHE = "BYPASS";
 
     private static final class Refusal extends RuntimeException {
         private final HttpStatus status;
@@ -194,7 +195,7 @@ public class BatchController {
         quota.reconcile(file.apiKeyId(), "batch:" + file.id(), results.inputTokens() + results.outputTokens());
         requestLog.log(new RequestLogEntry(
                 UUID.randomUUID(), UUID.fromString(file.apiKeyId()), batchIdOf(file.id()), file.routeAlias(), file.provider(),
-                file.model(), null, null, false, null, null, saturated(results.inputTokens()), saturated(results.outputTokens()),
+                file.model(), null, null, false, NO_CACHE, null, saturated(results.inputTokens()), saturated(results.outputTokens()),
                 cost, null, null, 0, 1, List.of(file.provider()), "OK", null, clock.instant()));
     }
 
