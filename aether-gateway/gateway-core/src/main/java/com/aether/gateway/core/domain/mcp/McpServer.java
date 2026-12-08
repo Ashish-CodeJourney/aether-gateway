@@ -14,7 +14,7 @@ public record McpServer(String name, String url, String credentialEnv, Instant c
     private static final Set<String> SCHEMES = Set.of("http", "https");
 
     public McpServer {
-        if (name == null || !NAME.matcher(name).matches()) {
+        if (!isValidName(name)) {
             throw new IllegalArgumentException(
                     "name must be 1-63 lowercase letters, digits, '-' or '_', starting with a letter or digit");
         }
@@ -26,6 +26,10 @@ public record McpServer(String name, String url, String credentialEnv, Instant c
             throw new IllegalArgumentException(
                     "credential_env must be the NAME of an environment variable (for example GITHUB_MCP_TOKEN), never the secret itself");
         }
+    }
+
+    public static boolean isValidName(String name) {
+        return name != null && NAME.matcher(name).matches();
     }
 
     public Optional<String> credentialEnvName() {
