@@ -20,5 +20,7 @@ public record RequestLogEntryDto(
         Integer totalMs,
         String status,
         String errorCode,
-        Instant createdAt) {
+        Instant createdAt,
+        String tier,
+        String tierClassified) {
 }

@@ -43,7 +43,8 @@ public class RequestLogAdminController {
                         .map(e -> new RequestLogEntryDto(
                                 e.id().toString(), e.apiKeyId().toString(), e.routeAlias(), e.provider(), e.model(),
                                 e.streamed(), e.cacheOutcome(), e.similarity(), e.inputTokens(), e.outputTokens(),
-                                e.costUsd(), e.savedUsd(), e.ttfbMs(), e.totalMs(), e.status(), e.errorCode(), e.createdAt()))
+                                e.costUsd(), e.savedUsd(), e.ttfbMs(), e.totalMs(), e.status(), e.errorCode(), e.createdAt(),
+                                e.tier(), e.tierClassified()))
                         .toList()))
                 .onErrorResume(IllegalArgumentException.class, RequestLogAdminController::badRequest)
                 .onErrorResume(DateTimeParseException.class, RequestLogAdminController::badRequest);
