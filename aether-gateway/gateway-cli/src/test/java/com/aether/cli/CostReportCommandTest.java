@@ -17,8 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CostReportCommandTest {
 
     private static final String USAGE = """
-            [{"groupValue":"gpt-4o","requestCount":3,"inputTokens":100,"outputTokens":50,"costUsd":0.25,"savedUsd":0.0},
-             {"groupValue":"claude-sonnet","requestCount":10,"inputTokens":1000,"outputTokens":500,"costUsd":1.5,"savedUsd":0.125}]
+            [{"group_value":"gpt-4o","request_count":3,"input_tokens":100,"output_tokens":50,"cost_usd":0.25,"saved_usd":0.0},
+             {"group_value":"claude-sonnet","request_count":10,"input_tokens":1000,"output_tokens":500,"cost_usd":1.5,"saved_usd":0.125}]
             """;
 
     @TempDir
@@ -88,8 +88,8 @@ class CostReportCommandTest {
 
             assertThat(result.stdout())
                     .contains("\"from\":\"2026-11-01T00:00:00Z\"")
-                    .contains("\"groupBy\":\"model\"")
-                    .contains("\"totals\":{\"requestCount\":13,\"inputTokens\":1100,\"outputTokens\":550,\"costUsd\":1.75,\"savedUsd\":0.125}");
+                    .contains("\"group_by\":\"model\"")
+                    .contains("\"totals\":{\"request_count\":13,\"input_tokens\":1100,\"output_tokens\":550,\"cost_usd\":1.75,\"saved_usd\":0.125}");
         }
     }
 
@@ -97,7 +97,7 @@ class CostReportCommandTest {
     void keyFilterResolvesANameToItsIdAndAsksTheGatewayForThatKeyOnly() {
         String keys = "[{\"id\":\"k-1\",\"name\":\"ci\"},{\"id\":\"k-2\",\"name\":\"batch\"}]";
         String usage = """
-                [{"groupValue":"k-1","requestCount":1,"inputTokens":1,"outputTokens":1,"costUsd":0.5,"savedUsd":0}]
+                [{"group_value":"k-1","request_count":1,"input_tokens":1,"output_tokens":1,"cost_usd":0.5,"saved_usd":0}]
                 """;
         try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", 200, keys).on("GET", "/admin/usage", 200, usage)) {
             CliRunner.Result result = CliRunner.run(env(server, false), "cost", "report", "--key", "ci", "--group-by", "key");
@@ -121,7 +121,7 @@ class CostReportCommandTest {
     @Test
     void keyFilterCanBeCombinedWithAnotherGroupingAndIsAppliedByTheGateway() {
         String keys = "[{\"id\":\"k-1\",\"name\":\"ci\"}]";
-        String usage = "[{\"groupValue\":\"gpt\",\"requestCount\":3,\"inputTokens\":30,\"outputTokens\":9,\"costUsd\":0.4,\"savedUsd\":0}]";
+        String usage = "[{\"group_value\":\"gpt\",\"request_count\":3,\"input_tokens\":30,\"output_tokens\":9,\"cost_usd\":0.4,\"saved_usd\":0}]";
         try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys", 200, keys).on("GET", "/admin/usage", 200, usage)) {
             CliRunner.Result result = CliRunner.run(env(server, false), "cost", "report", "--key", "ci", "--group-by", "model");
 

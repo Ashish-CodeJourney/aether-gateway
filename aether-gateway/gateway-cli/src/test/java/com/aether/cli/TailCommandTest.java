@@ -23,9 +23,9 @@ class TailCommandTest {
 
     private static String entry(String id, String key, String model, String createdAt) {
         return """
-                {"id":"%s","apiKeyId":"%s","routeAlias":"%s","provider":"p","model":"%s","streamed":false,
-                 "cacheOutcome":"MISS","similarity":null,"inputTokens":10,"outputTokens":5,"costUsd":0.01,"savedUsd":0,
-                 "ttfbMs":20,"totalMs":40,"status":"OK","errorCode":null,"createdAt":"%s"}
+                {"id":"%s","api_key_id":"%s","route_alias":"%s","provider":"p","model":"%s","streamed":false,
+                 "cache_outcome":"MISS","similarity":null,"input_tokens":10,"output_tokens":5,"cost_usd":0.01,"saved_usd":0,
+                 "ttfb_ms":20,"total_ms":40,"status":"OK","error_code":null,"created_at":"%s"}
                 """.formatted(id, key, model + "-alias", model, createdAt);
     }
 
