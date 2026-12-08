@@ -51,7 +51,7 @@ Ollama returns tool call ids itself (0.24 does), and the gateway generates `call
 
 Chat requests can set `temperature`, `max_tokens` (or OpenAI's newer `max_completion_tokens`, which wins if both are sent), `stop` (a string or a list), `top_p`, `top_k` and `seed`. Each provider receives them in its own form, so a request keeps its settings when it fails over:
 
-| Setting | OpenAI-compatible | Gemini (`generationConfig`) | Anthropic, Bedrock, Vertex | Ollama (`options`) |
+| Setting | OpenAI-compatible | Gemini, Vertex `publisher: google` (`generationConfig`) | Anthropic, Bedrock, Vertex | Ollama (`options`) |
 |---|---|---|---|---|
 | `temperature` | `temperature` | `temperature` | `temperature` (left out when thinking is on) | `temperature` |
 | `max_tokens` | `max_tokens`, or `max_completion_tokens` when reasoning is on | `maxOutputTokens` | `max_tokens`, plus the thinking budget when thinking is on | `num_predict` |
@@ -74,9 +74,9 @@ The JSON comes back as the message `content`, streamed or not. Each provider rec
 | Provider type | How the format is requested |
 |---|---|
 | `openai` and OpenAI-compatible | `response_format`, unchanged |
-| `gemini` | `generationConfig.responseMimeType: application/json`, plus `responseSchema` converted to Gemini's schema subset |
+| `gemini`, `vertex` with `publisher: google` | `generationConfig.responseMimeType: application/json`, plus `responseSchema` converted to Gemini's schema subset |
 | `ollama` | `format`: the schema itself, or `"json"` |
-| `anthropic`, `bedrock`, `vertex` | A forced tool named `aether_json_output` whose input schema is the requested schema; its input is returned as the message text with `finish_reason: stop` |
+| `anthropic`, `bedrock`, `vertex` (default `publisher: anthropic`) | A forced tool named `aether_json_output` whose input schema is the requested schema; its input is returned as the message text with `finish_reason: stop` |
 
 Anthropic-family providers cannot force a tool while extended thinking is on, and a forced output tool would override the client's own tools. So a JSON format combined with thinking or with `tools` is refused there with `400 response_format_not_supported`, rather than answered with free text. Requests that differ in `response_format` do not share an exact-match cache entry.
 
@@ -87,11 +87,11 @@ Reasoning (extended thinking) is sent to every provider that supports it, in tha
 | Provider type | What the gateway sends | Reasoning text returned | Reasoning tokens |
 |---|---|---|---|
 | `openai` and OpenAI-compatible | `reasoning_effort` (`low`, `medium` or `high`) | No (OpenAI does not return it) | Inside `completion_tokens` |
-| `gemini` | `generationConfig.thinkingConfig` with the budget and `includeThoughts: true` | Yes, from Gemini's thought parts | `thoughtsTokenCount`, added to `completion_tokens` |
+| `gemini`, `vertex` with `publisher: google` | `generationConfig.thinkingConfig` with the budget and `includeThoughts: true` | Yes, from Gemini's thought parts | `thoughtsTokenCount`, added to `completion_tokens` |
 | `anthropic`, `bedrock`, `vertex` | `thinking` with the budget | Yes, with signatures | Inside `output_tokens` |
 | `ollama` | Nothing yet | No | No |
 
-Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` provider types only. OpenAI and Gemini cache long prompts on their own; the gateway reads how many prompt tokens they served from cache (OpenAI `prompt_tokens_details.cached_tokens`, Gemini `cachedContentTokenCount`) and prices and reports them the same way. A request that fails over to a provider without a feature is still answered, without that feature.
+Prompt-cache markers (`cache_control`) currently reach the `anthropic`, `bedrock` and `vertex` (Anthropic publisher) provider types only. A `vertex` provider with `publisher: google` behaves like `gemini` in every table above. OpenAI and Gemini cache long prompts on their own; the gateway reads how many prompt tokens they served from cache (OpenAI `prompt_tokens_details.cached_tokens`, Gemini `cachedContentTokenCount`) and prices and reports them the same way. A request that fails over to a provider without a feature is still answered, without that feature.
 
 ### Prompt caching
 
