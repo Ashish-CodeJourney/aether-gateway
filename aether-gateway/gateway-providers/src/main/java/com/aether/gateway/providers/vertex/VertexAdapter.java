@@ -10,6 +10,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.StreamFailures;
+import com.aether.gateway.providers.cloudauth.NoCloudCredentialsException;
 import com.aether.gateway.providers.anthropic.AnthropicMessages;
 import com.aether.gateway.providers.anthropic.AnthropicStreamTranslation;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
@@ -178,7 +179,9 @@ public class VertexAdapter implements ProviderAdapter {
             throw unavailable
                     ? new ProviderStreamException(502, "provider_auth_unavailable", e.getMessage(), true)
                     : new ProviderStreamException(401, "provider_auth_failed", e.getMessage(), false);
-        } catch (RestClientException e) {
+        } catch (NoCloudCredentialsException e) {
+            throw new ProviderStreamException(401, "provider_credentials_missing", e.getMessage(), false);
+        } catch (RuntimeException e) {
             throw new ProviderStreamException(502, "provider_auth_unavailable", e.getMessage(), true);
         }
     }
