@@ -37,6 +37,23 @@ aether:
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 
+### Supported provider types
+
+The starter builds the same adapters as the gateway for every provider `type` in `routing.yaml`:
+
+| `type` | Adapter | Credentials |
+| --- | --- | --- |
+| `openai`, `openai-compatible`, `groq` | OpenAI-compatible Chat Completions | `apiKeyEnvVar` |
+| `anthropic` | Anthropic Messages | `apiKeyEnvVar` |
+| `gemini` | Gemini API | `apiKeyEnvVar` |
+| `ollama` | Ollama | `apiKeyEnvVar` (optional) |
+| `bedrock` | Claude on Bedrock (InvokeModel) | `credentials: static` (the `aws*EnvVar` settings) or `credentials: default` (AWS default chain) |
+| `bedrock-converse` | Any Bedrock model through the Converse API | `credentials: static` or `credentials: default` |
+| `vertex` | Vertex AI; `publisher: anthropic` (default) for Claude, `publisher: google` for Gemini | `credentials: static` (`serviceAccountEnvVar`) or `credentials: default` (Google Application Default Credentials) |
+| `echo` | in-process echo, for tests | none |
+
+Any other type falls back to the mock adapter. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
+
 ## Beans
 
 | Bean | Default implementation |
