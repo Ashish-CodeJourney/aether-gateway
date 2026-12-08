@@ -2,7 +2,7 @@ package com.aether.gateway.starter;
 
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
-import com.aether.gateway.providers.bedrock.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
 import com.aether.gateway.providers.echo.EchoProviderAdapter;
