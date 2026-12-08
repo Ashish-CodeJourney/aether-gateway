@@ -114,6 +114,9 @@ public final class AcceptanceEnvironment {
         // deterministically, by the atomic reservation step.
         gatewayEnv.put("AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS", "12");
         gatewayEnv.put("AETHER_ATTACHMENTS_MAX_BYTES", "1048576");
+        // Issue #31: every keyed request has its tool results screened in block
+        // mode; benign tool output in other scenarios passes unchanged.
+        gatewayEnv.put("AETHER_TOOL_SCREENING_DEFAULT_MODE", "block");
         // Phase 07 (M4): point at the same shared, stable ONNX cache
         // directory used elsewhere in this project (see
         // gateway-cache's CacheAdapterIntegrationTest), so the
