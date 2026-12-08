@@ -45,7 +45,7 @@ routes:
   | `gemini` | `GeminiAdapter` | camelCase wire format, key as a `?key=` query param |
   | `anthropic` | `AnthropicAdapter` | Messages API. **Never run against the live API** - see the adapter's javadoc |
   | `bedrock` | `BedrockAdapter` | Claude on AWS Bedrock (`InvokeModel` / `InvokeModelWithResponseStream`), SigV4-signed. Needs `region`; see below |
-  | `vertex` | `VertexAdapter` | Claude on Google Vertex AI (`rawPredict` / `streamRawPredict`), service-account OAuth. Needs `region` and `project`; see below |
+  | `vertex` | `VertexAdapter` | Google Vertex AI with service-account OAuth: Claude (`publisher: anthropic`, the default; `rawPredict` / `streamRawPredict`) or Gemini (`publisher: google`; `generateContent` / `streamGenerateContent?alt=sse`). Needs `region` and `project`; see below |
   | `openai`, `groq`, `openai-compatible` | `OpenAiCompatibleAdapter` | Anything speaking the OpenAI wire format, including LiteLLM, vLLM and TGI |
   | omitted / anything else | `MockProviderAdapter` | Backward-compatible default |
 
@@ -160,6 +160,13 @@ providers:
     project: your-gcp-project
     serviceAccountEnvVar: VERTEX_SERVICE_ACCOUNT_JSON
     # baseUrl: https://us-east5-aiplatform.googleapis.com   (default from region)
+    # publisher: anthropic                                    (default)
+  vertex-gemini:
+    type: vertex
+    publisher: google
+    region: us-central1
+    project: your-gcp-project
+    serviceAccountEnvVar: VERTEX_SERVICE_ACCOUNT_JSON
 
 routes:
   - alias: claude
@@ -170,6 +177,10 @@ routes:
         model: anthropic.claude-sonnet-4-5-20250929-v1:0
       - provider: vertex-us-east5
         model: claude-sonnet-4-5@20250929
+  - alias: gemini
+    chain:
+      - provider: vertex-gemini
+        model: gemini-2.5-flash
 ```
 
 - Each chain member names the model the way its host does: Bedrock model
@@ -192,6 +203,14 @@ routes:
   `oauth2.googleapis.com` or one listed in `AETHER_VERTEX_TOKEN_HOSTS`
   (comma-separated); it also goes through the F9.3 private-address
   check. A key that fails either check stops the provider from loading.
+  `publisher` selects the model family: `anthropic` (default, so existing
+  configs are unchanged) calls `publishers/anthropic/models/{m}:rawPredict`;
+  `google` calls `publishers/google/models/{m}:generateContent` and
+  `:streamGenerateContent?alt=sse` with the same bearer token and the same
+  request/response translation as the `gemini` adapter (tools, thinking,
+  generation options, structured output, cached and thought token usage).
+  Any other value stops the provider from loading. Embeddings through
+  Vertex are not supported yet.
 - Both default `baseUrl` from `region` when omitted, and the resulting
   URL goes through the same F9.3 SSRF check as any other provider.
 - Like the `anthropic` adapter, neither has been run against the live
