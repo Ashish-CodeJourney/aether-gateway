@@ -16,6 +16,7 @@ import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.ModelCatalogUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.observability.CostModelRepository;
+import com.aether.gateway.router.policy.PolicyRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.core.sigv4.AwsCredentials;
@@ -403,6 +404,12 @@ public class GatewayConfig {
     @Bean
     public InfoContributor aetherModeInfoContributor(@Value("${aether.mode:full}") String mode) {
         return builder -> builder.withDetail("aether", Map.of("mode", mode));
+    }
+
+    /** Issue #32: policies.yaml, hot-reloaded via POST /admin/policies/reload; a missing file means no rules. */
+    @Bean
+    public PolicyRepository policyRepository(@Value("${aether.policies.config-path:policies.yaml}") String policiesConfigPath) {
+        return new PolicyRepository(Path.of(policiesConfigPath));
     }
 
     @Bean

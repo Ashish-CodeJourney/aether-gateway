@@ -114,6 +114,8 @@ aether:
     default-threshold: ${AETHER_CACHE_DEFAULT_THRESHOLD:0.94}
   cost-model:
     config-path: ${COST_MODEL_CONFIG_PATH:cost-model.yaml}
+  policies:
+    config-path: ${POLICIES_CONFIG_PATH:policies.yaml}
   request-log:
     # How many months of request_log partitions to keep open ahead of
     # the current one. The table has no DEFAULT partition, so running
