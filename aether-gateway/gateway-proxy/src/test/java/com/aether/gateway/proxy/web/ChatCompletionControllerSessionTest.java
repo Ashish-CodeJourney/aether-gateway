@@ -273,7 +273,7 @@ class ChatCompletionControllerSessionTest {
 
         String body = streamedBody(send(client, request(List.of(new ChatMessageDto("user", "hi")), true), session));
 
-        assertThat(body).contains("\"aether\":{\"cost_usd\":0.60,\"session_cost_usd\":1.20,"
+        assertThat(body).contains("\"aether\":{\"cost_usd\":0.600,\"session_cost_usd\":1.200,"
                 + "\"provider_cache_read_tokens\":50000,\"provider_cache_write_tokens\":150000}");
         assertThat(body.indexOf("\"aether\"")).isLessThan(body.indexOf("[DONE]"));
     }

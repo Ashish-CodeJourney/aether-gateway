@@ -163,7 +163,7 @@ class ChatCompletionControllerCostTest {
                 .block(Duration.ofSeconds(5));
 
         assertThat(body).doesNotContain("\"model\":null");
-        assertThat(body.split("\"model\":\"claude-haiku-5-5\"", -1)).hasSize(3);
+        assertThat(body.split("\"model\":\"claude-haiku-5-5\"", -1)).hasSize(4);
     }
 
     @Test

@@ -77,6 +77,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /**
  * ADR-002 addendum: the non-streaming path is business-logic-simple
@@ -864,6 +865,17 @@ public class ChatCompletionController {
                 .map(ChainMember::model)
                 .orElse(domainRequest.model());
 
+        AtomicReference<CostOutcome> settled = new AtomicReference<>();
+        Function<String, CostOutcome> settle = status -> {
+            long totalMs = elapsedMillis(requestStartNanos);
+            long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
+            CostOutcome outcome = recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
+                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null, null,
+                    Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span);
+            settled.set(outcome);
+            return outcome;
+        };
+
         Flux<ServerSentEvent<String>> body = chunks
                 .doOnNext(chunk -> {
                     chunksSent.incrementAndGet();
@@ -882,6 +894,7 @@ public class ChatCompletionController {
                 .doOnError(e -> sawError.set(true))
                 .transform(upstreamChunks -> PiiResponseRestorer.restore(upstreamChunks, vault))
                 .map(chunk -> toSseEvent(chunk, chunkModel))
+                .concatWith(Mono.fromSupplier(() -> costSummaryEvent(streamId, chunkModel, settle.apply("OK"), reportedUsage.get())))
                 .concatWith(Mono.just(ServerSentEvent.<String>builder("[DONE]").build()))
                 // Headers are already sent mid-stream, so the failure is
                 // reported the way OpenAI's SDKs expect: a final data
@@ -909,12 +922,9 @@ public class ChatCompletionController {
                     if (cacheLookup.decision() instanceof CacheDecision.Miss && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
                         storeStreamedResponse(cacheLookup, domainRequest, streamId, accumulated.toString(), reportedUsage.get());
                     }
-                    String status = cancelled.get() ? "CANCELLED" : sawError.get() ? "FAILED" : "OK";
-                    long totalMs = elapsedMillis(requestStartNanos);
-                    long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
-                    recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
-                            tokens.usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null, null,
-                            Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span);
+                    if (settled.get() == null) {
+                        settle.apply(cancelled.get() ? "CANCELLED" : sawError.get() ? "FAILED" : "OK");
+                    }
                 });
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -956,6 +966,18 @@ public class ChatCompletionController {
         var dto = new ChatCompletionResponseDto(
                 streamId, "chat.completion", Instant.now().getEpochSecond(), domainRequest.model(), List.of(choice), usage);
         cachePort.store(cacheLookup.namespace(), domainRequest, mapper.toJson(dto), cacheLookup.routeCache().ttl(), cacheLookup.matching());
+    }
+
+    private ServerSentEvent<String> costSummaryEvent(String streamId, String model, CostOutcome cost, Usage reportedUsage) {
+        Usage usage = reportedUsage != null ? reportedUsage : Usage.of(0, 0);
+        var aether = new AetherUsageDto(
+                cost.costUsd(),
+                cost.sessionTotals().map(SessionTotals::costUsd).orElse(null),
+                usage.cacheReadTokens(),
+                usage.cacheWriteTokens());
+        var chunk = new StreamChunkResponseDto(streamId, "chat.completion.chunk", Instant.now().getEpochSecond(), model, List.of(),
+                reportedUsage != null ? ChatCompletionDtoMapper.toDto(reportedUsage) : null, aether);
+        return ServerSentEvent.builder(mapper.toJson(chunk)).build();
     }
 
     private ServerSentEvent<String> toSseEvent(ProviderResponse.StreamChunk chunk, String model) {
