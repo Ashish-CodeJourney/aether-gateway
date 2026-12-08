@@ -1,6 +1,7 @@
 package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.RequestMetrics;
+import com.aether.gateway.core.domain.mcp.McpCallOutcome;
 import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.domain.pii.PiiMode;
 import com.aether.gateway.core.port.MetricsPort;
@@ -9,6 +10,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -84,6 +86,18 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .tags("category", category.name().toLowerCase(Locale.ROOT), "action", action.wireName())
                 .register(registry)
                 .increment(count));
+    }
+
+    @Override
+    public void recordMcpToolCall(String server, String tool, McpCallOutcome outcome, Duration duration) {
+        Counter.builder("aether_gateway_mcp_tool_calls_total")
+                .tags("server", server, "tool", tool, "outcome", outcome.wireName())
+                .register(registry)
+                .increment();
+        Timer.builder("aether_gateway_mcp_tool_call_duration")
+                .tags("server", server, "outcome", outcome.wireName())
+                .register(registry)
+                .record(duration);
     }
 
     @Override
