@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.sigv4.AwsCredentials;
+
 public record BedrockSettings(String providerName, String baseUrl, String region, AwsCredentials credentials, int defaultMaxTokens) {
 
     public BedrockSettings {

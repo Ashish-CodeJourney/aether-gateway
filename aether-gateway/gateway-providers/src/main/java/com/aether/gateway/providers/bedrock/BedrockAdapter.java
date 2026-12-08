@@ -1,5 +1,9 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.sigv4.SigV4Signer;
+import com.aether.gateway.core.sigv4.SigV4Request;
+import com.aether.gateway.core.sigv4.SigV4Scope;
+
 import java.util.Optional;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;

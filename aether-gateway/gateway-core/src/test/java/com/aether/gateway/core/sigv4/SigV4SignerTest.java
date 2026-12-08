@@ -1,4 +1,4 @@
-package com.aether.gateway.providers.bedrock;
+package com.aether.gateway.core.sigv4;
 
 import org.junit.jupiter.api.Test;
 

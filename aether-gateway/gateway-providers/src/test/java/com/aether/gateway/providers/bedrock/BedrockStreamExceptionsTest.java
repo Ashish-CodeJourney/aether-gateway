@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.sigv4.AwsCredentials;
+
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;

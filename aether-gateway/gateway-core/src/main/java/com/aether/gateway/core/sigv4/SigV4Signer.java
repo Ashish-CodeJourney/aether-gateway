@@ -1,4 +1,4 @@
-package com.aether.gateway.providers.bedrock;
+package com.aether.gateway.core.sigv4;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -110,7 +110,7 @@ public final class SigV4Signer {
                 .collect(Collectors.joining("&"));
     }
 
-    static String uriEncode(String value) {
+    public static String uriEncode(String value) {
         StringBuilder encoded = new StringBuilder();
         for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
             char c = (char) (b & 0xFF);
