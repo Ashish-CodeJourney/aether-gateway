@@ -1,6 +1,8 @@
 package com.aether.gateway.providers;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ContentNotSupported;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -243,6 +245,56 @@ public abstract class ProviderAdapterContractTest {
         assertThat(error.httpStatus()).isEqualTo(502);
         assertThat(error.errorCode()).isEqualTo("provider_unreachable");
         assertThat(error.retryable()).isTrue();
+    }
+
+    /** Inline PNG bytes every provider must carry through in its own wire shape. */
+    protected static final Attachment INLINE_PNG = Attachment.inline(Attachment.Kind.IMAGE, "image/png", "iVBORw0KGgoAAAANSUhEUg==");
+
+    /**
+     * Attachments this provider cannot accept and must refuse with a clear
+     * 400 before calling upstream. Empty when the provider takes them all.
+     */
+    protected List<Attachment> refusedAttachments() {
+        return List.of();
+    }
+
+    private static ChatCompletionRequest requestWith(Attachment attachment, boolean stream) {
+        return new ChatCompletionRequest("test-model",
+                List.of(new ChatMessage("user", "what is in this?").withAttachments(List.of(attachment))), stream);
+    }
+
+    @Test
+    void invokeCarriesAnInlineImageToTheProvider() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        ProviderResponse result = adapter.invoke(requestWith(INLINE_PNG, false));
+
+        assertThat(result).isInstanceOf(ProviderResponse.Completion.class);
+        String body = server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8();
+        assertThat(body).contains(INLINE_PNG.data()).contains("what is in this?");
+    }
+
+    @Test
+    void attachmentsTheProviderCannotTakeAreRefusedWithAClear400BeforeAnyUpstreamCall() {
+        for (Attachment refused : refusedAttachments()) {
+            ProviderResponse result = adapter.invoke(requestWith(refused, false));
+
+            assertThat(result).isInstanceOf(ProviderResponse.ProviderError.class);
+            var error = (ProviderResponse.ProviderError) result;
+            assertThat(error.httpStatus()).isEqualTo(400);
+            assertThat(error.errorCode()).isEqualTo(ContentNotSupported.ERROR_CODE);
+            assertThat(error.retryable()).isFalse();
+
+            Throwable failure = JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(requestWith(refused, true)))
+                    .then()
+                    .map(ignored -> (Throwable) new AssertionError("stream completed without an error"))
+                    .onErrorResume(e -> reactor.core.publisher.Mono.just(e))
+                    .block(Duration.ofSeconds(10));
+            assertThat(failure).isInstanceOf(ProviderStreamException.class);
+            assertThat(((ProviderStreamException) failure).httpStatus()).isEqualTo(400);
+            assertThat(((ProviderStreamException) failure).errorCode()).isEqualTo(ContentNotSupported.ERROR_CODE);
+        }
+        assertThat(server.getRequestCount()).isZero();
     }
 
     protected static MockResponse jsonResponse(int status, String body) {

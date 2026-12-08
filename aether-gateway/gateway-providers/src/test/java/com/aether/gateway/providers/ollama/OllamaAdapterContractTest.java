@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.ollama;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
@@ -372,5 +373,10 @@ class OllamaAdapterContractTest extends ProviderAdapterContractTest {
         adapter.invoke(formatted(new com.aether.gateway.core.domain.ResponseFormat.JsonObject()));
 
         assertThat(sentBody().get("format").asString()).isEqualTo("json");
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"), Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "JVBERi0xLjQ="));
     }
 }

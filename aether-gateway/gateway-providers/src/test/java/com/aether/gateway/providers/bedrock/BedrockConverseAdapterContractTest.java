@@ -4,6 +4,7 @@ import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
 import com.aether.gateway.core.sigv4.SigV4Signer;
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
@@ -442,5 +443,10 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
     void refusesAToolChoiceOfNoneWhichConverseCannotExpress() {
         assertRefusedWithoutCallingAws(new ChatCompletionRequest(MODEL_ID, List.of(new ChatMessage("user", "hi")), false, null,
                 List.of(TIME_TOOL), "\"none\""), "tool_choice_not_supported", "tool_choice");
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"), Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/report.pdf"));
     }
 }
