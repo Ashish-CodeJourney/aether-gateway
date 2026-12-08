@@ -212,8 +212,17 @@ routes:
   generation options, structured output, cached and thought token usage).
   Any other value stops the provider from loading. Embeddings through
   Vertex are not supported yet.
+- **`credentials`** (`bedrock`, `bedrock-converse`, `vertex`): `static`
+  (the default) keeps the env-var behaviour above; `default` uses the
+  cloud's own default chain instead (AWS default credential chain or
+  Google Application Default Credentials, see ADR-011 addendum). Any other
+  value stops the provider from loading. With `default`, the
+  `aws*EnvVar` and `serviceAccountEnvVar` settings are ignored.
 - Both default `baseUrl` from `region` when omitted, and the resulting
-  URL goes through the same F9.3 SSRF check as any other provider.
+  URL goes through the same F9.3 SSRF check as any other provider. That
+  check rejects the cloud metadata addresses (`169.254.169.254`,
+  `169.254.170.2`, `169.254.170.23`, `fd00:ec2::254`, `fd00:ec2::23`); only
+  credential fetching may call them.
 - Like the `anthropic` adapter, neither has been run against the live
   cloud APIs; they are tested against stub HTTP servers only.
 

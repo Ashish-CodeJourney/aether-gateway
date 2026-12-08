@@ -73,3 +73,39 @@ F9.3 SSRF check.
   credentials supplied through env vars are supported. If those
   credential sources become a requirement, revisit this decision and
   adopt the SDKs' credential providers only, still signing ourselves.
+
+## Addendum (issue #14): default credential chains, still without the SDKs
+
+The last consequence above said to adopt the SDKs' credential providers
+if the default chains were needed. On review the chains are, like
+signing, small and specified: a handful of HTTP calls with JSON or XML
+responses. Adding `software.amazon.awssdk:auth` and
+`google-auth-library` for them would bring back the HTTP stacks and
+transitive dependencies this ADR rejected. So the chains are hand-rolled
+too, opt-in per provider with `credentials: default` (`static` stays the
+default):
+
+- **AWS** (`AwsDefaultCredentialChain`): environment keys, static keys
+  from the shared credentials/config profile, web identity
+  (`AssumeRoleWithWebIdentity`, unsigned), the ECS/EKS container
+  endpoint, then IMDSv2. The first source that yields credentials wins.
+- **Google** (`GoogleApplicationDefaultCredentials`): the
+  `GOOGLE_APPLICATION_CREDENTIALS` file (service account, authorized
+  user, or external account with a file/URL subject token and optional
+  service-account impersonation), gcloud's ADC file, then the metadata
+  server.
+- **Refresh**: a shared `RefreshingCache` serves the cached value,
+  refreshes it on a virtual thread from 5 minutes before expiry, and
+  refreshes in-line within the last minute. A failed background refresh
+  keeps the current value.
+- **SSRF**: the metadata endpoints are link-local (and, for AWS IPv6,
+  unique-local). They are reached only through the credential sources
+  with fixed addresses; provider base URLs pointing at them are still
+  rejected. The F9.3 check now also rejects IPv6 unique-local addresses
+  (fc00::/7), which it did not before. Every Google token URL read from a
+  credentials file must pass the trusted-host policy.
+
+Still not supported: AWS SSO, assume-role chains (`role_arn` +
+`source_profile`), `credential_process`, and Google external accounts
+sourced from AWS metadata or an executable. If those become
+requirements, revisit this addendum.
