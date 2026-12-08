@@ -125,8 +125,8 @@ class AetherAutoConfigurationTest {
     }
 
     private static MockResponse error() {
-        return new MockResponse().setResponseCode(500).setHeader("Content-Type", "application/json")
-                .setBody("{\"title\":\"internal_error\"}");
+        return new MockResponse().setResponseCode(503).setHeader("Content-Type", "application/json")
+                .setBody("{\"title\":\"unavailable\"}");
     }
 
     private static MockResponse completion(String content) {
