@@ -24,6 +24,7 @@ class LiteSchemaTest {
 
     @Test
     void openingAppliesTheWholeSchemaAndReopeningIsANoOp(@TempDir Path dataDir) {
+        int latest = LiteSchema.MIGRATIONS.getLast().version();
         try (var db = LiteSchema.open(dataDir)) {
             assertThat(db.schemaVersion()).isEqualTo(latestVersion());
         }
