@@ -400,7 +400,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '' }}
+            RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           cache-from: type=gha,scope=${{ matrix.service }}${{ matrix.suffix }}
 
   # Release tags also publish the Spring Boot starter and the internal
