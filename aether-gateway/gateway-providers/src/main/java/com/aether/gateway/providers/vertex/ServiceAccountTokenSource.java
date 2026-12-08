@@ -1,12 +1,10 @@
 package com.aether.gateway.providers.vertex;
 
-import org.springframework.http.MediaType;
+import com.aether.gateway.providers.cloudauth.Expiring;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.RestClient;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Signature;
@@ -54,17 +52,15 @@ public final class ServiceAccountTokenSource implements AccessTokens {
     }
 
     private CachedToken mint(Instant now) {
+        Expiring<String> token = exchange(restClient, key, now);
+        return new CachedToken(token.value(), token.expiresAt().minus(REFRESH_MARGIN));
+    }
+
+    static Expiring<String> exchange(RestClient restClient, ServiceAccountKey key, Instant now) {
         var form = new LinkedMultiValueMap<String, String>();
         form.add("grant_type", GRANT_TYPE);
         form.add("assertion", assertion(key, now));
-        JsonNode response = restClient.post()
-                .uri(URI.create(key.tokenUri()))
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .retrieve()
-                .body(JsonNode.class);
-        long expiresIn = response.path("expires_in").asLong(0);
-        return new CachedToken(response.path("access_token").asString(), now.plusSeconds(expiresIn).minus(REFRESH_MARGIN));
+        return OAuthTokens.postForm(restClient, key.tokenUri(), form, now);
     }
 
     static String assertion(ServiceAccountKey key, Instant now) {
