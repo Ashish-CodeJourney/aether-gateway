@@ -188,7 +188,7 @@ public final class LiteSchema {
             new SqliteMigration(13, """
                     ALTER TABLE request_log ADD COLUMN ab_arm TEXT;
                     """),
-            new SqliteMigration(15, """
+            new SqliteMigration(14, """
                     CREATE TABLE prompt_eval_suite (
                         prompt_name   TEXT PRIMARY KEY,
                         cases         TEXT NOT NULL,
