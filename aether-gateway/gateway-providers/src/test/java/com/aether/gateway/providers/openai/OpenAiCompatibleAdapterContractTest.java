@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
@@ -436,5 +437,10 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(chunks).hasSize(2);
         assertThat(chunks.get(1).last()).isTrue();
         assertThat(chunks.get(1).usage()).isEqualTo(Usage.of(9, 1));
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/report.pdf"));
     }
 }

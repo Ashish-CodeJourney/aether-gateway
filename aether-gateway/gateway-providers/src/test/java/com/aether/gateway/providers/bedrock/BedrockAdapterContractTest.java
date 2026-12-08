@@ -6,6 +6,7 @@ import com.aether.gateway.core.sigv4.SigV4Signer;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
@@ -379,5 +380,10 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(unconfigured.countInputTokens(request(false))).isEmpty();
         assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"), Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/report.pdf"));
     }
 }
