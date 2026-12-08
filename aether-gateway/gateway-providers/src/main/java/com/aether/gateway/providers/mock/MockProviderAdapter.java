@@ -27,6 +27,8 @@ import reactor.core.publisher.Flux;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.aether.gateway.core.port.BatchCapability;
+import com.aether.gateway.providers.openai.OpenAiBatchClient;
 import java.util.List;
 import java.util.concurrent.Flow;
 
@@ -48,9 +50,11 @@ public class MockProviderAdapter implements ProviderAdapter {
     private final String providerName;
     private final RestClient restClient;
     private final WebClient webClient;
+    private final OpenAiBatchClient batchClient;
 
     public MockProviderAdapter(String providerName, String baseUrl, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         this.providerName = providerName;
+        this.batchClient = new OpenAiBatchClient(providerName, baseUrl + "/v1", null, restBuilder.clone());
         var snakeCaseMapper = JsonMapper.builder()
                 .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
                 .build();
@@ -70,6 +74,11 @@ public class MockProviderAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return providerName;
+    }
+
+    @Override
+    public java.util.Optional<BatchCapability> batches() {
+        return java.util.Optional.of(batchClient);
     }
 
     @Override
