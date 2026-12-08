@@ -84,6 +84,7 @@ export default defineConfig({
         {label: 'Getting Started', link: '/docs/getting-started/'},
         {label: 'Usage Guide', link: '/docs/usage/'},
         {label: 'CLI (aether)', link: '/docs/cli/'},
+        {label: 'Spring Boot starter', link: '/docs/spring-boot-starter/'},
         {label: 'Architecture Decisions', items: [{autogenerate: {directory: 'docs/adr'}}]},
         {label: 'Design Docs', items: [{autogenerate: {directory: 'docs/design'}}]},
         {
