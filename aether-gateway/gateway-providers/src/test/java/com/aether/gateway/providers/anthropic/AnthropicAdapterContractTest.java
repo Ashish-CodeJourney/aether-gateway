@@ -406,4 +406,31 @@ class AnthropicAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(chunks.get(4).last()).isTrue();
         assertThat(chunks.get(4).finishReason()).isEqualTo("tool_calls");
     }
+
+    @Test
+    void countsInputTokensWithTheCountTokensEndpointSendingOnlyCountableFields() throws InterruptedException {
+        server.enqueue(jsonResponse(200, "{\"input_tokens\": 1234}"));
+
+        var count = adapter.countInputTokens(new ChatCompletionRequest("claude-sonnet-4-5",
+                List.of(new ChatMessage("system", "Be brief."), new ChatMessage("user", "hi")), false));
+
+        assertThat(count).hasValue(1234);
+        RecordedRequest recorded = server.takeRequest(5, TimeUnit.SECONDS);
+        assertThat(recorded.getPath()).isEqualTo("/messages/count_tokens");
+        assertThat(recorded.getHeader("x-api-key")).isEqualTo("test-api-key");
+        var body = JSON.readTree(recorded.getBody().readUtf8());
+        assertThat(body.get("model").asString()).isEqualTo("claude-sonnet-4-5");
+        assertThat(body.get("system").asString()).isEqualTo("Be brief.");
+        assertThat(body.has("max_tokens")).isFalse();
+        assertThat(body.has("stream")).isFalse();
+    }
+
+    @Test
+    void reportsNoCountWhenTheCountTokensCallFails() {
+        server.enqueue(serverErrorResponse());
+
+        var count = adapter.countInputTokens(new ChatCompletionRequest("claude-sonnet-4-5", List.of(new ChatMessage("user", "hi")), false));
+
+        assertThat(count).isEmpty();
+    }
 }
