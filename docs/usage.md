@@ -74,7 +74,7 @@ Whether the *model* can see images is up to the model; a text-only model behind 
 
 **Limits.** Inline attachments may total `aether.attachments.max-bytes` decoded bytes per request (default 10 MiB, env `AETHER_ATTACHMENTS_MAX_BYTES`). Over that, the gateway answers `413 attachments_too_large` before quota, cache or any provider call. The request body buffer (`spring.http.codecs.max-in-memory-size`, env `AETHER_MAX_REQUEST_BODY`, default 16MB) must stay above the base64 size of that limit (about 4/3 of it). URLs count as zero: the gateway never fetches them.
 
-**Quota.** The pre-call token estimate reserves 1,600 tokens per image and 3,000 per started 100 KB of a document, deliberately above what providers charge, then reconciles against the provider's reported usage as usual.
+**Quota.** The pre-call token estimate reserves 1,600 tokens per image and 3,000 per started 100 KB of a document, deliberately above what providers charge, then reconciles against the provider's reported usage as usual. Providers with a token-counting API (Anthropic, Bedrock, Vertex, Gemini) are sent the attachments too, so their counts include them.
 
 **Cache and PII.** Requests with attachments always bypass the cache (`X-Aether-Cache: BYPASS`; reasoning in [cache correctness](design/cache-correctness.md#why-attachments-bypass-rather-than-being-hashed)). PII redaction scans text only: images and documents are passed through unscanned.
 
