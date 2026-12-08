@@ -352,6 +352,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
 | `X-Aether-Tier` | Present only on a [tiered route](#cost-aware-tiered-routing): `cheap` or `strong`, the tier that served the request |
 | `X-Aether-Tier-Classified` | Present only on a tiered route: the tier the classifier chose. Differs from `X-Aether-Tier` in shadow mode and when the client forced a tier |
+| `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
@@ -439,6 +440,38 @@ Clients call `"model": "smart"`. The heuristic classifier picks the strong tier 
 - A tier must name a chain route defined in the same file; a tiered route cannot be a tier of another one. Both are checked when `routing.yaml` is loaded or reloaded.
 
 Tiering applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not.
+
+## A/B traffic split between routes
+
+An A/B route splits real traffic between two or more ordinary routes so a candidate model (or provider, or chain) can be compared with the current one before switching. Each arm is a chain route in `routing.yaml`, so any provider can be on any arm:
+
+```yaml
+routes:
+  - alias: chat-v1
+    chain:
+      - { provider: openai, model: gpt-4o-mini }
+  - alias: chat-v2
+    chain:
+      - { provider: gemini, model: gemini-2.0-flash }
+  - alias: chat
+    strategy: ab
+    sticky: key            # key (default) or session
+    arms:
+      - { name: control,   route: chat-v1, weight: 90 }
+      - { name: candidate, route: chat-v2, weight: 10 }
+```
+
+Clients call `"model": "chat"`.
+
+- **Split:** each caller lands on an arm with probability proportional to its `weight`. A weight of `0` takes an arm out of rotation without removing it.
+- **Stickiness:** assignment is a hash of the A/B alias and a sticky value, not a random draw, so a caller keeps its arm on every request and across gateway restarts. With `sticky: key` the sticky value is the API key (the client IP for anonymous traffic). With `sticky: session` it is `X-Aether-Session-Id`, falling back to the key when the header is absent. Changing the weights moves only the callers whose bucket crosses an arm boundary.
+- **Visibility:** the response carries `X-Aether-AB-Arm`. The request log records the A/B alias as `route_alias` with the arm in `ab_arm` (`GET /admin/requests`), and every assignment increments `aether_gateway_ab_assignments_total{route, arm}`. Cost, latency and errors per arm come from the request log, and from the existing request metrics, which are tagged with the serving provider and model.
+- Quota, PII redaction, caching (the arm's `cache:` block), failover and pricing all follow the arm that serves the request, exactly as if the client had called that route. A request is never moved to another arm because its arm failed.
+- An arm must name a chain route defined in the same file (not a tiered or A/B route); arm names must be unique and the weights must add up to more than zero. These are checked when `routing.yaml` is loaded or reloaded.
+
+A/B routing applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not.
+
+Not yet available (issue #29): shadow traffic to a candidate chain, A/B between prompt-registry versions, a per-arm comparison view in the console and judge-model scoring.
 
 ## Payload limits for long agent conversations
 
