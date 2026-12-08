@@ -193,7 +193,7 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
     public Optional<ApiKeyContext> findByRawKey(String rawKey) {
         return database.read(c -> findSummaryByHash(c, ApiKeyHasher.hash(rawKey)))
                 .filter(ApiKeySummary::enabled)
-                .map(s -> new ApiKeyContext(s.id(), s.rpsLimit(), s.concurrencyLimit(), s.monthlyTokenBudget(), s.maxReasoningBudgetTokens()));
+                .map(s -> new ApiKeyContext(s.id(), s.rpsLimit(), s.concurrencyLimit(), s.monthlyTokenBudget(), s.maxReasoningBudgetTokens(), s.tags()));
     }
 
     @Override

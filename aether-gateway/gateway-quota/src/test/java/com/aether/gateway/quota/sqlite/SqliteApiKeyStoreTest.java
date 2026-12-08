@@ -53,7 +53,7 @@ class SqliteApiKeyStoreTest extends ApiKeyStoreContract {
 
         assertThat(store.list()).containsExactly(before);
         assertThat(before.tags()).containsExactly("b", "a");
-        assertThat(store.findByRawKey(created.rawKey())).contains(new ApiKeyContext(created.summary().id(), 9, 3, 5_000L, 4_096));
+        assertThat(store.findByRawKey(created.rawKey())).contains(new ApiKeyContext(created.summary().id(), 9, 3, 5_000L, 4_096, List.of("b", "a")));
     }
 
     @Test

@@ -96,7 +96,7 @@ public abstract class ApiKeyStoreContract {
         assertThat(updated.name()).isEqualTo("updatable-key");
         assertThat(updated.tags()).containsExactly("x");
         assertThat(store().lookup().findByRawKey(created.rawKey()))
-                .contains(new ApiKeyContext(created.summary().id(), 20, 5, 100_000L));
+                .contains(new ApiKeyContext(created.summary().id(), 20, 5, 100_000L, null, List.of("x")));
     }
 
     @Test
