@@ -139,7 +139,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 ## Features
 
 - **Multi-provider failover.** Each model alias maps to an ordered chain of providers. Circuit breakers, retries and bulkheads (resilience4j) move traffic to the next healthy provider. Failover took 67.92 ms at p99 over 100 independent injected outages.
-- **Exact-match response caching.** Repeated identical requests are answered from Redis, with Postgres behind it, and cost nothing. Each API key has its own cache namespace, and caching is skipped for requests with `temperature > 0.3`, requests with tools, and any request that sends `X-Aether-No-Cache`. If the cache fails, requests go straight to the provider (fail-open).
+- **Exact-match response caching.** Repeated identical requests are answered from Redis, with Postgres behind it, and cost nothing. Each API key has its own cache namespace, and caching is skipped for requests with `temperature > 0.3`, requests with tools, requests with image or document attachments, and any request that sends `X-Aether-No-Cache`. If the cache fails, requests go straight to the provider (fail-open).
 - **Quotas and rate limits per API key.** Monthly token budgets, rate limits and concurrency caps, enforced atomically in Redis. Tokens are reserved before the request and reconciled to the real count afterwards. If quota enforcement fails, requests are rejected rather than let through unmetered (fail-closed).
 - **Cost on every response.** `X-Aether-Cost-USD`, `X-Aether-Provider`, `X-Aether-Attempts`, `X-Aether-Failover-Chain` and `X-Aether-Quota-Remaining` headers. Prices come from a hot-reloadable [`cost-model.yaml`](aether-gateway/cost-model.yaml).
 - **Streaming with cancellation.** SSE in the same format as OpenAI's. When a client disconnects, the gateway cancels the upstream request, so you stop paying for tokens nobody will read.
@@ -150,13 +150,26 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **Tool calling.** OpenAI-format `tools`, `tool_choice`, assistant `tool_calls` and `tool` results pass through end to end, streaming included (`delta.tool_calls`). Passed through unchanged to OpenAI-compatible providers, and translated to and from Anthropic's Messages API, Gemini's function calling (with JSON Schema converted to Gemini's subset) and Ollama's native `/api/chat`. Ollama can't force a tool call, so `tool_choice: "required"` or a named function gets a clear `400 tool_choice_not_supported` instead of being silently ignored. Tool-calling traffic is never cached.
 - **Reversible PII redaction.** Per API key, emails, phone numbers, cards (Luhn), IBANs (mod-97), SSNs, IP addresses and common secrets are swapped for placeholders like `[EMAIL_1]` before any provider sees them, then restored in the response, streaming included. Modes: `off`, `redact`, `mask`, `block`, with per-category toggles. See [usage](docs/usage.md#pii-redaction) and [ADR-012](docs/adr/012-reversible-pii-redaction.md).
 - **Embeddings.** OpenAI-compatible `POST /v1/embeddings` with the same auth, quotas, failover and cost headers as chat. Supported on OpenAI-compatible providers, Ollama and Gemini. Providers without embeddings support are skipped in the chain.
-- **Provider adapters.** OpenAI, Anthropic, Gemini, Groq, Ollama, AWS Bedrock and Google Vertex AI (Anthropic and Gemini models), and a generic adapter for anything that speaks the OpenAI format (LiteLLM, vLLM, TGI, and so on). When the same model is offered by more than one platform, one alias can fail over between them; see [the cross-cloud example](docs/design/routing-policy.md#example-one-model-across-clouds).
+- **Provider adapters.** Seven native adapters: OpenAI-compatible (OpenAI, Groq and others), Anthropic, Gemini, Ollama, AWS Bedrock (Anthropic models through InvokeModel), Bedrock Converse (any Bedrock model through the Converse API) and Google Vertex AI (publishers `anthropic` and `google`), plus the OpenAI-compatible adapter for anything that speaks the OpenAI format for anything that speaks the OpenAI format (LiteLLM, vLLM, TGI, and so on). When the same model is offered by more than one platform, one alias can fail over between them; see [the cross-cloud example](docs/design/routing-policy.md#example-one-model-across-clouds).
 - **Three client APIs, one pipeline.** Clients can call OpenAI Chat Completions (`/v1/chat/completions`), the OpenAI Responses API (`/v1/responses`) or the Anthropic-compatible `/v1/messages` (streaming and `count_tokens` included). All go through the same routing, failover, quotas, caching and cost headers, and either can be served by any provider in the chain.
 - **Reasoning and provider prompt caching.** `reasoning_effort` and `thinking` budgets reach OpenAI-compatible providers (as `reasoning_effort`), Gemini (as a thinking budget, with thoughts returned as `reasoning_content`) and Anthropic, Bedrock and Vertex (as `thinking`). `cache_control` markers reach Anthropic, Bedrock and Vertex today. Cache reads and writes are priced separately, and cache savings show up in headers and metrics.
 - **Agent sessions and runaway guards.** Tag requests with `X-Aether-Session-Id` to see an agent run's total cost, turns and timeline, and cap a session's spend, turns and tokens. Repeated identical tool calls are rejected as a loop.
 - **OpenTelemetry GenAI tracing.** Spans and histograms that follow the OpenTelemetry GenAI semantic conventions, exported over OTLP when configured, with per-attempt child spans.
 - **Budget forecasts and alerts.** Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
 - **Command-line client.** The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
+- **MCP gateway.** Register remote MCP servers once; clients reach them through `/mcp/{server}` with their Aether key, with per-key tool grants, credentials kept out of clients, and every tool call audited. See [MCP gateway](docs/usage.md#mcp-gateway).
+- **Batch API.** OpenAI's file and batch endpoints for offline work at batch prices, with the same keys, budgets and request log. First increment: OpenAI-compatible providers only, no up-front budget check. See [Batch API](docs/usage.md#batch-api).
+- **Cost-aware tiered routing.** A tiered route sends easy prompts to a cheap route and the rest to a strong one, with a shadow mode for rollout. See [tiered routing](docs/usage.md#cost-aware-tiered-routing).
+- **A/B traffic split.** Split real traffic between routes by weight, with the arm in a header, the request log and a metric. First increment: no shadow traffic or per-arm console view yet. See [A/B split](docs/usage.md#ab-traffic-split-between-routes).
+- **Policy rules.** Organisation-wide allow and deny rules on key tags, route and temperature in a hot-reloadable `policies.yaml`, with a dry-run mode. See [policy rules](docs/usage.md#policy-rules).
+- **Per-key payload limits.** Cap tool-result size and message count for long agent conversations, by rejecting or trimming old tool results. See [payload limits](docs/usage.md#payload-limits-for-long-agent-conversations).
+- **Tool-result prompt-injection screening.** Rule-based screening of tool output before it reaches a provider, to flag or block. See [tool-result screening](docs/usage.md#tool-result-screening-prompt-injection).
+- **Prompt evaluation runs and promotion gate.** Store a test set per prompt, run it against a version, and block alias promotion until the version passes. See [evaluating a prompt version](docs/usage.md#evaluating-a-prompt-version-before-promoting-it).
+- **Audit export to S3.** A tamper-evident, hash-chained JSON Lines copy of the request log in any S3-compatible bucket. See [audit export](docs/usage.md#audit-export-to-object-storage).
+- **Default cloud credentials.** `credentials: default` uses the AWS default chain (environment, profile, EKS IRSA, ECS/EKS container credentials, EC2 role) or Google ADC (key files, gcloud, workload identity federation, metadata server) for Bedrock and Vertex. See [cloud credentials](docs/usage.md#cloud-credentials-for-bedrock-and-vertex).
+- **Provider-native token counting.** `/v1/messages/count_tokens` and quota estimates use the provider's own count on Anthropic, Gemini, Vertex (`google`) and Bedrock, and fall back to an estimate elsewhere. See [token counting](docs/usage.md#anthropic-messages-api).
+- **Per-key reasoning budget cap.** `max_reasoning_budget_tokens` bounds `thinking` and `reasoning_effort` on every provider. See [reasoning](docs/usage.md#reasoning).
+- **Images and documents.** Image and PDF inputs in all three client formats, translated per provider, with a clear 400 where a provider cannot take them. See [images and documents](docs/usage.md#images-and-documents).
 
 ### Provider support
 
@@ -199,7 +212,7 @@ LiteLLM and Portkey are mature, widely used gateways with much broader provider 
 | Self-hosted | Yes | Yes | Yes (managed service also available) |
 | Language / runtime | Java 25, JVM | Python | TypeScript, Node.js |
 | License | MIT | MIT for the open-source core; enterprise features licensed separately | MIT |
-| Provider coverage | 5 native adapters + any OpenAI-compatible API | Very broad | Very broad |
+| Provider coverage | 7 native adapters + any OpenAI-compatible API | Very broad | Very broad |
 | Reproducible benchmarks committed in the repo | Yes: [`BENCHMARKS.md`](BENCHMARKS.md), raw CSVs, `make bench` | Not assessed here | Not assessed here |
 
 Competitor details may change. Check their own docs before you decide.
@@ -276,11 +289,7 @@ All ADRs are on the [docs site](https://ashish-codejourney.github.io/aether-gate
 
 ## Roadmap
 
-Done:
-
-- **Spring Boot starter** (`aether-spring-boot-starter`): routing, failover and resilience in-process inside an existing Spring application, configured from `aether.*` properties and `routing.yaml`. See [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/). Redis/Postgres adapters, automatic cache and cost composition, and Maven Central publishing are follow-ups.
-
-Planned:
+Planned work is tracked in [GitHub issues](https://github.com/Ashish-CodeJourney/aether-gateway/issues), ordered by the `priority: P0` (correctness and trust), `priority: P1` (adoption), `priority: P2` (security and governance), `priority: P3` (finishing first increments), `priority: P4` (cache refinements) and `priority: last` labels. Features marked "first increment" above, and the "Not yet available" notes in the [usage guide](docs/usage.md), say what is still missing.
 
 - **Entity guard improvements**: negation, spelled-out numbers, units and common opposites are done. Next are a held-out adversarial set measured with embeddings, and a model-based check (NER or a cross-encoder re-ranker) for opposites and common nouns that a word list can't cover.
 
