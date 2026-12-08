@@ -1,6 +1,8 @@
 package com.aether.gateway.proxy.web;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.JsonNode;
 
@@ -14,7 +16,8 @@ import java.util.stream.StreamSupport;
  * turn, matching OpenAI's own responses. Inbound, it may also be an array
  * of text content parts, flattened to one string; the last part's
  * {@code cache_control} marks the whole message when the message has none
- * of its own.
+ * of its own. Image and document parts become {@code attachments}, which
+ * are read inbound only and never written back to a client.
  */
 public record ChatMessageDto(
         String role,
@@ -23,10 +26,25 @@ public record ChatMessageDto(
         @JsonInclude(JsonInclude.Include.NON_NULL) String toolCallId,
         @JsonInclude(JsonInclude.Include.NON_NULL) CacheControlDto cacheControl,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) String reasoningContent,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ThinkingBlockDto> thinkingBlocks) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ThinkingBlockDto> thinkingBlocks,
+        @JsonIgnore List<Attachment> attachments) {
+
+    public ChatMessageDto {
+        attachments = attachments == null ? List.of() : List.copyOf(attachments);
+    }
+
+    public ChatMessageDto(
+            String role, String content, List<ToolCallDto> toolCalls, String toolCallId, CacheControlDto cacheControl,
+            String reasoningContent, List<ThinkingBlockDto> thinkingBlocks) {
+        this(role, content, toolCalls, toolCallId, cacheControl, reasoningContent, thinkingBlocks, List.of());
+    }
 
     public ChatMessageDto(String role, String content, List<ToolCallDto> toolCalls, String toolCallId) {
         this(role, content, toolCalls, toolCallId, null, null, null);
+    }
+
+    public ChatMessageDto withAttachments(List<Attachment> parts) {
+        return new ChatMessageDto(role, content, toolCalls, toolCallId, cacheControl, reasoningContent, thinkingBlocks, parts);
     }
 
     public ChatMessageDto(String role, String content) {
@@ -44,7 +62,8 @@ public record ChatMessageDto(
             List<ThinkingBlockDto> thinkingBlocks) {
         return new ChatMessageDto(
                 role, contentText(content), toolCalls, toolCallId,
-                cacheControl != null ? cacheControl : lastPartMarker(content), reasoningContent, thinkingBlocks);
+                cacheControl != null ? cacheControl : lastPartMarker(content), reasoningContent, thinkingBlocks,
+                ContentParts.attachments(content));
     }
 
     private static String contentText(JsonNode content) {
