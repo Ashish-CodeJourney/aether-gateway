@@ -34,7 +34,9 @@ import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.core.domain.pii.PiiScreening;
 import com.aether.gateway.core.domain.pii.PiiShield;
 import com.aether.gateway.core.domain.pii.PiiVault;
+import com.aether.gateway.core.domain.audit.RequestContent;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.AuditExportPort;
 import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
@@ -142,6 +144,7 @@ public class ChatCompletionController {
     private final double defaultCacheThreshold;
     private final SessionGate sessionGate;
     private final GenAiTelemetryPort genAiTelemetry;
+    private final AuditExportPort auditExport;
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -167,6 +170,31 @@ public class ChatCompletionController {
                 virtualThreadScheduler, allowAnonymous, defaultCacheThreshold, sessionGate, GenAiTelemetryPort.NOOP);
     }
 
+    public ChatCompletionController(
+            ChatCompletionUseCase chatCompletionUseCase,
+            ChatStreamUseCase chatStreamUseCase,
+            ApiKeyLookupPort apiKeyLookupPort,
+            QuotaPort quotaPort,
+            IpRateLimitPort ipRateLimitPort,
+            TokenEstimator tokenEstimator,
+            CachePort cachePort,
+            RoutingSource routingSource,
+            MetricsPort metricsPort,
+            RequestLogPort requestLogPort,
+            CostModelPort costModelPort,
+            PromptRegistryPort promptRegistryPort,
+            PiiPolicyLookupPort piiPolicyLookupPort,
+            ChatCompletionDtoMapper mapper,
+            Scheduler virtualThreadScheduler,
+            boolean allowAnonymous,
+            double defaultCacheThreshold,
+            SessionGate sessionGate,
+            GenAiTelemetryPort genAiTelemetry) {
+        this(chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, ipRateLimitPort, tokenEstimator,
+                cachePort, routingSource, metricsPort, requestLogPort, costModelPort, promptRegistryPort, piiPolicyLookupPort, mapper,
+                virtualThreadScheduler, allowAnonymous, defaultCacheThreshold, sessionGate, genAiTelemetry, AuditExportPort.NOOP);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -187,8 +215,10 @@ public class ChatCompletionController {
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous,
             @Value("${aether.cache.default-threshold:0.94}") double defaultCacheThreshold,
             SessionGate sessionGate,
-            GenAiTelemetryPort genAiTelemetry) {
+            GenAiTelemetryPort genAiTelemetry,
+            AuditExportPort auditExport) {
         this.genAiTelemetry = genAiTelemetry;
+        this.auditExport = auditExport;
         this.chatCompletionUseCase = chatCompletionUseCase;
         this.chatStreamUseCase = chatStreamUseCase;
         this.apiKeyLookupPort = apiKeyLookupPort;
@@ -1016,14 +1046,16 @@ public class ChatCompletionController {
         UUID apiKeyId = key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID;
         String apiKeyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
 
-        requestLogPort.log(new RequestLogEntry(
+        RequestLogEntry entry = new RequestLogEntry(
                 UUID.randomUUID(), apiKeyId, null, domainRequest.model(), attributedProvider, upstreamModel,
                 null, null, domainRequest.stream(), cacheOutcomeLabel, similarity,
                 (int) inputTokens, (int) outputTokens, costUsd, savedUsd,
                 (int) ttfbMs, (int) totalMs, attemptCount, failoverChain,
                 status, errorCode, Instant.now(),
                 session.sessionIdIfAny().map(SessionId::value).orElse(null),
-                SessionGate.toolCallNames(domainRequest.messages())));
+                SessionGate.toolCallNames(domainRequest.messages()));
+        requestLogPort.log(entry);
+        auditExport.export(entry, new RequestContent(inputContent(domainRequest), outputContent(response)));
 
         metricsPort.recordRequest(new RequestMetrics(
                 attributedProvider, upstreamModel, domainRequest.model(), apiKeyTag,

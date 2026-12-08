@@ -11,6 +11,8 @@ import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.core.domain.pii.PiiScreening;
 import com.aether.gateway.core.domain.pii.PiiShield;
+import com.aether.gateway.core.domain.audit.RequestContent;
+import com.aether.gateway.core.port.AuditExportPort;
 import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.GenAiTelemetryPort;
@@ -62,6 +64,7 @@ public class EmbeddingsController {
     private final CostModelPort costModelPort;
     private final Scheduler virtualThreadScheduler;
     private final GenAiTelemetryPort genAiTelemetry;
+    private final AuditExportPort auditExport;
 
     public EmbeddingsController(
             EmbeddingUseCase embeddingUseCase,
@@ -72,6 +75,22 @@ public class EmbeddingsController {
             CostModelPort costModelPort,
             Scheduler virtualThreadScheduler,
             GenAiTelemetryPort genAiTelemetry) {
+        this(embeddingUseCase, requestAdmission, piiPolicyLookupPort, metricsPort, requestLogPort, costModelPort,
+                virtualThreadScheduler, genAiTelemetry, AuditExportPort.NOOP);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public EmbeddingsController(
+            EmbeddingUseCase embeddingUseCase,
+            RequestAdmission requestAdmission,
+            PiiPolicyLookupPort piiPolicyLookupPort,
+            MetricsPort metricsPort,
+            RequestLogPort requestLogPort,
+            CostModelPort costModelPort,
+            Scheduler virtualThreadScheduler,
+            GenAiTelemetryPort genAiTelemetry,
+            AuditExportPort auditExport) {
+        this.auditExport = auditExport;
         this.embeddingUseCase = embeddingUseCase;
         this.requestAdmission = requestAdmission;
         this.piiPolicyLookupPort = piiPolicyLookupPort;
@@ -213,11 +232,13 @@ public class EmbeddingsController {
     private void record(EmbeddingRequest request, Admission admission, Outcome outcome, long startNanos) {
         ApiKeyContext key = admission instanceof Admission.Admitted admitted ? admitted.key() : null;
         int totalMs = (int) ((System.nanoTime() - startNanos) / 1_000_000);
-        requestLogPort.log(new RequestLogEntry(
+        RequestLogEntry entry = new RequestLogEntry(
                 UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null,
                 request.model(), outcome.provider(), outcome.model(), null, null, false, NO_CACHE, null,
                 (int) outcome.inputTokens(), 0, outcome.costUsd(), BigDecimal.ZERO, totalMs, totalMs,
-                outcome.attempts(), outcome.failoverChain(), outcome.status(), outcome.errorCode(), Instant.now()));
+                outcome.attempts(), outcome.failoverChain(), outcome.status(), outcome.errorCode(), Instant.now());
+        requestLogPort.log(entry);
+        auditExport.export(entry, RequestContent.NONE);
         metricsPort.recordRequest(new RequestMetrics(
                 outcome.provider(), outcome.model(), request.model(), key != null ? key.keyId() : ANONYMOUS_TAG,
                 NO_CACHE, outcome.status(), totalMs, outcome.inputTokens(), 0, outcome.costUsd().doubleValue(), 0));
