@@ -158,6 +158,23 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **Budget forecasts and alerts.** Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
 - **Command-line client.** The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
 
+### Provider support
+
+What each provider type supports today. `400` means the gateway refuses the request before calling that provider. The [full matrix](https://ashish-codejourney.github.io/aether-gateway/docs/usage/#provider-support-matrix), with attachments, token counting, credentials and footnotes, is in the usage guide. A test (`ProviderSupportMatrixTest`) probes every adapter and fails if a checked cell here or there disagrees with the code.
+
+<!-- provider-support-matrix -->
+| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai-compatible` (also `openai`, `groq`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `gemini` | yes | yes | yes | yes | yes | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `vertex` (publisher `google`) | yes | yes | yes | yes | no | yes | yes | reads cached tokens | inline only | no | stub only |
+| `anthropic` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |
+| `vertex` (publisher `anthropic`) | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
+| `bedrock` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
+| `bedrock-converse` | yes | yes | yes | yes (not `none`) | no | 400 | 400 | reads and writes | inline only | no | stub only |
+| `ollama` | yes | yes | yes | 400 | yes | yes | ignored | no | inline images only | no | stub; opt-in live |
+| `azure` | planned | | | | | | | | | | |
+
 ### Semantic cache (experimental)
 
 The gateway can also return a cached answer for a prompt that is *similar* to an earlier one. It embeds the prompt (all-MiniLM-L6-v2, running in-process), searches pgvector for near neighbours, and then applies a guard that rejects a match when the numbers, units, dates, named entities, negation or a small set of common opposites ("open"/"closed", "increased"/"decreased") differ.

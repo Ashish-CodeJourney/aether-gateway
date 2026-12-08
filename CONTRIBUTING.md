@@ -80,6 +80,14 @@ A change to a port that has an in-memory lite-mode adapter (see
 goes into that port's contract test suite, so the Postgres/Redis adapter
 and the in-memory one keep the same behaviour.
 
+A change to what a provider supports (a new feature, a new refusal, a new
+provider type) must update the provider support matrix in both `README.md`
+and [`docs/usage.md`](docs/usage.md#provider-support-matrix) in the same PR.
+`ProviderSupportMatrixTest` in `gateway-providers` checks the probed cells
+(forced tool choice, structured output, reasoning, attachments, embeddings,
+token counting) against the adapters, and a new provider type needs a row and
+an entry in that test.
+
 ## Code style
 
 - No comments explaining *what* code does - names should already make that

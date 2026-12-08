@@ -83,6 +83,7 @@ export default defineConfig({
         {label: 'Introduction', link: '/docs/'},
         {label: 'Getting Started', link: '/docs/getting-started/'},
         {label: 'Usage Guide', link: '/docs/usage/'},
+        {label: 'Provider support', link: '/docs/usage/#provider-support-matrix'},
         {label: 'CLI (aether)', link: '/docs/cli/'},
         {label: 'Spring Boot starter', link: '/docs/spring-boot-starter/'},
         {label: 'Architecture Decisions', items: [{autogenerate: {directory: 'docs/adr'}}]},

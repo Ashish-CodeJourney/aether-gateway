@@ -26,6 +26,45 @@ A stream is billed at the token usage the provider reports when it finishes (Ant
 
 `GET /v1/models` lists the models configured across every route in `routing.yaml`.
 
+## Provider support matrix
+
+What each provider type (the `type:` of a provider in `routing.yaml`) does with each gateway feature today. `yes` means the gateway translates the feature to that provider. `400` means the gateway refuses the request with that status before calling the provider (and does not fail over, since a 400 ends the chain walk). `no` means the feature is not available there, and the request is answered without it.
+
+<!-- provider-support-matrix -->
+| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
+| `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
+| `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
+| `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
+| `vertex` (publisher `anthropic`)[^vertex-default] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no (gateway estimate) | `cache_control` markers; reads and writes | no[^platform-ids] | service account or ADC | stub server only |
+| `bedrock`[^bedrock-models] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
+| `bedrock-converse` | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
+| `ollama` | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no (gateway estimate) | no | no (local) | optional API key | stub server; opt-in live test |
+| `echo`, `mock` | yes | yes | no | no | no | no | no | no | no | no | `mock` only | no | no | test models | none | in-process / test fixture |
+| `azure` | planned | | | | | | | | | | | | | | | |
+
+[^aliases]: `openai` and `groq` are the same adapter under other names; OpenAI, Groq, xAI, DeepSeek, LiteLLM, vLLM, TGI and other OpenAI-compatible hosts all use it.
+[^vertex-default]: `anthropic` is the default publisher when `cloud.publisher` is not set.
+[^bedrock-models]: `bedrock` speaks Anthropic's Messages format through InvokeModel, so it serves Anthropic models; `bedrock-converse` serves any model through the Converse API.
+[^effort]: A `thinking` budget is sent as the nearest `reasoning_effort` at or above it. OpenAI does not return reasoning text.
+[^pricing]: The built-in catalogue in [`cost-model.yaml`](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/aether-gateway/cost-model.yaml) prices models by their vendor model ID (OpenAI, xAI, DeepSeek, open-weight models on OpenAI-compatible hosts, Gemini, Claude). Anything else needs an entry of your own.
+[^gemini-schema]: The JSON Schema is converted to Gemini's schema subset.
+[^anthropic-json]: Sent as a forced output tool. Combined with `tools` or with thinking it is refused with `400 response_format_not_supported`.
+[^platform-ids]: Bedrock and Vertex model IDs (for example `claude-sonnet-4-5@20250929`) are not in the built-in catalogue. Add them to `cost-model.yaml`.
+[^converse-none]: `tool_choice: "none"` is refused with `400 tool_choice_not_supported`; omit the tools instead. Converse also refuses `top_k` and `seed` with `400 unsupported_parameter`.
+[^ollama-tools]: Ollama cannot force a tool call, so `tool_choice: "required"` or a named function is refused with `400 tool_choice_not_supported`. `auto` and `none` work.
+
+Notes:
+
+- **Chat, streaming and tool calling** are covered by every adapter's contract test (`gateway-providers/src/test/.../*AdapterContractTest.java`), run against a stub server that replays the provider's wire format.
+- **Token counting** is the provider's own count, used by `/v1/messages/count_tokens` and the quota estimate. Where it says "gateway estimate", the gateway's own estimate is used.
+- **Embeddings:** providers without an embeddings API are skipped in the chain rather than failing the request.
+- **Verified against:** "opt-in live test" means a test that calls the real API runs when its key or local server is available; nothing else is tested against a live provider in CI.
+- **Azure OpenAI** is not implemented yet. An OpenAI-compatible Azure endpoint may work through `openai-compatible`, but it is not tested.
+
+**Keeping it true.** `ProviderSupportMatrixTest` in `gateway-providers` reads this table and the one in the README, and probes each adapter against a stub server: every `400` cell must be refused before any upstream call, every refused feature must say `400`, and the embeddings and token-counting cells must match whether the adapter reaches the provider. A PR that changes what a provider supports must update both tables (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
+
 ## Tool calling
 
 Send OpenAI-format `tools` and `tool_choice`, and replay assistant `tool_calls` and `role: "tool"` results in later turns, exactly as you would to OpenAI. Replies carry `tool_calls` with `finish_reason: "tool_calls"`, and streams carry `delta.tool_calls`. Requests that use tools are never cached. How each provider type handles them:
@@ -219,7 +258,7 @@ curl -X POST http://localhost:8080/v1/messages \
   | `anthropic` | `POST /v1/messages/count_tokens` |
   | `gemini` | `models/{model}:countTokens` (the full request, system instruction and tools included) |
   | `vertex` with `publisher: google` | `publishers/google/models/{model}:countTokens` |
-  | `bedrock` (Anthropic models) | Bedrock `CountTokens` (`/model/{id}/count-tokens`) |
+  | `bedrock`[^bedrock-models] | Bedrock `CountTokens` (`/model/{id}/count-tokens`) |
 
   The response header `X-Aether-Token-Count` says where the number came from: `provider` (with `X-Aether-Provider` naming the provider that counted) or `estimate`. You get the estimate (about four characters per token per message, system prompt included) when no provider in the chain can count (OpenAI-compatible, Ollama, `bedrock-converse`, Vertex with `publisher: anthropic`, `echo`, `mock`) or when every counting call fails. A failed count never trips a breaker or affects chat traffic. A known key's `count_tokens` call counts toward its request rate limit (a rejected call gets `429 rate_limit_error`) but consumes no token quota. It needs a valid key unless anonymous access is on.
 
