@@ -184,6 +184,24 @@ public final class LiteSchema {
                         created_at        TEXT NOT NULL
                     );
                     CREATE INDEX batch_job_key_created ON batch_job (api_key_id, created_at);
+                    """),
+            new SqliteMigration(15, """
+                    CREATE TABLE prompt_eval_suite (
+                        prompt_name   TEXT PRIMARY KEY,
+                        cases         TEXT NOT NULL,
+                        gate_required INTEGER NOT NULL DEFAULT 0
+                    );
+                    CREATE TABLE prompt_eval_run (
+                        sequence    INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id          TEXT NOT NULL UNIQUE,
+                        prompt_name TEXT NOT NULL,
+                        version     INTEGER NOT NULL,
+                        model       TEXT NOT NULL,
+                        min_score   REAL NOT NULL,
+                        results     TEXT NOT NULL,
+                        created_at  TEXT NOT NULL
+                    );
+                    CREATE INDEX prompt_eval_run_version ON prompt_eval_run (prompt_name, version, sequence);
                     """));
 
     private LiteSchema() {

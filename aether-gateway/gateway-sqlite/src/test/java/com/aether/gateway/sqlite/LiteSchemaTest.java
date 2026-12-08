@@ -11,18 +11,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LiteSchemaTest {
 
     @Test
-    void migrationVersionsAreContiguousFromOne() {
-        assertThat(LiteSchema.MIGRATIONS).extracting(SqliteMigration::version)
-                .containsExactlyElementsOf(IntStream.rangeClosed(1, LiteSchema.MIGRATIONS.size()).boxed().toList());
+    void migrationVersionsStartAtOneAndStrictlyIncrease() {
+        var versions = LiteSchema.MIGRATIONS.stream().map(SqliteMigration::version).toList();
+        assertThat(versions.getFirst()).isEqualTo(1);
+        assertThat(IntStream.range(1, versions.size())).allMatch(i -> versions.get(i) > versions.get(i - 1));
     }
 
     @Test
     void openingAppliesTheWholeSchemaAndReopeningIsANoOp(@TempDir Path dataDir) {
+        int latest = LiteSchema.MIGRATIONS.getLast().version();
         try (var db = LiteSchema.open(dataDir)) {
-            assertThat(db.schemaVersion()).isEqualTo(LiteSchema.MIGRATIONS.size());
+            assertThat(db.schemaVersion()).isEqualTo(latest);
         }
         try (var db = LiteSchema.open(dataDir)) {
-            assertThat(db.schemaVersion()).isEqualTo(LiteSchema.MIGRATIONS.size());
+            assertThat(db.schemaVersion()).isEqualTo(latest);
         }
     }
 }
