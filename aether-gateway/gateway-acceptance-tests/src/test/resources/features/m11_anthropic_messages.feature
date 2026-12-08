@@ -48,3 +48,11 @@ Feature: Anthropic SDK clients talk to the gateway through the native Messages A
     When a client sends a chat completion request whose body is not valid JSON
     Then the response status is 400
     And the response body is not an Anthropic error
+
+  @m11 @anthropic-messages
+  Scenario: Counting tokens on a route with no provider-side counting returns a signalled estimate
+    Given an Anthropic client holds a valid gateway API key
+    When the Anthropic client counts the tokens of a Messages request for model "mock"
+    Then the Messages response status is 200
+    And the reply reports a positive input token count
+    And the token count is marked as "estimate"
