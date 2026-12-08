@@ -1,7 +1,129 @@
 package com.aether.gateway.starter;
 
+import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
+import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.port.CachePort;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import com.aether.gateway.core.port.ChatStreamUseCase;
+import com.aether.gateway.core.port.CostModelPort;
+import com.aether.gateway.core.port.EmbeddingUseCase;
+import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.core.port.RequestLogPort;
+import com.aether.gateway.observability.CostModelRepository;
+import com.aether.gateway.observability.CostModelYamlParser;
+import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
+import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
+import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
+import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.routing.RoutingPolicyRepository;
+import io.github.resilience4j.bulkhead.BulkheadConfig;
+import io.github.resilience4j.bulkhead.BulkheadRegistry;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.io.ResourceLoader;
+
+import java.time.Duration;
+import java.time.InstantSource;
 
 @AutoConfiguration
+@EnableConfigurationProperties(AetherProperties.class)
 public class AetherAutoConfiguration {
+
+    private static final int MAX_RETRIES_PER_PROVIDER = 1;
+    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(10);
+
+    @Bean
+    @ConditionalOnMissingBean
+    public InstantSource aetherClock() {
+        return InstantSource.system();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public CircuitBreakerRegistry aetherCircuitBreakerRegistry() {
+        return CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
+                .slidingWindowSize(5)
+                .minimumNumberOfCalls(3)
+                .failureRateThreshold(50)
+                .waitDurationInOpenState(Duration.ofSeconds(5))
+                .permittedNumberOfCallsInHalfOpenState(2)
+                .build());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public BulkheadRegistry aetherBulkheadRegistry() {
+        return BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(50).build());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RetryBackoff aetherRetryBackoff() {
+        return new RetryBackoff(30, 2000);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingPolicyRepository aetherRoutingPolicyRepository(AetherProperties properties, ResourceLoader resourceLoader) {
+        return new RoutingPolicyRepository(
+                ResourcePaths.resolve(resourceLoader, properties.routing().location()),
+                new ProviderAdapters(properties.providers().anthropic()));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ResilientRouter aetherResilientRouter(
+            RoutingPolicyRepository routing, CircuitBreakerRegistry breakers, BulkheadRegistry bulkheads, RetryBackoff backoff) {
+        return new ResilientRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, ATTEMPT_TIMEOUT, null);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ChatCompletionUseCase aetherChatCompletionUseCase(ResilientRouter router) {
+        return router;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ChatStreamUseCase aetherChatStreamUseCase(ResilientRouter router) {
+        return router;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public EmbeddingUseCase aetherEmbeddingUseCase(
+            RoutingPolicyRepository routing, CircuitBreakerRegistry breakers, BulkheadRegistry bulkheads, RetryBackoff backoff) {
+        return new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, ATTEMPT_TIMEOUT, null);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public CachePort aetherCache(AetherProperties properties, InstantSource clock) {
+        return new InMemoryExactMatchCache(properties.cache().maxEntries(), properties.cache().maxBytes(), clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public QuotaPort aetherQuota(InstantSource clock) {
+        return new InMemoryQuotaAdapter(clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RequestLogPort aetherRequestLog() {
+        return new InMemoryRequestLog(10_000);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty("aether.cost-model.location")
+    public CostModelPort aetherCostModel(AetherProperties properties, ResourceLoader resourceLoader) {
+        return new CostModelRepository(
+                ResourcePaths.resolve(resourceLoader, properties.costModel().location()), new CostModelYamlParser());
+    }
 }
