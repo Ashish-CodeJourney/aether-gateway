@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.ollama;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
@@ -78,7 +79,8 @@ final class OllamaToolTranslation {
                         message.content(),
                         message.toolCalls().isEmpty() ? null : message.toolCalls().stream().map(OllamaToolTranslation::toWire).toList(),
                         message.toolCallId() == null ? null : functionNameByCallId.get(message.toolCallId()),
-                        message.toolCallId()))
+                        message.toolCallId(),
+                        message.attachments().isEmpty() ? null : message.attachments().stream().map(Attachment::data).toList()))
                 .toList();
     }
 

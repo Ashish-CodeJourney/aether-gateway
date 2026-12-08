@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.Embedding;
@@ -52,6 +53,8 @@ import java.util.stream.IntStream;
  */
 public class GeminiAdapter implements ProviderAdapter {
 
+    private static final AttachmentSupport ATTACHMENTS = AttachmentSupport.ALL;
+
     private final String providerName;
     private final String apiKey;
     private final RestClient restClient;
@@ -78,6 +81,10 @@ public class GeminiAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         WireGeminiRequest wireRequest;
         try {
             wireRequest = GeminiMessages.toWireRequest(request);
@@ -125,6 +132,11 @@ public class GeminiAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         WireGeminiRequest wireRequest;
         try {
             wireRequest = GeminiMessages.toWireRequest(request);

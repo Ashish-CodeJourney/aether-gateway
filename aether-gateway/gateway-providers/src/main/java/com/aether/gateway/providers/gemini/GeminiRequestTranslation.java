@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.providers.gemini.wire.WireGeminiContent;
@@ -36,6 +37,8 @@ import java.util.stream.Stream;
  *   <li>an assistant turn's {@code tool_calls} become {@code functionCall}
  *       parts of a {@code model} turn, arguments parsed back into the JSON
  *       object Gemini expects as {@code args};</li>
+ *   <li>attachments become {@code inlineData} (base64) or {@code fileData}
+ *       (URI) parts ahead of the turn's text;</li>
  *   <li>{@code role: "tool"} turns become {@code functionResponse} parts,
  *       consecutive ones merged into one user turn because Gemini expects
  *       every response to a model turn's calls together. Gemini matches a
@@ -116,10 +119,45 @@ final class GeminiRequestTranslation {
                 }
                 case "tool" -> appendFunctionResponse(translated, functionResponse(message, functionNameByCallId));
                 case "assistant" -> translated.add(new WireGeminiContent("model", modelParts(message)));
-                default -> translated.add(new WireGeminiContent("user", List.of(new WireGeminiPart(message.content()))));
+                default -> translated.add(new WireGeminiContent("user", userParts(message)));
             }
         }
         return List.copyOf(translated);
+    }
+
+    private static List<WireGeminiPart> userParts(ChatMessage message) {
+        Stream<WireGeminiPart> attachments = message.attachments().stream().map(GeminiRequestTranslation::attachmentPart);
+        Stream<WireGeminiPart> text = message.content().isEmpty() && !message.attachments().isEmpty()
+                ? Stream.empty()
+                : Stream.of(new WireGeminiPart(message.content()));
+        return Stream.concat(attachments, text).toList();
+    }
+
+    private static WireGeminiPart attachmentPart(Attachment attachment) {
+        if (attachment.isInline()) {
+            return WireGeminiPart.inlineData(attachment.mediaType(), attachment.data());
+        }
+        return WireGeminiPart.fileData(mimeTypeOf(attachment), attachment.url());
+    }
+
+    private static String mimeTypeOf(Attachment attachment) {
+        if (attachment.mediaType() != null) {
+            return attachment.mediaType();
+        }
+        String path = attachment.url().toLowerCase(java.util.Locale.ROOT).replaceAll("[?#].*$", "");
+        if (attachment.kind() == Attachment.Kind.DOCUMENT || path.endsWith(".pdf")) {
+            return "application/pdf";
+        }
+        if (path.endsWith(".png")) {
+            return "image/png";
+        }
+        if (path.endsWith(".webp")) {
+            return "image/webp";
+        }
+        if (path.endsWith(".gif")) {
+            return "image/gif";
+        }
+        return "image/jpeg";
     }
 
     private static WireGeminiPart functionResponse(ChatMessage message, Map<String, String> functionNameByCallId) {

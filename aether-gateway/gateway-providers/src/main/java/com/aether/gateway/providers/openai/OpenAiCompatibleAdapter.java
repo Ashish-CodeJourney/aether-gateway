@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.Embedding;
@@ -43,6 +44,8 @@ import java.util.concurrent.Flow;
  */
 public class OpenAiCompatibleAdapter implements ProviderAdapter {
 
+    private static final AttachmentSupport ATTACHMENTS = new AttachmentSupport(true, true, false);
+
     private final String providerName;
     private final String apiKey;
     private final RestClient restClient;
@@ -81,6 +84,10 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         var wireRequest = OpenAiWireMapping.toWireRequest(request, false);
         try {
             // "/chat/completions", not "/v1/chat/completions": unlike
@@ -107,6 +114,11 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         var snakeCaseMapper = JsonMapper.builder()
                 .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
                 .build();

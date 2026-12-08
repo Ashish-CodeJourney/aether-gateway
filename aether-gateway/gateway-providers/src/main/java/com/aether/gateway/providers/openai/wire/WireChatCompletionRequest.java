@@ -14,7 +14,7 @@ import java.util.List;
  */
 public record WireChatCompletionRequest(
         String model,
-        List<WireChatMessage> messages,
+        List<WireRequestMessage> messages,
         boolean stream,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<JsonNode> tools,
         @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode toolChoice,
