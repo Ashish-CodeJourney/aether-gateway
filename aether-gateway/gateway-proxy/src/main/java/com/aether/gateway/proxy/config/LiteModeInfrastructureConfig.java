@@ -2,8 +2,10 @@ package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.cache.sqlite.SqliteExactMatchCache;
+import com.aether.gateway.observability.inmemory.InMemoryBatchStore;
 import com.aether.gateway.observability.inmemory.InMemoryMcpToolCallLog;
 import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
+import com.aether.gateway.observability.sqlite.SqliteBatchStore;
 import com.aether.gateway.observability.sqlite.SqliteMcpToolCallLog;
 import com.aether.gateway.registry.inmemory.InMemoryMcpServerRegistry;
 import com.aether.gateway.registry.sqlite.SqliteMcpServerRegistry;
@@ -134,6 +136,11 @@ public class LiteModeInfrastructureConfig {
         public InMemoryMcpToolCallLog inMemoryMcpToolCallLog(@Value("${aether.lite.mcp-tool-calls.capacity:10000}") int capacity) {
             return new InMemoryMcpToolCallLog(capacity);
         }
+
+        @Bean
+        public InMemoryBatchStore inMemoryBatchStore() {
+            return new InMemoryBatchStore();
+        }
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -197,6 +204,11 @@ public class LiteModeInfrastructureConfig {
         @Bean
         public SqliteMcpToolCallLog sqliteMcpToolCallLog(SqliteDatabase liteDatabase) {
             return new SqliteMcpToolCallLog(liteDatabase);
+        }
+
+        @Bean
+        public SqliteBatchStore sqliteBatchStore(SqliteDatabase liteDatabase) {
+            return new SqliteBatchStore(liteDatabase);
         }
     }
 }

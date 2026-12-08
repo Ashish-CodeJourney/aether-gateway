@@ -8,6 +8,8 @@ import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.McpAccessPort;
 import com.aether.gateway.core.port.McpServerRegistryPort;
 import com.aether.gateway.core.port.McpToolCallLogPort;
+import com.aether.gateway.core.port.BatchStorePort;
+import com.aether.gateway.observability.JdbcBatchStore;
 import com.aether.gateway.observability.JdbcMcpToolCallLog;
 import com.aether.gateway.quota.JdbcMcpAccessRepository;
 import com.aether.gateway.registry.JdbcMcpServerRegistry;
@@ -68,6 +70,11 @@ public class FullModeInfrastructureConfig {
     @Bean
     public McpToolCallLogPort mcpToolCallLogPort(JdbcClient jdbcClient) {
         return new JdbcMcpToolCallLog(jdbcClient);
+    }
+
+    @Bean
+    public BatchStorePort batchStorePort(JdbcClient jdbcClient) {
+        return new JdbcBatchStore(jdbcClient);
     }
 
     @Bean
