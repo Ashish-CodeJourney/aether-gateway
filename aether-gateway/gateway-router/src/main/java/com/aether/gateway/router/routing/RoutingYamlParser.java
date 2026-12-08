@@ -3,6 +3,9 @@ package com.aether.gateway.router.routing;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.RouteCacheConfig;
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
+import com.aether.gateway.core.domain.tiering.TierMode;
+import com.aether.gateway.core.domain.tiering.TierPolicy;
 import org.yaml.snakeyaml.Yaml;
 
 import java.time.Duration;
@@ -42,18 +45,73 @@ public class RoutingYamlParser {
         List<Map<String, Object>> routesRaw = (List<Map<String, Object>>) root.getOrDefault("routes", List.of());
         for (Map<String, Object> routeMap : routesRaw) {
             String alias = (String) routeMap.get("alias");
-            List<Map<String, Object>> chainRaw = (List<Map<String, Object>>) routeMap.get("chain");
-            List<ChainMember> chain = chainRaw.stream()
-                    .map(m -> new ChainMember(
-                            (String) m.get("provider"),
-                            (String) m.get("model"),
-                            (Integer) m.get("weight")))
-                    .toList();
-            RouteCacheConfig cacheConfig = parseCacheConfig((Map<String, Object>) routeMap.get("cache"));
-            routes.put(alias, new RouteConfig(alias, chain, cacheConfig));
+            String strategy = (String) routeMap.getOrDefault("strategy", "chain");
+            switch (strategy) {
+                case "chain" -> routes.put(alias, parseChainRoute(alias, routeMap));
+                case "tiered" -> routes.put(alias, RouteConfig.tiered(alias, parseTierPolicy(alias, routeMap)));
+                default -> throw new IllegalArgumentException(
+                        "Route '" + alias + "' has unknown strategy '" + strategy + "' (expected 'chain' or 'tiered')");
+            }
         }
+        routes.values().forEach(route -> route.tiering().ifPresent(policy -> {
+            requireChainRoute(routes, route.alias(), policy.cheapAlias());
+            requireChainRoute(routes, route.alias(), policy.strongAlias());
+        }));
 
         return new LoadedRoutingConfig(providers, routes);
+    }
+
+    @SuppressWarnings("unchecked")
+    private RouteConfig parseChainRoute(String alias, Map<String, Object> routeMap) {
+        List<Map<String, Object>> chainRaw = (List<Map<String, Object>>) routeMap.getOrDefault("chain", List.of());
+        List<ChainMember> chain = chainRaw.stream()
+                .map(m -> new ChainMember(
+                        (String) m.get("provider"),
+                        (String) m.get("model"),
+                        (Integer) m.get("weight")))
+                .toList();
+        RouteCacheConfig cacheConfig = parseCacheConfig((Map<String, Object>) routeMap.get("cache"));
+        return new RouteConfig(alias, chain, cacheConfig);
+    }
+
+    /** Issue #28: {@code strategy: tiered} with {@code tiers: {cheap, strong}}, optional {@code mode} and {@code classifier}. */
+    @SuppressWarnings("unchecked")
+    private TierPolicy parseTierPolicy(String alias, Map<String, Object> routeMap) {
+        Map<String, Object> tiers = (Map<String, Object>) routeMap.get("tiers");
+        if (tiers == null || tiers.get("cheap") == null || tiers.get("strong") == null) {
+            throw new IllegalArgumentException("Tiered route '" + alias + "' needs tiers.cheap and tiers.strong");
+        }
+        String mode = (String) routeMap.getOrDefault("mode", "active");
+        TierMode tierMode = switch (mode) {
+            case "active" -> TierMode.ACTIVE;
+            case "shadow" -> TierMode.SHADOW;
+            default -> throw new IllegalArgumentException(
+                    "Tiered route '" + alias + "' has unknown mode '" + mode + "' (expected 'active' or 'shadow')");
+        };
+        return new TierPolicy((String) tiers.get("cheap"), (String) tiers.get("strong"), tierMode,
+                parseClassifier(alias, (Map<String, Object>) routeMap.get("classifier")));
+    }
+
+    private HeuristicTierClassifier parseClassifier(String alias, Map<String, Object> classifierRaw) {
+        if (classifierRaw == null) {
+            return HeuristicTierClassifier.defaults();
+        }
+        String type = (String) classifierRaw.getOrDefault("type", "heuristic");
+        if (!"heuristic".equals(type)) {
+            throw new IllegalArgumentException(
+                    "Tiered route '" + alias + "' has unknown classifier type '" + type + "' (expected 'heuristic')");
+        }
+        int maxPromptChars = ((Number) classifierRaw.getOrDefault("maxPromptChars", HeuristicTierClassifier.DEFAULT_MAX_PROMPT_CHARS)).intValue();
+        int maxMessages = ((Number) classifierRaw.getOrDefault("maxMessages", HeuristicTierClassifier.DEFAULT_MAX_MESSAGES)).intValue();
+        return new HeuristicTierClassifier(maxPromptChars, maxMessages);
+    }
+
+    private static void requireChainRoute(Map<String, RouteConfig> routes, String tieredAlias, String tierAlias) {
+        RouteConfig tier = routes.get(tierAlias);
+        if (tier == null || tier.tiering().isPresent()) {
+            throw new IllegalArgumentException(
+                    "Tiered route '" + tieredAlias + "' refers to '" + tierAlias + "', which is not a chain route in routing.yaml");
+        }
     }
 
     /** F4.7: routing.yaml's optional per-route {@code cache:} block (PRD section 7's example). Absent means disabled. */
