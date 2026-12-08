@@ -67,6 +67,15 @@ class McpAccessPolicyTest {
     }
 
     @Test
+    void toolNamesFollowTheMcpToolNameCharacterSet() {
+        assertThat(new McpAccessPolicy(Map.of("github", Set.of("admin.tools-list_v2"))).allowsTool("github", "admin.tools-list_v2")).isTrue();
+        assertThatThrownBy(() -> new McpAccessPolicy(Map.of("github", Set.of("a,b"))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("tool");
+        assertThatThrownBy(() -> new McpAccessPolicy(Map.of("github", Set.of("x".repeat(129)))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void aNullGrantMapIsNoAccess() {
         assertThat(new McpAccessPolicy(null)).isEqualTo(McpAccessPolicy.NONE);
     }
