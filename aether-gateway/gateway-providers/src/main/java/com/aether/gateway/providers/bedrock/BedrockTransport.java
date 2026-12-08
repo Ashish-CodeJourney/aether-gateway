@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
 import com.aether.gateway.core.sigv4.SigV4Signer;
@@ -11,6 +13,7 @@ import reactor.core.publisher.Flux;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 final class BedrockTransport {
 
@@ -23,17 +26,25 @@ final class BedrockTransport {
     record SignedCall(URI uri, Map<String, String> headers, byte[] body) {
     }
 
-    static SignedCall sign(BedrockSettings settings, Instant now, String model, String action, byte[] body) {
+    static SignedCall sign(BedrockSettings settings, AwsCredentials credentials, Instant now, String model, String action, byte[] body) {
         URI base = URI.create(settings.baseUrl());
         String path = nullToEmpty(base.getRawPath()) + "/model/" + SigV4Signer.uriEncode(model) + action;
         var toSign = new SigV4Request("POST", base.getRawAuthority(), path, "",
                 Map.of("Content-Type", MediaType.APPLICATION_JSON_VALUE), body);
-        Map<String, String> signed = SigV4Signer.sign(toSign, settings.credentials(), new SigV4Scope(settings.region(), SERVICE), now);
+        Map<String, String> signed = SigV4Signer.sign(toSign, credentials, new SigV4Scope(settings.region(), SERVICE), now);
         return new SignedCall(URI.create(base.getScheme() + "://" + base.getRawAuthority() + path), signed, body);
     }
 
-    static String missingCredentialsMessage(BedrockSettings settings) {
-        return "No AWS credentials configured for provider '" + settings.providerName() + "'";
+    static AwsCredentials credentials(BedrockSettings settings) {
+        Optional<AwsCredentials> resolved;
+        try {
+            resolved = settings.credentials().resolve();
+        } catch (RuntimeException e) {
+            throw new ProviderStreamException(502, "provider_auth_unavailable",
+                    "Cannot obtain AWS credentials for provider '" + settings.providerName() + "': " + e.getMessage(), true);
+        }
+        return resolved.orElseThrow(() -> new ProviderStreamException(401, "provider_credentials_missing",
+                "No AWS credentials configured for provider '" + settings.providerName() + "'", false));
     }
 
     static Flux<EventStreamDecoder.Message> messages(Flux<DataBuffer> buffers) {
