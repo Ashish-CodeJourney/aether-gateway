@@ -26,6 +26,8 @@ import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
+import com.aether.gateway.core.port.TokenCountUseCase;
+import com.aether.gateway.core.domain.ProviderTokenCount;
 import com.aether.gateway.proxy.web.ChatCompletionController;
 import com.aether.gateway.proxy.web.ChatCompletionDtoMapper;
 import com.aether.gateway.proxy.web.TestSessionGates;
@@ -68,13 +70,15 @@ class AnthropicMessagesControllerTest {
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final CachePort cachePort = mock(CachePort.class);
     private final RoutingSource routingSource = mock(RoutingSource.class);
+    private final TokenCountUseCase tokenCountUseCase = mock(TokenCountUseCase.class);
 
     private WebTestClient client() {
         return client(false);
     }
 
     private WebTestClient client(boolean allowAnonymous) {
-        return WebTestClient.bindToController(new AnthropicMessagesController(chatController(allowAnonymous), apiKeyLookupPort, allowAnonymous)).build();
+        return WebTestClient.bindToController(new AnthropicMessagesController(
+                chatController(allowAnonymous), apiKeyLookupPort, quotaPort, tokenCountUseCase, new ChatCompletionDtoMapper(), allowAnonymous)).build();
     }
 
     private ChatCompletionController chatController(boolean allowAnonymous) {
@@ -316,13 +320,16 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
-    void countsInputTokensWithoutCallingAProvider() {
+    void fallsBackToAnEstimateSignalledInAHeaderWhenNoProviderOnTheRouteCanCount() {
+        when(tokenCountUseCase.countInputTokens(any())).thenReturn(Optional.empty());
+
         client().post().uri("/v1/messages/count_tokens")
                 .header("x-api-key", KNOWN_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"model\":\"claude-x\",\"messages\":[{\"role\":\"user\",\"content\":\"twelve chars\"}]}")
                 .exchange()
                 .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Token-Count", "estimate")
                 .expectBody()
                 .json("{\"input_tokens\":3}");
     }
@@ -371,5 +378,61 @@ class AnthropicMessagesControllerTest {
                 .bodyValue("{\"model\":\"claude-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
                 .exchange()
                 .expectStatus().isOk();
+    }
+
+    @Test
+    void returnsTheRoutedProvidersOwnCountSignalledInAHeader() {
+        when(tokenCountUseCase.countInputTokens(any())).thenReturn(Optional.of(new ProviderTokenCount(1234, "anthropic-main")));
+
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request(false))
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Token-Count", "provider")
+                .expectHeader().valueEquals("X-Aether-Provider", "anthropic-main")
+                .expectBody()
+                .json("{\"input_tokens\":1234}");
+
+        ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(tokenCountUseCase).countInputTokens(captor.capture());
+        assertThat(captor.getValue().model()).isEqualTo("claude-x");
+        assertThat(captor.getValue().messages().getFirst()).isEqualTo(new ChatMessage("system", "be terse"));
+        assertThat(captor.getValue().tools()).hasSize(1);
+    }
+
+    @Test
+    void countingTokensCountsTowardTheKeysRateLimitWithoutConsumingTokenQuota() {
+        when(tokenCountUseCase.countInputTokens(any())).thenReturn(Optional.of(new ProviderTokenCount(7, "anthropic-main")));
+
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request(false))
+                .exchange()
+                .expectStatus().isOk();
+
+        ArgumentCaptor<String> requestId = ArgumentCaptor.forClass(String.class);
+        verify(quotaPort).checkAndReserve(eq(KEY), requestId.capture(), eq(0L));
+        verify(quotaPort).reconcile(KEY.keyId(), requestId.getValue(), 0L);
+        verify(quotaPort).releaseConcurrencySlot(KEY.keyId(), requestId.getValue());
+    }
+
+    @Test
+    void aRateLimitedKeyCannotCountTokens() {
+        var client = client();
+        when(quotaPort.checkAndReserve(eq(KEY), anyString(), anyLong())).thenReturn(new QuotaDecision.Rejected("rps_exceeded", 0));
+
+        client.post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request(false))
+                .exchange()
+                .expectStatus().isEqualTo(429)
+                .expectBody()
+                .jsonPath("$.error.type").isEqualTo("rate_limit_error");
+
+        org.mockito.Mockito.verifyNoInteractions(tokenCountUseCase);
     }
 }
