@@ -245,6 +245,33 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void failsTerminallyWhenTheDefaultCredentialChainFindsNothing() {
+        var empty = adapter(server.url("/").toString(), () -> {
+            throw new com.aether.gateway.providers.cloudauth.NoCloudCredentialsException("no Google credentials found");
+        });
+
+        var result = (ProviderResponse.ProviderError) empty.invoke(request(false));
+
+        assertThat(result.errorCode()).isEqualTo("provider_credentials_missing");
+        assertThat(result.httpStatus()).isEqualTo(401);
+        assertThat(result.retryable()).isFalse();
+    }
+
+    @Test
+    void reportsAnUnreadableCredentialSourceAsARetryableAuthFailure() {
+        var broken = adapter(server.url("/").toString(), () -> {
+            throw new java.io.UncheckedIOException(new java.io.IOException("token file missing"));
+        });
+
+        var streamError = (ProviderStreamException) streamFailure(broken);
+
+        assertThat(streamError.errorCode()).isEqualTo("provider_auth_unavailable");
+        assertThat(streamError.httpStatus()).isEqualTo(502);
+        assertThat(streamError.retryable()).isTrue();
+        assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
     void failsTerminallyWhenNoServiceAccountIsConfigured() {
         var unconfigured = adapter(server.url("/").toString(), null);
 
