@@ -307,6 +307,25 @@ See [usage](../usage.md#cost-aware-tiered-routing) for configuration.
 Not yet built: a model-based classifier with a time budget, and an
 estimated-savings figure against always using the strong tier.
 
+## A/B routes
+
+A route with `strategy: ab` has no `chain`. Its `arms` each name a chain
+route in the same file with a `weight`. `AbAssigner` (gateway-core,
+pure) hashes the A/B alias and a sticky value (API key, or session id
+with `sticky: session`) with SHA-256 into a bucket in `[0, total
+weight)` and returns the arm that owns that bucket, so assignment is
+deterministic and needs no state. See
+[ADR-017](../adr/017-ab-traffic-assignment.md).
+
+Like tiering, the choice is made in the proxy before quota, cache and
+routing: the request's model becomes the arm's route alias, and the A/B
+alias is kept for the request log's `route_alias`, next to `ab_arm`
+(Flyway V17, SQLite lite schema 14). See
+[usage](../usage.md#ab-traffic-split-between-routes) for configuration.
+
+Not yet built: shadow mirroring to a candidate chain, A/B between prompt
+versions, and the console comparison view.
+
 ## Reload
 
 `POST /admin/routes/reload` calls `RoutingPolicyRepository.reload()`,
