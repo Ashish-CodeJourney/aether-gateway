@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.mcp.McpServer;
 import com.aether.gateway.core.domain.mcp.McpToolCall;
 import com.aether.gateway.core.port.McpServerRegistryPort;
 import com.aether.gateway.core.port.McpToolCallLogPort;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,11 +31,11 @@ public class McpServersAdminController {
     private final Scheduler virtualThreadScheduler;
 
     public McpServersAdminController(McpServerRegistryPort registry, McpToolCallLogPort toolCalls, McpUpstreamUrlCheck urlCheck,
-                                     InstantSource clock, Scheduler virtualThreadScheduler) {
+                                     @Qualifier("gatewayClock") InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
         this.registry = registry;
         this.toolCalls = toolCalls;
         this.urlCheck = urlCheck;
-        this.clock = clock;
+        this.clock = gatewayClock;
         this.virtualThreadScheduler = virtualThreadScheduler;
     }
 
