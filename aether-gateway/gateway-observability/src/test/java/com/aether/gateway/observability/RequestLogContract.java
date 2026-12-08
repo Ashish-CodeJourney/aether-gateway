@@ -99,7 +99,7 @@ public abstract class RequestLogContract {
                 UUID.randomUUID(), 3, true, "SEMANTIC_HIT", 0.5,
                 12, 34, new BigDecimal("0.000123"), new BigDecimal("0.000045"),
                 7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW,
-                "agent-run-1", List.of("search", "fetch"), "strong", "cheap");
+                "agent-run-1", List.of("search", "fetch"), "strong", "cheap", "candidate");
 
         logAndAwait(List.of(logged));
 
@@ -115,6 +115,13 @@ public abstract class RequestLogContract {
         RequestLogEntry read = store.query().recent(1).getFirst();
         assertThat(read.tier()).isNull();
         assertThat(read.tierClassified()).isNull();
+    }
+
+    @Test
+    void anEntryForARouteWithoutAnAbSplitHasNoArm() {
+        logAndAwait(List.of(entryAt(NOW)));
+
+        assertThat(store.query().recent(1).getFirst().abArm()).isNull();
     }
 
     @Test
