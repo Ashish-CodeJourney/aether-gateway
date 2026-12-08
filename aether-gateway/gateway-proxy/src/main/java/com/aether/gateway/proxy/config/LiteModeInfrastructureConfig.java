@@ -13,6 +13,7 @@ import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
 import com.aether.gateway.quota.inmemory.InMemorySessionGuard;
 import com.aether.gateway.quota.inmemory.InMemorySessionLimits;
+import com.aether.gateway.quota.inmemory.InMemoryPayloadLimitsStore;
 import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteApiKeyStore;
 import com.aether.gateway.quota.sqlite.SqliteBudgetAlertDedupe;
@@ -55,6 +56,11 @@ public class LiteModeInfrastructureConfig {
     @Bean
     public InMemorySessionGuard inMemorySessionGuard(InstantSource liteModeClock) {
         return new InMemorySessionGuard(liteModeClock);
+    }
+
+    @Bean
+    public InMemoryPayloadLimitsStore inMemoryPayloadLimitsStore() {
+        return new InMemoryPayloadLimitsStore();
     }
 
     @Bean
