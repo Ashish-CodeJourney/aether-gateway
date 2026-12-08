@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
@@ -287,5 +288,10 @@ class VertexGeminiAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(recorded.getPath()).isEqualTo(MODEL_PATH + ":countTokens");
         assertThat(recorded.getHeader("Authorization")).isEqualTo("Bearer ya29.vertex-token");
         assertThat(JSON.readTree(recorded.getBody().readUtf8()).at("/contents/0/parts/0/text").asString()).isEqualTo("hi");
+    }
+
+    @Override
+    protected List<Attachment> refusedAttachments() {
+        return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"));
     }
 }

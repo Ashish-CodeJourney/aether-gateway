@@ -385,4 +385,18 @@ class OllamaAdapterContractTest extends ProviderAdapterContractTest {
     protected List<Attachment> refusedAttachments() {
         return List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png"), Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "JVBERi0xLjQ="));
     }
+
+    @Test
+    void sendsInlineImagesInTheMessagesImagesList() throws InterruptedException {
+        server.enqueue(successResponse());
+
+        adapter.invoke(new ChatCompletionRequest("llava",
+                List.of(new ChatMessage("user", "describe").withAttachments(List.of(INLINE_PNG))), false));
+
+        var message = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8())
+                .path("messages").get(0);
+        assertThat(message.path("content").asString()).isEqualTo("describe");
+        assertThat(message.path("images").get(0).asString()).isEqualTo(INLINE_PNG.data());
+    }
 }
