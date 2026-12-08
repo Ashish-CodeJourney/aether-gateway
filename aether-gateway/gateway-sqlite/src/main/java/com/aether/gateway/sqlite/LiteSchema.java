@@ -185,7 +185,7 @@ public final class LiteSchema {
                     );
                     CREATE INDEX batch_job_key_created ON batch_job (api_key_id, created_at);
                     """),
-            new SqliteMigration(15, """
+            new SqliteMigration(14, """
                     CREATE TABLE prompt_eval_suite (
                         prompt_name   TEXT PRIMARY KEY,
                         cases         TEXT NOT NULL,

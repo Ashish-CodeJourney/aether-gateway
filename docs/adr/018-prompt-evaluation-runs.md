@@ -44,8 +44,8 @@ when the evaluation fails.
    the judge), which fits the same loopback path.
 4. **Storage is a separate port.** `EvaluationStorePort` keeps one suite per
    prompt (cases plus `gate_required`) and every run, with per-case results as
-   a JSON document. Implementations exist for Postgres (Flyway V18), the lite
-   SQLite file (LiteSchema migration 15) and in-memory lite mode, all held to
+   a JSON document. Implementations exist for Postgres (Flyway V17), the lite
+   SQLite file (LiteSchema migration 14) and in-memory lite mode, all held to
    one contract test. Runs are keyed by prompt name and version number,
    matching how the registry addresses versions.
 5. **The gate is checked where aliases are set.** With `gate_required` on,

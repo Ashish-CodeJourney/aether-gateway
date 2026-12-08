@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/** Issue #30: evaluation suites and runs in the lite data file (LiteSchema migration 15). */
+/** Issue #30: evaluation suites and runs in the lite data file (LiteSchema migration 14). */
 public class SqliteEvaluationStore implements EvaluationStorePort {
 
     private static final String SELECT_RUN =
