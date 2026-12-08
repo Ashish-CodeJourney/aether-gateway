@@ -350,13 +350,13 @@ public final class AcceptanceEnvironment {
                   - alias: tier-cheap
                     chain:
                       - provider: mock-primary
-                        model: mock
+                        model: mock-tiered
                       - provider: mock-fallback
-                        model: mock
+                        model: mock-tiered
                   - alias: tier-strong
                     chain:
                       - provider: mock-fallback
-                        model: mock
+                        model: mock-tiered
                   - alias: tiered
                     strategy: tiered
                     tiers: { cheap: tier-cheap, strong: tier-strong }
