@@ -89,4 +89,20 @@ class CostCalculatorTest {
         assertThat(usage.cacheWriteTokens()).isEqualTo(20);
         assertThat(usage.cacheReadTokens()).isEqualTo(30);
     }
+
+    @Test
+    void batchUsageIsPricedAfterTheBatchDiscount() {
+        var pricing = new ModelPricing("openai", "gpt-4o-mini", new BigDecimal("1.00"), new BigDecimal("2.00"))
+                .withBatchDiscount(new BigDecimal("0.5"));
+
+        assertThat(CostCalculator.batchCostUsd(pricing, 1_000_000, 1_000_000)).isEqualByComparingTo(new BigDecimal("1.50"));
+    }
+
+    @Test
+    void aZeroBatchDiscountChargesTheNormalPrice() {
+        var pricing = new ModelPricing("openai", "gpt-4o-mini", new BigDecimal("1.00"), new BigDecimal("2.00"))
+                .withBatchDiscount(BigDecimal.ZERO);
+
+        assertThat(CostCalculator.batchCostUsd(pricing, 1_000_000, 1_000_000)).isEqualByComparingTo(new BigDecimal("3.00"));
+    }
 }
