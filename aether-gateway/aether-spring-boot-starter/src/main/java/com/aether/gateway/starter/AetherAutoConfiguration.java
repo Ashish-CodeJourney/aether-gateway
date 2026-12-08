@@ -27,6 +27,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ResourceLoader;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.InstantSource;
 
@@ -72,7 +73,8 @@ public class AetherAutoConfiguration {
     public RoutingPolicyRepository aetherRoutingPolicyRepository(AetherProperties properties, ResourceLoader resourceLoader) {
         return new RoutingPolicyRepository(
                 ResourcePaths.resolve(resourceLoader, properties.routing().location()),
-                new ProviderAdapters(properties.providers().anthropic()));
+                new ProviderAdapters(properties.providers().anthropic(), System.getenv(),
+                        Path.of(System.getProperty("user.home"))));
     }
 
     @Bean
