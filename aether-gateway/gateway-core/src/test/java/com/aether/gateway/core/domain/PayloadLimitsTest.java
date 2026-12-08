@@ -155,4 +155,15 @@ class PayloadLimitsTest {
 
         assertThat(reject(null, 50).apply(request(many))).isInstanceOf(PayloadOutcome.Within.class);
     }
+
+    @Test
+    void trimmingAToolResultKeepsEveryMessagesAttachments() {
+        var image = Attachment.inline(Attachment.Kind.IMAGE, "image/png", "iVBORw0KGgo=");
+        var withImage = user("look").withAttachments(java.util.List.of(image));
+        var toolTurn = toolResult("c1", "x".repeat(500)).withAttachments(java.util.List.of(image));
+
+        var outcome = (PayloadOutcome.Within) trimOlderThan(0, 100).apply(request(withImage, toolTurn));
+
+        assertThat(outcome.request().messages()).allSatisfy(message -> assertThat(message.attachments()).containsExactly(image));
+    }
 }
