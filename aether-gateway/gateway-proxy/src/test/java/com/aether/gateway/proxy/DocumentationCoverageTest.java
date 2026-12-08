@@ -34,7 +34,8 @@ class DocumentationCoverageTest {
     private static final Pattern METER = Pattern.compile(
             "(?:Counter|Timer|DistributionSummary|LongTaskTimer)\\.builder\\(\"([^\"]+)\"|\\.gauge\\(\"([^\"]+)\"");
     private static final Pattern ENV_VAR = Pattern.compile("\\bAETHER_[A-Z0-9_]*[A-Z0-9]\\b");
-    private static final Pattern PROPERTY = Pattern.compile("\\$\\{(aether\\.[a-z0-9.-]+)");
+    private static final Pattern PROPERTY = Pattern.compile(
+            "(?:\\$\\{|(?:bind|getProperty)\\(\")(aether\\.[a-z0-9.-]+)");
     private static final Pattern SIDEBAR_LINK = Pattern.compile("link:\\s*'(/[^'#]*)");
 
     @Test
