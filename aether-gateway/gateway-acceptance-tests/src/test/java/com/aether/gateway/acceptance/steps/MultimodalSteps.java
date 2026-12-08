@@ -52,7 +52,7 @@ public class MultimodalSteps {
         lastResponse = post("/v1/chat/completions", openAiImageRequest(SMALL_PNG), bearer());
     }
 
-    @When("a client sends an OpenAI chat completion with an {int} MiB inline image")
+    @When("a client sends an OpenAI chat completion with a {int} MiB inline image")
     public void aClientSendsAnOpenAiChatCompletionWithALargeInlineImage(int mebibytes) throws Exception {
         String large = Base64.getEncoder().encodeToString(new byte[mebibytes * 1024 * 1024]);
         lastResponse = post("/v1/chat/completions", openAiImageRequest(large), bearer());
