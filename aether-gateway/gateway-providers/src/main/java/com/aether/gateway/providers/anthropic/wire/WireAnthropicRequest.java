@@ -25,6 +25,12 @@ public record WireAnthropicRequest(
         Double topP,
         Integer topK) {
 
+    /** The count_tokens endpoint rejects generation-only fields such as {@code max_tokens} and {@code stream}. */
+    public WireAnthropicRequest forTokenCount() {
+        return new WireAnthropicRequest(
+                anthropicVersion, model, messages, null, system, null, tools, toolChoice, thinking, null, null, null, null);
+    }
+
     public WireAnthropicRequest forHostedPlatform(String platformVersion, boolean sendStreamFlag) {
         return new WireAnthropicRequest(
                 platformVersion, null, messages, maxTokens, system, sendStreamFlag ? stream : null, tools, toolChoice, thinking,

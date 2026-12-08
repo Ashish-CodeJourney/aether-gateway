@@ -21,7 +21,9 @@ import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.OptionalInt;
 import java.util.concurrent.Flow;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Anthropic's Messages API - the fourth distinct wire shape behind the
@@ -152,6 +154,22 @@ public class AnthropicAdapter implements ProviderAdapter {
             return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
         } catch (RestClientException e) {
             return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+        }
+    }
+
+    @Override
+    public OptionalInt countInputTokens(ChatCompletionRequest request) {
+        try {
+            JsonNode response = restClient.post()
+                    .uri("/messages/count_tokens")
+                    .body(AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, false).forTokenCount())
+                    .retrieve()
+                    .body(JsonNode.class);
+            return response != null && response.path("input_tokens").isInt()
+                    ? OptionalInt.of(response.get("input_tokens").asInt())
+                    : OptionalInt.empty();
+        } catch (RuntimeException e) {
+            return OptionalInt.empty();
         }
     }
 
