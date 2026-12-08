@@ -1,0 +1,5 @@
+models:
+  - provider: echo
+    model: echo-1
+    inputPricePerMillion: 0.50
+    outputPricePerMillion: 1.50
