@@ -401,6 +401,52 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}${{ matrix.suffix }}
 
+  # Release tags also publish the Spring Boot starter and the internal
+  # modules it depends on to Maven Central (see RELEASING.md). A separate
+  # job, so a Maven Central problem never blocks the images. It fails
+  # loudly when the signing key is missing rather than skipping, so a
+  # release can't quietly miss Maven Central.
+  maven-release:
+    name: Publish the starter to Maven Central
+    needs: [compose-smoke-test, lite-smoke-test]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aether-gateway
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Check publishing secrets
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$SIGNING_KEY" ] || missing="$missing SIGNING_KEY"
+          [ -n "$MAVEN_CENTRAL_USERNAME" ] || missing="$missing MAVEN_CENTRAL_USERNAME"
+          [ -n "$MAVEN_CENTRAL_PASSWORD" ] || missing="$missing MAVEN_CENTRAL_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Not published to Maven Central: repository secret(s) missing:$missing. Add them (see RELEASING.md) and re-run this job."
+            exit 1
+          fi
+
+      - name: Publish and release to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache --no-daemon
+
   # Release tags also attach the aether CLI (docs/cli.md) to the GitHub
   # release: a tarball of the fat jar and launcher, plus its SHA-256
   # checksum. Uploads to the release if it already exists (re-runs replace

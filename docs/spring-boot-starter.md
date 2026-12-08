@@ -8,13 +8,33 @@ sidebar:
 
 ## Adding the starter
 
-The starter is not yet published to Maven Central. Until it is, build it from this repository and depend on it from the same Gradle build or a local Maven repository:
+The starter is published to Maven Central from release 1.4.1 onwards, under the group `io.github.ashish-codejourney`. It needs Spring Boot 4.1 and Java 25.
+
+Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation(project(":aether-spring-boot-starter"))
+    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.4.1")
 }
 ```
+
+Maven:
+
+```xml
+<dependency>
+    <groupId>io.github.ashish-codejourney</groupId>
+    <artifactId>aether-spring-boot-starter</artifactId>
+    <version>1.4.1</version>
+</dependency>
+```
+
+Use the latest version listed on [Maven Central](https://central.sonatype.com/artifact/io.github.ashish-codejourney/aether-spring-boot-starter).
+
+A few things to know:
+
+- **The starter's API may still change within 1.x.** Configuration properties and bean types can change in a minor release; the release notes say when they do.
+- **Only depend on the starter.** It pulls in `aether-gateway-core`, `aether-gateway-router`, `aether-gateway-providers`, `aether-gateway-cache`, `aether-gateway-quota`, `aether-gateway-observability` and `aether-gateway-sqlite` from the same group. Those are internal modules, published only because the starter needs them, and are not a stable API.
+- **Local builds.** To try unreleased changes, run `./gradlew publishToMavenLocal` in `aether-gateway/` (it publishes version `0.0.0-SNAPSHOT`, or pass `-PreleaseVersion=<version>`) and add `mavenLocal()` to your repositories.
 
 ## Configuration
 
