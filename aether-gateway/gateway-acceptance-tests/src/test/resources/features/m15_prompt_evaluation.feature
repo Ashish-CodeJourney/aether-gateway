@@ -15,5 +15,5 @@ Feature: Evaluation runs tied to the prompt registry
   @m15 @issue-30
   Scenario: A deliberately broken version fails its evaluation and promotion is blocked
     When version 2 of "translate-eval" is evaluated through the "echo" route
-    Then the evaluation fails, naming the missing word
+    Then the evaluation fails with a reason per case
     And promoting version 2 to "production" is refused by the evaluation gate

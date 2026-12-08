@@ -21,7 +21,7 @@ class PromptEvaluationAdminControllerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T10:00:00Z");
 
     private static final String SUITE = """
-            {"gateRequired": %s, "cases": [
+            {"gate_required": %s, "cases": [
               {"name": "hello", "variables": {"word": "hello"}, "expect": {"type": "contains", "value": "hello"}},
               {"name": "bye", "variables": {"word": "bye"}, "expect": {"type": "regex", "value": "by+e"}}
             ]}
@@ -66,7 +66,7 @@ class PromptEvaluationAdminControllerTest {
         client.get().uri("/admin/prompts/greeting/evaluation").exchange()
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$.gateRequired").isEqualTo(true)
+                .jsonPath("$.gate_required").isEqualTo(true)
                 .jsonPath("$.cases[0].name").isEqualTo("hello")
                 .jsonPath("$.cases[0].variables.word").isEqualTo("hello")
                 .jsonPath("$.cases[1].expect.type").isEqualTo("regex")
@@ -100,16 +100,16 @@ class PromptEvaluationAdminControllerTest {
                 .jsonPath("$.version").isEqualTo(1)
                 .jsonPath("$.model").isEqualTo("echo")
                 .jsonPath("$.score").isEqualTo(1.0)
-                .jsonPath("$.minScore").isEqualTo(1.0)
+                .jsonPath("$.min_score").isEqualTo(1.0)
                 .jsonPath("$.passed").isEqualTo(true)
-                .jsonPath("$.createdAt").isEqualTo("2026-12-08T10:00:00Z")
+                .jsonPath("$.created_at").isEqualTo("2026-12-08T10:00:00Z")
                 .jsonPath("$.cases[0].name").isEqualTo("hello")
                 .jsonPath("$.cases[0].passed").isEqualTo(true)
                 .jsonPath("$.cases[0].output").isEqualTo("Echo: hello")
-                .jsonPath("$.cases[0].latencyMs").isEqualTo(25)
-                .jsonPath("$.cases[0].costUsd").isEqualTo("0.0001")
-                .jsonPath("$.cases[0].inputTokens").isEqualTo(8)
-                .jsonPath("$.cases[0].outputTokens").isEqualTo(3);
+                .jsonPath("$.cases[0].latency_ms").isEqualTo(25)
+                .jsonPath("$.cases[0].cost_usd").isEqualTo("0.0001")
+                .jsonPath("$.cases[0].input_tokens").isEqualTo(8)
+                .jsonPath("$.cases[0].output_tokens").isEqualTo(3);
     }
 
     @Test
@@ -131,7 +131,7 @@ class PromptEvaluationAdminControllerTest {
         putSuite(client, false);
 
         client.post().uri("/admin/prompts/greeting/versions/2/evaluate").contentType(MediaType.APPLICATION_JSON)
-                .bodyValue("{\"model\": \"echo\", \"minScore\": 0}").exchange()
+                .bodyValue("{\"model\": \"echo\", \"min_score\": 0}").exchange()
                 .expectStatus().isCreated()
                 .expectBody().jsonPath("$.passed").isEqualTo(true);
     }

@@ -38,17 +38,17 @@ when the evaluation fails.
 3. **Scoring is deterministic in this increment.** `exact`, `contains` and
    `regex` expectations live in `gateway-core` as a sealed `Expectation`
    type. A run's score is the share of passing cases; it passes when the
-   score reaches `minScore` (default 1.0). A gateway error fails the case and
+   score reaches `min_score` (default 1.0). A gateway error fails the case and
    its reason is stored. JSON-schema and judge-model expectations are left
    for later; the judge must stay provider-neutral (any route alias can be
    the judge), which fits the same loopback path.
 4. **Storage is a separate port.** `EvaluationStorePort` keeps one suite per
-   prompt (cases plus `gateRequired`) and every run, with per-case results as
+   prompt (cases plus `gate_required`) and every run, with per-case results as
    a JSON document. Implementations exist for Postgres (Flyway V18), the lite
    SQLite file (LiteSchema migration 15) and in-memory lite mode, all held to
    one contract test. Runs are keyed by prompt name and version number,
    matching how the registry addresses versions.
-5. **The gate is checked where aliases are set.** With `gateRequired` on,
+5. **The gate is checked where aliases are set.** With `gate_required` on,
    `PUT /admin/prompts/{name}/aliases/{alias}` refuses (409
    `evaluation_gate_failed`) unless the latest run for that version passed.
    It applies to every alias, rollbacks included: an operator rolling back
