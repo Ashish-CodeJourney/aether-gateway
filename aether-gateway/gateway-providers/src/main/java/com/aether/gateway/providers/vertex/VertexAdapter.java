@@ -27,6 +27,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.OptionalInt;
 import java.util.concurrent.Flow;
 
 public class VertexAdapter implements ProviderAdapter {
@@ -107,6 +108,28 @@ public class VertexAdapter implements ProviderAdapter {
                 .map(sse -> AnthropicMessages.mapper().readValue(sse.data(), WireAnthropicStreamEvent.class));
         var chunks = AnthropicStreamTranslation.chunks(events, settings.providerName() + "-" + System.nanoTime());
         return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+    }
+
+    /** Only the Google publisher is counted for now; Anthropic-on-Vertex falls back to the gateway's estimate. */
+    @Override
+    public OptionalInt countInputTokens(ChatCompletionRequest request) {
+        if (settings.publisher() != VertexPublisher.GOOGLE) {
+            return OptionalInt.empty();
+        }
+        try {
+            byte[] body = GeminiMessages.mapper().writeValueAsBytes(GeminiMessages.toWireRequest(request));
+            String token = accessToken();
+            byte[] responseBody = restClient.post()
+                    .uri(settings.modelUri(request.model(), "countTokens"))
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(byte[].class);
+            return GeminiMessages.totalTokens(GeminiMessages.mapper().readTree(responseBody));
+        } catch (RuntimeException e) {
+            return OptionalInt.empty();
+        }
     }
 
     private ProviderResponse invokeGemini(ChatCompletionRequest request) {

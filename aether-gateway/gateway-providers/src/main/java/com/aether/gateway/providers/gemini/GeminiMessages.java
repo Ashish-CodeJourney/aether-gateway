@@ -40,6 +40,13 @@ public final class GeminiMessages {
     private GeminiMessages() {
     }
 
+    /** Reads {@code totalTokens} from a Gemini or Vertex countTokens response. */
+    public static java.util.OptionalInt totalTokens(tools.jackson.databind.JsonNode response) {
+        return response != null && response.path("totalTokens").isInt()
+                ? java.util.OptionalInt.of(response.get("totalTokens").asInt())
+                : java.util.OptionalInt.empty();
+    }
+
     public static JsonMapper mapper() {
         return MAPPER;
     }
