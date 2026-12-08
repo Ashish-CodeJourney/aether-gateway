@@ -168,4 +168,32 @@ class AnthropicStreamTranslationTest {
                 {"type":"error","error":{"type":"api_error","message":"upstream broke"}}
                 """));
     }
+
+    private static final String COST_SUMMARY = """
+            {"id":"aether-1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],
+                 "usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16},
+                 "aether":{"cost_usd":0.0012,"session_cost_usd":0.0040,"provider_cache_read_tokens":8,"provider_cache_write_tokens":2}}
+            """;
+
+    @Test
+    void theMessageDeltaCarriesTheGatewaysCostSummaryUnderAVendorField() {
+        List<AnthropicSseEvent> events = translate(textChunk("Hi", "stop"), COST_SUMMARY, "[DONE]");
+        JsonNode messageDelta = events.stream().filter(event -> event.event().equals("message_delta")).findFirst().orElseThrow().data();
+
+        assertThat(names(events)).containsExactly(
+                "message_start", "ping", "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop");
+        assertThat(messageDelta.at("/usage/input_tokens").asInt()).isEqualTo(12);
+        assertThat(messageDelta.at("/aether/cost_usd").decimalValue()).isEqualByComparingTo("0.0012");
+        assertThat(messageDelta.at("/aether/session_cost_usd").decimalValue()).isEqualByComparingTo("0.0040");
+        assertThat(messageDelta.at("/aether/provider_cache_read_tokens").asInt()).isEqualTo(8);
+        assertThat(messageDelta.at("/aether/provider_cache_write_tokens").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void aStreamWithoutACostSummaryHasNoVendorFieldOnTheMessageDelta() {
+        List<AnthropicSseEvent> events = translate(textChunk("Hi", "stop"), "[DONE]");
+        JsonNode messageDelta = events.stream().filter(event -> event.event().equals("message_delta")).findFirst().orElseThrow().data();
+
+        assertThat(messageDelta.has("aether")).isFalse();
+    }
 }
