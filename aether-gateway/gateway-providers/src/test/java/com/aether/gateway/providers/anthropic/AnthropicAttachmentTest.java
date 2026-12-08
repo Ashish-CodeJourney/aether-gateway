@@ -88,4 +88,16 @@ class AnthropicAttachmentTest {
         assertThat(content.get(0).has("cache_control")).isFalse();
         assertThat(content.get(1).path("cache_control").path("type").asString()).isEqualTo("ephemeral");
     }
+
+    @Test
+    void tokenCountingSendsTheSameImageBlocks() throws InterruptedException {
+        server.enqueue(new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("{\"input_tokens\":1500}"));
+
+        var count = adapter().countInputTokens(new ChatCompletionRequest("claude-sonnet-4-5",
+                List.of(new ChatMessage("user", "describe").withAttachments(List.of(PNG))), false));
+
+        assertThat(count).hasValue(1500);
+        JsonNode content = JSON.readTree(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8()).path("messages").get(0).path("content");
+        assertThat(content.get(0).path("type").asString()).isEqualTo("image");
+    }
 }
