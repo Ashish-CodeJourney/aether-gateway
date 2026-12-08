@@ -17,7 +17,10 @@ spring:
     name: aether-gateway
   jackson:
     property-naming-strategy: SNAKE_CASE
-  codec:
+  # Spring Boot 4 reads this as spring.http.codecs; the older spring.codec
+  # key was silently ignored, leaving WebFlux's 256KB default in force.
+  http:
+    codecs:
     # F9.4: an explicit, deliberately-chosen limit rather than silently
     # relying on WebFlux's own 256KB default - 1MB comfortably covers
     # MAX_MESSAGES (100, ChatCompletionRequest) worth of realistic chat
@@ -25,7 +28,7 @@ spring:
     # process will buffer in memory. Raised to 16MB so a request can carry
     # base64 images and documents up to aether.attachments.max-bytes
     # (10 MiB decoded, about 13.4MB encoded) and still get the clear 413.
-    max-in-memory-size: ${AETHER_MAX_REQUEST_BODY:16MB}
+      max-in-memory-size: ${AETHER_MAX_REQUEST_BODY:16MB}
   datasource:
     url: ${GATEWAY_DB_URL:jdbc:postgresql://localhost:5432/aether}
     username: ${GATEWAY_DB_USER:postgres}
