@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import java.net.URI;
 import java.util.Optional;
 import com.aether.gateway.providers.gemini.GeminiMessages;
@@ -31,6 +32,8 @@ import java.util.concurrent.Flow;
 
 public class VertexAdapter implements ProviderAdapter {
 
+    private static final AttachmentSupport ATTACHMENTS = AttachmentSupport.INLINE_ONLY;
+
     private static final String PLATFORM_VERSION = "vertex-2023-10-16";
 
     private final VertexSettings settings;
@@ -52,6 +55,10 @@ public class VertexAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         if (settings.publisher() == VertexPublisher.GOOGLE) {
             return invokeGemini(request);
         }
@@ -85,6 +92,11 @@ public class VertexAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         if (settings.publisher() == VertexPublisher.GOOGLE) {
             return streamGemini(request);
         }

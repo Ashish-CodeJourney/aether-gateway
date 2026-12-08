@@ -14,6 +14,10 @@ import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionRequest;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionResponse;
 import com.aether.gateway.providers.openai.wire.WireChatMessage;
+import com.aether.gateway.providers.openai.wire.WireRequestMessage;
+import com.aether.gateway.core.domain.Attachment;
+import java.util.Map;
+import java.util.stream.Stream;
 import com.aether.gateway.providers.openai.wire.WireFunctionCall;
 import com.aether.gateway.providers.openai.wire.WireStreamChoice;
 import com.aether.gateway.providers.openai.wire.WireStreamChunkResponse;
@@ -42,7 +46,7 @@ public final class OpenAiWireMapping {
     }
 
     public static WireChatCompletionRequest toWireRequest(ChatCompletionRequest request, boolean stream) {
-        List<WireChatMessage> messages = request.messages().stream()
+        List<WireRequestMessage> messages = request.messages().stream()
                 .map(OpenAiWireMapping::toWireMessage)
                 .toList();
         List<JsonNode> tools = request.tools().stream()
@@ -60,13 +64,27 @@ public final class OpenAiWireMapping {
                 options.stop(), options.topP(), options.seed(), responseFormat(request.responseFormat()));
     }
 
-    private static WireChatMessage toWireMessage(ChatMessage message) {
+    private static WireRequestMessage toWireMessage(ChatMessage message) {
         List<WireToolCall> toolCalls = message.toolCalls().stream()
                 .map(call -> new WireToolCall(null, call.id(), call.type(), new WireFunctionCall(call.functionName(), call.argumentsJson())))
                 .toList();
         // OpenAI's own convention for an assistant turn that only calls tools.
         String content = message.content().isEmpty() && !toolCalls.isEmpty() ? null : message.content();
-        return new WireChatMessage(message.role(), content, toolCalls, message.toolCallId());
+        if (message.attachments().isEmpty()) {
+            return new WireRequestMessage(message.role(), content, toolCalls, message.toolCallId());
+        }
+        Stream<Map<String, Object>> attachments = message.attachments().stream().map(OpenAiWireMapping::contentPart);
+        Stream<Map<String, Object>> text = message.content().isEmpty()
+                ? Stream.empty()
+                : Stream.of(Map.of("type", "text", "text", message.content()));
+        return new WireRequestMessage(message.role(), Stream.concat(attachments, text).toList(), toolCalls, message.toolCallId());
+    }
+
+    private static Map<String, Object> contentPart(Attachment attachment) {
+        if (attachment.kind() == Attachment.Kind.IMAGE) {
+            return Map.of("type", "image_url", "image_url", Map.of("url", attachment.toDataUrl()));
+        }
+        return Map.of("type", "file", "file", Map.of("filename", "document.pdf", "file_data", attachment.toDataUrl()));
     }
 
     public static ChatCompletionResponse toDomainResponse(WireChatCompletionResponse wire) {

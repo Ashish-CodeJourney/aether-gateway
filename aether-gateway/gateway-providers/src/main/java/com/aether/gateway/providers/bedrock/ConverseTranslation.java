@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
@@ -160,10 +161,27 @@ final class ConverseTranslation {
         }
         ObjectNode turn = messages.addObject().put("role", message.role());
         ArrayNode content = turn.putArray("content");
-        if (!message.content().isEmpty() || message.toolCalls().isEmpty()) {
+        message.attachments().forEach(attachment -> content.add(attachmentBlock(attachment)));
+        if (!message.content().isEmpty() || (message.toolCalls().isEmpty() && message.attachments().isEmpty())) {
             content.add(text(message.content()));
         }
         message.toolCalls().forEach(call -> content.add(toolUse(call)));
+    }
+
+    /** Converse takes raw bytes (base64 in JSON) and a short format name; URLs are refused before this point. */
+    private static ObjectNode attachmentBlock(Attachment attachment) {
+        String format = attachment.mediaType().substring(attachment.mediaType().indexOf('/') + 1);
+        ObjectNode block = JSON.createObjectNode();
+        if (attachment.kind() == Attachment.Kind.IMAGE) {
+            ObjectNode image = block.putObject("image").put("format", "jpg".equals(format) ? "jpeg" : format);
+            image.putObject("source").put("bytes", attachment.data());
+            return block;
+        }
+        ObjectNode document = block.putObject("document")
+                .put("format", "plain".equals(format) ? "txt" : format)
+                .put("name", "document");
+        document.putObject("source").put("bytes", attachment.data());
+        return block;
     }
 
     private static void appendToolResult(ArrayNode messages, ObjectNode result) {

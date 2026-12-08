@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import java.util.Optional;
 import com.aether.gateway.providers.StreamFailures;
@@ -57,6 +58,8 @@ import java.util.concurrent.Flow;
  * user to discover.
  */
 public class AnthropicAdapter implements ProviderAdapter {
+
+    private static final AttachmentSupport ATTACHMENTS = AttachmentSupport.ALL;
 
     /**
      * Pinned rather than tracking "latest": Anthropic's versioning
@@ -136,6 +139,10 @@ public class AnthropicAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
         if (unsupportedFormat.isPresent()) {
             return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
@@ -157,6 +164,11 @@ public class AnthropicAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
         if (unsupportedFormat.isPresent()) {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(

@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.core.sigv4.SigV4Signer;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
@@ -29,6 +30,8 @@ import java.util.concurrent.Flow;
 
 public class BedrockAdapter implements ProviderAdapter {
 
+    private static final AttachmentSupport ATTACHMENTS = AttachmentSupport.INLINE_ONLY;
+
     private static final String PLATFORM_VERSION = "bedrock-2023-05-31";
 
     private final BedrockSettings settings;
@@ -50,6 +53,10 @@ public class BedrockAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        if (refusedContent.isPresent()) {
+            return refusedContent.get();
+        }
         Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
         if (unsupportedFormat.isPresent()) {
             return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
@@ -80,6 +87,11 @@ public class BedrockAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
+                ATTACHMENTS.refusalStreamError(providerName(), request);
+        if (refusedStream.isPresent()) {
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
+        }
         Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
         if (unsupportedFormat.isPresent()) {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
