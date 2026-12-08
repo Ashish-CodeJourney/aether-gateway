@@ -99,6 +99,11 @@ public final class AcceptanceEnvironment {
             gatewayEnv.put("SPRING_DATA_REDIS_PORT", String.valueOf(redis.getMappedPort(6379)));
         }
         gatewayEnv.put("ROUTING_CONFIG_PATH", routingConfig.toAbsolutePath().toString());
+        // Issue #32: starts with no rules; policy scenarios rewrite it and reload.
+        policiesConfigPath = Files.createTempFile("aether-policies-", ".yaml");
+        Files.writeString(policiesConfigPath, "rules: []\n");
+        policiesConfigPath.toFile().deleteOnExit();
+        gatewayEnv.put("POLICIES_CONFIG_PATH", policiesConfigPath.toAbsolutePath().toString());
         // Phase 06 (M3): pin the pessimistic per-request token estimate to
         // match mock-provider's default completion-token count (12,
         // MockChatController's fallback when no X-Mock-Tokens override is
@@ -202,6 +207,12 @@ public final class AcceptanceEnvironment {
     }
 
     private static Path routingConfigPath;
+    private static Path policiesConfigPath;
+
+    /** Issue #32: the real file backing {@code POLICIES_CONFIG_PATH} for the spawned gateway. */
+    public static Path policiesConfigPath() {
+        return policiesConfigPath;
+    }
 
     /** Phase 12 (M9): the real file backing {@code ROUTING_CONFIG_PATH} for the spawned gateway - scenarios rewrite it to exercise hot reload (F2.7) and reload rejection (F9.3). */
     public static Path routingConfigPath() {
@@ -239,7 +250,16 @@ public final class AcceptanceEnvironment {
     }
 
     public static CreatedKey createIdentifiedApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget) {
+        return createIdentifiedApiKey(rpsLimit, concurrencyLimit, monthlyTokenBudget, List.of());
+    }
+
+    public static String createTaggedApiKey(List<String> tags) {
+        return createIdentifiedApiKey(null, null, null, tags).rawKey();
+    }
+
+    private static CreatedKey createIdentifiedApiKey(Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget, List<String> tags) {
         Map<String, Object> body = new HashMap<>();
+        body.put("tags", tags);
         body.put("name", "acceptance-test key");
         body.put("rps_limit", rpsLimit);
         body.put("concurrency_limit", concurrencyLimit);
