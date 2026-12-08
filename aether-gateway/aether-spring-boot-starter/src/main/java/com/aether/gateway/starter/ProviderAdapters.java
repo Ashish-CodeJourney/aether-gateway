@@ -11,6 +11,9 @@ import com.aether.gateway.providers.gemini.GeminiAdapter;
 import com.aether.gateway.providers.mock.MockProviderAdapter;
 import com.aether.gateway.providers.ollama.OllamaAdapter;
 import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
+import com.aether.gateway.providers.cloudauth.AwsDefaultCredentialChain;
+import com.aether.gateway.providers.vertex.AccessTokens;
+import com.aether.gateway.providers.vertex.GoogleApplicationDefaultCredentials;
 import com.aether.gateway.providers.vertex.ServiceAccountKey;
 import com.aether.gateway.providers.vertex.ServiceAccountTokenSource;
 import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
@@ -22,6 +25,7 @@ import com.aether.gateway.router.routing.ProviderConfig;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
+import java.nio.file.Path;
 import java.time.Clock;
 import java.util.function.Function;
 
@@ -38,7 +42,7 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic) implements Functio
                     anthropic.autoCacheSystemMinChars(), RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(config.name(), config.baseUrl(), config.cloud().region(),
-                            AwsCredentialsProvider.fixed(awsCredentials(config.cloud())), anthropic.defaultMaxTokens()),
+                            awsCredentialsProvider(config.cloud()), anthropic.defaultMaxTokens()),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(config.name(), config.baseUrl(), config.cloud().project(), config.cloud().region(),
@@ -50,6 +54,12 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic) implements Functio
         };
     }
 
+    private static AwsCredentialsProvider awsCredentialsProvider(CloudSettings cloud) {
+        return cloud.usesDefaultChain()
+                ? AwsDefaultCredentialChain.standard(System.getenv(), Path.of(System.getProperty("user.home")), Clock.systemUTC())
+                : AwsCredentialsProvider.fixed(awsCredentials(cloud));
+    }
+
     private static AwsCredentials awsCredentials(CloudSettings cloud) {
         String accessKeyId = envOrNull(cloud.awsAccessKeyIdEnvVar());
         String secretAccessKey = envOrNull(cloud.awsSecretAccessKeyEnvVar());
@@ -59,7 +69,11 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic) implements Functio
         return new AwsCredentials(accessKeyId, secretAccessKey, envOrNull(cloud.awsSessionTokenEnvVar()));
     }
 
-    private static ServiceAccountTokenSource vertexTokens(CloudSettings cloud) {
+    private static AccessTokens vertexTokens(CloudSettings cloud) {
+        if (cloud.usesDefaultChain()) {
+            return GoogleApplicationDefaultCredentials.standard(System.getenv(), Path.of(System.getProperty("user.home")),
+                    TokenEndpointPolicy.fromSetting(System.getenv(TokenEndpointPolicy.SETTING)), Clock.systemUTC());
+        }
         String serviceAccount = envOrNull(cloud.serviceAccountEnvVar());
         if (serviceAccount == null) {
             return null;
