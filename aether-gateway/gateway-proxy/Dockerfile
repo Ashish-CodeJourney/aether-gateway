@@ -1,3 +1,7 @@
+# syntax=docker/dockerfile:1
+# Requires BuildKit (the default builder in current Docker): the build
+# stage keeps the Gradle home in a cache mount, so repeat builds reuse
+# downloaded dependencies instead of fetching them from Maven Central.
 # Build context is the repository root (see docker-compose.yml), so both
 # aether-gateway/ and db/ (Flyway's source of truth, copied onto the
 # classpath at build time, see gateway-proxy/build.gradle.kts) are
@@ -8,7 +12,7 @@ WORKDIR /workspace
 COPY db ./db
 COPY aether-gateway ./aether-gateway
 WORKDIR /workspace/aether-gateway
-RUN ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --no-daemon -x test
+RUN --mount=type=cache,target=/root/.gradle ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --no-daemon -x test
 
 # Phase 08 (M5) fix: `extract --layers` on Spring Boot 4.1 produces an
 # empty spring-boot-loader/ directory (a real, reproduced upstream
