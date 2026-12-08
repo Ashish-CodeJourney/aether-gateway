@@ -230,16 +230,39 @@ Every response carries headers describing exactly what happened, useful for debu
 | Header | Meaning |
 |---|---|
 | `X-Aether-Cache` | `MISS`, `EXACT_HIT`, `SEMANTIC_HIT`, or `BYPASS` (the cache was not consulted: `X-Aether-No-Cache`, tools in the request, `temperature > 0.3`, or caching off for the route) |
-| `X-Aether-Cost-USD` | Real cost for a miss, `0` for any cache hit; absent on a streamed miss, whose cost is only known once the stream ends |
+| `X-Aether-Cost-USD` | Real cost for a miss, `0` for any cache hit; absent on a streamed miss, whose cost is only known once the stream ends (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 | `X-Aether-Cost-Unpriced` | `true` when the serving provider's model has no price in `cost-model.yaml`, so the cost shown is `0` only because it is unknown (see [cost model](design/cost-model.md#built-in-catalogue-and-unpriced-models)). Absent otherwise. Non-streamed responses only |
 | `X-Aether-Provider` | Which provider actually served this (useful for confirming failover happened) |
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included) |
 | `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget for the attached API key |
-| `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`, OpenAI `cached_tokens`, Gemini `cachedContentTokenCount`); `0` when none. Non-streamed responses only |
-| `X-Aether-Provider-Cache-Write-Tokens` | Input tokens the provider wrote to its prompt cache (Anthropic `cache_creation_input_tokens`); `0` when none. Non-streamed responses only |
+| `X-Aether-Provider-Cache-Read-Tokens` | Input tokens the provider served from its prompt cache (Anthropic `cache_read_input_tokens`, OpenAI `cached_tokens`, Gemini `cachedContentTokenCount`); `0` when none. Non-streamed responses only; a stream carries it in its final chunk |
+| `X-Aether-Provider-Cache-Write-Tokens` | Input tokens the provider wrote to its prompt cache (Anthropic `cache_creation_input_tokens`); `0` when none. Non-streamed responses only; a stream carries it in its final chunk |
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
-| `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, whose cost is only known once the stream ends |
+| `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
+
+### Cost and cache usage of a streamed response
+
+A streamed response sends its headers before the provider has reported usage, so `X-Aether-Cost-USD`, `X-Aether-Session-Cost-USD` and the provider cache headers cannot be on it. Instead, a stream that completes normally ends with one extra chunk just before `data: [DONE]`:
+
+```
+data: {"id":"aether-...","object":"chat.completion.chunk","created":1765180000,"model":"claude-haiku-4-5",
+       "choices":[],
+       "usage":{"prompt_tokens":1200,"completion_tokens":85,"total_tokens":1285,"prompt_tokens_details":{"cached_tokens":1000},"cache_creation_input_tokens":0,"cache_read_input_tokens":1000},
+       "aether":{"cost_usd":0.000611,"session_cost_usd":0.004120,"provider_cache_read_tokens":1000,"provider_cache_write_tokens":0}}
+
+data: [DONE]
+```
+
+| Field | Meaning |
+|---|---|
+| `aether.cost_usd` | Cost of this request, computed from the usage the provider reported at the end of the stream (or the pre-request estimate if it reported none) - what `X-Aether-Cost-USD` carries on a non-streamed response |
+| `aether.session_cost_usd` | The session's running cost including this turn; present only when the request carried `X-Aether-Session-Id` and an API key |
+| `aether.provider_cache_read_tokens` / `aether.provider_cache_write_tokens` | Same as the `X-Aether-Provider-Cache-*-Tokens` headers |
+
+The chunk has an empty `choices` array, as OpenAI's own usage chunk does, and repeats the provider's final `usage` when there was one. It is a plain `data:` event with no `event:` name, so the official OpenAI SDKs read it like any other chunk: the Python SDK's models accept unknown fields (`extra="allow"` in `openai/_models.py`) and expose it as `chunk.aether` (or `chunk.model_extra["aether"]`); the JS SDK passes the parsed JSON through, so it is `chunk.aether`. Repeating `usage` matters for the Python SDK's `client.chat.completions.stream()` helper, which copies each chunk's `usage` onto its accumulated completion (`openai/lib/streaming/chat/_completions.py`), so the final completion keeps the provider's usage. A stream that fails mid-way (it ends with an `error` event) or is cancelled by the client gets no summary chunk; its cost is still recorded in the request log and the session total.
+
+On `/v1/responses` the same object is set on the `response` of the final `response.completed` (or `response.incomplete`) event as `response.aether`; on `/v1/messages` it is set on the `message_delta` event as `aether`. Both are vendor fields the OpenAI and Anthropic SDKs ignore.
 
 ## Agent sessions and runaway guards
 
