@@ -347,6 +347,23 @@ public final class AcceptanceEnvironment {
                       enabled: true
                       threshold: 0.94
                       ttl: 6h
+                  - alias: tier-cheap
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                      - provider: mock-fallback
+                        model: mock
+                  - alias: tier-strong
+                    chain:
+                      - provider: mock-fallback
+                        model: mock
+                  - alias: tiered
+                    strategy: tiered
+                    tiers: { cheap: tier-cheap, strong: tier-strong }
+                  - alias: tiered-shadow
+                    strategy: tiered
+                    mode: shadow
+                    tiers: { cheap: tier-cheap, strong: tier-strong }
                   - alias: mock-lenient-cache
                     chain:
                       - provider: mock-primary
