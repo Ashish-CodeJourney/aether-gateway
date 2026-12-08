@@ -29,6 +29,9 @@ import com.aether.gateway.core.domain.SessionTotals;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.ToolsNotSupportedException;
+import com.aether.gateway.core.domain.tiering.Tier;
+import com.aether.gateway.core.domain.tiering.TierDecision;
+import com.aether.gateway.core.domain.tiering.TierSelector;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.core.domain.pii.PiiScreening;
@@ -118,6 +121,8 @@ public class ChatCompletionController {
     private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
     private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
+    private static final String TIER_HEADER = "X-Aether-Tier";
+    private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -256,6 +261,7 @@ public class ChatCompletionController {
             @RequestHeader(value = "X-Aether-Cache-Threshold", required = false) String thresholdHeader,
             @RequestHeader(value = "X-Aether-Prompt", required = false) String promptReferenceHeader,
             @RequestHeader(value = "X-Aether-Session-Id", required = false) String sessionIdHeader,
+            @RequestHeader(value = TIER_HEADER, required = false) String tierHeader,
             @RequestBody ChatCompletionRequestDto requestDto,
             ServerHttpRequest httpRequest) {
         String clientIp = clientIp(httpRequest);
@@ -268,10 +274,16 @@ public class ChatCompletionController {
         // request, no gateway restart. A fresh AtomicReference per call,
         // so no cross-request state leaks between concurrent requests.
         java.util.concurrent.atomic.AtomicReference<PromptVersion> resolvedPromptVersion = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicReference<TierRouting> resolvedTier = new AtomicReference<>();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
-                    ChatCompletionRequest domainRequest = mapper.toDomain(effectiveDto);
+                    ChatCompletionRequest requested = mapper.toDomain(effectiveDto);
+                    Optional<TierRouting> tiering = tierRoutingFor(requested, tierHeader);
+                    tiering.ifPresent(resolvedTier::set);
+                    ChatCompletionRequest domainRequest = tiering
+                            .map(t -> requested.withModel(t.decision().targetAlias()))
+                            .orElse(requested);
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     // Validated before any quota is reserved, so a rejected
                     // header never leaves a reservation behind.
@@ -287,12 +299,14 @@ public class ChatCompletionController {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
                                                 Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
                                         case PiiScreening.Passed<ChatCompletionRequest> passed -> Mono
-                                                .fromCallable(() -> checkCache(quotaOutcome, passed.request(), noCachePresent, routeCache, cacheMatching))
+                                                .fromCallable(() -> checkCache(quotaOutcome, passed.request(), noCachePresent, routeCache, cacheMatching)
+                                                        .withTier(tiering))
                                                 .subscribeOn(virtualThreadScheduler)
                                                 .flatMap(cacheLookup -> dispatch(quotaOutcome, passed.request(), cacheLookup, requestStartNanos, passed.vault()));
                                     }));
                 })
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
+                .map(response -> attachTierHeaders(response, resolvedTier.get()))
                 .onErrorResume(InvalidSessionIdException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_session_id", e.getMessage())))
                 .onErrorResume(PromptNotFoundException.class,
@@ -322,6 +336,32 @@ public class ChatCompletionController {
         } catch (IllegalArgumentException e) {
             throw new InvalidSessionIdException(e.getMessage());
         }
+    }
+
+    /** Issue #28: the tiered route the client asked for, and the decision that picked one of its tiers. */
+    private record TierRouting(String routeAlias, TierDecision decision) {
+    }
+
+    /** Issue #28: a tiered route picks its cheap or strong tier here; any other route is left alone and ignores X-Aether-Tier. */
+    private Optional<TierRouting> tierRoutingFor(ChatCompletionRequest request, String tierHeader) {
+        return routingSource.routeFor(request.model())
+                .flatMap(RouteConfig::tiering)
+                .map(policy -> {
+                    TierDecision decision = TierSelector.decide(policy, request, Tier.fromHeader(tierHeader));
+                    metricsPort.recordTierDecision(request.model(), decision);
+                    return new TierRouting(request.model(), decision);
+                });
+    }
+
+    private static ResponseEntity<Object> attachTierHeaders(ResponseEntity<Object> response, TierRouting tiering) {
+        if (tiering == null) {
+            return response;
+        }
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header(TIER_HEADER, tiering.decision().effective().label())
+                .header(TIER_CLASSIFIED_HEADER, tiering.decision().classified().label())
+                .body(response.getBody());
     }
 
     private ResponseEntity<Object> attachPromptVersionHeader(ResponseEntity<Object> response, PromptVersion version) {
@@ -391,7 +431,15 @@ public class ChatCompletionController {
         }
     }
 
-    private record CacheLookup(String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching) {
+    private record CacheLookup(
+            String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching, Optional<TierRouting> tier) {
+        CacheLookup(String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching) {
+            this(namespace, decision, routeCache, matching, Optional.empty());
+        }
+
+        CacheLookup withTier(Optional<TierRouting> tiering) {
+            return new CacheLookup(namespace, decision, routeCache, matching, tiering);
+        }
     }
 
     /**
@@ -633,8 +681,8 @@ public class ChatCompletionController {
         long totalMs = elapsedMillis(requestStartNanos);
         CostOutcome cost = recordObservability(
                 session, domainRequest, key, null, cacheHeaderValue, true, similarity,
-                inputTokens, outputTokens, totalMs, totalMs, 1, List.of(),
-                "OK", null);
+                Usage.of((int) inputTokens, (int) outputTokens), totalMs, totalMs, 1, List.of(),
+                "OK", null, null, List.of(), genAiTelemetry::record, cacheLookup.tier());
 
         if (!streaming) {
             ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -749,7 +797,7 @@ public class ChatCompletionController {
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
                         usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, completion.response(),
-                        finishReasons(completion.response()), span);
+                        finishReasons(completion.response()), span, cacheLookup.tier());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(COST_HEADER, cost.costUsd().toPlainString())
@@ -776,7 +824,7 @@ public class ChatCompletionController {
                         error.message(),
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                        Usage.of(0, 0), totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span);
+                        Usage.of(0, 0), totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier());
                 var builder = ResponseEntity.status(status)
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()))
@@ -860,7 +908,7 @@ public class ChatCompletionController {
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                Usage.of(0, 0), totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span);
+                Usage.of(0, 0), totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -901,7 +949,7 @@ public class ChatCompletionController {
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
             CostOutcome outcome = recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
                     StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null, null,
-                    Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span);
+                    Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier());
             settled.set(outcome);
             return outcome;
         };
@@ -1034,7 +1082,7 @@ public class ChatCompletionController {
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
         return recordObservability(session, domainRequest, key, servedByProvider, cacheOutcomeLabel, isCacheHit, similarity,
                 Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null,
-                List.of(), genAiTelemetry::record);
+                List.of(), genAiTelemetry::record, Optional.empty());
     }
 
     private CostOutcome recordObservability(
@@ -1042,7 +1090,9 @@ public class ChatCompletionController {
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             Usage usage, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode,
-            ChatCompletionResponse response, List<String> finishReasons, GenAiTelemetryPort.GenAiSpan span) {
+            ChatCompletionResponse response, List<String> finishReasons, GenAiTelemetryPort.GenAiSpan span,
+            Optional<TierRouting> tier) {
+        String routeAlias = tier.map(TierRouting::routeAlias).orElse(domainRequest.model());
         long inputTokens = usage.promptTokens();
         long outputTokens = usage.completionTokens();
 
@@ -1069,18 +1119,20 @@ public class ChatCompletionController {
         String apiKeyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
 
         RequestLogEntry entry = new RequestLogEntry(
-                UUID.randomUUID(), apiKeyId, null, domainRequest.model(), attributedProvider, upstreamModel,
+                UUID.randomUUID(), apiKeyId, null, routeAlias, attributedProvider, upstreamModel,
                 null, null, domainRequest.stream(), cacheOutcomeLabel, similarity,
                 (int) inputTokens, (int) outputTokens, costUsd, savedUsd,
                 (int) ttfbMs, (int) totalMs, attemptCount, failoverChain,
                 status, errorCode, Instant.now(),
                 session.sessionIdIfAny().map(SessionId::value).orElse(null),
-                SessionGate.toolCallNames(domainRequest.messages()));
+                SessionGate.toolCallNames(domainRequest.messages()),
+                tier.map(t -> t.decision().effective().label()).orElse(null),
+                tier.map(t -> t.decision().classified().label()).orElse(null));
         requestLogPort.log(entry);
         auditExport.export(entry, new RequestContent(inputContent(domainRequest), outputContent(response)));
 
         metricsPort.recordRequest(new RequestMetrics(
-                attributedProvider, upstreamModel, domainRequest.model(), apiKeyTag,
+                attributedProvider, upstreamModel, routeAlias, apiKeyTag,
                 cacheOutcomeLabel, status, totalMs, inputTokens, outputTokens, costUsd.doubleValue(), savedUsd.doubleValue(),
                 usage.cacheWriteTokens(), usage.cacheReadTokens(), providerCacheSavedUsd.doubleValue()));
 
