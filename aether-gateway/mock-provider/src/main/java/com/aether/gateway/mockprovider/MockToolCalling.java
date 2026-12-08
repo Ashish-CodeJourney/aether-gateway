@@ -26,6 +26,10 @@ public final class MockToolCalling {
         return Optional.of(new Call("call_mock_0", offeredToolNames.getFirst(), "{\"location\":\"mock-city\"}"));
     }
 
+    public static String replyToAttachments(String model, int attachmentCount) {
+        return "Mock response for model " + model + " seeing " + attachmentCount + " attachment(s)";
+    }
+
     public static String replyToToolResult(String model, String toolCallId, String result) {
         return "Mock response for model " + model + " using tool result for " + toolCallId + ": " + result;
     }
