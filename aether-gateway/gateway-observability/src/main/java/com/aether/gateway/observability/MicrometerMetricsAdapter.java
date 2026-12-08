@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.mcp.McpCallOutcome;
 import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.domain.pii.PiiMode;
 import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.domain.tiering.TierDecision;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
@@ -144,6 +145,17 @@ public class MicrometerMetricsAdapter implements MetricsPort {
         Counter.builder("aether_gateway_unpriced_requests_total")
                 .tag("provider", nullToUnknown(provider))
                 .tag("model", nullToUnknown(model))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void recordTierDecision(String routeAlias, TierDecision decision) {
+        Counter.builder("aether_gateway_tier_decisions_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .tag("classified", decision.classified().label())
+                .tag("tier", decision.effective().label())
+                .tag("source", decision.source().label())
                 .register(registry)
                 .increment();
     }

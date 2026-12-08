@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.mcp.McpCallOutcome;
 import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.domain.pii.PiiMode;
+import com.aether.gateway.core.domain.tiering.TierDecision;
 
 import java.time.Duration;
 import java.util.Map;
@@ -27,4 +28,8 @@ public interface MetricsPort {
     void recordPiiDetections(Map<PiiCategory, Long> detections, PiiMode action);
 
     void recordMcpToolCall(String server, String tool, McpCallOutcome outcome, Duration duration);
+
+    /** Issue #28: one tiered-route decision, including shadow-mode ones that were recorded but not acted on. */
+    default void recordTierDecision(String routeAlias, TierDecision decision) {
+    }
 }
