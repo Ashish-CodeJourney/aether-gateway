@@ -34,6 +34,10 @@ public interface MetricsPort {
     default void recordTierDecision(String routeAlias, TierDecision decision) {
     }
 
+    /** Issue #29: one request assigned to an arm of an A/B route. */
+    default void recordAbAssignment(String routeAlias, String arm) {
+    }
+
     /** Issue #35: bytes of older bulky content a key's trim-mode payload limits replaced with placeholders. */
     default void recordPayloadTrimmed(long bytes) {
     }

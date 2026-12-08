@@ -22,5 +22,6 @@ public record RequestLogEntryDto(
         String errorCode,
         Instant createdAt,
         String tier,
-        String tierClassified) {
+        String tierClassified,
+        String abArm) {
 }

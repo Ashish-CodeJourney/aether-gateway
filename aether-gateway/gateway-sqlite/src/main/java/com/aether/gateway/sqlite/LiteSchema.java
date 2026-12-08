@@ -184,6 +184,9 @@ public final class LiteSchema {
                         created_at        TEXT NOT NULL
                     );
                     CREATE INDEX batch_job_key_created ON batch_job (api_key_id, created_at);
+                    """),
+            new SqliteMigration(14, """
+                    ALTER TABLE request_log ADD COLUMN ab_arm TEXT;
                     """));
 
     private LiteSchema() {
