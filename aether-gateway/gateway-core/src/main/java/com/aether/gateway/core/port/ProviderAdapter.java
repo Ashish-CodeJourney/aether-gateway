@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 
+import java.util.OptionalInt;
 import java.util.concurrent.Flow;
 
 /**
@@ -33,5 +34,14 @@ public interface ProviderAdapter {
      */
     default EmbeddingOutcome embed(EmbeddingRequest request) {
         return EmbeddingOutcome.unsupportedBy(providerName());
+    }
+
+    /**
+     * The provider's own count of the request's input tokens. Empty when
+     * the provider has no counting API or the call failed for any reason;
+     * counting is advisory, so failure is never an error to the caller.
+     */
+    default OptionalInt countInputTokens(ChatCompletionRequest request) {
+        return OptionalInt.empty();
     }
 }
