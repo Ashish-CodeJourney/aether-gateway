@@ -136,4 +136,16 @@ class PiiShieldTest {
 
         assertThat(PiiShield.screen(request, PiiPolicy.OFF)).isEqualTo(new PiiScreening.Passed<>(request, PiiVault.EMPTY, Map.of()));
     }
+
+    @Test
+    void redactScansTextOnlyAndPassesAttachmentsThroughUnscanned() {
+        var image = com.aether.gateway.core.domain.Attachment.inline(
+                com.aether.gateway.core.domain.Attachment.Kind.IMAGE, "image/png", "iVBORw0KGgo=");
+        var request = chat(new ChatMessage("user", "I am a@b.io").withAttachments(List.of(image)));
+
+        var passed = (PiiScreening.Passed<ChatCompletionRequest>) PiiShield.screen(request, PiiPolicy.of(PiiMode.REDACT));
+
+        assertThat(passed.request().messages().getFirst().content()).isEqualTo("I am [EMAIL_1]");
+        assertThat(passed.request().messages().getFirst().attachments()).containsExactly(image);
+    }
 }

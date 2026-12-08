@@ -58,4 +58,24 @@ class TokenEstimatorTest {
 
         assertThat(estimate).isEqualTo(10 + 500 + 2048);
     }
+
+    @Test
+    void eachImageReservesAWorstCaseImageCost() {
+        var image = Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.jpg");
+        var request = new ChatCompletionRequest("mock", List.of(
+                new ChatMessage("user", "a".repeat(40)).withAttachments(List.of(image, image))), false);
+
+        assertThat(estimator.estimatePessimisticTotal(request))
+                .isEqualTo(10 + 2 * TokenEstimator.TOKENS_PER_IMAGE + 500);
+    }
+
+    @Test
+    void aDocumentReservesPerStartedHundredKilobytes() {
+        var pdf = Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "A".repeat(140_000));
+        var request = new ChatCompletionRequest("mock", List.of(
+                new ChatMessage("user", "a".repeat(40)).withAttachments(List.of(pdf))), false);
+
+        assertThat(estimator.estimatePessimisticTotal(request))
+                .isEqualTo(10 + 2 * TokenEstimator.TOKENS_PER_DOCUMENT_CHUNK + 500);
+    }
 }
