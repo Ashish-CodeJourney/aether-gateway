@@ -41,6 +41,8 @@ import com.aether.gateway.core.port.SessionGuardPort;
 import com.aether.gateway.core.port.SessionLimitsPort;
 import com.aether.gateway.quota.RedisTokenBucket;
 import com.aether.gateway.registry.JdbcPromptRegistry;
+import com.aether.gateway.registry.JdbcEvaluationStore;
+import com.aether.gateway.core.port.EvaluationStorePort;
 import com.aether.gateway.router.resilience.BreakerHintGateway;
 import com.aether.gateway.router.resilience.RedisBreakerHintGateway;
 import org.springframework.beans.factory.annotation.Value;
@@ -210,5 +212,11 @@ public class FullModeInfrastructureConfig {
     @Bean
     public PromptRegistryPort promptRegistryPort(JdbcClient jdbcClient) {
         return new JdbcPromptRegistry(jdbcClient);
+    }
+
+    // Issue #30: evaluation suites and runs (V18).
+    @Bean
+    public EvaluationStorePort evaluationStorePort(JdbcClient jdbcClient) {
+        return new JdbcEvaluationStore(jdbcClient);
     }
 }

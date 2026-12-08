@@ -20,7 +20,9 @@ import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteApiKeyStore;
 import com.aether.gateway.quota.sqlite.SqliteBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteQuotaAdapter;
+import com.aether.gateway.registry.inmemory.InMemoryEvaluationStore;
 import com.aether.gateway.registry.inmemory.InMemoryPromptRegistry;
+import com.aether.gateway.registry.sqlite.SqliteEvaluationStore;
 import com.aether.gateway.registry.sqlite.SqlitePromptRegistry;
 import com.aether.gateway.sqlite.LiteSchema;
 import com.aether.gateway.sqlite.SqliteDatabase;
@@ -123,6 +125,11 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
+        public InMemoryEvaluationStore inMemoryEvaluationStore() {
+            return new InMemoryEvaluationStore();
+        }
+
+        @Bean
         public InMemoryRequestLog inMemoryRequestLog(@Value("${aether.lite.request-log.capacity:10000}") int capacity) {
             return new InMemoryRequestLog(capacity);
         }
@@ -187,6 +194,11 @@ public class LiteModeInfrastructureConfig {
         @Bean
         public SqlitePromptRegistry sqlitePromptRegistry(SqliteDatabase liteDatabase, InstantSource liteModeClock) {
             return new SqlitePromptRegistry(liteDatabase, liteModeClock);
+        }
+
+        @Bean
+        public SqliteEvaluationStore sqliteEvaluationStore(SqliteDatabase liteDatabase) {
+            return new SqliteEvaluationStore(liteDatabase);
         }
 
         @Bean
