@@ -18,17 +18,24 @@ public final class AnthropicStreamTranslation {
     private AnthropicStreamTranslation() {
     }
 
-    public record State(int nextIndex, boolean blockOpen, String finishReason, int inputTokens, int outputTokens) {
+    public record State(int nextIndex, boolean blockOpen, String finishReason, int inputTokens, int outputTokens, JsonNode aether) {
         static State initial() {
-            return new State(0, false, null, 0, 0);
+            return new State(0, false, null, 0, 0, null);
         }
 
         State withBlock(int index, boolean open) {
-            return new State(index, open, finishReason, inputTokens, outputTokens);
+            return new State(index, open, finishReason, inputTokens, outputTokens, aether);
         }
 
         State withFinishReason(String reason) {
-            return new State(nextIndex, blockOpen, reason, inputTokens, outputTokens);
+            return new State(nextIndex, blockOpen, reason, inputTokens, outputTokens, aether);
+        }
+
+        State withAether(JsonNode summary) {
+            if (summary.isMissingNode() || summary.isNull()) {
+                return this;
+            }
+            return new State(nextIndex, blockOpen, finishReason, inputTokens, outputTokens, summary);
         }
 
         State withUsage(JsonNode usage) {
@@ -36,7 +43,7 @@ public final class AnthropicStreamTranslation {
                 return this;
             }
             return new State(nextIndex, blockOpen, finishReason,
-                    usage.path("prompt_tokens").asInt(inputTokens), usage.path("completion_tokens").asInt(outputTokens));
+                    usage.path("prompt_tokens").asInt(inputTokens), usage.path("completion_tokens").asInt(outputTokens), aether);
         }
 
         int openIndex() {
@@ -72,7 +79,7 @@ public final class AnthropicStreamTranslation {
         }
         JsonNode choice = chunk.path("choices").path(0);
         String finishReason = choice.path("finish_reason").asString(null);
-        State withUsage = state.withUsage(chunk.path("usage"));
+        State withUsage = state.withUsage(chunk.path("usage")).withAether(chunk.path("aether"));
         State withFinish = finishReason == null ? withUsage : withUsage.withFinishReason(finishReason);
         Step afterText = textDelta(withFinish, choice.path("delta").path("content").asString(""));
         return choice.path("delta").path("tool_calls").valueStream()
@@ -134,6 +141,9 @@ public final class AnthropicStreamTranslation {
         messageDelta.set("usage", NODES.objectNode()
                 .put("input_tokens", state.inputTokens())
                 .put("output_tokens", state.outputTokens()));
+        if (state.aether() != null) {
+            messageDelta.set("aether", state.aether());
+        }
         return new Step(closed.state(), concat(closed.events(), List.of(event(messageDelta), event(typed("message_stop")))));
     }
 
