@@ -108,6 +108,38 @@ public class AgentSessionSteps {
         lastTurn = sendTurn(sessionId, body);
     }
 
+    @When("the agent streams a turn in session {string}")
+    public void theAgentStreamsATurn(String sessionId) throws Exception {
+        lastTurn = sendTurn(sessionId, """
+                {"model": "mock", "messages": [{"role": "user", "content": "plan the next step"}], "stream": true}
+                """);
+    }
+
+    private JsonNode streamedCostSummary() {
+        return lastTurn.body().lines()
+                .filter(line -> line.startsWith("data:"))
+                .map(line -> line.substring("data:".length()).trim())
+                .filter(data -> !data.equals("[DONE]"))
+                .map(JSON::readTree)
+                .filter(chunk -> chunk.has("aether"))
+                .reduce((first, second) -> second)
+                .map(chunk -> chunk.get("aether"))
+                .orElseThrow(() -> new AssertionError("no aether cost summary in " + lastTurn.body()));
+    }
+
+    @Then("the streamed turn ends with a cost summary before the end-of-stream marker")
+    public void theStreamedTurnEndsWithACostSummary() {
+        assertThat(lastTurn.statusCode()).as(lastTurn.body()).isEqualTo(200);
+        String body = lastTurn.body();
+        assertThat(body.indexOf("\"aether\"")).isPositive().isLessThan(body.indexOf("[DONE]"));
+        assertThat(streamedCostSummary().get("cost_usd").decimalValue()).isPositive();
+    }
+
+    @Then("the streamed turn's session cost is greater than the first turn's")
+    public void theStreamedTurnsSessionCostIsGreater() {
+        assertThat(streamedCostSummary().get("session_cost_usd").decimalValue()).isGreaterThan(sessionCostOf(turns.get(0)));
+    }
+
     @Then("every turn succeeds")
     public void everyTurnSucceeds() {
         assertThat(turns).allSatisfy(turn -> assertThat(turn.statusCode()).as(turn.body()).isEqualTo(200));

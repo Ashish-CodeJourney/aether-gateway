@@ -13,6 +13,14 @@ Feature: Agent session tracing and runaway guards
     And the operator sees session "trace-run-1" with 2 turns and the cost the agent was told
     And the session timeline for "trace-run-1" lists 2 requests for model "mock" in order
 
+  @m11 @sessions @streaming
+  Scenario: A streamed turn ends with its cost and the session's running cost
+    Given an API key for agent sessions
+    When the agent sends 1 turns in session "stream-run-1"
+    And the agent streams a turn in session "stream-run-1"
+    Then the streamed turn ends with a cost summary before the end-of-stream marker
+    And the streamed turn's session cost is greater than the first turn's
+
   @m11 @sessions
   Scenario: A malformed session id is refused
     Given an API key for agent sessions
