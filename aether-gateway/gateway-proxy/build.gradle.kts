@@ -39,6 +39,19 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+tasks.test {
+    inputs.files(
+        rootProject.file("../docs/usage.md"),
+        rootProject.file("../docs/configuration.md"),
+        rootProject.file("../docs-site/astro.config.mjs"),
+    )
+        .withPropertyName("documentationReferences")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootProject.file("../docs-site/src/content/docs"))
+        .withPropertyName("docsSitePages")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 springBoot {
     mainClass.set("com.aether.gateway.proxy.AetherGatewayApplication")
 }
