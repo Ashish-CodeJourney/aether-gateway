@@ -2,6 +2,8 @@ package com.aether.gateway.admin.web;
 
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.PromptVersion;
+import com.aether.gateway.core.domain.eval.PromotionGate;
+import com.aether.gateway.core.port.EvaluationStorePort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -24,10 +26,12 @@ public class PromptAdminController {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final PromptRegistryPort promptRegistryPort;
+    private final EvaluationStorePort evaluationStore;
     private final Scheduler virtualThreadScheduler;
 
-    public PromptAdminController(PromptRegistryPort promptRegistryPort, Scheduler virtualThreadScheduler) {
+    public PromptAdminController(PromptRegistryPort promptRegistryPort, EvaluationStorePort evaluationStore, Scheduler virtualThreadScheduler) {
         this.promptRegistryPort = promptRegistryPort;
+        this.evaluationStore = evaluationStore;
         this.virtualThreadScheduler = virtualThreadScheduler;
     }
 
@@ -55,9 +59,18 @@ public class PromptAdminController {
     @PutMapping("/admin/prompts/{name}/aliases/{alias}")
     public Mono<ResponseEntity<Object>> setAlias(
             @PathVariable("name") String name, @PathVariable("alias") String alias, @RequestBody SetAliasRequestDto request) {
-        return Mono.fromRunnable(() -> promptRegistryPort.setAlias(name, alias, request.version()))
-                .subscribeOn(virtualThreadScheduler)
-                .then(Mono.just(ResponseEntity.ok().<Object>build()));
+        return Mono.fromCallable(() -> {
+                    var refusal = PromotionGate.refusal(
+                            evaluationStore.findSuite(name),
+                            evaluationStore.runs(name, request.version()).stream().findFirst(),
+                            request.version());
+                    if (refusal.isPresent()) {
+                        return PromptEvaluationAdminController.problem(HttpStatus.CONFLICT, "evaluation_gate_failed", refusal.get());
+                    }
+                    promptRegistryPort.setAlias(name, alias, request.version());
+                    return ResponseEntity.ok().<Object>build();
+                })
+                .subscribeOn(virtualThreadScheduler);
     }
 
     private ResponseEntity<Object> toResponse(PromptVersion version) {
