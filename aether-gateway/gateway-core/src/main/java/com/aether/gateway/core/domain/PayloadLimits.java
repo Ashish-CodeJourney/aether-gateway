@@ -99,7 +99,7 @@ public record PayloadLimits(Integer maxToolResultBytes, Integer maxMessages, Ove
             return message;
         }
         return new ChatMessage(message.role(), placeholder, message.toolCalls(), message.toolCallId(),
-                message.cacheControl(), message.thinkingBlocks());
+                message.cacheControl(), message.thinkingBlocks(), message.attachments());
     }
 
     private static boolean isToolResult(ChatMessage message) {
