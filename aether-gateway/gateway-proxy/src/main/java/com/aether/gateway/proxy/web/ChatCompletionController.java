@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.PayloadOutcome;
 import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.CacheDecision;
 import com.aether.gateway.core.domain.CacheMatching;
@@ -46,6 +47,7 @@ import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.port.PayloadLimitsPort;
 import com.aether.gateway.core.port.GenAiTelemetryPort;
 import com.aether.gateway.core.domain.GenAiOperation;
 import com.aether.gateway.core.port.PiiPolicyLookupPort;
@@ -123,6 +125,7 @@ public class ChatCompletionController {
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
     private static final String TIER_HEADER = "X-Aether-Tier";
     private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
+    private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -151,6 +154,7 @@ public class ChatCompletionController {
     private final SessionGate sessionGate;
     private final GenAiTelemetryPort genAiTelemetry;
     private final AuditExportPort auditExport;
+    private final PayloadLimitsPort payloadLimitsPort;
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -201,6 +205,32 @@ public class ChatCompletionController {
                 virtualThreadScheduler, allowAnonymous, defaultCacheThreshold, sessionGate, genAiTelemetry, AuditExportPort.NOOP);
     }
 
+    public ChatCompletionController(
+            ChatCompletionUseCase chatCompletionUseCase,
+            ChatStreamUseCase chatStreamUseCase,
+            ApiKeyLookupPort apiKeyLookupPort,
+            QuotaPort quotaPort,
+            IpRateLimitPort ipRateLimitPort,
+            TokenEstimator tokenEstimator,
+            CachePort cachePort,
+            RoutingSource routingSource,
+            MetricsPort metricsPort,
+            RequestLogPort requestLogPort,
+            CostModelPort costModelPort,
+            PromptRegistryPort promptRegistryPort,
+            PiiPolicyLookupPort piiPolicyLookupPort,
+            ChatCompletionDtoMapper mapper,
+            Scheduler virtualThreadScheduler,
+            boolean allowAnonymous,
+            double defaultCacheThreshold,
+            SessionGate sessionGate,
+            GenAiTelemetryPort genAiTelemetry,
+            AuditExportPort auditExport) {
+        this(chatCompletionUseCase, chatStreamUseCase, apiKeyLookupPort, quotaPort, ipRateLimitPort, tokenEstimator,
+                cachePort, routingSource, metricsPort, requestLogPort, costModelPort, promptRegistryPort, piiPolicyLookupPort, mapper,
+                virtualThreadScheduler, allowAnonymous, defaultCacheThreshold, sessionGate, genAiTelemetry, auditExport, PayloadLimitsPort.NONE);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -222,7 +252,9 @@ public class ChatCompletionController {
             @Value("${aether.cache.default-threshold:0.94}") double defaultCacheThreshold,
             SessionGate sessionGate,
             GenAiTelemetryPort genAiTelemetry,
-            AuditExportPort auditExport) {
+            AuditExportPort auditExport,
+            PayloadLimitsPort payloadLimitsPort) {
+        this.payloadLimitsPort = payloadLimitsPort;
         this.genAiTelemetry = genAiTelemetry;
         this.auditExport = auditExport;
         this.chatCompletionUseCase = chatCompletionUseCase;
@@ -275,22 +307,34 @@ public class ChatCompletionController {
         // so no cross-request state leaks between concurrent requests.
         java.util.concurrent.atomic.AtomicReference<PromptVersion> resolvedPromptVersion = new java.util.concurrent.atomic.AtomicReference<>();
         AtomicReference<TierRouting> resolvedTier = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
                     ChatCompletionRequest requested = mapper.toDomain(effectiveDto);
                     Optional<TierRouting> tiering = tierRoutingFor(requested, tierHeader);
                     tiering.ifPresent(resolvedTier::set);
-                    ChatCompletionRequest domainRequest = tiering
+                    ChatCompletionRequest mappedRequest = tiering
                             .map(t -> requested.withModel(t.decision().targetAlias()))
                             .orElse(requested);
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
+                    Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
+                    PayloadOutcome payload = payloadLimitsPort.limitsFor(resolvedKey.map(ApiKeyContext::keyId).orElse(null)).apply(mappedRequest);
+                    if (payload instanceof PayloadOutcome.Exceeded exceeded) {
+                        return Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, exceeded.errorCode(), exceeded.message()));
+                    }
+                    PayloadOutcome.Within within = (PayloadOutcome.Within) payload;
+                    trimmedBytes.set(within.trimmedBytes());
+                    if (within.trimmedBytes() > 0) {
+                        metricsPort.recordPayloadTrimmed(within.trimmedBytes());
+                    }
+                    ChatCompletionRequest domainRequest = within.request();
                     // Validated before any quota is reserved, so a rejected
                     // header never leaves a reservation behind.
                     RouteCacheConfig routeCache = routeCacheFor(domainRequest);
                     CacheMatching cacheMatching = CacheMatching.forRoute(
                             routeCache, CacheThresholdGate.effectiveThreshold(routeCache, defaultCacheThreshold, thresholdHeader));
-                    return Mono.fromCallable(() -> checkQuota(authorization, clientIp, domainRequest, sessionId))
+                    return Mono.fromCallable(() -> checkQuota(resolvedKey, clientIp, domainRequest, sessionId))
                             .subscribeOn(virtualThreadScheduler)
                             .flatMap(quotaOutcome -> Mono
                                     .fromCallable(() -> screenForPii(quotaOutcome, domainRequest))
@@ -307,6 +351,7 @@ public class ChatCompletionController {
                 })
                 .map(response -> attachPromptVersionHeader(response, resolvedPromptVersion.get()))
                 .map(response -> attachTierHeaders(response, resolvedTier.get()))
+                .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .onErrorResume(InvalidSessionIdException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_session_id", e.getMessage())))
                 .onErrorResume(PromptNotFoundException.class,
@@ -361,6 +406,16 @@ public class ChatCompletionController {
                 .headers(response.getHeaders())
                 .header(TIER_HEADER, tiering.decision().effective().label())
                 .header(TIER_CLASSIFIED_HEADER, tiering.decision().classified().label())
+                .body(response.getBody());
+    }
+
+    private static ResponseEntity<Object> attachTrimmedBytesHeader(ResponseEntity<Object> response, long trimmedBytes) {
+        if (trimmedBytes == 0) {
+            return response;
+        }
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header(TRIMMED_BYTES_HEADER, String.valueOf(trimmedBytes))
                 .body(response.getBody());
     }
 
@@ -455,15 +510,19 @@ public class ChatCompletionController {
                 ? remoteAddress.getAddress().getHostAddress() : "unknown";
     }
 
-    private QuotaOutcome checkQuota(String authorization, String clientIp, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId) {
+    private Optional<ApiKeyContext> resolveKey(String authorization) {
         if (authorization == null || authorization.isBlank()) {
-            return anonymousOutcome(clientIp, sessionId);
+            return Optional.empty();
         }
         String rawKey = authorization.startsWith("Bearer ") ? authorization.substring(7) : authorization;
-        ApiKeyContext key = apiKeyLookupPort.findByRawKey(rawKey).orElse(null);
-        if (key == null) {
+        return apiKeyLookupPort.findByRawKey(rawKey);
+    }
+
+    private QuotaOutcome checkQuota(Optional<ApiKeyContext> resolvedKey, String clientIp, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId) {
+        if (resolvedKey.isEmpty()) {
             return anonymousOutcome(clientIp, sessionId);
         }
+        ApiKeyContext key = resolvedKey.get();
         key.requireThinkingWithinCap(domainRequest.thinking());
         return checkQuotaForKey(key, domainRequest, sessionId);
     }
