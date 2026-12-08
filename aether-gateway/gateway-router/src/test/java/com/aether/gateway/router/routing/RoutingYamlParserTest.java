@@ -89,7 +89,7 @@ class RoutingYamlParserTest {
         assertThat(provider.type()).isEqualTo("bedrock-converse");
         assertThat(provider.baseUrl()).isEqualTo("https://bedrock-runtime.us-west-2.amazonaws.com");
         assertThat(provider.cloud()).isEqualTo(new CloudSettings(
-                "us-west-2", null, "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", null));
+                "us-west-2", null, "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", null, null));
     }
 
     @Test
