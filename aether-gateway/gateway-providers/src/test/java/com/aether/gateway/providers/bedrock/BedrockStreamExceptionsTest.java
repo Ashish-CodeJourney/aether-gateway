@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.sigv4.AwsCredentials;
+import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,7 @@ class BedrockStreamExceptionsTest {
         try (var server = new okhttp3.mockwebserver.MockWebServer()) {
             server.enqueue(new okhttp3.mockwebserver.MockResponse().setResponseCode(500));
             var adapter = new BedrockAdapter(
-                    new BedrockSettings("b", server.url("/proxy/").toString(), "us-east-1", new AwsCredentials("a", "s", null), 10),
+                    new BedrockSettings("b", server.url("/proxy/").toString(), "us-east-1", AwsCredentialsProvider.fixed(new AwsCredentials("a", "s", null)), 10),
                     Clock.systemUTC(), org.springframework.web.client.RestClient.builder(),
                     org.springframework.web.reactive.function.client.WebClient.builder());
 
