@@ -124,6 +124,32 @@ public final class LiteSchema {
                     """),
             new SqliteMigration(9, """
                     ALTER TABLE api_key ADD COLUMN max_reasoning_budget_tokens INTEGER;
+                    """),
+            new SqliteMigration(10, """
+                    CREATE TABLE mcp_server (
+                        name           TEXT PRIMARY KEY,
+                        url            TEXT NOT NULL,
+                        credential_env TEXT,
+                        created_at     TEXT NOT NULL
+                    );
+                    CREATE TABLE api_key_mcp_access (
+                        api_key_id  TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
+                        server_name TEXT NOT NULL,
+                        tools       TEXT NOT NULL,
+                        PRIMARY KEY (api_key_id, server_name)
+                    );
+                    CREATE TABLE mcp_tool_call (
+                        sequence         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id               TEXT NOT NULL,
+                        api_key_id       TEXT,
+                        server_name      TEXT NOT NULL,
+                        tool_name        TEXT NOT NULL,
+                        arguments_sha256 TEXT NOT NULL,
+                        duration_ms      INTEGER NOT NULL,
+                        outcome          TEXT NOT NULL,
+                        session_id       TEXT,
+                        created_at       TEXT NOT NULL
+                    );
                     """));
 
     private LiteSchema() {
