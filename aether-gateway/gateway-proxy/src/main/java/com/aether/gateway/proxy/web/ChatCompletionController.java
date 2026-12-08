@@ -42,6 +42,9 @@ import com.aether.gateway.core.domain.injection.ToolResultScreener;
 import com.aether.gateway.core.domain.injection.ToolResultScreening;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
 import com.aether.gateway.core.port.PromptInjectionDetectorPort;
+import com.aether.gateway.core.domain.policy.PolicyDecision;
+import com.aether.gateway.core.domain.policy.PolicyRequest;
+import com.aether.gateway.core.port.PolicyPort;
 import com.aether.gateway.core.port.ToolResultPolicyLookupPort;
 import com.aether.gateway.core.domain.pii.PiiScreening;
 import com.aether.gateway.core.domain.pii.PiiShield;
@@ -135,6 +138,8 @@ public class ChatCompletionController {
     private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
     private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
+    private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
+    private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -164,6 +169,7 @@ public class ChatCompletionController {
     private final GenAiTelemetryPort genAiTelemetry;
     private final AuditExportPort auditExport;
     private final PayloadLimitsPort payloadLimitsPort;
+    private PolicyPort policies = PolicyPort.NONE;
     private AttachmentLimit attachmentLimit = new AttachmentLimit(AttachmentLimit.DEFAULT_MAX_BYTES);
     private ToolResultPolicyLookupPort toolResultPolicy = ToolResultPolicyLookupPort.OFF;
     private PromptInjectionDetectorPort injectionDetector = new HeuristicInjectionDetector();
@@ -299,6 +305,11 @@ public class ChatCompletionController {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicies(PolicyPort policies) {
+        this.policies = policies;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setToolResultScreening(ToolResultPolicyLookupPort policy, PromptInjectionDetectorPort detector) {
         this.toolResultPolicy = policy;
         this.injectionDetector = detector;
@@ -336,6 +347,7 @@ public class ChatCompletionController {
         AtomicReference<TierRouting> resolvedTier = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
+        AtomicReference<String> policyDryRunRule = new AtomicReference<>();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
@@ -347,6 +359,13 @@ public class ChatCompletionController {
                             .orElse(requested);
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
+                    PolicyDecision policy = evaluatePolicies(resolvedKey, requested, mappedRequest);
+                    if (policy instanceof PolicyDecision.Denied denied) {
+                        return Mono.just(policyDeniedResponse(denied));
+                    }
+                    if (policy instanceof PolicyDecision.WouldDeny wouldDeny) {
+                        policyDryRunRule.set(wouldDeny.ruleId());
+                    }
                     PayloadOutcome payload = payloadLimitsPort.limitsFor(resolvedKey.map(ApiKeyContext::keyId).orElse(null)).apply(mappedRequest);
                     if (payload instanceof PayloadOutcome.Exceeded exceeded) {
                         return Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, exceeded.errorCode(), exceeded.message()));
@@ -391,6 +410,7 @@ public class ChatCompletionController {
                 .map(response -> attachTierHeaders(response, resolvedTier.get()))
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
+                .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
@@ -457,6 +477,45 @@ public class ChatCompletionController {
         return ResponseEntity.status(response.getStatusCode())
                 .headers(response.getHeaders())
                 .header(TRIMMED_BYTES_HEADER, String.valueOf(trimmedBytes))
+                .body(response.getBody());
+    }
+
+    /**
+     * Issue #32: policies see the route alias the client asked for (before
+     * any tier rewrite) and run before quota, so a denied request reserves
+     * nothing. Per-key controls such as PII, payload limits and session
+     * caps still apply to whatever the policies allow.
+     */
+    private PolicyDecision evaluatePolicies(Optional<ApiKeyContext> key, ChatCompletionRequest requested, ChatCompletionRequest effective) {
+        var request = new PolicyRequest(
+                java.util.Set.copyOf(key.map(ApiKeyContext::tags).orElse(List.of())), requested.model(), effective.temperature());
+        PolicyDecision decision = policies.current().evaluate(request);
+        String keyId = key.map(ApiKeyContext::keyId).orElse("anonymous");
+        switch (decision) {
+            case PolicyDecision.Denied denied -> log.warn("policy rule {} denied a request from key {} for route {}: {}",
+                    denied.ruleId(), keyId, request.routeAlias(), denied.reason());
+            case PolicyDecision.WouldDeny wouldDeny -> log.info("policy rule {} would have denied a request from key {} for route {} (dry run): {}",
+                    wouldDeny.ruleId(), keyId, request.routeAlias(), wouldDeny.reason());
+            case PolicyDecision.Allowed allowed -> {
+            }
+        }
+        return decision;
+    }
+
+    private ResponseEntity<Object> policyDeniedResponse(PolicyDecision.Denied denied) {
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/policy_denied", "policy_denied", HttpStatus.FORBIDDEN.value(),
+                "Denied by policy rule '" + denied.ruleId() + "': " + denied.reason(), "/v1/chat/completions");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).header(POLICY_RULE_HEADER, denied.ruleId()).body((Object) body);
+    }
+
+    private static ResponseEntity<Object> attachHeader(ResponseEntity<Object> response, String name, String value) {
+        if (value == null) {
+            return response;
+        }
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header(name, value)
                 .body(response.getBody());
     }
 
