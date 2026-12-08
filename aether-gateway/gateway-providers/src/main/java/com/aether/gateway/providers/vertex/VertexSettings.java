@@ -8,6 +8,7 @@ public record VertexSettings(String providerName, String baseUrl, String project
         if (defaultMaxTokens < 1) {
             throw new IllegalArgumentException("defaultMaxTokens must be at least 1, was " + defaultMaxTokens);
         }
+        publisher = publisher == null ? VertexPublisher.ANTHROPIC : publisher;
         baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
     }
 
@@ -17,6 +18,6 @@ public record VertexSettings(String providerName, String baseUrl, String project
 
     URI modelUri(String model, String method) {
         return URI.create(baseUrl + "/v1/projects/" + project + "/locations/" + region
-                + "/publishers/anthropic/models/" + model + ":" + method);
+                + "/publishers/" + publisher.pathSegment() + "/models/" + model + ":" + method);
     }
 }

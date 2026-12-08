@@ -24,6 +24,7 @@ import com.aether.gateway.providers.vertex.ServiceAccountKey;
 import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
 import com.aether.gateway.providers.vertex.ServiceAccountTokenSource;
 import com.aether.gateway.providers.vertex.VertexAdapter;
+import com.aether.gateway.providers.vertex.VertexPublisher;
 import com.aether.gateway.providers.vertex.VertexSettings;
 import com.aether.gateway.router.routing.CloudSettings;
 import com.aether.gateway.router.routing.ProviderBaseUrlValidator;
@@ -176,7 +177,8 @@ public class GatewayConfig {
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
-                            providerConfig.cloud().region(), anthropicDefaultMaxTokens),
+                            providerConfig.cloud().region(), anthropicDefaultMaxTokens,
+                            VertexPublisher.fromName(providerConfig.cloud().publisher())),
                     vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
             // "openai" is spelled out alongside the generic type so a
             // routing.yaml can name it directly; OpenAI itself speaks

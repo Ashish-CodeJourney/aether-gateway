@@ -1,6 +1,10 @@
 package com.aether.gateway.providers.vertex;
 
+import java.net.URI;
 import java.util.Optional;
+import com.aether.gateway.providers.gemini.GeminiMessages;
+import com.aether.gateway.providers.gemini.wire.WireGeminiRequest;
+import com.aether.gateway.providers.gemini.wire.WireGeminiResponse;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -48,6 +52,9 @@ public class VertexAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
+        if (settings.publisher() == VertexPublisher.GOOGLE) {
+            return invokeGemini(request);
+        }
         Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
         if (unsupportedFormat.isPresent()) {
             return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
@@ -78,6 +85,9 @@ public class VertexAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+        if (settings.publisher() == VertexPublisher.GOOGLE) {
+            return streamGemini(request);
+        }
         Optional<String> unsupportedFormat = AnthropicMessages.unsupportedResponseFormat(request);
         if (unsupportedFormat.isPresent()) {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
@@ -96,6 +106,57 @@ public class VertexAdapter implements ProviderAdapter {
                         }))
                 .map(sse -> AnthropicMessages.mapper().readValue(sse.data(), WireAnthropicStreamEvent.class));
         var chunks = AnthropicStreamTranslation.chunks(events, settings.providerName() + "-" + System.nanoTime());
+        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+    }
+
+    private ProviderResponse invokeGemini(ChatCompletionRequest request) {
+        WireGeminiRequest wireRequest;
+        String token;
+        try {
+            wireRequest = GeminiMessages.toWireRequest(request);
+            token = accessToken();
+        } catch (ProviderStreamException e) {
+            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+        }
+        try {
+            byte[] responseBody = restClient.post()
+                    .uri(settings.modelUri(request.model(), "generateContent"))
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(GeminiMessages.mapper().writeValueAsBytes(wireRequest))
+                    .retrieve()
+                    .body(byte[].class);
+            WireGeminiResponse wire = GeminiMessages.mapper().readValue(responseBody, WireGeminiResponse.class);
+            return new ProviderResponse.Completion(GeminiMessages.toDomainResponse(settings.providerName(), request.model(), wire));
+        } catch (HttpStatusCodeException e) {
+            int status = e.getStatusCode().value();
+            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, GeminiMessages.isRetryable(status));
+        } catch (RestClientException e) {
+            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+        }
+    }
+
+    private Flow.Publisher<ProviderResponse.StreamChunk> streamGemini(ChatCompletionRequest request) {
+        WireGeminiRequest wireRequest;
+        try {
+            wireRequest = GeminiMessages.toWireRequest(request);
+        } catch (ProviderStreamException e) {
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
+        }
+        byte[] body = GeminiMessages.mapper().writeValueAsBytes(wireRequest);
+        Flux<WireGeminiResponse> responses = Mono.fromCallable(this::accessToken)
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(token -> webClient.post()
+                        .uri(URI.create(settings.modelUri(request.model(), "streamGenerateContent") + "?alt=sse"))
+                        .headers(headers -> headers.setBearerAuth(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .bodyValue(body)
+                        .retrieve()
+                        .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+                        }))
+                .map(sse -> GeminiMessages.mapper().readValue(sse.data(), WireGeminiResponse.class));
+        var chunks = GeminiMessages.chunks(responses, settings.providerName() + "-" + System.nanoTime());
         return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
     }
 
