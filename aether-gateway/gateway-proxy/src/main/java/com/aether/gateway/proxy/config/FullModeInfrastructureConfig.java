@@ -130,6 +130,17 @@ public class FullModeInfrastructureConfig {
         return new JdbcPayloadLimitsStore(jdbcClient);
     }
 
+    /** Issue #116: spend windows in Redis, so every replica shares one baseline and it survives restarts. */
+    @Bean
+    public com.aether.gateway.core.port.SpendHistoryPort spendHistoryPort(
+            StringRedisTemplate redisTemplate,
+            @org.springframework.beans.factory.annotation.Value("${aether.spend-anomaly.window:PT5M}") java.time.Duration window,
+            @org.springframework.beans.factory.annotation.Value("${aether.spend-anomaly.baseline:PT24H}") java.time.Duration baseline) {
+        return new com.aether.gateway.quota.RedisSpendHistory(redisTemplate,
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.retentionBuckets(window, baseline),
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.bucketWidth());
+    }
+
     @Bean
     public com.aether.gateway.core.port.SpendAnomalyStorePort spendAnomalyStorePort(JdbcClient jdbcClient) {
         return new com.aether.gateway.quota.JdbcSpendAnomalyStore(jdbcClient);

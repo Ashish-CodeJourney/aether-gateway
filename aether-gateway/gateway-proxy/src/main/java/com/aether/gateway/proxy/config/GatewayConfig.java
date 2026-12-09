@@ -405,6 +405,7 @@ public class GatewayConfig {
     @Bean
     public com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor(
             com.aether.gateway.core.port.SpendAnomalyStorePort spendAnomalyStore,
+            ObjectProvider<com.aether.gateway.core.port.SpendHistoryPort> spendHistory,
             List<WebhookTarget> budgetAlertWebhookTargets,
             com.aether.gateway.core.port.MetricsPort metricsPort,
             Clock gatewayClock,
@@ -420,7 +421,9 @@ public class GatewayConfig {
             metricsPort.recordSpendAnomaly(anomaly.action());
             Thread.ofVirtual().name("spend-anomaly-alert").start(() -> webhooks.deliver(anomaly));
         };
-        return new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(spendAnomalyStore, notifier, gatewayClock, window, baseline);
+        return new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(spendAnomalyStore, notifier, gatewayClock, window, baseline,
+                spendHistory.getIfAvailable(() -> new com.aether.gateway.core.domain.anomaly.InMemorySpendHistory(
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.retentionBuckets(window, baseline))));
     }
 
     @Bean
