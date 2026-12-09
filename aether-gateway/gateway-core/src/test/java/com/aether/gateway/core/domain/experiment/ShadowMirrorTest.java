@@ -2,7 +2,6 @@ package com.aether.gateway.core.domain.experiment;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
-import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.ShadowRecordPort;
 import org.junit.jupiter.api.Test;
 
@@ -18,12 +17,21 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
 class ShadowMirrorTest {
 
     private static final Instant NOW = Instant.parse("2026-12-09T15:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+
+    private static final ShadowMirror.Metrics NO_METRICS = new ShadowMirror.Metrics() {
+        @Override
+        public void outcome(String route, String outcome) {
+        }
+
+        @Override
+        public void cost(String route, BigDecimal costUsd) {
+        }
+    };
 
     private record Recording(List<ChatCompletionRequest> calls, ShadowMirror.Caller caller) {
     }
@@ -78,7 +86,7 @@ class ShadowMirrorTest {
     void aMirroredRequestCallsTheCandidateRouteAndRecordsItsOutcome() {
         List<ShadowRecord> saved = new ArrayList<>();
         Recording candidate = answering("four");
-        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), candidate.caller(), Runnable::run, CLOCK, mock(MetricsPort.class));
+        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), candidate.caller(), Runnable::run, CLOCK, NO_METRICS);
 
         mirror.mirror(policy(100, Optional.empty()), primary("r-1"));
 
@@ -104,7 +112,7 @@ class ShadowMirrorTest {
     @Test
     void aboutTheConfiguredShareOfRequestsIsMirrored() {
         List<ShadowRecord> saved = new ArrayList<>();
-        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), answering().caller(), Runnable::run, CLOCK, mock(MetricsPort.class));
+        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), answering().caller(), Runnable::run, CLOCK, NO_METRICS);
 
         IntStream.range(0, 2000).forEach(i -> mirror.mirror(policy(10, Optional.empty()), primary(UUID.randomUUID().toString())));
 
@@ -115,14 +123,24 @@ class ShadowMirrorTest {
     void noCallIsMadeOnceTodaysShadowSpendReachesTheBudget() {
         List<ShadowRecord> saved = new ArrayList<>();
         Recording candidate = answering();
-        MetricsPort metrics = mock(MetricsPort.class);
+        List<String> outcomes = new ArrayList<>();
+        ShadowMirror.Metrics metrics = new ShadowMirror.Metrics() {
+            @Override
+            public void outcome(String route, String outcome) {
+                outcomes.add(route + ":" + outcome);
+            }
+
+            @Override
+            public void cost(String route, BigDecimal costUsd) {
+            }
+        };
         ShadowMirror mirror = new ShadowMirror(storeWithSpend(new BigDecimal("1.00"), saved), candidate.caller(), Runnable::run, CLOCK, metrics);
 
         mirror.mirror(policy(100, Optional.empty()), primary("r-1"));
 
         assertThat(candidate.calls()).isEmpty();
         assertThat(saved).isEmpty();
-        org.mockito.Mockito.verify(metrics).recordShadow("chat", "skipped_budget");
+        assertThat(outcomes).containsExactly("chat:skipped_budget");
     }
 
     @Test
@@ -131,7 +149,7 @@ class ShadowMirrorTest {
         ShadowMirror.Caller failing = request -> {
             throw new IllegalStateException("upstream down");
         };
-        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), failing, Runnable::run, CLOCK, mock(MetricsPort.class));
+        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), failing, Runnable::run, CLOCK, NO_METRICS);
 
         mirror.mirror(policy(100, Optional.empty()), primary("r-1"));
 
@@ -147,7 +165,7 @@ class ShadowMirrorTest {
     void aJudgeRouteScoresTheCandidateAgainstThePrimaryAndItsCostCountsAsShadowSpend() {
         List<ShadowRecord> saved = new ArrayList<>();
         Recording calls = answering("four", "Score: 8");
-        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), calls.caller(), Runnable::run, CLOCK, mock(MetricsPort.class));
+        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), calls.caller(), Runnable::run, CLOCK, NO_METRICS);
 
         mirror.mirror(policy(100, Optional.of("judge")), primary("r-1"));
 
@@ -166,7 +184,7 @@ class ShadowMirrorTest {
     void noJudgeCallIsMadeWhenTheCandidateFailedOrThePrimaryHasNoOutput() {
         List<ShadowRecord> saved = new ArrayList<>();
         Recording calls = answering();
-        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), calls.caller(), Runnable::run, CLOCK, mock(MetricsPort.class));
+        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, saved), calls.caller(), Runnable::run, CLOCK, NO_METRICS);
         ShadowMirror.Primary streamed = new ShadowMirror.Primary("chat", "r-1", primary("r-1").request(), null, 120, null);
 
         mirror.mirror(policy(100, Optional.of("judge")), streamed);
