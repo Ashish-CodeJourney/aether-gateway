@@ -176,6 +176,50 @@ class ChatCompletionControllerReceiptTest {
         assertThat(receipt.get("cache").asString()).isEqualTo("exact");
     }
 
+    private JsonNode receiptInStream(String body) {
+        var json = JsonMapper.builder().build();
+        return java.util.Arrays.stream(body.split("\n"))
+                .map(line -> line.startsWith("data:") ? line.substring(5) : line)
+                .filter(line -> line.contains("\"receipt\""))
+                .map(json::readTree)
+                .map(event -> event.findValue("receipt"))
+                .reduce((first, second) -> second)
+                .orElseThrow();
+    }
+
+    @Test
+    void aStreamedResponsesApiCallCarriesItsReceiptOnTheCompletedEvent() {
+        var controller = controller(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true));
+        String body = WebTestClient.bindToController(new com.aether.gateway.proxy.web.responses.ResponsesController(controller)).build()
+                .post().uri("/v1/responses").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"smart\",\"input\":\"What is the capital of France?\",\"stream\":true}").exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseBody().collectList().block().stream()
+                .collect(java.util.stream.Collectors.joining("\n"));
+
+        JsonNode receipt = receiptInStream(body);
+        assertVerifies(receipt);
+        assertThat(receipt.get("tier").asString()).isEqualTo("cheap");
+    }
+
+    @Test
+    void aStreamedAnthropicMessagesCallCarriesItsReceiptOnTheMessageDelta() {
+        var controller = controller(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true));
+        String body = WebTestClient.bindToController(new com.aether.gateway.proxy.web.anthropic.AnthropicMessagesController(
+                        controller, mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
+                        mock(com.aether.gateway.core.port.TokenCountUseCase.class), new ChatCompletionDtoMapper(), true)).build()
+                .post().uri("/v1/messages").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"plain\",\"max_tokens\":64,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"What is the capital of France?\"}]}")
+                .exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseBody().collectList().block().stream()
+                .collect(java.util.stream.Collectors.joining("\n"));
+
+        JsonNode receipt = receiptInStream(body);
+        assertVerifies(receipt);
+        assertThat(receipt.get("route_alias").asString()).isEqualTo("plain");
+    }
+
     @Test
     void aStreamWithoutReceiptsHasNoReceiptOnItsAetherChunk() {
         String body = client(new CacheDecision.Miss(), null).post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
