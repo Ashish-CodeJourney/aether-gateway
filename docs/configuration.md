@@ -30,6 +30,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_LITE_DATA_DIR` | `aether.lite.data-dir` | *(empty)* | Empty keeps every store in memory; a directory persists them to one SQLite file there |
 | `AETHER_LITE_BOOTSTRAP_API_KEY` | `aether.lite.bootstrap-api-key` | *(none)* | Registered at startup as a working API key |
 | `AETHER_LITE_REQUEST_LOG_CAPACITY` | `aether.lite.request-log.capacity` | `10000` | Most recent requests kept for the request explorer and `/admin/usage` |
+| `AETHER_SHADOW_RETENTION_DAYS` | `aether.shadow.retention-days` | `30` | Days of [shadow records](usage.md#shadow-traffic) kept, in every mode; older ones are deleted at startup and daily (at least 2) |
 | — | `aether.lite.mcp-tool-calls.capacity` | `10000` | Most recent MCP tool calls kept in memory |
 | `AETHER_LITE_CACHE_MAX_ENTRIES` | `aether.lite.cache.max-entries` | `10000` | Exact-match cache entry limit |
 | `AETHER_LITE_CACHE_MAX_BYTES` | `aether.lite.cache.max-bytes` | `67108864` | Exact-match cache size limit in bytes |

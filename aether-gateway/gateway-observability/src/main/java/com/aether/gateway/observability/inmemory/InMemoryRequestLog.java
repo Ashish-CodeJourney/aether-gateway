@@ -33,7 +33,8 @@ import java.util.stream.Stream;
  * a constant-time append under a short lock, so it never holds up the
  * request it describes (F6.2).
  */
-public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort {
+public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort,
+        com.aether.gateway.core.port.AbArmStatsQueryPort {
 
     private static final Comparator<RequestLogCursor> NEWEST_FIRST = Comparator
             .comparing(RequestLogCursor::createdAt)
@@ -81,6 +82,11 @@ public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, 
     @Override
     public List<UsageAggregate> query(Instant from, Instant to, String groupBy, Optional<UUID> apiKeyId) {
         return UsageAggregator.aggregate(snapshot(), from, to, groupBy, apiKeyId);
+    }
+
+    @Override
+    public List<com.aether.gateway.core.domain.experiment.ArmStats> abArmStats() {
+        return com.aether.gateway.core.domain.experiment.ArmStats.totalsOf(snapshot());
     }
 
     @Override

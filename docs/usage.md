@@ -701,7 +701,49 @@ Clients call `"model": "chat"`.
 
 A/B routing applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not.
 
-Not yet available (issue #29): shadow traffic to a candidate chain, A/B between prompt-registry versions, a per-arm comparison view in the console and judge-model scoring.
+### A/B between prompt versions
+
+An arm can also name a version (or alias) of a [prompt registry](#the-prompt-registry) prompt with `prompt:`. A request that sends `X-Aether-Prompt: <name>@<anything>` then renders that version of the named prompt instead of the one in its header, so two arms on the same route compare prompt versions on real traffic:
+
+```yaml
+  - alias: support
+    strategy: ab
+    sticky: session
+    arms:
+      - { name: control,   route: chat-v1, weight: 50, prompt: 3 }
+      - { name: candidate, route: chat-v1, weight: 50, prompt: 4 }   # or an alias, e.g. prompt: candidate
+```
+
+The arm is chosen with the same sticky hash as the route, so a caller keeps both its route and its prompt version. `X-Aether-Prompt-Version` reports the version rendered and `X-Aether-AB-Arm` the arm. An arm without `prompt:` leaves the client's reference alone, and requests without `X-Aether-Prompt` are unaffected. Prompt arms apply to `/v1/chat/completions`, where `X-Aether-Prompt` is read.
+
+### Shadow traffic
+
+A chain route can mirror a share of its requests to a candidate route with a `shadow:` block. The client only ever gets the primary route's response; the candidate is called afterwards on a background thread, so it adds no latency to the client and its failures are never seen by the client:
+
+```yaml
+  - alias: chat
+    chain:
+      - { provider: openai, model: gpt-4o-mini }
+    shadow:
+      route: chat-v2           # a chain route in the same file; any provider
+      percent: 10              # share of requests mirrored, 0-100
+      daily_budget_usd: 5.00   # shadow spend per UTC day; 0 or absent mirrors nothing
+      judge: judge-route       # optional: a chain route that scores the candidate's answer
+```
+
+- **Off by default.** A route without `shadow:` is never mirrored.
+- **Sampling:** each request is mirrored with probability `percent`/100, so at 10% about one request in ten produces a shadow record.
+- **What is mirrored:** the request as it was dispatched to the primary, so [PII redaction](#pii-redaction), payload limits and the route's optimisations already apply; the shadow call is never streamed.
+- **Separate budget:** shadow calls are not reserved against the caller's key quota, not charged to their [customer budget](#per-customer-monthly-budgets) or spend-anomaly baseline, and not written to the request log, so they never show up as the caller's spend. They are priced from `cost-model.yaml` like any other call, counted in the request metrics under the key tag `shadow`, and charged to the route's own `daily_budget_usd`: once that day's shadow spend (candidate plus judge, summed from the shadow records) reaches it, no further shadow calls are made until midnight UTC and `aether_gateway_shadow_requests_total{outcome="skipped_budget"}` counts the skipped ones.
+- **Shadow records:** each mirrored request stores the candidate's status, latency, tokens, cost and answer next to the primary's latency and answer (`GET /admin/experiments/shadow/{route}/records`). The primary's answer is stored only when no PII was redacted from the request, so a record never holds restored PII. Lite mode keeps them in the SQLite data file (in memory without a data directory), full mode in Postgres. Records older than `aether.shadow.retention-days` (default 30, see [configuration](configuration.md)) are deleted at startup and once a day, in every mode.
+- **Judge scoring:** with `judge:`, a successful shadow call is followed by a call to the judge route, which sees the user's latest message, the primary answer and the candidate answer and replies with a score from 1 (candidate much worse) to 10 (much better), 5 meaning as good. The judge may be any provider. Its cost counts toward the shadow budget; an answer that is not a number from 1 to 10 leaves the record unscored. Streamed primary requests are mirrored but not judged, because the gateway does not keep a streamed answer.
+- `route` and `judge` must name chain routes in the same file and `percent` must be between 0 and 100; both are checked when `routing.yaml` is loaded or reloaded.
+
+Shadowing applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not. On an A/B or tiered route, the `shadow:` block of the chain route that served the request applies.
+
+### Comparing arms and shadows
+
+`GET /admin/experiments` (and the console's **Experiments** screen) compares, per A/B arm, requests, error rate, average latency, total and average cost from the request log; and per shadowed route, mirrored calls, the candidate's error rate and average latency next to the primary's average latency, shadow spend and the judge's average score.
 
 ## Payload limits for long agent conversations
 
@@ -890,6 +932,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/policies` · `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=&maxTokens=&topP=&providers=&models=` | List the rules in force; hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
+| `GET /admin/experiments` · `GET /admin/experiments/shadow/{route}/records?limit=50` | Per-arm requests, error rate, latency and cost of every A/B route, and per-route totals of shadow traffic (mirrored calls, candidate error rate and latency, primary latency, spend, average judge score); a shadowed route's most recent shadow records, newest first (`limit` 1-200, otherwise 400). See [shadow traffic](#shadow-traffic) |
 | `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier, over the request log plus requests since startup: totals and a per-route breakdown under `tiering`; per-key [receipt](#per-key-savings-totals) totals under `keys` |
 | `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`, `customer`, `feature`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
@@ -1176,6 +1219,8 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
+| `aether_gateway_shadow_requests_total` | counter | `route`, `outcome` | Shadow mirrors of a route's requests: `ok`, `error`, `skipped_budget` (the route's daily shadow budget is spent) or `dropped` |
+| `aether_gateway_shadow_cost_usd_total` | counter | `route` | Spend on a route's shadow and judge calls, charged to its shadow budget |
 | `aether_gateway_feature_requests_total` | counter | `feature` | Requests sent with `X-Aether-Feature-Id` |
 | `aether_gateway_feature_cost_usd_total` | counter | `feature` | Cost in USD of requests sent with `X-Aether-Feature-Id` |
 | `aether_gateway_batches_created_total` | counter | `provider` | Batches submitted to a provider's batch API |

@@ -17,6 +17,7 @@ import { RequestsScreen } from '@/screens/RequestsScreen'
 import { CacheScreen } from '@/screens/CacheScreen'
 import { PromptsScreen } from '@/screens/PromptsScreen'
 import { SessionsScreen } from '@/screens/SessionsScreen'
+import { ExperimentsScreen } from '@/screens/ExperimentsScreen'
 import { McpScreen } from '@/screens/McpScreen'
 import { BatchesScreen } from '@/screens/BatchesScreen'
 import { Toaster } from '@/components/ui/sonner'
@@ -90,6 +91,7 @@ export function App() {
           <TabsTrigger value="batches">Batches</TabsTrigger>
           <TabsTrigger value="cache">Cache</TabsTrigger>
           <TabsTrigger value="prompts">Prompts</TabsTrigger>
+          <TabsTrigger value="experiments">Experiments</TabsTrigger>
           <TabsTrigger value="mcp">MCP</TabsTrigger>
         </TabsList>
         <TabsContent value="keys">
@@ -112,6 +114,9 @@ export function App() {
         </TabsContent>
         <TabsContent value="prompts">
           <PromptsScreen />
+        </TabsContent>
+        <TabsContent value="experiments">
+          <ExperimentsScreen />
         </TabsContent>
         <TabsContent value="mcp">
           <McpScreen />

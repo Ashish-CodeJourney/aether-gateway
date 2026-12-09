@@ -2,10 +2,13 @@ package com.aether.gateway.router.routing;
 
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Optional;
 
 import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbStickiness;
+import com.aether.gateway.core.domain.experiment.ShadowPolicy;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
 import com.aether.gateway.core.domain.tiering.TierMode;
 
@@ -199,6 +202,89 @@ class RoutingYamlParserTest {
         assertThatThrownBy(() -> parser.parse(yaml))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("nowhere");
+    }
+
+    @Test
+    void anAbArmMayNameAPromptVersion() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart-ab
+                    strategy: ab
+                    arms:
+                      - { name: control, route: smart-strong, weight: 1 }
+                      - { name: candidate, route: smart-strong, weight: 1, prompt: 3 }
+                """;
+
+        var split = parser.parse(yaml).routes().get("smart-ab").abSplit().orElseThrow();
+
+        assertThat(split.arms()).containsExactly(
+                new AbArm("control", "smart-strong", 1),
+                new AbArm("candidate", "smart-strong", 1, "3"));
+    }
+
+    @Test
+    void parsesAChainRoutesShadowMirror() {
+        String yaml = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 10, daily_budget_usd: 2.5, judge: smart-cheap }
+                """;
+
+        var shadow = parser.parse(yaml).routes().get("shadowed").shadow().orElseThrow();
+
+        assertThat(shadow).isEqualTo(new ShadowPolicy("smart-strong", 10, new BigDecimal("2.5"), Optional.of("smart-cheap")));
+    }
+
+    @Test
+    void shadowingIsOffUnlessARouteAsksForIt() {
+        assertThat(parser.parse(TIER_ROUTES).routes().get("smart-cheap").shadow()).isEmpty();
+    }
+
+    @Test
+    void aShadowWithoutABudgetSpendsNothing() {
+        String yaml = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 10 }
+                """;
+
+        var shadow = parser.parse(yaml).routes().get("shadowed").shadow().orElseThrow();
+
+        assertThat(shadow.dailyBudgetUsd()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    void refusesAShadowOrJudgeRouteThatIsNotAChainRoute() {
+        String shadowNowhere = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: nowhere, percent: 10, daily_budget_usd: 1 }
+                """;
+        String judgeNowhere = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 10, daily_budget_usd: 1, judge: elsewhere }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(shadowNowhere)).hasMessageContaining("nowhere");
+        assertThatThrownBy(() -> parser.parse(judgeNowhere)).hasMessageContaining("elsewhere");
+    }
+
+    @Test
+    void refusesAShadowPercentAboveHundred() {
+        String yaml = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 150, daily_budget_usd: 1 }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("shadowed");
     }
 
     @Test

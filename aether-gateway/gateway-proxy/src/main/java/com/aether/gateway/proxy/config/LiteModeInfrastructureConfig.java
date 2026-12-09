@@ -180,6 +180,11 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
+        public com.aether.gateway.observability.inmemory.InMemoryShadowRecordStore inMemoryShadowRecordStore() {
+            return new com.aether.gateway.observability.inmemory.InMemoryShadowRecordStore(10_000);
+        }
+
+        @Bean
         public InMemoryBatchStore inMemoryBatchStore() {
             return new InMemoryBatchStore();
         }
@@ -283,6 +288,11 @@ public class LiteModeInfrastructureConfig {
         @Bean
         public SqliteMcpToolCallLog sqliteMcpToolCallLog(SqliteDatabase liteDatabase) {
             return new SqliteMcpToolCallLog(liteDatabase);
+        }
+
+        @Bean
+        public com.aether.gateway.observability.sqlite.SqliteShadowRecordStore sqliteShadowRecordStore(SqliteDatabase liteDatabase) {
+            return new com.aether.gateway.observability.sqlite.SqliteShadowRecordStore(liteDatabase);
         }
 
         @Bean

@@ -101,6 +101,16 @@ import java.util.concurrent.Executors;
 public class GatewayConfig {
 
     /**
+     * Issue #29: purges old shadow records in every mode (Postgres, SQLite or in memory).
+     */
+    @Bean
+    public ShadowRecordRetentionScheduler shadowRecordRetentionScheduler(
+            com.aether.gateway.core.port.ShadowRecordPort shadowRecords,
+            @org.springframework.beans.factory.annotation.Value("${aether.shadow.retention-days:30}") int retentionDays) {
+        return new ShadowRecordRetentionScheduler(shadowRecords, retentionDays, java.time.Clock.systemUTC());
+    }
+
+    /**
      * Issue #28: shared by the proxy, which records tiered requests, and GET /admin/costs, which reports them.
      * It starts from the totals already in the request log, so they survive a restart; a log that cannot be read
      * at startup leaves it starting from zero rather than stopping the gateway.

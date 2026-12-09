@@ -361,8 +361,27 @@ alias is kept for the request log's `route_alias`, next to `ab_arm`
 (Flyway V16, SQLite lite schema 13). See
 [usage](../usage.md#ab-traffic-split-between-routes) for configuration.
 
-Not yet built: shadow mirroring to a candidate chain, A/B between prompt
-versions, and the console comparison view.
+An arm may carry `prompt:` (a prompt-registry version or alias). The
+proxy computes the arm before rendering `X-Aether-Prompt` and swaps the
+reference's version for the arm's; because assignment is a pure hash it
+agrees with the arm chosen for routing a moment later.
+
+## Shadow mirroring
+
+A chain route may carry `shadow: {route, percent, daily_budget_usd,
+judge}` (`ShadowPolicy`, gateway-core). After the primary response is
+built, `ShadowMirror` samples the request by hashing a fresh request id,
+checks the day's shadow spend in `ShadowRecordPort` against the budget,
+and on a virtual thread calls the candidate (and optionally the judge)
+through the ordinary routing use case. Each call is priced like any
+other and stored as a `ShadowRecord` (Flyway V30, SQLite lite schema
+25); it never touches the caller's key quota, customer budget or the
+request log. See [ADR-027](../adr/027-shadow-traffic.md) and
+[usage](../usage.md#shadow-traffic).
+
+`GET /admin/experiments` reads per-arm totals from the request log
+(`AbArmStatsQueryPort`) and per-route shadow totals from the shadow
+records.
 
 ## Reload
 

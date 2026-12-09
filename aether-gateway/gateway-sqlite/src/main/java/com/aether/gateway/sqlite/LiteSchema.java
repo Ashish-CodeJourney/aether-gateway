@@ -278,6 +278,29 @@ public final class LiteSchema {
                     """),
             new SqliteMigration(24, """
                     ALTER TABLE api_key ADD COLUMN mcp_tool_calls_per_minute INTEGER;
+                    """),
+            new SqliteMigration(25, """
+                    CREATE TABLE shadow_record (
+                        sequence           INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id                 TEXT NOT NULL UNIQUE,
+                        route_alias        TEXT NOT NULL,
+                        candidate_route    TEXT NOT NULL,
+                        api_key_id         TEXT,
+                        status             TEXT NOT NULL,
+                        error_code         TEXT,
+                        primary_latency_ms INTEGER NOT NULL,
+                        latency_ms         INTEGER NOT NULL,
+                        input_tokens       INTEGER NOT NULL,
+                        output_tokens      INTEGER NOT NULL,
+                        cost_usd           TEXT NOT NULL,
+                        primary_output     TEXT,
+                        output             TEXT,
+                        judge_score        INTEGER,
+                        judge_cost_usd     TEXT NOT NULL,
+                        created_at         TEXT NOT NULL,
+                        created_at_millis  INTEGER NOT NULL
+                    );
+                    CREATE INDEX shadow_record_route_created ON shadow_record (route_alias, created_at_millis);
                     """));
 
     private LiteSchema() {

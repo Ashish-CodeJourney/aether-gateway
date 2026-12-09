@@ -8,6 +8,8 @@ import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.SessionQueryPort;
 import com.aether.gateway.core.port.TierSavingsQueryPort;
+import com.aether.gateway.core.port.AbArmStatsQueryPort;
+import com.aether.gateway.core.domain.experiment.ArmStats;
 import com.aether.gateway.core.domain.tiering.TierSavingsLedger.RouteSavings;
 import com.aether.gateway.core.port.UsageQueryPort;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
@@ -38,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public abstract class RequestLogContract {
 
     public record RequestLogStore(RequestLogPort writer, RequestLogQueryPort query, UsageQueryPort usage, SessionQueryPort sessions,
-                                  TierSavingsQueryPort tierSavings) {
+                                  TierSavingsQueryPort tierSavings, AbArmStatsQueryPort abArms) {
     }
 
     /** A store with no entries in it. */
@@ -148,6 +150,35 @@ public abstract class RequestLogContract {
         RequestLogEntry read = store.query().recent(1).getFirst();
         assertThat(read.tier()).isNull();
         assertThat(read.tierClassified()).isNull();
+    }
+
+    private RequestLogEntry onArm(String route, String arm, String status, int totalMs, String costUsd) {
+        return new RequestLogEntry(
+                UUID.randomUUID(), registeredApiKeyId(), null, route, "p", "m", null, null, false, "MISS", null,
+                1, 1, new BigDecimal(costUsd), BigDecimal.ZERO, 5, totalMs, 1, List.of(), status, null, NOW,
+                null, List.of(), null, null, arm);
+    }
+
+    @Test
+    void abArmsAreComparedByRequestsErrorsLatencyAndCost() {
+        logAndAwait(List.of(
+                onArm("chat", "control", "OK", 100, "0.010"),
+                onArm("chat", "control", "ERROR", 300, "0"),
+                onArm("chat", "candidate", "OK", 50, "0.002"),
+                onArm("other", "a", "OK", 10, "0.001"),
+                entryAt(NOW)));
+
+        assertThat(store.abArms().abArmStats())
+                .usingRecursiveFieldByFieldElementComparator(MONEY_BY_VALUE)
+                .containsExactly(
+                        new ArmStats("chat", "candidate", 1, 0, 50, new BigDecimal("0.002")),
+                        new ArmStats("chat", "control", 2, 1, 400, new BigDecimal("0.010")),
+                        new ArmStats("other", "a", 1, 0, 10, new BigDecimal("0.001")));
+    }
+
+    @Test
+    void anEmptyLogHasNoArms() {
+        assertThat(store.abArms().abArmStats()).isEmpty();
     }
 
     @Test
