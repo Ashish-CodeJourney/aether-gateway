@@ -161,6 +161,7 @@ public class ChatCompletionController {
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
+    private static final String POLICY_FORCED_HEADER = "X-Aether-Policy-Forced";
     private static final String OPTIMISATIONS_HEADER = "X-Aether-Optimisations";
     private static final String CANARY_LEAK_HEADER = "X-Aether-Canary-Leak";
     private static final String RECEIPT_HEADER = "X-Aether-Receipt";
@@ -398,6 +399,7 @@ public class ChatCompletionController {
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
         AtomicReference<String> policyDryRunRule = new AtomicReference<>();
+        AtomicReference<String> policyForcedRules = new AtomicReference<>();
         // Issue #113: the optimisation steps applied to this request, kept for the response header (and request receipts).
         AtomicReference<OptimisedRequest> optimisations = new AtomicReference<>();
         AtomicReference<String> requestedModel = new AtomicReference<>();
@@ -419,15 +421,21 @@ public class ChatCompletionController {
                     Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
                             .or(() -> tierRoutingFor(requested, tierHeader));
                     tiering.ifPresent(resolvedSelection::set);
-                    ChatCompletionRequest mappedRequest = tiering
+                    ChatCompletionRequest routedRequest = tiering
                             .map(t -> requested.withModel(t.targetAlias()))
                             .orElse(requested);
-                    PolicyDecision policy = evaluatePolicies(resolvedKey, requested, mappedRequest);
+                    PolicyDecision policy = evaluatePolicies(resolvedKey, requested, routedRequest);
                     if (policy instanceof PolicyDecision.Denied denied) {
                         return Mono.just(policyDeniedResponse(denied));
                     }
                     if (policy instanceof PolicyDecision.WouldDeny wouldDeny) {
                         policyDryRunRule.set(wouldDeny.ruleId());
+                    }
+                    ChatCompletionRequest mappedRequest = policy instanceof PolicyDecision.Allowed allowed
+                            ? routedRequest.withForced(allowed.forced())
+                            : routedRequest;
+                    if (policy instanceof PolicyDecision.Allowed allowed && !allowed.forcedBy().isEmpty()) {
+                        policyForcedRules.set(String.join(",", allowed.forcedBy()));
                     }
                     PayloadOutcome payload = payloadLimitsPort.limitsFor(resolvedKey.map(ApiKeyContext::keyId).orElse(null)).apply(mappedRequest);
                     if (payload instanceof PayloadOutcome.Exceeded exceeded) {
@@ -481,6 +489,7 @@ public class ChatCompletionController {
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
+                .map(response -> attachHeader(response, POLICY_FORCED_HEADER, policyForcedRules.get()))
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
                 .map(response -> attachRunHeaders(response, sessionCheck.get()))
@@ -723,19 +732,9 @@ public class ChatCompletionController {
      * caps still apply to whatever the policies allow.
      */
     private PolicyDecision evaluatePolicies(Optional<ApiKeyContext> key, ChatCompletionRequest requested, ChatCompletionRequest effective) {
-        var request = new PolicyRequest(
-                java.util.Set.copyOf(key.map(ApiKeyContext::tags).orElse(List.of())), requested.model(), effective.temperature());
-        PolicyDecision decision = policies.current().evaluate(request);
-        String keyId = key.map(ApiKeyContext::keyId).orElse("anonymous");
-        switch (decision) {
-            case PolicyDecision.Denied denied -> log.warn("policy rule {} denied a request from key {} for route {}: {}",
-                    denied.ruleId(), keyId, request.routeAlias(), denied.reason());
-            case PolicyDecision.WouldDeny wouldDeny -> log.info("policy rule {} would have denied a request from key {} for route {} (dry run): {}",
-                    wouldDeny.ruleId(), keyId, request.routeAlias(), wouldDeny.reason());
-            case PolicyDecision.Allowed allowed -> {
-            }
-        }
-        return decision;
+        var request = PolicyRequests.forRoute(key, requested.model(), routingSource.routeFor(effective.model()),
+                effective.temperature(), effective.options().maxTokens(), effective.options().topP());
+        return PolicyRequests.evaluateAndRecord(policies.current(), request, key, metricsPort);
     }
 
     private static ResponseEntity<Object> ipNotAllowedResponse(ApiKeyContext key, String clientIp) {
