@@ -143,6 +143,46 @@ class AetherAutoConfigurationTest {
                 """.formatted(baseUrl(primary), baseUrl(fallback)));
     }
 
+    private static final String MASTER_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+    @Test
+    void aProviderReferencingAStoredCredentialCallsUpstreamWithItAndPicksUpARotation() throws Exception {
+        try (MockWebServer upstream = new MockWebServer()) {
+            upstream.enqueue(completion("first"));
+            upstream.enqueue(completion("second"));
+            Path routing = Files.writeString(tempDir.resolve("routing-credentials.yaml"), """
+                    providers:
+                      team-a:
+                        type: openai-compatible
+                        baseUrl: %s
+                        credentialsRef: team-a-key
+                    routes:
+                      - alias: smart
+                        chain:
+                          - provider: team-a
+                            model: m1
+                    """.formatted(baseUrl(upstream)));
+
+            runner.withPropertyValues("aether.routing.location=file:" + routing, "aether.credentials.master-key=" + MASTER_KEY)
+                    .run(context -> {
+                        var vault = context.getBean(com.aether.gateway.core.domain.credentials.ProviderCredentialVault.class);
+                        vault.create("team-a-key", "sk-stored-one");
+                        context.getBean(ChatCompletionUseCase.class).complete(chat("smart"));
+                        vault.rotate("team-a-key", "sk-stored-two");
+                        context.getBean(ChatCompletionUseCase.class).complete(chat("smart"));
+
+                        assertThat(upstream.takeRequest().getHeader("Authorization")).isEqualTo("Bearer sk-stored-one");
+                        assertThat(upstream.takeRequest().getHeader("Authorization")).isEqualTo("Bearer sk-stored-two");
+                    });
+        }
+    }
+
+    @Test
+    void withoutAMasterKeyTheCredentialVaultIsPresentButDisabled() {
+        runner.run(context -> assertThat(context.getBean(com.aether.gateway.core.domain.credentials.ProviderCredentialVault.class)
+                .enabled()).isFalse());
+    }
+
     private static String baseUrl(MockWebServer server) {
         String url = server.url("/").toString();
         return url.substring(0, url.length() - 1);
