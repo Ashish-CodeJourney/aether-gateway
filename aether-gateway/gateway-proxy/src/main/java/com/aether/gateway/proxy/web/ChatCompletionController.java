@@ -633,9 +633,16 @@ public class ChatCompletionController {
     private String askTierClassifier(ChatCompletionRequest question, ApiKeyContext key) {
         QuotaDecision.Allowed allowed = null;
         if (key != null) {
-            QuotaDecision decision = quotaPort.checkAndReserve(key, UUID.randomUUID().toString(), tokenEstimator.estimatePessimisticTotal(question));
+            String requestId = UUID.randomUUID().toString();
+            long estimatedTokens = tokenEstimator.estimatePessimisticTotal(question);
+            QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
             if (!(decision instanceof QuotaDecision.Allowed reserved)) {
                 throw new IllegalStateException("the key's quota rejected the tier classifier call");
+            }
+            if (!customerBudgets.admit(key.keyId(), question.attribution(), requestId, estimatedCostUsd(question, estimatedTokens))) {
+                quotaPort.reconcile(key.keyId(), requestId, 0);
+                quotaPort.releaseConcurrencySlot(key.keyId(), requestId);
+                throw new IllegalStateException("the customer's budget rejected the tier classifier call");
             }
             allowed = reserved;
         }
@@ -671,6 +678,7 @@ public class ChatCompletionController {
                 (int) totalMs, (int) totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, Instant.now(),
                 null, List.of(), null, null, null)
                 .withAttribution(question.attribution().customerId(), question.attribution().featureId()));
+        customerBudgets.charge(key != null ? key.keyId() : null, question.attribution(), costUsd);
         metricsPort.recordRequest(new RequestMetrics(
                 provider, model, question.model(), keyTag, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
                 costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
