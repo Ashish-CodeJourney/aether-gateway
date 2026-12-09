@@ -80,7 +80,7 @@ class OtlpLogsAuditExporterTest {
     }
 
     @Test
-    void capturedBodiesAppearOnlyForEnabledKeys() throws Exception {
+    void capturedBodiesAreExportedRedactedForEnabledKeys() throws Exception {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(new MockResponse().setResponseCode(200));
             server.start();
@@ -89,7 +89,7 @@ class OtlpLogsAuditExporterTest {
             exporter.export(entry(), CONTENT);
             exporter.close();
 
-            assertThat(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8()).contains("jane@corp.io");
+            assertThat(server.takeRequest(5, TimeUnit.SECONDS).getBody().readUtf8()).contains("write to [EMAIL_1]").doesNotContain("jane@corp.io");
         }
     }
 
