@@ -84,6 +84,30 @@ class ModelTierClassifierTest {
     }
 
     @Test
+    void aForcedTierSkipsTheModelCall() {
+        var policy = new TierPolicy("smart-cheap", "smart-strong", TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofMillis(200)));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+
+        var decision = TierSelector.decide(policy, REQUEST, Optional.of(Tier.CHEAP), request -> {
+            calls.incrementAndGet();
+            return "strong";
+        });
+
+        assertThat(calls).hasValue(0);
+        assertThat(decision).isEqualTo(new TierDecision(Tier.CHEAP, Tier.CHEAP, "smart-cheap", TierDecision.Source.OVERRIDE));
+    }
+
+    @Test
+    void shadowModeStillAsksTheModel() {
+        var policy = new TierPolicy("smart-cheap", "smart-strong", TierMode.SHADOW, ModelTierClassifier.unbound("tiny", Duration.ofMillis(200)));
+
+        var decision = TierSelector.decide(policy, REQUEST, Optional.empty(), request -> "cheap");
+
+        assertThat(decision.classified()).isEqualTo(Tier.CHEAP);
+        assertThat(decision.effective()).isEqualTo(Tier.STRONG);
+    }
+
+    @Test
     void theHeuristicClassifierIgnoresAnyClient() {
         TierClassifier heuristic = HeuristicTierClassifier.defaults();
 
