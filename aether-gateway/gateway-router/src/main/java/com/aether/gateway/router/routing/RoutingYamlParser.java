@@ -7,6 +7,8 @@ import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbPolicy;
 import com.aether.gateway.core.domain.experiment.AbStickiness;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
+import com.aether.gateway.core.domain.tiering.ModelTierClassifier;
+import com.aether.gateway.core.domain.tiering.TierClassifier;
 import com.aether.gateway.core.domain.tiering.TierMode;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
 import org.yaml.snakeyaml.Yaml;
@@ -24,6 +26,8 @@ import java.util.OptionalDouble;
  * the actual file and calling this.
  */
 public class RoutingYamlParser {
+
+    private static final long DEFAULT_CLASSIFIER_TIMEOUT_MS = 500;
 
     @SuppressWarnings("unchecked")
     public LoadedRoutingConfig parse(String yamlText) {
@@ -60,6 +64,9 @@ public class RoutingYamlParser {
         routes.values().forEach(route -> route.tiering().ifPresent(policy -> {
             requireChainRoute(routes, route.alias(), policy.cheapAlias());
             requireChainRoute(routes, route.alias(), policy.strongAlias());
+            if (policy.classifier() instanceof ModelTierClassifier model) {
+                requireChainRoute(routes, route.alias(), model.route());
+            }
         }));
         routes.values().forEach(route -> route.abSplit().ifPresent(policy ->
                 policy.arms().forEach(arm -> requireChainRoute(routes, route.alias(), arm.routeAlias()))));
@@ -98,18 +105,28 @@ public class RoutingYamlParser {
                 parseClassifier(alias, (Map<String, Object>) routeMap.get("classifier")));
     }
 
-    private HeuristicTierClassifier parseClassifier(String alias, Map<String, Object> classifierRaw) {
+    private TierClassifier parseClassifier(String alias, Map<String, Object> classifierRaw) {
         if (classifierRaw == null) {
             return HeuristicTierClassifier.defaults();
         }
         String type = (String) classifierRaw.getOrDefault("type", "heuristic");
-        if (!"heuristic".equals(type)) {
-            throw new IllegalArgumentException(
-                    "Tiered route '" + alias + "' has unknown classifier type '" + type + "' (expected 'heuristic')");
+        return switch (type) {
+            case "heuristic" -> new HeuristicTierClassifier(
+                    ((Number) classifierRaw.getOrDefault("maxPromptChars", HeuristicTierClassifier.DEFAULT_MAX_PROMPT_CHARS)).intValue(),
+                    ((Number) classifierRaw.getOrDefault("maxMessages", HeuristicTierClassifier.DEFAULT_MAX_MESSAGES)).intValue());
+            case "model" -> parseModelClassifier(alias, classifierRaw);
+            default -> throw new IllegalArgumentException(
+                    "Tiered route '" + alias + "' has unknown classifier type '" + type + "' (expected 'heuristic' or 'model')");
+        };
+    }
+
+    private static ModelTierClassifier parseModelClassifier(String alias, Map<String, Object> classifierRaw) {
+        String route = (String) classifierRaw.get("route");
+        if (route == null || route.isBlank()) {
+            throw new IllegalArgumentException("Tiered route '" + alias + "' has a model classifier without classifier.route");
         }
-        int maxPromptChars = ((Number) classifierRaw.getOrDefault("maxPromptChars", HeuristicTierClassifier.DEFAULT_MAX_PROMPT_CHARS)).intValue();
-        int maxMessages = ((Number) classifierRaw.getOrDefault("maxMessages", HeuristicTierClassifier.DEFAULT_MAX_MESSAGES)).intValue();
-        return new HeuristicTierClassifier(maxPromptChars, maxMessages);
+        long timeoutMs = ((Number) classifierRaw.getOrDefault("timeoutMs", DEFAULT_CLASSIFIER_TIMEOUT_MS)).longValue();
+        return ModelTierClassifier.unbound(route, Duration.ofMillis(timeoutMs));
     }
 
     /** Issue #29: {@code strategy: ab} with two or more weighted {@code arms} and optional {@code sticky: key|session}. */
