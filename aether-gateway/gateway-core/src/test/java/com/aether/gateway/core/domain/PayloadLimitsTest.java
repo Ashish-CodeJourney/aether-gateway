@@ -166,4 +166,70 @@ class PayloadLimitsTest {
 
         assertThat(outcome.request().messages()).allSatisfy(message -> assertThat(message.attachments()).containsExactly(image));
     }
+
+    private static final String SCREENSHOT = "A".repeat(4000);
+
+    private static ChatMessage screenshot(String text) {
+        return user(text).withAttachments(List.of(Attachment.inline(Attachment.Kind.IMAGE, "image/png", SCREENSHOT)));
+    }
+
+    private static PayloadLimits images(PayloadLimits.OverLimitAction action, long maxImageBytes, int keepTurns) {
+        return new PayloadLimits(null, null, action, keepTurns, maxImageBytes);
+    }
+
+    @Test
+    void imageBytesOverTheLimitAreRejectedInRejectMode() {
+        PayloadOutcome outcome = images(PayloadLimits.OverLimitAction.REJECT, 5000, 0)
+                .apply(request(screenshot("one"), screenshot("two")));
+
+        assertThat(outcome).isInstanceOfSatisfying(PayloadOutcome.Exceeded.class, exceeded -> {
+            assertThat(exceeded.errorCode()).isEqualTo("images_too_large");
+            assertThat(exceeded.message()).contains("6000").contains("5000");
+        });
+    }
+
+    @Test
+    void imageBytesExactlyAtTheLimitAreAllowed() {
+        ChatCompletionRequest original = request(screenshot("one"), screenshot("two"));
+
+        assertThat(images(PayloadLimits.OverLimitAction.REJECT, 6000, 0).apply(original)).isEqualTo(new PayloadOutcome.Within(original, 0));
+    }
+
+    @Test
+    void imagesGivenByUrlAndDocumentsDoNotCountTowardsTheImageLimit() {
+        ChatCompletionRequest original = request(
+                user("a").withAttachments(List.of(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/a.png"))),
+                user("b").withAttachments(List.of(Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", SCREENSHOT))));
+
+        assertThat(images(PayloadLimits.OverLimitAction.REJECT, 10, 0).apply(original)).isEqualTo(new PayloadOutcome.Within(original, 0));
+    }
+
+    @Test
+    void trimModeReplacesImagesOlderThanTheKeptTurnsWithAPlaceholder() {
+        ChatCompletionRequest original = request(screenshot("turn 1"), screenshot("turn 2"));
+
+        PayloadOutcome outcome = images(PayloadLimits.OverLimitAction.TRIM, 5000, 1).apply(original);
+
+        assertThat(outcome).isInstanceOfSatisfying(PayloadOutcome.Within.class, within -> {
+            List<ChatMessage> messages = within.request().messages();
+            assertThat(messages.get(0).attachments()).isEmpty();
+            assertThat(messages.get(0).content()).isEqualTo("turn 1\n" + PayloadLimits.imagePlaceholderFor(3000));
+            assertThat(messages.get(1)).isEqualTo(original.messages().get(1));
+            assertThat(within.trimmedBytes()).isEqualTo(3000 - ("\n" + PayloadLimits.imagePlaceholderFor(3000)).length());
+        });
+    }
+
+    @Test
+    void trimModeStillRejectsWhenRecentImagesAreOverTheLimit() {
+        ChatCompletionRequest original = request(screenshot("turn 1"), screenshot("turn 2"));
+
+        assertThat(images(PayloadLimits.OverLimitAction.TRIM, 2000, 1).apply(original)).isInstanceOfSatisfying(PayloadOutcome.Exceeded.class,
+                exceeded -> assertThat(exceeded.errorCode()).isEqualTo("images_too_large"));
+    }
+
+    @Test
+    void negativeImageLimitIsRefused() {
+        assertThatThrownBy(() -> new PayloadLimits(null, null, PayloadLimits.OverLimitAction.REJECT, 0, -1L))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }
