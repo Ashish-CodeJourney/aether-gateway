@@ -20,7 +20,15 @@ public final class UsageAggregator {
             "key", RequestLogEntry::apiKeyId,
             "provider", RequestLogEntry::provider,
             "model", RequestLogEntry::model,
-            "route", RequestLogEntry::routeAlias);
+            "route", RequestLogEntry::routeAlias,
+            "customer", e -> attributed(e.customerId()),
+            "feature", e -> attributed(e.featureId()));
+
+    public static final String UNATTRIBUTED = "unattributed";
+
+    private static String attributed(String value) {
+        return value == null ? UNATTRIBUTED : value;
+    }
 
     private UsageAggregator() {
     }

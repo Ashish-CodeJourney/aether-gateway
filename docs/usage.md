@@ -6,6 +6,8 @@ sidebar:
 
 To point Claude Code, the OpenAI SDKs, Codex CLI or Aider at the gateway without editing their configuration by hand, use [`aether setup <client>`](cli.md#setup).
 
+For frameworks and other agents (Vercel AI SDK, LangChain, LlamaIndex, the Anthropic SDKs, n8n, Cursor, Windsurf), see [Integrations](/docs/integrations/), which also has a setup prompt to paste into a coding agent.
+
 ## Making a request
 
 `POST /v1/chat/completions` - the standard OpenAI chat completions shape, non-streaming or streaming:
@@ -34,6 +36,13 @@ What each provider type (the `type:` of a provider in `routing.yaml`) does with 
 | Provider type | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
+| `openrouter` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `mistral` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
+| `cohere` | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
 | `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
 | `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
 | `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
@@ -44,7 +53,9 @@ What each provider type (the `type:` of a provider in `routing.yaml`) does with 
 | `echo`, `mock` | yes | yes | no | no | no | no | no | no | no | no | `mock` only | no | no | test models | none | in-process / test fixture |
 | `azure` | planned | | | | | | | | | | | | | | | |
 
-[^aliases]: `openai` and `groq` are the same adapter under other names; OpenAI, Groq, xAI, DeepSeek, LiteLLM, vLLM, TGI and other OpenAI-compatible hosts all use it.
+[^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
+[^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Everything else (for example `seed`, documents, image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
+[^per-route-pricing]: OpenRouter, Together and Cohere publish no per-model price list the catalogue can cite (OpenRouter prices vary by upstream). Add your models to `cost-model.yaml`.
 [^vertex-default]: `anthropic` is the default publisher when `cloud.publisher` is not set.
 [^bedrock-models]: `bedrock` speaks Anthropic's Messages format through InvokeModel, so it serves Anthropic models; `bedrock-converse` serves any model through the Converse API.
 [^effort]: A `thinking` budget is sent as the nearest `reasoning_effort` at or above it. OpenAI does not return reasoning text.
@@ -65,13 +76,48 @@ Notes:
 
 **Keeping it true.** `ProviderSupportMatrixTest` in `gateway-providers` reads this table and the one in the README, and probes each adapter against a stub server: every `400` cell must be refused before any upstream call, every refused feature must say `400`, and the embeddings and token-counting cells must match whether the adapter reaches the provider. A PR that changes what a provider supports must update both tables (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
 
+## OpenAI-compatible presets
+
+Seven providers that speak (close to) the OpenAI chat-completions format have a named `type`. A preset fills in the provider's base URL and the conventional API key variable, and refuses with a `400` before calling the provider only what its API docs explicitly say it does not support. Anything the docs are silent on is sent, and the provider's own answer is returned. (Document URLs are refused on every OpenAI-compatible type, presets included, because the OpenAI wire format has no way to send them.) `baseUrl` and `apiKeyEnvVar` can still be set to override the defaults.
+
+```yaml
+providers:
+  mistral-main:
+    type: mistral          # reads MISTRAL_API_KEY, calls https://api.mistral.ai/v1
+routes:
+  - alias: chat
+    chain:
+      - { provider: mistral-main, model: mistral-small-latest }
+```
+
+| `type` | Default base URL | Default API key variable | Refused with 400 | Embeddings | Batch API |
+|---|---|---|---|---|---|
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | document URLs | yes | no |
+| `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | document URLs | yes | no |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | document URLs, `json_schema` | no | no |
+| `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | document URLs | no | no |
+| `together` | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | document URLs | yes (dedicated endpoints only) | no |
+| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | document URLs | no | yes |
+| `cohere` | `https://api.cohere.ai/compatibility/v1` | `COHERE_API_KEY` | document URLs, `reasoning_effort` other than `high` | yes | no |
+
+**Upgrade note for existing `groq` providers.** `groq` used to be a plain alias of `openai-compatible`. It is now a preset, which changes two things:
+
+- A `groq` provider with no `apiKeyEnvVar` now reads `GROQ_API_KEY`; before, it sent no key. A provider with no `baseUrl` now calls `https://api.groq.com/openai/v1`.
+- Embeddings are no longer sent to Groq, which has no embeddings endpoint. A route that embeds through Groq now skips it in the chain, or answers `400 embeddings_not_supported` if Groq is its only provider.
+
+Documents, image URLs, the batch API and every other parameter behave as before.
+
+Where a provider takes `json_object` but not `json_schema`, send `response_format: {"type": "json_object"}`. Reasoning text comes back in each provider's own field (`reasoning` on OpenRouter and Groq, `reasoning_content` on DeepSeek) and is not translated yet. Limits that depend on the model (for example, xAI reasoning models refuse `stop`, and DeepSeek refuses a forced tool choice in thinking mode) are left to the provider, whose error is returned as is.
+
+Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistral](https://docs.mistral.ai/api/endpoint/chat), [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/), [xAI](https://docs.x.ai/docs/api-reference), [Together](https://docs.together.ai/docs/openai-api-compatibility), [Groq](https://console.groq.com/docs/openai), [Cohere](https://docs.cohere.com/docs/compatibility-api).
+
 ## Tool calling
 
 Send OpenAI-format `tools` and `tool_choice`, and replay assistant `tool_calls` and `role: "tool"` results in later turns, exactly as you would to OpenAI. Replies carry `tool_calls` with `finish_reason: "tool_calls"`, and streams carry `delta.tool_calls`. Requests that use tools are never cached. How each provider type handles them:
 
 | Provider type | Tools | `tool_choice` |
 |---|---|---|
-| OpenAI-compatible (`openai`, `groq`, `openai-compatible`) | Sent unchanged | Sent unchanged |
+| OpenAI-compatible (`openai`, `openai-compatible` and the named presets) | Sent unchanged | Sent unchanged |
 | Anthropic | Translated to `tools` / `tool_use` / `tool_result` | `auto`, `none`, `required`, named function |
 | Gemini | Translated to `functionDeclarations` / `functionCall` / `functionResponse` | `auto`→`AUTO`, `none`→`NONE`, `required`→`ANY`, named function→`ANY` restricted to that function |
 | Bedrock Converse (`bedrock-converse`) | Translated to `toolConfig.tools[].toolSpec` / `toolUse` / `toolResult` | `auto`→`auto`, `required`→`any`, named function→`tool`; `none` returns `400 tool_choice_not_supported`, because Converse has no way to say it |
@@ -291,7 +337,7 @@ curl -X POST http://localhost:8080/v1/embeddings \
 - `input` is a string or an array of strings (up to 2048). Token-id arrays are rejected with `400`: a route can span providers with different tokenizers, so token ids would only ever mean something to one of them.
 - `encoding_format` is `float` (default) or `base64` (little-endian float32 bytes, as OpenAI returns). `dimensions` is passed through to providers that support shortened embeddings.
 
-Embeddings go through the same authentication, quota (the reservation is the estimated input tokens) and failover chain as chat. A provider with no embeddings API (Anthropic) is skipped and the next chain member is tried; if no member of the route supports embeddings, the response is a `400 embeddings_not_supported`. Supported providers: OpenAI-compatible (`openai`, `groq`, `openai-compatible` types), Ollama (`/api/embed`), Gemini (`batchEmbedContents`) and the mock provider (deterministic vectors, for tests). Ollama and Gemini don't always report token counts; usage then falls back to the gateway's own estimate.
+Embeddings go through the same authentication, quota (the reservation is the estimated input tokens) and failover chain as chat. A provider with no embeddings API (Anthropic) is skipped and the next chain member is tried; if no member of the route supports embeddings, the response is a `400 embeddings_not_supported`. Supported providers: OpenAI-compatible (`openai`, `openai-compatible`, and the `openrouter`, `mistral`, `together` and `cohere` presets), Ollama (`/api/embed`), Gemini (`batchEmbedContents`) and the mock provider (deterministic vectors, for tests). Ollama and Gemini don't always report token counts; usage then falls back to the gateway's own estimate.
 
 Responses carry `X-Aether-Provider`, `X-Aether-Attempts` (every provider call made across the chain, retries included), `X-Aether-Cost-USD` and `X-Aether-Quota-Remaining`. Cost uses `cost-model.yaml` with an output price of `0`; an entry is matched by the upstream model first, then the route alias, and an unpriced model costs `0`. There is no `X-Aether-Cache`: embeddings are never cached, since an indexing job rarely asks for the same vector twice and the semantic cache is keyed on chat messages.
 
@@ -318,7 +364,7 @@ curl http://localhost:8080/v1/files/file-.../content -H "Authorization: Bearer $
 
 `POST /v1/batches/{id}/cancel` cancels a batch.
 
-- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `groq`, `openai-compatible`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
+- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `openai-compatible`, `groq`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
 - **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`.
 - **Billing.** Usage is counted when the results file is first downloaded: the tokens are added to the key's monthly token budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the summed tokens and the cost at batch prices. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading again does not charge again.
 
@@ -355,6 +401,8 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Tier-Savings-USD` | Present only on a tiered route's non-streamed provider response: the estimated USD saved against always using the strong tier (`0` when the strong tier served it) |
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
+| `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
+| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful completions only |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
 ### Cost and cache usage of a streamed response
@@ -380,6 +428,56 @@ The chunk has an empty `choices` array, as OpenAI's own usage chunk does, and re
 
 On `/v1/responses` the same object is set on the `response` of the final `response.completed` (or `response.incomplete`) event as `response.aether`; on `/v1/messages` it is set on the `message_delta` event as `aether`. Both are vendor fields the OpenAI and Anthropic SDKs ignore.
 
+## Signed cost and savings receipts
+
+A receipt is one signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default; turn it on for every key with `aether.receipts.enabled=true`, or for single keys with `aether.receipts.keys.<key-id>=true` (a key can also opt out with `false`). See [configuration](/docs/configuration/#receipts). Building a receipt adds no provider call: it uses the cost and usage the gateway already computed.
+
+A successful non-streamed `/v1/chat/completions` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
+
+```json
+{"ab_arm":null,"cache":"miss","cost_saved_usd":"0.018","cost_usd":"0.002","cost_without_gateway_usd":"0.020",
+ "fallback_used":false,"optimizations_applied":["tier"],"receipt_id":"rcpt_6f1c...","requested_model":"smart",
+ "route_alias":"smart","served_model":"small-model","tier":"cheap","tokens_saved":0,
+ "signature":"m2Vh...","signing_key_id":"2026-06"}
+```
+
+| Field | Meaning |
+|---|---|
+| `cost_usd` | What the request cost: `X-Aether-Cost-USD`, so `0` for a cache hit |
+| `cost_without_gateway_usd` | The same prompt and completion tokens priced at the primary model of the route the client asked for, with no cache, no tiering and no provider prompt-cache discount. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
+| `cost_saved_usd` | `cost_without_gateway_usd - cost_usd` |
+| `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, else `0` |
+| `requested_model` / `route_alias` / `served_model` | The `model` the client sent, the route that handled it, and the model named in the response |
+| `tier` / `ab_arm` | The tier or A/B arm that served, or `null` |
+| `cache` | `exact`, `semantic` or `miss` (a bypass counts as `miss`) |
+| `fallback_used` | `true` when more than one provider was tried |
+| `optimizations_applied` | Sorted names of what changed the cost: `cache`, `tier` (the cheap tier served), `payload_trim`, `pii_redaction`, and each applied [cost optimisation](#cost-optimisations-output-caps-and-prompt-cleanup) step (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) |
+| `receipt_id` | Unique id, `rcpt_<uuid>` |
+| `signature` / `signing_key_id` | Ed25519 signature (base64url, no padding) and the id of the key that made it |
+
+Money is a decimal string so no floating-point formatting enters the signature.
+
+### Verifying a receipt
+
+The signature covers the receipt's canonical form: every field except `signature` and `signing_key_id`, keys in sorted order, no whitespace, `null` for absent values, strings escaped as JSON. The decoded header is already in that form, so a verifier removes the trailing `,"signature":...,"signing_key_id":...` pair, checks the remaining bytes with the Ed25519 public key named by `signing_key_id`, and fails on any change to any field.
+
+The public keys are at `GET /.well-known/aether-receipt-keys` (no authentication):
+
+```json
+{"keys":[{"key_id":"2026-01","algorithm":"Ed25519","public_key":"MCowBQYDK2VwAyEA...","active":false},
+         {"key_id":"2026-06","algorithm":"Ed25519","public_key":"MCowBQYDK2VwAyEA...","active":true}]}
+```
+
+`public_key` is a base64 X.509 SubjectPublicKeyInfo, which `java.security.KeyFactory`, OpenSSL and most Ed25519 libraries read directly. To rotate, add a new key under `aether.receipts.signing-keys`, point `aether.receipts.active-key-id` at it and keep the old one configured: it stops signing but stays published, so receipts it signed still verify.
+
+### Adding an optimisation to `optimizations_applied`
+
+Inside `ChatCompletionController.complete`, each request has one `OptimizationsApplied` ledger (`com.aether.gateway.core.domain.receipt`). A step that changes what the request costs calls `optimizations.record("<snake_case_name>")` before the response is built; names are deduplicated and sorted, so recording order does not affect the signature. Document a new name in the table above.
+
+### Not yet covered
+
+Streamed responses, `/v1/responses` and `/v1/messages` carry no receipt yet, there is no `aether receipt verify` CLI command, and `GET /admin/costs` does not yet total savings per key (issue #108).
+
 ## Agent sessions and runaway guards
 
 An agent that makes many calls for one task can mark them all with the same session id:
@@ -404,6 +502,27 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 | `session_store_unavailable` | The session store (Redis) cannot be reached. Like quotas, session guards fail closed (ADR-005) |
 
 The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
+
+## Cost attribution per customer and feature
+
+When one API key serves many end customers or product features, tag each request with who and what it is for:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $AETHER_KEY" \
+  -H "X-Aether-Customer-Id: acme-corp" \
+  -H "X-Aether-Feature-Id: doc-summary" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "chat", "messages": [{"role": "user", "content": "Summarise this"}]}'
+```
+
+- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, whichever provider serves the request.
+- **Request log.** Each request records `customer_id` and `feature_id` (`customerId`/`featureId` in `GET /admin/requests`), or null when the header was not sent.
+- **Reports.** `GET /admin/usage?groupBy=customer` or `groupBy=feature` (and `aether cost report --group-by customer|feature`) reports cost and tokens per customer or feature. Combine with `apiKeyId` (`--key`) to split one key's spend. Requests sent without the header are reported together as `unattributed`.
+- **Metrics.** Feature ids are a bounded set you choose, so each feature-attributed request increments `aether_gateway_feature_requests_total{feature}` and `aether_gateway_feature_cost_usd_total{feature}`. Customer ids can number in the thousands, so they are kept out of metrics: use the request log and the admin API for them.
+- **Without the headers** a request behaves exactly as before.
+
+Not yet available: per-customer budgets (a monthly dollar cap per customer on a key), and attribution on `/v1/embeddings`, batches and MCP calls.
 
 ## Cost-aware tiered routing
 
@@ -517,6 +636,31 @@ aether:
 
 (or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
 
+## Cost optimisations: output caps and prompt cleanup
+
+A route can opt in to request rewrites that cut cost without changing what the request means. Every step is off by default; with no `optimise:` block a request is forwarded exactly as before.
+
+```yaml
+routes:
+  - alias: chat
+    chain:
+      - { provider: openai-main, model: gpt-5-mini }
+    optimise:
+      output_cap: 1024            # max_tokens applied when the client sent none
+      whitespace: true            # collapse whitespace runs in prose
+      dedupe_system: true         # drop exact duplicate system messages
+      compact_tool_schemas: 4096  # strip schema descriptions/examples from tools larger than 4096 bytes (true = 2048)
+```
+
+| Step | What it does | What it never touches |
+|---|---|---|
+| `output_cap` | Sets `max_tokens` when the request has none | A client-set `max_tokens`, even a higher one |
+| `whitespace` | In system, user and assistant text, collapses runs of spaces and tabs to one, drops trailing spaces and keeps at most one blank line in a row | Anything inside a ```` ``` ```` code fence (an unclosed fence protects the rest of the message), each line's leading indentation, tool results (`role: "tool"`) and tool-call arguments |
+| `dedupe_system` | Drops a system message identical to an earlier one, keeping the first | User and assistant messages, and system messages that differ in any way |
+| `compact_tool_schemas` | For a tool definition above the threshold, removes `description` and `examples` from every node of its `parameters` schema | The tool's name, its own description, `strict`, and every structural keyword (`type`, `required`, `enum`, `anyOf`, ...), so tool calls validate the same; a parameter named `description` is kept |
+
+An unknown key in the block fails routing.yaml validation, so a typo is not silently ignored. The steps run in the order above, after PII screening and payload limits and before the cache key is computed, so cached responses are keyed on the optimised request. Each step that changed the request is listed in the `X-Aether-Optimisations` response header and counted in `aether_gateway_optimisations_applied_total`, with an estimate of the prompt tokens it saved in `aether_gateway_optimisation_tokens_saved_total`. The rewrites are provider-neutral: they happen before the request reaches any adapter, so every provider sees the same optimised request. They apply to `POST /v1/chat/completions`, streamed or not, on chain routes (a tiered or A/B route uses the `optimise:` block of the route it picked).
+
 ## Controlling the cache per request
 
 - `X-Aether-No-Cache: true` - bypass the cache entirely for this one request: it is never answered from the cache, and its response is not written back either. The header's presence is what counts, whatever its value.
@@ -578,7 +722,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
 | `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier since the gateway started: totals and a per-route breakdown under `tiering` |
-| `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`), optional `apiKeyId` to limit it to one key |
+| `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`, `customer`, `feature`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests?limit=100&before=&beforeId=` | Request log explorer (provider, cache outcome, cost, latency per request), newest first, ordered by `createdAt` then `id`. Pass the `createdAt` and `id` of the last entry of a page as `before` (ISO instant) and `beforeId` to get the entries older than it; the two must be given together, otherwise 400 |
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
@@ -720,10 +864,14 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
+| `aether_gateway_optimisations_applied_total` | counter | `step` (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) | Requests a cost-optimisation step changed |
+| `aether_gateway_optimisation_tokens_saved_total` | counter | `step` | Estimated prompt tokens the step removed (characters / 4, before minus after; always 0 for `output_cap`, which bounds output instead) |
 | `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
+| `aether_gateway_feature_requests_total` | counter | `feature` | Requests sent with `X-Aether-Feature-Id` |
+| `aether_gateway_feature_cost_usd_total` | counter | `feature` | Cost in USD of requests sent with `X-Aether-Feature-Id` |
 | `aether_audit_records_exported_total` | counter | none | Records written to the audit bucket |
 | `aether_audit_records_failed_total` | counter | `reason` (`upload`, `buffer_full`) | Audit records dropped |
 | `gen_ai_client_operation_duration_seconds` | timer (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `error_type` | OpenTelemetry GenAI operation duration |

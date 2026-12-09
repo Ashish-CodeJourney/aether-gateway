@@ -124,6 +124,8 @@ aether cost report --since 7d --group-by provider
 aether cost report --since 2026-11-01 --group-by key
 aether cost report --key ci                          # one key's totals (id or name)
 aether cost report --key ci --group-by model         # one key's spend per model
+aether cost report --key ci --group-by customer      # one key's spend per end customer (X-Aether-Customer-Id)
+aether cost report --since 7d --group-by feature     # spend per product feature (X-Aether-Feature-Id)
 ```
 
 `--since` accepts a relative window (`30d`, `12h`, `45m`), a date (`2026-11-01`, read as midnight UTC) or an ISO instant. Rows are sorted by cost, highest first. The table view adds a `TOTAL` row, and `--json` includes `from`, `to`, `groupBy`, `rows` and `totals`.
@@ -160,6 +162,8 @@ Common flags:
 - `--dry-run` prints the exact change: a diff for file-based clients, the export lines for environment-based ones. Nothing is written.
 - `--shell bash|zsh|fish|powershell` (environment-based clients only) picks the export syntax. The default comes from the basename of `$SHELL`, falling back to `bash`. Values are single-quoted and escaped for the chosen shell, so the output can be passed to `eval` (or `Invoke-Expression` in PowerShell).
 - `--json` returns the change as data: `path`, `changed`, `written` and `diff` for file-based clients, `shell` and `variables` for environment-based ones.
+
+Frameworks and IDE agents (Vercel AI SDK, LangChain, LlamaIndex, n8n, Cursor, Windsurf) have no config file of their own for `aether setup` to merge into: they take the base URL in code or in their settings UI. See [Integrations](/docs/integrations/) for each.
 
 Gemini CLI is not supported. It can be pointed at another host (through the Google GenAI SDK's `GOOGLE_GEMINI_BASE_URL`), but it then speaks the Gemini API (`/v1beta/models/{model}:generateContent`), which the gateway does not serve. Use it with the gateway once a Gemini-shaped endpoint exists.
 

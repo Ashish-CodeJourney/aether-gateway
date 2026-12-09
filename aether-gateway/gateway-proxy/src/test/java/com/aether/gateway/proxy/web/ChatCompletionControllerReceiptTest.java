@@ -1,0 +1,200 @@
+package com.aether.gateway.proxy.web;
+
+import com.aether.gateway.core.domain.CacheDecision;
+import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.ChatCompletionChoice;
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ModelPricing;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.TokenEstimator;
+import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.receipt.ReceiptKeyRing;
+import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
+import com.aether.gateway.core.domain.tiering.TierMode;
+import com.aether.gateway.core.domain.tiering.TierPolicy;
+import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.CachePort;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import com.aether.gateway.core.port.ChatStreamUseCase;
+import com.aether.gateway.core.port.CostModelPort;
+import com.aether.gateway.core.port.IpRateLimitPort;
+import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.port.PromptRegistryPort;
+import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.core.port.RequestLogPort;
+import com.aether.gateway.router.routing.RoutingSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ChatCompletionControllerReceiptTest {
+
+    private static final Usage USAGE = Usage.of(1000, 500);
+
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final CachePort cachePort = mock(CachePort.class);
+    private final RoutingSource routingSource = mock(RoutingSource.class);
+    private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final ReceiptKeyRing ring = ReceiptKeyRing.generate("k1");
+
+    private WebTestClient client(CacheDecision cacheDecision, ReceiptIssuer issuer) {
+        IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
+        when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
+        when(routingSource.routeFor(anyString())).thenReturn(Optional.empty());
+        when(routingSource.routeFor("smart")).thenReturn(Optional.of(RouteConfig.tiered(
+                "smart", new TierPolicy("smart-cheap", "smart-strong", TierMode.ACTIVE, new HeuristicTierClassifier(200, 4)))));
+        when(routingSource.routeFor("smart-cheap")).thenReturn(Optional.of(
+                new RouteConfig("smart-cheap", List.of(new ChainMember("small", "small-model", null)))));
+        when(routingSource.routeFor("smart-strong")).thenReturn(Optional.of(
+                new RouteConfig("smart-strong", List.of(new ChainMember("frontier", "frontier-model", null)))));
+        when(routingSource.routeFor("plain")).thenReturn(Optional.of(
+                new RouteConfig("plain", List.of(new ChainMember("frontier", "frontier-model", null)),
+                        new com.aether.gateway.core.domain.RouteCacheConfig(true, java.util.OptionalDouble.empty(), java.time.Duration.ofHours(1), false))));
+        when(routingSource.routeFor("lean")).thenReturn(Optional.of(
+                new RouteConfig("lean", List.of(new ChainMember("frontier", "frontier-model", null)))
+                        .withOptimise(new com.aether.gateway.core.domain.optimise.OptimisationSettings(256, true, false, null))));
+        when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
+        when(costModelPort.pricingFor("small", "small-model")).thenReturn(Optional.of(
+                new ModelPricing("small", "small-model", new BigDecimal("1"), new BigDecimal("2"))));
+        when(costModelPort.pricingFor("frontier", "frontier-model")).thenReturn(Optional.of(
+                new ModelPricing("frontier", "frontier-model", new BigDecimal("10"), new BigDecimal("20"))));
+        when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(cacheDecision);
+        when(chatCompletionUseCase.complete(any())).thenAnswer(invocation -> {
+            ChatCompletionRequest request = invocation.getArgument(0);
+            String provider = request.model().equals("smart-cheap") ? "small" : "frontier";
+            return new ProviderResponse.Completion(response(provider + "-model"), provider, 1, List.of(provider));
+        });
+        var controller = new ChatCompletionController(
+                chatCompletionUseCase,
+                mock(ChatStreamUseCase.class),
+                mock(ApiKeyLookupPort.class),
+                mock(QuotaPort.class),
+                ipRateLimitPort,
+                mock(TokenEstimator.class),
+                cachePort,
+                routingSource,
+                mock(MetricsPort.class),
+                mock(RequestLogPort.class),
+                costModelPort,
+                mock(PromptRegistryPort.class),
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
+                new ChatCompletionDtoMapper(),
+                Schedulers.immediate(),
+                true,
+                0.94,
+                TestSessionGates.unguarded());
+        if (issuer != null) {
+            controller.setReceipts(issuer);
+        }
+        return WebTestClient.bindToController(controller).build();
+    }
+
+    private static ChatCompletionResponse response(String model) {
+        return new ChatCompletionResponse("r1", "chat.completion", 1L, model,
+                List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "Paris"), "stop")), USAGE);
+    }
+
+    private static String cachedBody() {
+        var mapper = new ChatCompletionDtoMapper();
+        return mapper.toJson(mapper.toDto(response("frontier-model")));
+    }
+
+    private static ChatCompletionRequestDto ask(String model) {
+        return new ChatCompletionRequestDto(model, List.of(new ChatMessageDto("user", "What is  the capital of France?")), false, null, null, null);
+    }
+
+    private JsonNode receipt(WebTestClient client, String model) {
+        String header = client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(ask(model)).exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseHeaders().getFirst("X-Aether-Receipt");
+        assertThat(header).isNotNull();
+        return JsonMapper.builder().build().readTree(new String(Base64.getUrlDecoder().decode(header), StandardCharsets.UTF_8));
+    }
+
+    private static BigDecimal money(JsonNode receipt, String field) {
+        return new BigDecimal(receipt.get(field).asString());
+    }
+
+    @Test
+    void receiptsAreOffByDefault() {
+        client(new CacheDecision.Miss(), null).post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(ask("plain")).exchange()
+                .expectStatus().isOk()
+                .expectHeader().doesNotExist("X-Aether-Receipt");
+    }
+
+    @Test
+    void aKeyThatHasNotOptedInGetsNoReceipt() {
+        client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> false)).post().uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(ask("plain")).exchange()
+                .expectStatus().isOk()
+                .expectHeader().doesNotExist("X-Aether-Receipt");
+    }
+
+    @Test
+    void aCacheHitCostsNothingAndSavesTheWholeCounterfactual() {
+        JsonNode receipt = receipt(client(new CacheDecision.ExactHit("e1", cachedBody()), new ReceiptIssuer(ring, keyId -> true)), "plain");
+
+        assertThat(money(receipt, "cost_usd")).isZero();
+        assertThat(money(receipt, "cost_without_gateway_usd")).isEqualByComparingTo("0.02");
+        assertThat(money(receipt, "cost_saved_usd")).isEqualByComparingTo("0.02");
+        assertThat(receipt.get("tokens_saved").asLong()).isEqualTo(1500);
+        assertThat(receipt.get("cache").asString()).isEqualTo("exact");
+        assertThat(receipt.get("optimizations_applied").toString()).isEqualTo("[\"cache\"]");
+        verify(chatCompletionUseCase, never()).complete(any());
+    }
+
+    @Test
+    void aTieredRequestShowsItsSavingAgainstTheStrongTier() {
+        JsonNode receipt = receipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "smart");
+
+        assertThat(money(receipt, "cost_usd")).isEqualByComparingTo("0.002");
+        assertThat(money(receipt, "cost_without_gateway_usd")).isEqualByComparingTo("0.02");
+        assertThat(money(receipt, "cost_saved_usd")).isEqualByComparingTo("0.018");
+        assertThat(receipt.get("requested_model").asString()).isEqualTo("smart");
+        assertThat(receipt.get("served_model").asString()).isEqualTo("small-model");
+        assertThat(receipt.get("route_alias").asString()).isEqualTo("smart");
+        assertThat(receipt.get("tier").asString()).isEqualTo("cheap");
+        assertThat(receipt.get("cache").asString()).isEqualTo("miss");
+        assertThat(receipt.get("fallback_used").asBoolean()).isFalse();
+        assertThat(receipt.get("optimizations_applied").toString()).isEqualTo("[\"tier\"]");
+    }
+
+    @Test
+    void theReceiptIsSignedByTheActiveKey() {
+        JsonNode receipt = receipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "plain");
+
+        assertThat(receipt.get("signing_key_id").asString()).isEqualTo("k1");
+        assertThat(receipt.get("signature").asString()).isNotBlank();
+        assertThat(receipt.get("receipt_id").asString()).startsWith("rcpt_");
+    }
+
+    @Test
+    void theRoutesAppliedCostOptimisationsAreListedOnTheReceipt() {
+        JsonNode receipt = receipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "lean");
+
+        assertThat(receipt.get("optimizations_applied").toString()).isEqualTo("[\"output_cap\",\"whitespace\"]");
+    }
+}

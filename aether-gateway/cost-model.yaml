@@ -261,6 +261,22 @@ models:
     inputPricePerMillion: 0.8
     outputPricePerMillion: 4
 
+  # Mistral - https://docs.mistral.ai/models/model-cards/mistral-small-4-0-26-03
+  # and https://docs.mistral.ai/models/mistral-large-4-0
+  - provider: "*"
+    model: mistral-small-latest
+    inputPricePerMillion: 0.15
+    outputPricePerMillion: 0.6
+  - provider: "*"
+    model: mistral-small-2603
+    inputPricePerMillion: 0.15
+    outputPricePerMillion: 0.6
+  - provider: "*"
+    model: mistral-large-4-0
+    inputPricePerMillion: 0.7
+    outputPricePerMillion: 2.1
+    cacheReadPricePerMillion: 0.07
+
   # Anthropic - https://platform.claude.com/docs/en/about-claude/pricing
   # 5-minute cache writes. claude-haiku-5-5 is the price for prompts up to 100K tokens;
   # longer prompts cost five times as much.
