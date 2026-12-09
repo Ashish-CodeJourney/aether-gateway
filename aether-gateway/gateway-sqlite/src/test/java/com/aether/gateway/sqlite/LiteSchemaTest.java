@@ -39,11 +39,24 @@ class LiteSchemaTest {
 
         SqliteDatabase upgraded = LiteSchema.open(dataDir);
         try {
-            assertThat(upgraded.schemaVersion()).isEqualTo(17);
+            assertThat(upgraded.schemaVersion()).isEqualTo(latestVersion());
             assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
                     "SELECT count(*) FROM api_key_ip_allowlist").getInt(1))).isZero();
             assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
                     "SELECT count(*) FROM provider_credential").getInt(1))).isZero();
+        } finally {
+            upgraded.close();
+        }
+    }
+
+    @Test
+    void aDatabaseAtVersion17GainsTheTierSavingsColumnOnUpgrade(@TempDir Path dataDir) {
+        SqliteDatabase.open(dataDir, LiteSchema.MIGRATIONS.stream().filter(m -> m.version() <= 17).toList()).close();
+
+        SqliteDatabase upgraded = LiteSchema.open(dataDir);
+        try {
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(tier_savings_usd) FROM request_log").getInt(1))).isZero();
         } finally {
             upgraded.close();
         }
