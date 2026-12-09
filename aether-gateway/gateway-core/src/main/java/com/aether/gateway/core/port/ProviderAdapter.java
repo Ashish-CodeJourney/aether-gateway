@@ -50,4 +50,13 @@ public interface ProviderAdapter {
     default Optional<BatchCapability> batches() {
         return Optional.empty();
     }
+
+    /**
+     * Issue #115: this provider's batch API as the given API key reaches it -
+     * with the key's own provider credential when it brings one. Null for
+     * an unauthenticated caller. Defaults to {@link #batches()}.
+     */
+    default Optional<BatchCapability> batches(String apiKeyId) {
+        return batches();
+    }
 }

@@ -315,12 +315,26 @@ counts as a strong choice.
 Estimated savings (`TierSavings`) price a cheap-tier request's usage at
 the strong tier's first chain member and subtract what it cost, floored
 at zero. The proxy reports it per request (`X-Aether-Tier-Savings-USD`,
-kept on the request's cost outcome for receipts), in a per-route
-counter, and in an in-memory `TierSavingsLedger` behind
-`GET /admin/costs`. No schema change: the ledger resets on restart.
+kept on the request's cost outcome for receipts, and in a streamed
+response's final `aether.tier_savings_usd`), in a per-route counter, in
+the request log's `tier_savings_usd` column (Flyway V22, SQLite lite
+schema 19), and in a `TierSavingsLedger` behind `GET /admin/costs`. The
+ledger starts from `TierSavingsQueryPort`'s per-route totals over the
+request log (rows with a tier and a savings figure, i.e. tiered requests a
+provider served), so the totals survive a restart, and adds each new
+request in memory, so the endpoint does not wait on the asynchronous log
+writer.
 
-Not yet built: a `gateway-bench` benchmark, a durable savings column in
-the request log, and cost accounting for the classifier's own calls.
+The model classifier's own call is the caller's: the proxy reserves it
+against the calling key's quota (a rejection skips the call, which counts
+as a strong choice), reconciles it to the tokens used, and logs it as its
+own request-log row under the caller's key and attribution with the
+classifier route as `route_alias`.
+
+`TieredRoutingSimulationExperimentTest` (gateway-bench experiment 9)
+replays the benchmark corpus through the default heuristic classifier and
+reports spend against the strong tier for three vendors' small and
+frontier models.
 
 ## A/B routes
 

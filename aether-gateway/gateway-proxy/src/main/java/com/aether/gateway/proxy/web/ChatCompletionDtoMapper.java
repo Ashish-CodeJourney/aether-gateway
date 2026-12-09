@@ -184,6 +184,11 @@ public class ChatCompletionDtoMapper {
         return sseJsonMapper.writeValueAsString(value);
     }
 
+    /** Issue #108: reads back a stream chunk this mapper wrote, to add the receipt to the final {@code aether} chunk. */
+    public StreamChunkResponseDto streamChunkFromJson(String json) {
+        return sseJsonMapper.readValue(json, StreamChunkResponseDto.class);
+    }
+
     /** F4.1/F4.2: reconstructs a stored cache hit's body back into the response DTO, for a hit to look identical to a fresh response. */
     public ChatCompletionResponseDto responseFromJson(String json) {
         return sseJsonMapper.readValue(json, ChatCompletionResponseDto.class);

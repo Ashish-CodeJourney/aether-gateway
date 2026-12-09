@@ -1,5 +1,6 @@
 package com.aether.gateway.admin.web;
 
+import com.aether.gateway.core.domain.policy.ForcedParameters;
 import com.aether.gateway.core.domain.policy.PolicyEffect;
 import com.aether.gateway.core.domain.policy.PolicyMatch;
 import com.aether.gateway.core.domain.policy.PolicyRule;
@@ -11,6 +12,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -86,5 +88,45 @@ class PoliciesControllerTest {
                 .expectBody()
                 .jsonPath("$.decision").isEqualTo("would-deny")
                 .jsonPath("$.ruleId").isEqualTo("research-aliases");
+    }
+
+    @Test
+    void testMatchesOnProvidersParametersAndReportsForcedValues() {
+        var policies = new PolicySet(List.of(
+                new PolicyRule("cap", PolicyMatch.builder().maxTokensAbove(1000).build(),
+                        PolicyEffect.FORCE, null, new ForcedParameters(null, 1000, null)),
+                new PolicyRule("eu", PolicyMatch.builder().regionsNotIn(Set.of("eu")).build(), PolicyEffect.DENY, "EU only")),
+                false, Map.of("bedrock-eu", "eu"));
+
+        clientFor(() -> { }, () -> policies).get()
+                .uri("/admin/policies/test?routeAlias=chat&providers=bedrock-eu&models=claude&maxTokens=4000&topP=0.5")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.decision").isEqualTo("allow")
+                .jsonPath("$.forcedBy[0]").isEqualTo("cap")
+                .jsonPath("$.forced.maxTokens").isEqualTo(1000);
+
+        clientFor(() -> { }, () -> policies).get()
+                .uri("/admin/policies/test?routeAlias=chat&providers=bedrock-eu,openai")
+                .exchange()
+                .expectBody()
+                .jsonPath("$.decision").isEqualTo("deny")
+                .jsonPath("$.ruleId").isEqualTo("eu");
+    }
+
+    @Test
+    void listsTheRulesInForce() {
+        clientFor(() -> { }, () -> new PolicySet(RESEARCH_ONLY.rules(), true, Map.of("openai", "us"))).get()
+                .uri("/admin/policies")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.mode").isEqualTo("dry-run")
+                .jsonPath("$.providerRegions.openai").isEqualTo("us")
+                .jsonPath("$.rules[0].id").isEqualTo("research-aliases")
+                .jsonPath("$.rules[0].action").isEqualTo("deny")
+                .jsonPath("$.rules[0].reason").isEqualTo("research keys may only use the research routes")
+                .jsonPath("$.rules[0].match.keyTags[0]").isEqualTo("team:research");
     }
 }

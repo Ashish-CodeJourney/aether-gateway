@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.batch.BatchCounts;
 import com.aether.gateway.core.domain.batch.BatchFile;
 import com.aether.gateway.core.domain.batch.BatchFilePurpose;
 import com.aether.gateway.core.domain.batch.BatchJob;
+import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.port.BatchStorePort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -17,7 +18,7 @@ public class JdbcBatchStore implements BatchStorePort {
 
     private static final String JOB_COLUMNS = """
             id, api_key_id, provider, provider_batch_id, route_alias, model, endpoint, input_file_id, output_file_id,
-            status, total_count, completed_count, failed_count, created_at""";
+            status, total_count, completed_count, failed_count, created_at, customer_id, feature_id""";
 
     private final JdbcClient jdbcClient;
 
@@ -60,7 +61,7 @@ public class JdbcBatchStore implements BatchStorePort {
     public void saveJob(BatchJob job) {
         jdbcClient.sql("INSERT INTO batch_job (" + JOB_COLUMNS + """
                         ) VALUES (:id, :apiKeyId, :provider, :providerBatchId, :routeAlias, :model, :endpoint, :inputFileId,
-                                  :outputFileId, :status, :total, :completed, :failed, :createdAt)
+                                  :outputFileId, :status, :total, :completed, :failed, :createdAt, :customerId, :featureId)
                         ON CONFLICT (id) DO UPDATE SET output_file_id = EXCLUDED.output_file_id, status = EXCLUDED.status,
                             total_count = EXCLUDED.total_count, completed_count = EXCLUDED.completed_count,
                             failed_count = EXCLUDED.failed_count, updated_at = now()
@@ -79,6 +80,8 @@ public class JdbcBatchStore implements BatchStorePort {
                 .param("completed", job.counts().completed())
                 .param("failed", job.counts().failed())
                 .param("createdAt", Timestamp.from(job.createdAt()))
+                .param("customerId", job.attribution().customerId())
+                .param("featureId", job.attribution().featureId())
                 .update();
     }
 
@@ -112,6 +115,7 @@ public class JdbcBatchStore implements BatchStorePort {
                 rs.getString("provider_batch_id"), rs.getString("route_alias"), rs.getString("model"), rs.getString("endpoint"),
                 rs.getString("input_file_id"), rs.getString("output_file_id"), rs.getString("status"),
                 new BatchCounts(rs.getInt("total_count"), rs.getInt("completed_count"), rs.getInt("failed_count")),
-                rs.getTimestamp("created_at").toInstant());
+                rs.getTimestamp("created_at").toInstant(),
+                new RequestAttribution(rs.getString("customer_id"), rs.getString("feature_id")));
     }
 }

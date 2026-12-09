@@ -23,7 +23,7 @@ class SqliteRequestLogTest extends RequestLogContract {
     @Override
     protected RequestLogStore emptyStore() {
         var log = new SqliteRequestLog(LiteSchema.open(tempDir()), 10_000);
-        return new RequestLogStore(log, log, log, log);
+        return new RequestLogStore(log, log, log, log, log);
     }
 
     @Override

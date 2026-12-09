@@ -87,6 +87,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
@@ -100,10 +101,30 @@ import java.util.concurrent.Executors;
 @Configuration
 public class GatewayConfig {
 
-    /** Issue #28: shared by the proxy, which records tiered requests, and GET /admin/costs, which reports them. */
+    /**
+     * Issue #28: shared by the proxy, which records tiered requests, and GET /admin/costs, which reports them.
+     * It starts from the totals already in the request log, so they survive a restart; a log that cannot be read
+     * at startup leaves it starting from zero rather than stopping the gateway.
+     */
     @Bean
-    public com.aether.gateway.core.domain.tiering.TierSavingsLedger tierSavingsLedger() {
-        return new com.aether.gateway.core.domain.tiering.TierSavingsLedger();
+    public com.aether.gateway.core.domain.tiering.TierSavingsLedger tierSavingsLedger(
+            org.springframework.beans.factory.ObjectProvider<com.aether.gateway.core.port.TierSavingsQueryPort> recorded) {
+        try {
+            return com.aether.gateway.core.domain.tiering.TierSavingsLedger.startingFrom(
+                    Optional.ofNullable(recorded.getIfUnique())
+                            .map(com.aether.gateway.core.port.TierSavingsQueryPort::tierSavingsByRoute)
+                            .orElse(List.of()));
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(GatewayConfig.class)
+                    .warn("Could not read tier savings from the request log; GET /admin/costs starts from zero", e);
+            return new com.aether.gateway.core.domain.tiering.TierSavingsLedger();
+        }
+    }
+
+    /** Issue #108: shared by the proxy, which records issued receipts, and GET /admin/costs, which totals them per key. */
+    @Bean
+    public com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger receiptSavingsLedger() {
+        return new com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger();
     }
 
     @Bean
@@ -165,9 +186,24 @@ public class GatewayConfig {
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath,
-            com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault) {
+            com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
+            com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings) {
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
-                providerConfig -> buildProviderAdapter(providerConfig, providerCredentialVault));
+                providerConfig -> bringYourOwnKey(providerConfig, buildProviderAdapter(providerConfig, providerCredentialVault),
+                        providerCredentialVault, providerKeyMappings));
+    }
+
+    // Issue #115: an API key mapped to a stored credential for this
+    // provider calls upstream with that credential instead of the
+    // provider's own; only providers that authenticate with one API key.
+    private ProviderAdapter bringYourOwnKey(com.aether.gateway.router.routing.ProviderConfig providerConfig, ProviderAdapter providerDefault,
+                                            com.aether.gateway.core.domain.credentials.ProviderCredentialVault vault,
+                                            com.aether.gateway.core.domain.credentials.ProviderKeyMappings mappings) {
+        if (!com.aether.gateway.router.routing.RoutingYamlParser.authenticatesWithApiKey(providerConfig.type())) {
+            return providerDefault;
+        }
+        return new com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter(providerDefault, mappings::credentialFor,
+                vault::reveal, apiKey -> buildProviderAdapter(providerConfig, apiKey));
     }
 
     // Issue #115: a provider naming credentialsRef reads its key from the
@@ -399,6 +435,32 @@ public class GatewayConfig {
             @Value("${aether.budget-alerts.timeout:PT5S}") Duration timeout) {
         return new WebhookBudgetAlertNotifier(budgetAlertWebhookTargets, new JdkHttpWebhookTransport(timeout),
                 BudgetAlertWiring.ssrfCheck(), maxAttempts, backoff, d -> Thread.sleep(d));
+    }
+
+    /** Issue #116: spend spikes go to the same webhooks as budget alerts, and are counted. */
+    @Bean
+    public com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor(
+            com.aether.gateway.core.port.SpendAnomalyStorePort spendAnomalyStore,
+            ObjectProvider<com.aether.gateway.core.port.SpendHistoryPort> spendHistory,
+            List<WebhookTarget> budgetAlertWebhookTargets,
+            com.aether.gateway.core.port.MetricsPort metricsPort,
+            Clock gatewayClock,
+            @Value("${aether.spend-anomaly.window:PT5M}") Duration window,
+            @Value("${aether.spend-anomaly.baseline:PT24H}") Duration baseline,
+            @Value("${aether.budget-alerts.max-attempts:4}") int maxAttempts,
+            @Value("${aether.budget-alerts.backoff:PT1S}") Duration backoff,
+            @Value("${aether.budget-alerts.timeout:PT5S}") Duration timeout) {
+        var webhooks = new com.aether.gateway.observability.alerting.WebhookSpendAnomalyNotifier(new WebhookBudgetAlertNotifier(
+                budgetAlertWebhookTargets, new JdkHttpWebhookTransport(timeout), BudgetAlertWiring.ssrfCheck(), maxAttempts, backoff,
+                d -> Thread.sleep(d)));
+        com.aether.gateway.core.port.SpendAnomalyNotifierPort notifier = anomaly -> {
+            metricsPort.recordSpendAnomaly(anomaly.action());
+            Thread.ofVirtual().name("spend-anomaly-alert").start(() -> webhooks.deliver(anomaly));
+        };
+        return new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(spendAnomalyStore, notifier, gatewayClock, window, baseline,
+                spendHistory.getIfAvailable(() -> new com.aether.gateway.core.domain.anomaly.InMemorySpendHistory(
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.fineRetention(window),
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.coarseRetention(window, baseline))));
     }
 
     @Bean

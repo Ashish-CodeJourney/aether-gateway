@@ -53,6 +53,19 @@ public abstract class BatchStoreContract {
     }
 
     @Test
+    void aJobKeepsTheCustomerAndFeatureItWasCreatedFor() {
+        BatchJob job = job("batch_attr", KEY, T0)
+                .withAttribution(new com.aether.gateway.core.domain.RequestAttribution("acme", "nightly-summaries"));
+        store().saveJob(job);
+
+        store().saveJob(job.withProgress("completed", new BatchCounts(1, 1, 0), "file-out"));
+
+        assertThat(store().findJob("batch_attr")).get()
+                .extracting(BatchJob::attribution)
+                .isEqualTo(new com.aether.gateway.core.domain.RequestAttribution("acme", "nightly-summaries"));
+    }
+
+    @Test
     void savingAJobAgainRecordsItsProgress() {
         BatchJob job = job("batch_1", KEY, T0);
         store().saveJob(job);

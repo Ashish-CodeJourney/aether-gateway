@@ -7,6 +7,8 @@ import com.aether.gateway.core.domain.UsageAggregate;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.SessionQueryPort;
+import com.aether.gateway.core.port.TierSavingsQueryPort;
+import com.aether.gateway.core.domain.tiering.TierSavingsLedger;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.UsageAggregator;
 import com.aether.gateway.sqlite.SqliteDatabase;
@@ -25,13 +27,13 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort {
+public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort {
 
     private static final String CHAIN_SEPARATOR = "\u001F";
     private static final String COLUMNS = """
             id, api_key_id, trace_id, route_alias, provider, model, prompt_id, prompt_version, streamed, cache_outcome,
             similarity, input_tokens, output_tokens, cost_usd, saved_usd, ttfb_ms, total_ms, attempt_count,
-            failover_chain, status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id,
+            failover_chain, status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd,
             tool_result_flags""";
 
     private final SqliteDatabase database;
@@ -46,7 +48,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
     public void log(RequestLogEntry entry) {
         database.write(c -> {
             try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+                    "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
                 bind(insert, entry);
                 insert.executeUpdate();
             }
@@ -95,6 +97,16 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
             }
         });
         return UsageAggregator.aggregate(window, from, to, groupBy, apiKeyId);
+    }
+
+    @Override
+    public List<TierSavingsLedger.RouteSavings> tierSavingsByRoute() {
+        return TierSavingsLedger.totalsOf(database.read(c -> {
+            try (PreparedStatement select = c.prepareStatement(
+                    "SELECT " + COLUMNS + " FROM request_log WHERE tier IS NOT NULL AND tier_savings_usd IS NOT NULL")) {
+                return entries(select);
+            }
+        }));
     }
 
     @Override
@@ -192,8 +204,9 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
         s.setString(27, e.abArm());
         s.setString(28, e.customerId());
         s.setString(29, e.featureId());
-        s.setString(30, String.join(CHAIN_SEPARATOR, e.toolResultFlags()));
-        s.setLong(31, nanosOf(e.createdAt()));
+        s.setString(30, text(e.tierSavingsUsd()));
+        s.setString(31, String.join(CHAIN_SEPARATOR, e.toolResultFlags()));
+        s.setLong(32, nanosOf(e.createdAt()));
     }
 
     private static List<RequestLogEntry> entries(PreparedStatement select) throws SQLException {
@@ -237,6 +250,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
                 rs.getString("ab_arm"),
                 rs.getString("customer_id"),
                 rs.getString("feature_id"),
+                parsed(rs.getString("tier_savings_usd"), BigDecimal::new),
                 chainOf(rs.getString("tool_result_flags")));
     }
 

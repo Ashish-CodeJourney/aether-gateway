@@ -102,6 +102,16 @@ aether keys revoke <id>
 aether keys allowlist <id>                        # show the key's IP allowlist
 aether keys allowlist <id> --ip 10.0.0.0/8 --ip 203.0.113.9   # replace it
 aether keys allowlist <id> --clear                # allow every address again
+aether keys customer-budgets <id>                 # show the key's per-customer monthly budgets (* = default)
+aether keys customer-budgets <id> --default 25 --customer acme-corp=500   # replace them
+aether keys customer-budgets <id> --clear         # remove every customer budget
+aether keys provider-credentials <id>             # which stored credential the key brings, per provider
+aether keys provider-credentials <id> --set openai-main=team-a-openai   # replace the mapping
+aether keys provider-credentials <id> --clear     # use every provider's own credential again
+aether keys anomaly <id>                          # show spend anomaly settings and pause state
+aether keys anomaly <id> --action block --multiplier 5 --min-spend-usd 2.00   # watch the key
+aether keys anomaly <id> --unpause                # let a key paused by a spend spike serve again
+aether keys anomaly <id> --off                    # stop watching the key
 ```
 
 `keys create` prints the raw key on stdout, and only the raw key, so it can be captured directly:
@@ -111,6 +121,17 @@ KEY=$(aether keys create --name ci)
 ```
 
 The gateway only shows the raw key once. It can never be retrieved again.
+
+### credentials
+
+Encrypted provider credentials (see [stored provider credentials](/docs/usage/#stored-provider-credentials)). The secret is read from a file or, with `--secret-file -`, from stdin. There is no option to pass it as an argument, so it never lands in shell history or the process list, and no command prints it.
+
+```bash
+aether credentials list                                            # NAME, MASTER KEY, UPDATED
+aether credentials create team-a-openai --secret-file ./openai.key
+pass show openai | aether credentials rotate team-a-openai --secret-file -
+aether credentials delete team-a-openai
+```
 
 ### routes
 
