@@ -53,6 +53,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -223,9 +224,10 @@ class ChatCompletionControllerCanaryTest {
     @Test
     void aCleanStreamIsUntouched() {
         WebTestClient client = client(CanaryMode.BLOCK);
-        when(chatStreamUseCase.stream(any())).thenReturn(JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
+        doReturn(JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
                 new ProviderResponse.StreamChunk("s", 0, "Hello", false),
-                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", Usage.of(3, 2)))));
+                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", Usage.of(3, 2)))))
+                .when(chatStreamUseCase).stream(any());
 
         List<String> events = streamEvents(client);
 
