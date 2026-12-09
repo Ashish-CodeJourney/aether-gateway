@@ -83,15 +83,34 @@ public class AnthropicMessagesController {
      * key's call counts toward its request rate limit but reserves and
      * reconciles zero tokens, so it never consumes token quota.
      */
+    private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
+    private com.aether.gateway.proxy.web.ClientIpResolver clientIpResolver = new com.aether.gateway.proxy.web.ClientIpResolver(java.util.List.of());
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
+        this.ipAllowlist = ipAllowlist;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClientIpResolver(com.aether.gateway.proxy.web.ClientIpResolver clientIpResolver) {
+        this.clientIpResolver = clientIpResolver;
+    }
+
     @PostMapping("/v1/messages/count_tokens")
     public Mono<ResponseEntity<Object>> countTokens(
             @RequestHeader(value = "x-api-key", required = false) String apiKey,
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody JsonNode body) {
+            @RequestBody JsonNode body,
+            ServerHttpRequest httpRequest) {
         Optional<ApiKeyContext> key = knownKey(bearer(apiKey, authorization));
         if (!allowAnonymous && key.isEmpty()) {
             return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(AnthropicErrorDto.of("authentication_error", "A valid API key is required.")));
+        }
+        String clientIp = clientIpResolver.resolve(httpRequest);
+        if (key.isPresent() && !ipAllowlist.find(key.get().keyId()).permits(clientIp)) {
+            return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN).body(AnthropicErrorDto.of(
+                    "permission_error", "ip_not_allowed: this API key may not be used from address " + clientIp)));
         }
         ChatCompletionRequestDto request = AnthropicRequestTranslation.toChatRequest(body);
         return Mono.fromCallable(() -> countWithinRateLimit(key, request)).subscribeOn(Schedulers.boundedElastic());
