@@ -69,7 +69,8 @@ class ChatCompletionControllerReceiptTest {
         when(routingSource.routeFor("smart-strong")).thenReturn(Optional.of(
                 new RouteConfig("smart-strong", List.of(new ChainMember("frontier", "frontier-model", null)))));
         when(routingSource.routeFor("plain")).thenReturn(Optional.of(
-                new RouteConfig("plain", List.of(new ChainMember("frontier", "frontier-model", null)))));
+                new RouteConfig("plain", List.of(new ChainMember("frontier", "frontier-model", null)),
+                        new com.aether.gateway.core.domain.RouteCacheConfig(true, java.util.OptionalDouble.empty(), java.time.Duration.ofHours(1), false))));
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
         when(costModelPort.pricingFor("small", "small-model")).thenReturn(Optional.of(
                 new ModelPricing("small", "small-model", new BigDecimal("1"), new BigDecimal("2"))));

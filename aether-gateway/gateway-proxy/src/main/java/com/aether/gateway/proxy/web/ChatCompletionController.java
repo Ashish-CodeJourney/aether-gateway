@@ -43,6 +43,8 @@ import com.aether.gateway.core.domain.injection.InjectionMode;
 import com.aether.gateway.core.domain.injection.ToolResultScreener;
 import com.aether.gateway.core.domain.injection.ToolResultScreening;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
+import com.aether.gateway.core.domain.receipt.OptimizationsApplied;
+import com.aether.gateway.core.domain.receipt.Receipt;
 import com.aether.gateway.core.port.PromptInjectionDetectorPort;
 import com.aether.gateway.core.domain.policy.PolicyDecision;
 import com.aether.gateway.core.domain.policy.PolicyRequest;
@@ -143,6 +145,7 @@ public class ChatCompletionController {
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
+    private static final String RECEIPT_HEADER = "X-Aether-Receipt";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -176,6 +179,7 @@ public class ChatCompletionController {
     private AttachmentLimit attachmentLimit = new AttachmentLimit(AttachmentLimit.DEFAULT_MAX_BYTES);
     private ToolResultPolicyLookupPort toolResultPolicy = ToolResultPolicyLookupPort.OFF;
     private PromptInjectionDetectorPort injectionDetector = new HeuristicInjectionDetector();
+    private ReceiptIssuer receipts = ReceiptIssuer.OFF;
 
     public ChatCompletionController(
             ChatCompletionUseCase chatCompletionUseCase,
@@ -318,6 +322,11 @@ public class ChatCompletionController {
         this.injectionDetector = detector;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReceipts(ReceiptIssuer receipts) {
+        this.receipts = receipts;
+    }
+
     /**
      * F5: quota enforcement only applies to requests that present a
      * recognized API key. Mandatory authentication on every request is
@@ -351,12 +360,17 @@ public class ChatCompletionController {
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
         AtomicReference<String> policyDryRunRule = new AtomicReference<>();
+        AtomicReference<String> requestedModel = new AtomicReference<>();
+        AtomicReference<String> receiptKeyId = new AtomicReference<>(ANONYMOUS_NAMESPACE);
+        OptimizationsApplied optimizations = new OptimizationsApplied();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
                     ChatCompletionRequest requested = mapper.toDomain(effectiveDto);
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
+                    requestedModel.set(requested.model());
+                    resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
                     Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
                             .or(() -> tierRoutingFor(requested, tierHeader));
                     tiering.ifPresent(resolvedSelection::set);
@@ -378,6 +392,7 @@ public class ChatCompletionController {
                     trimmedBytes.set(within.trimmedBytes());
                     if (within.trimmedBytes() > 0) {
                         metricsPort.recordPayloadTrimmed(within.trimmedBytes());
+                        optimizations.record("payload_trim");
                     }
                     ChatCompletionRequest domainRequest = within.request();
                     attachmentLimit.check(domainRequest);
@@ -403,7 +418,8 @@ public class ChatCompletionController {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
                                                 Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
                                         case PiiScreening.Passed<ChatCompletionRequest> passed -> Mono
-                                                .fromCallable(() -> checkCache(quotaOutcome, passed.request(), noCachePresent, routeCache, cacheMatching)
+                                                .fromCallable(() -> recordPiiRedaction(passed.vault(), optimizations))
+                                                .map(ignored -> checkCache(quotaOutcome, passed.request(), noCachePresent, routeCache, cacheMatching)
                                                         .withTier(tiering))
                                                 .subscribeOn(virtualThreadScheduler)
                                                 .flatMap(cacheLookup -> dispatch(quotaOutcome, passed.request(), cacheLookup, requestStartNanos, passed.vault()));
@@ -416,6 +432,7 @@ public class ChatCompletionController {
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
+                .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
@@ -504,6 +521,71 @@ public class ChatCompletionController {
                 .header(TIER_HEADER, decision.effective().label())
                 .header(TIER_CLASSIFIED_HEADER, decision.classified().label())
                 .body(response.getBody());
+    }
+
+    private static PiiVault recordPiiRedaction(PiiVault vault, OptimizationsApplied optimizations) {
+        if (!vault.isEmpty()) {
+            optimizations.record("pii_redaction");
+        }
+        return vault;
+    }
+
+    /**
+     * Issue #108: a signed receipt for a successful non-streamed completion, built from what the
+     * response already says (cost header, cache header, usage) plus the request's route selection,
+     * so it adds no provider call. The counterfactual prices the same usage on the route the client
+     * asked for (the strong tier of a tiered route) at its primary chain member.
+     */
+    private ResponseEntity<Object> attachReceipt(
+            ResponseEntity<Object> response, String requestedModel, RouteSelection selection, String keyId, OptimizationsApplied optimizations) {
+        if (!receipts.issuesFor(keyId) || !response.getStatusCode().is2xxSuccessful()
+                || !(response.getBody() instanceof ChatCompletionResponseDto dto)) {
+            return response;
+        }
+        String cacheHeader = response.getHeaders().getFirst(CACHE_HEADER);
+        String cache = "EXACT_HIT".equals(cacheHeader) ? "exact" : "SEMANTIC_HIT".equals(cacheHeader) ? "semantic" : "miss";
+        boolean cacheHit = !cache.equals("miss");
+        if (cacheHit) {
+            optimizations.record("cache");
+        }
+        Optional<TierDecision> tierDecision = Optional.ofNullable(selection).flatMap(RouteSelection::tierDecision);
+        if (tierDecision.map(decision -> decision.effective() == Tier.CHEAP).orElse(false)) {
+            optimizations.record("tier");
+        }
+        long promptTokens = dto.usage() != null ? dto.usage().promptTokens() : 0;
+        long completionTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
+        String costHeader = response.getHeaders().getFirst(COST_HEADER);
+        BigDecimal cost = costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO;
+        BigDecimal withoutGateway = counterfactualCost(requestedModel, selection, Usage.of((int) promptTokens, (int) completionTokens))
+                .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
+                .orElse(cost);
+        String failoverChain = response.getHeaders().getFirst(FAILOVER_CHAIN_HEADER);
+        Receipt receipt = new Receipt(
+                "rcpt_" + UUID.randomUUID(),
+                cost,
+                withoutGateway,
+                cacheHit ? promptTokens + completionTokens : 0,
+                withoutGateway.subtract(cost),
+                requestedModel,
+                dto.model(),
+                selection != null ? selection.routeAlias() : requestedModel,
+                tierDecision.map(decision -> decision.effective().label()).orElse(null),
+                selection != null ? selection.abArm() : null,
+                cache,
+                failoverChain != null && failoverChain.contains(","),
+                optimizations.names());
+        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(receipts.keyRing().sign(receipt).toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return attachHeader(response, RECEIPT_HEADER, encoded);
+    }
+
+    private Optional<BigDecimal> counterfactualCost(String requestedModel, RouteSelection selection, Usage usage) {
+        String baselineAlias = selection == null ? requestedModel
+                : selection.abArm() != null ? selection.targetAlias()
+                : routingSource.routeFor(selection.routeAlias()).flatMap(RouteConfig::tiering)
+                        .map(policy -> policy.strongAlias()).orElse(selection.targetAlias());
+        Optional<ChainMember> member = pricedChainMember(null, baselineAlias);
+        return Optional.ofNullable(resolvePricing(null, member, baselineAlias)).map(pricing -> CostCalculator.costUsd(pricing, usage));
     }
 
     private static ResponseEntity<Object> attachTrimmedBytesHeader(ResponseEntity<Object> response, long trimmedBytes) {
