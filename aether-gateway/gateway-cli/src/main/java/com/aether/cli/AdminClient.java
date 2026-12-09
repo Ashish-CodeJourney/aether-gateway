@@ -37,10 +37,10 @@ public final class AdminClient {
     }
 
     private HttpRequest.Builder request(String pathAndQuery) {
-        return HttpRequest.newBuilder(URI.create(baseUrl + pathAndQuery))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + pathAndQuery))
                 .timeout(TIMEOUT)
-                .header("X-Aether-Admin-Key", adminToken)
                 .header("Accept", "application/json");
+        return adminToken == null ? builder : builder.header("X-Aether-Admin-Key", adminToken);
     }
 
     private JsonNode send(HttpRequest.Builder builder) {
