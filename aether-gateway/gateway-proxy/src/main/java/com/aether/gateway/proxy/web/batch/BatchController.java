@@ -3,7 +3,10 @@ package com.aether.gateway.proxy.web.batch;
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.CostCalculator;
+import com.aether.gateway.core.domain.InvalidAttributionException;
+import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.proxy.web.CustomerBudgetGate;
 import com.aether.gateway.core.domain.batch.BatchFile;
 import com.aether.gateway.core.domain.batch.BatchFilePurpose;
 import com.aether.gateway.core.domain.batch.BatchJob;
@@ -69,10 +72,16 @@ public class BatchController {
 
     private static final class Refusal extends RuntimeException {
         private final HttpStatus status;
+        private final String code;
 
         Refusal(HttpStatus status, String detail) {
+            this(status, status.name().toLowerCase(java.util.Locale.ROOT), detail);
+        }
+
+        Refusal(HttpStatus status, String code, String detail) {
             super(detail, null, false, false);
             this.status = status;
+            this.code = code;
         }
     }
 
@@ -110,7 +119,7 @@ public class BatchController {
     @PostMapping("/v1/batches")
     public Mono<ResponseEntity<Object>> createBatch(@RequestBody(required = false) Map<String, Object> body, ServerWebExchange exchange) {
         Map<String, Object> request = body == null ? Map.of() : body;
-        return authenticated(exchange.getRequest(), key -> blocking(() -> create(key, request)));
+        return authenticated(exchange.getRequest(), key -> blocking(() -> create(key, request, attributionOf(exchange.getRequest()))));
     }
 
     @GetMapping("/v1/batches/{id}")
@@ -137,16 +146,39 @@ public class BatchController {
         return ResponseEntity.ok(fileObject(file, upload.jsonl().length));
     }
 
-    private ResponseEntity<Object> create(ApiKeyContext key, Map<String, Object> request) {
+    private static RequestAttribution attributionOf(ServerHttpRequest request) {
+        try {
+            return RequestAttribution.fromHeaders(
+                    request.getHeaders().getFirst(RequestAttribution.CUSTOMER_HEADER),
+                    request.getHeaders().getFirst(RequestAttribution.FEATURE_HEADER));
+        } catch (InvalidAttributionException e) {
+            throw new Refusal(HttpStatus.BAD_REQUEST, InvalidAttributionException.ERROR_CODE, e.getMessage());
+        }
+    }
+
+    /**
+     * Issue #109: a batch's cost is only known once its results are billed, so
+     * creation is refused only while the customer is already at its budget.
+     */
+    private void requireCustomerWithinBudget(ApiKeyContext key, RequestAttribution attribution) {
+        String probe = "batch-admission:" + UUID.randomUUID();
+        if (!customerBudgets.admit(key.keyId(), attribution, probe, BigDecimal.ZERO)) {
+            throw new Refusal(HttpStatus.TOO_MANY_REQUESTS, CustomerBudgetGate.ERROR_CODE, customerBudgets.exceededMessage(attribution));
+        }
+        customerBudgets.release(probe);
+    }
+
+    private ResponseEntity<Object> create(ApiKeyContext key, Map<String, Object> request, RequestAttribution attribution) {
         String inputFileId = String.valueOf(request.getOrDefault("input_file_id", ""));
         String endpoint = String.valueOf(request.getOrDefault("endpoint", DEFAULT_ENDPOINT));
         String window = String.valueOf(request.getOrDefault("completion_window", DEFAULT_COMPLETION_WINDOW));
         BatchFile input = ownedFile(key, inputFileId)
                 .filter(file -> file.purpose() == BatchFilePurpose.INPUT)
                 .orElseThrow(() -> notFound("No batch input file '" + inputFileId + "'"));
+        requireCustomerWithinBudget(key, attribution);
         ProviderBatch created = capability(input.provider()).create(input.providerFileId(), endpoint, window);
         var job = new BatchJob(newId("batch_"), key.keyId(), input.provider(), created.id(), input.routeAlias(), input.model(),
-                endpoint, input.id(), null, created.status(), created.counts(), clock.instant());
+                endpoint, input.id(), null, created.status(), created.counts(), clock.instant(), attribution);
         store.saveJob(job);
         return ResponseEntity.ok(batchObject(job));
     }
@@ -193,10 +225,18 @@ public class BatchController {
                 .map(pricing -> CostCalculator.batchCostUsd(pricing, results.inputTokens(), results.outputTokens()))
                 .orElse(null);
         quota.reconcile(file.apiKeyId(), "batch:" + file.id(), results.inputTokens() + results.outputTokens());
+        RequestAttribution attribution = store.findJob(batchIdOf(file.id())).map(BatchJob::attribution).orElse(RequestAttribution.NONE);
+        if (cost != null) {
+            customerBudgets.charge(file.apiKeyId(), attribution, cost);
+        }
+        if (metrics != null && attribution.featureId() != null) {
+            metrics.recordFeatureRequest(attribution.featureId(), cost == null ? 0 : cost.doubleValue());
+        }
         requestLog.log(new RequestLogEntry(
                 UUID.randomUUID(), UUID.fromString(file.apiKeyId()), batchIdOf(file.id()), file.routeAlias(), file.provider(),
                 file.model(), null, null, false, NO_CACHE, null, saturated(results.inputTokens()), saturated(results.outputTokens()),
-                cost, null, null, 0, 1, List.of(file.provider()), "OK", null, clock.instant()));
+                cost, null, null, 0, 1, List.of(file.provider()), "OK", null, clock.instant())
+                .withAttribution(attribution.customerId(), attribution.featureId()));
     }
 
     private Upload prepare(byte[] content) {
@@ -248,6 +288,28 @@ public class BatchController {
         return store.findFile(id).filter(file -> file.apiKeyId().equals(key.keyId()));
     }
 
+    private com.aether.gateway.core.port.CustomerBudgetStorePort customerBudgetStore = com.aether.gateway.core.port.CustomerBudgetStorePort.EMPTY;
+    private com.aether.gateway.core.port.CustomerSpendPort customerSpend = com.aether.gateway.core.port.CustomerSpendPort.UNLIMITED;
+    private CustomerBudgetGate customerBudgets = CustomerBudgetGate.NONE;
+    private com.aether.gateway.core.port.MetricsPort metrics;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerBudgetStore(com.aether.gateway.core.port.CustomerBudgetStorePort store) {
+        this.customerBudgetStore = store;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerSpend(com.aether.gateway.core.port.CustomerSpendPort spend) {
+        this.customerSpend = spend;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMetrics(com.aether.gateway.core.port.MetricsPort metrics) {
+        this.metrics = metrics;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
         this.ipAllowlist = ipAllowlist;
@@ -272,7 +334,7 @@ public class BatchController {
                 .map(handler)
                 .orElseGet(() -> Mono.just(error(HttpStatus.UNAUTHORIZED,
                         "A valid API key is required. Send it as 'Authorization: Bearer <key>'.")))
-                .onErrorResume(Refusal.class, e -> Mono.just(error(e.status, e.getMessage())))
+                .onErrorResume(Refusal.class, e -> Mono.just(error(e.status, e.code, e.getMessage())))
                 .onErrorResume(BatchProviderException.class, e -> Mono.just(error(providerStatus(e), e.getMessage())));
     }
 
