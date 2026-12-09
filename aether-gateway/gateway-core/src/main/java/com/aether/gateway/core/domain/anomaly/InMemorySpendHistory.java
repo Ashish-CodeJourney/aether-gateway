@@ -11,26 +11,42 @@ import java.util.concurrent.ConcurrentSkipListMap;
 /** Issue #116: spend history for one gateway instance (lite mode); forgotten on restart. */
 public class InMemorySpendHistory implements SpendHistoryPort {
 
-    private final long retentionBuckets;
-    private final Map<String, NavigableMap<Long, BigDecimal>> spendByKey = new ConcurrentHashMap<>();
+    private final long fineRetention;
+    private final long coarseRetention;
+    private final Map<String, NavigableMap<Long, BigDecimal>> fineByKey = new ConcurrentHashMap<>();
+    private final Map<String, NavigableMap<Long, BigDecimal>> coarseByKey = new ConcurrentHashMap<>();
 
-    public InMemorySpendHistory(long retentionBuckets) {
-        this.retentionBuckets = retentionBuckets;
+    public InMemorySpendHistory(long fineRetention, long coarseRetention) {
+        this.fineRetention = fineRetention;
+        this.coarseRetention = coarseRetention;
     }
 
     @Override
     public void add(String keyId, long bucket, BigDecimal costUsd) {
-        NavigableMap<Long, BigDecimal> buckets = spendByKey.computeIfAbsent(keyId, k -> new ConcurrentSkipListMap<>());
-        buckets.merge(bucket, costUsd, BigDecimal::add);
-        buckets.headMap(bucket - retentionBuckets, true).clear();
+        addTo(fineByKey, keyId, bucket, costUsd, fineRetention);
+        addTo(coarseByKey, keyId, Math.floorDiv(bucket, COARSE_FACTOR), costUsd, coarseRetention);
     }
 
     @Override
     public BigDecimal sum(String keyId, long fromBucket, long toBucket) {
-        NavigableMap<Long, BigDecimal> buckets = spendByKey.get(keyId);
-        if (buckets == null || fromBucket > toBucket) {
+        return sumOf(fineByKey.get(keyId), fromBucket, toBucket);
+    }
+
+    @Override
+    public BigDecimal sumCoarse(String keyId, long fromCoarse, long toCoarse) {
+        return sumOf(coarseByKey.get(keyId), fromCoarse, toCoarse);
+    }
+
+    private static void addTo(Map<String, NavigableMap<Long, BigDecimal>> byKey, String keyId, long bucket, BigDecimal cost, long retention) {
+        NavigableMap<Long, BigDecimal> buckets = byKey.computeIfAbsent(keyId, k -> new ConcurrentSkipListMap<>());
+        buckets.merge(bucket, cost, BigDecimal::add);
+        buckets.headMap(bucket - retention, true).clear();
+    }
+
+    private static BigDecimal sumOf(NavigableMap<Long, BigDecimal> buckets, long from, long to) {
+        if (buckets == null || from > to) {
             return BigDecimal.ZERO;
         }
-        return buckets.subMap(fromBucket, true, toBucket, true).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        return buckets.subMap(from, true, to, true).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 }

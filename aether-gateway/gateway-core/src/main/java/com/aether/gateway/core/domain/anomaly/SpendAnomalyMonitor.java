@@ -36,7 +36,8 @@ public class SpendAnomalyMonitor {
     /** Lite mode: history kept in this instance only. */
     public SpendAnomalyMonitor(
             SpendAnomalyStorePort store, SpendAnomalyNotifierPort notifier, Clock clock, Duration window, Duration baseline) {
-        this(store, notifier, clock, window, baseline, new InMemorySpendHistory(retentionBuckets(window, baseline)));
+        this(store, notifier, clock, window, baseline,
+                new InMemorySpendHistory(fineRetention(window), coarseRetention(window, baseline)));
     }
 
     public SpendAnomalyMonitor(
@@ -53,9 +54,14 @@ public class SpendAnomalyMonitor {
         this.history = history;
     }
 
-    /** How many buckets a history must keep to cover one window plus the baseline period. */
-    public static long retentionBuckets(Duration window, Duration baseline) {
-        return (window.toSeconds() + baseline.toSeconds()) / BUCKET_SECONDS + 2;
+    /** Fine buckets a history must keep to cover one window. */
+    public static long fineRetention(Duration window) {
+        return window.toSeconds() / BUCKET_SECONDS + 2;
+    }
+
+    /** Coarse buckets a history must keep to cover one window plus the baseline period. */
+    public static long coarseRetention(Duration window, Duration baseline) {
+        return (window.toSeconds() + baseline.toSeconds()) / (BUCKET_SECONDS * SpendHistoryPort.COARSE_FACTOR) + 2;
     }
 
     public static Duration bucketWidth() {
@@ -92,7 +98,8 @@ public class SpendAnomalyMonitor {
         long fromBucket = state.resumedAt() != null && state.resumedAt().isAfter(windowStart)
                 ? bucketOf(state.resumedAt()) + 1 : bucketOf(windowStart) + 1;
         BigDecimal windowSpend = history.sum(keyId, fromBucket, bucketOf(now));
-        BigDecimal baselineSpend = history.sum(keyId, bucketOf(windowStart.minus(baseline)) + 1, bucketOf(windowStart))
+        BigDecimal baselineSpend = history.sumCoarse(keyId,
+                        coarseOf(bucketOf(windowStart.minus(baseline))) + 1, coarseOf(bucketOf(windowStart)) - 1)
                 .multiply(BigDecimal.valueOf(window.toSeconds()))
                 .divide(BigDecimal.valueOf(baseline.toSeconds()), 8, RoundingMode.HALF_UP);
         SpendAnomalySettings settings = state.settings();
@@ -106,6 +113,10 @@ public class SpendAnomalyMonitor {
     private void raise(SpendAnomaly anomaly) {
         store.recordAlert(anomaly.keyId(), anomaly.detectedAt(), anomaly.action() == AnomalyAction.BLOCK);
         notifier.deliver(anomaly);
+    }
+
+    private static long coarseOf(long bucket) {
+        return Math.floorDiv(bucket, SpendHistoryPort.COARSE_FACTOR);
     }
 
     private static long bucketOf(Instant at) {

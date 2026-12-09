@@ -423,7 +423,8 @@ public class GatewayConfig {
         };
         return new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(spendAnomalyStore, notifier, gatewayClock, window, baseline,
                 spendHistory.getIfAvailable(() -> new com.aether.gateway.core.domain.anomaly.InMemorySpendHistory(
-                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.retentionBuckets(window, baseline))));
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.fineRetention(window),
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.coarseRetention(window, baseline))));
     }
 
     @Bean

@@ -137,7 +137,8 @@ public class FullModeInfrastructureConfig {
             @org.springframework.beans.factory.annotation.Value("${aether.spend-anomaly.window:PT5M}") java.time.Duration window,
             @org.springframework.beans.factory.annotation.Value("${aether.spend-anomaly.baseline:PT24H}") java.time.Duration baseline) {
         return new com.aether.gateway.quota.RedisSpendHistory(redisTemplate,
-                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.retentionBuckets(window, baseline),
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.fineRetention(window),
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.coarseRetention(window, baseline),
                 com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.bucketWidth());
     }
 
