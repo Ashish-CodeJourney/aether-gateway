@@ -118,15 +118,16 @@ final class BedrockBatchClient implements BatchCapability {
     @Override
     public ProviderBatch retrieve(String providerBatchId) {
         JsonNode job = JSON.readTree(controlPlane(HttpMethod.GET, jobPath(providerBatchId), new byte[0]));
-        String status = openAiStatus(job.path("status").asString(""));
-        if (!"completed".equals(status)) {
-            return new ProviderBatch(providerBatchId, status, null, BatchCounts.NONE);
-        }
-        String jobFolder = outputFolder(job, providerBatchId);
-        JsonNode manifest = JSON.readTree(getObject(S3Location.parse(jobFolder + "manifest.json.out")));
-        var counts = new BatchCounts(manifest.path("totalRecordCount").asInt(0), manifest.path("successRecordCount").asInt(0),
-                manifest.path("errorRecordCount").asInt(0));
-        return new ProviderBatch(providerBatchId, status, jobFolder + INPUT_FILE + ".out", counts);
+        String bedrockStatus = job.path("status").asString("");
+        String status = openAiStatus(bedrockStatus);
+        var counts = new BatchCounts(job.path("totalRecordCount").asInt(0), job.path("successRecordCount").asInt(0),
+                job.path("errorRecordCount").asInt(0));
+        boolean hasOutput = switch (bedrockStatus) {
+            case "Completed", "PartiallyCompleted", "Stopped" -> true;
+            default -> false;
+        };
+        String output = hasOutput ? outputFolder(job, providerBatchId) + INPUT_FILE + ".out" : null;
+        return new ProviderBatch(providerBatchId, status, output, counts);
     }
 
     @Override
@@ -137,7 +138,16 @@ final class BedrockBatchClient implements BatchCapability {
 
     @Override
     public BatchResults results(String providerOutputFileId) {
-        String content = new String(getObject(S3Location.parse(providerOutputFileId)), StandardCharsets.UTF_8);
+        byte[] object;
+        try {
+            object = getObject(S3Location.parse(providerOutputFileId));
+        } catch (BatchProviderException e) {
+            if (e.status() == 404) {
+                return BatchResults.of(java.util.List.of());
+            }
+            throw e;
+        }
+        String content = new String(object, StandardCharsets.UTF_8);
         return BatchResults.of(content.lines()
                 .filter(line -> !line.isBlank())
                 .map(JSON::readTree)
