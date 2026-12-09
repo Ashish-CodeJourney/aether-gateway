@@ -16,7 +16,6 @@ import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.domain.cache.SemanticCacheJudge;
-import com.aether.gateway.core.domain.receipt.ReceiptIssuer;
 import com.aether.gateway.core.domain.receipt.ReceiptKeyRing;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.CachePort;
@@ -236,7 +235,7 @@ class ChatCompletionControllerCacheVerifyTest {
         ask(client(nearMatch(), q -> "yes"))
                 .expectStatus().isOk()
                 .expectHeader().exists("X-Aether-Cache-Verify-Ms")
-                .expectHeader().valueEquals("X-Aether-Cache-Verify-Cost-USD", "0.011000");
+                .expectHeader().valueEquals("X-Aether-Cache-Verify-Cost-USD", "0.011");
     }
 
     @Test

@@ -26,6 +26,7 @@ import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.RouteCacheConfig;
+import com.aether.gateway.core.domain.cache.SemanticCacheJudge;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionId;
@@ -100,6 +101,7 @@ import reactor.core.scheduler.Scheduler;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Objects;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -166,6 +168,8 @@ public class ChatCompletionController {
     private static final String OPTIMISATIONS_HEADER = "X-Aether-Optimisations";
     private static final String CANARY_LEAK_HEADER = "X-Aether-Canary-Leak";
     private static final String RECEIPT_HEADER = "X-Aether-Receipt";
+    private static final String CACHE_VERIFY_MS_HEADER = "X-Aether-Cache-Verify-Ms";
+    private static final String CACHE_VERIFY_COST_HEADER = "X-Aether-Cache-Verify-Cost-USD";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -439,6 +443,7 @@ public class ChatCompletionController {
         AtomicReference<String> requestedModel = new AtomicReference<>();
         AtomicReference<String> receiptKeyId = new AtomicReference<>(ANONYMOUS_NAMESPACE);
         AtomicReference<SessionGate.Check> sessionCheck = new AtomicReference<>();
+        AtomicReference<CacheVerification> cacheVerification = new AtomicReference<>();
         OptimizationsApplied optimizations = new OptimizationsApplied();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
@@ -523,8 +528,12 @@ public class ChatCompletionController {
                                             ChatCompletionRequest optimised = optimise(passed.request(), optimisations, optimizations);
                                             yield Mono
                                                 .fromCallable(() -> recordPiiRedaction(passed.vault(), optimizations))
-                                                .map(ignored -> checkCache(quotaOutcome, optimised, noCachePresent, routeCache, cacheMatching)
-                                                        .withTier(tiering))
+                                                .map(ignored -> {
+                                                    CacheLookup lookup = checkCache(quotaOutcome, optimised, noCachePresent, routeCache, cacheMatching)
+                                                            .withTier(tiering);
+                                                    lookup.verification().ifPresent(cacheVerification::set);
+                                                    return lookup;
+                                                })
                                                 .subscribeOn(virtualThreadScheduler)
                                                 .flatMap(cacheLookup -> dispatch(quotaOutcome, optimised, cacheLookup, requestStartNanos, passed.vault()));
                                         }
@@ -542,6 +551,7 @@ public class ChatCompletionController {
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
                 .map(response -> attachRunHeaders(response, sessionCheck.get()))
+                .map(response -> attachCacheVerificationHeaders(response, cacheVerification.get()))
                 .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations, trimmedBytes.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
@@ -657,10 +667,16 @@ public class ChatCompletionController {
      * skips the call, so the strong tier serves) and logged under their key and attribution, on the classifier's route.
      */
     private String askTierClassifier(ChatCompletionRequest question, ApiKeyContext key) {
-        return chargedClassifierCall(question, key, "tier classifier").response().choices().stream()
+        return askOnBehalfOf(question, key, "tier classifier", null, cost -> { });
+    }
+
+    /** Issues #28 and #111: a gateway-initiated model question, charged to the caller, answered with the model's text. */
+    private String askOnBehalfOf(
+            ChatCompletionRequest question, ApiKeyContext key, String classifier, UUID linkedRequestId, java.util.function.Consumer<BigDecimal> costSink) {
+        return chargedClassifierCall(question, key, classifier, linkedRequestId, costSink).response().choices().stream()
                 .findFirst()
                 .map(choice -> choice.message().content())
-                .orElseThrow(() -> new IllegalStateException("tier classifier route returned no choices"));
+                .orElseThrow(() -> new IllegalStateException(classifier + " route returned no choices"));
     }
 
     /**
@@ -670,6 +686,11 @@ public class ChatCompletionController {
      * to the customer budget and counted in the key's spend-anomaly window.
      */
     private ProviderResponse.Completion chargedClassifierCall(ChatCompletionRequest question, ApiKeyContext key, String classifier) {
+        return chargedClassifierCall(question, key, classifier, null, cost -> { });
+    }
+
+    private ProviderResponse.Completion chargedClassifierCall(
+            ChatCompletionRequest question, ApiKeyContext key, String classifier, UUID linkedRequestId, java.util.function.Consumer<BigDecimal> costSink) {
         QuotaDecision.Allowed allowed = null;
         if (key != null) {
             String requestId = UUID.randomUUID().toString();
@@ -692,7 +713,7 @@ public class ChatCompletionController {
                 default -> throw new IllegalStateException(classifier + " route did not complete");
             };
             reconcileAndRelease(key, allowed, completion);
-            logClassifierCall(question, key, completion, elapsedMillis(start));
+            costSink.accept(logClassifierCall(question, key, completion, elapsedMillis(start), linkedRequestId));
             return completion;
         } catch (RuntimeException e) {
             reconcileAndReleaseOnFailure(key, allowed);
@@ -700,7 +721,8 @@ public class ChatCompletionController {
         }
     }
 
-    private void logClassifierCall(ChatCompletionRequest question, ApiKeyContext key, ProviderResponse.Completion completion, long totalMs) {
+    private BigDecimal logClassifierCall(
+            ChatCompletionRequest question, ApiKeyContext key, ProviderResponse.Completion completion, long totalMs, UUID linkedRequestId) {
         Usage usage = completion.response().usage();
         Optional<ChainMember> member = pricedChainMember(completion.servedByProvider(), question.model());
         String model = member.map(ChainMember::model).orElse(question.model());
@@ -713,7 +735,8 @@ public class ChatCompletionController {
                 null, null, false, "BYPASS", null, usage.promptTokens(), usage.completionTokens(), costUsd, BigDecimal.ZERO,
                 (int) totalMs, (int) totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, Instant.now(),
                 null, List.of(), null, null, null)
-                .withAttribution(question.attribution().customerId(), question.attribution().featureId()));
+                .withAttribution(question.attribution().customerId(), question.attribution().featureId())
+                .withLinkedRequest(linkedRequestId));
         customerBudgets.charge(key != null ? key.keyId() : null, question.attribution(), costUsd);
         if (key != null && spendAnomalyMonitor != null) {
             spendAnomalyMonitor.record(key.keyId(), costUsd);
@@ -721,6 +744,7 @@ public class ChatCompletionController {
         metricsPort.recordRequest(new RequestMetrics(
                 provider, model, question.model(), keyTag, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
                 costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
+        return costUsd;
     }
 
     /** Issue #29: an A/B route assigns the caller a sticky arm, keyed on the API key (or client IP when anonymous) or the session. */
@@ -822,9 +846,12 @@ public class ChatCompletionController {
                 chunk.choices(), chunk.usage(), chunk.aether().withReceipt(signed)))).build();
     }
 
-    private String signReceipt(ReceiptRequest request, BigDecimal cost, Usage usage, String servedModel, Optional<BigDecimal> tierSavings) {
+    private String signReceipt(ReceiptRequest request, BigDecimal servedCost, Usage usage, String servedModel, Optional<BigDecimal> tierSavings) {
+        BigDecimal judgeCost = Optional.ofNullable(request.headers().getFirst(CACHE_VERIFY_COST_HEADER)).map(BigDecimal::new).orElse(BigDecimal.ZERO);
+        BigDecimal cost = servedCost.add(judgeCost);
         String cacheHeader = request.headers().getFirst(CACHE_HEADER);
-        String cache = "EXACT_HIT".equals(cacheHeader) ? "exact" : "SEMANTIC_HIT".equals(cacheHeader) ? "semantic" : "miss";
+        String cache = "EXACT_HIT".equals(cacheHeader) ? "exact"
+                : "SEMANTIC_HIT".equals(cacheHeader) || "SEMANTIC_VERIFIED_HIT".equals(cacheHeader) ? "semantic" : "miss";
         boolean cacheHit = !cache.equals("miss");
         if (cacheHit) {
             request.optimizations().record("cache");
@@ -835,10 +862,10 @@ public class ChatCompletionController {
             request.optimizations().record("tier");
         }
         BigDecimal routing = tierSavings
-                .map(cost::add)
+                .map(servedCost::add)
                 .orElseGet(() -> counterfactualCost(request.requestedModel(), selection, usage)
-                        .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
-                        .orElse(cost));
+                        .filter(counterfactual -> counterfactual.compareTo(servedCost) > 0)
+                        .orElse(servedCost));
         BigDecimal withoutGateway = routing.add(trimmingSaving(request, usage));
         String failoverChain = request.headers().getFirst(FAILOVER_CHAIN_HEADER);
         Receipt receipt = new Receipt(
@@ -1020,15 +1047,28 @@ public class ChatCompletionController {
         }
     }
 
+    /**
+     * The cache's decision for one request. {@code entryId} is the request's own request-log id, chosen up front so a
+     * cache judge's call (issue #111) can be logged linked to it before the request itself is logged.
+     */
     private record CacheLookup(
-            String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching, Optional<RouteSelection> tier) {
+            String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching, Optional<RouteSelection> tier,
+            UUID entryId, Optional<CacheVerification> verification) {
         CacheLookup(String namespace, CacheDecision decision, RouteCacheConfig routeCache, CacheMatching matching) {
-            this(namespace, decision, routeCache, matching, Optional.empty());
+            this(namespace, decision, routeCache, matching, Optional.empty(), UUID.randomUUID(), Optional.empty());
         }
 
         CacheLookup withTier(Optional<RouteSelection> tiering) {
-            return new CacheLookup(namespace, decision, routeCache, matching, tiering);
+            return new CacheLookup(namespace, decision, routeCache, matching, tiering, entryId, verification);
         }
+
+        CacheLookup verified(CacheDecision verdict, CacheVerification judged) {
+            return new CacheLookup(namespace, verdict, routeCache, matching, tier, entryId, Optional.of(judged));
+        }
+    }
+
+    /** Issue #111: what a cache judge said about one near-match, how long it took and what its call cost. */
+    private record CacheVerification(SemanticCacheJudge.Verdict verdict, long latencyMs, BigDecimal costUsd) {
     }
 
     /** F9.5 / issue #116: the connection's address, or the forwarded client address when it came through a trusted proxy. */
@@ -1121,7 +1161,46 @@ public class ChatCompletionController {
             return new CacheLookup(namespace, new CacheDecision.Bypass("route_cache_disabled"), routeCache, matching);
         }
         CacheDecision decision = cachePort.lookup(namespace, domainRequest, matching, noCachePresent);
-        return new CacheLookup(namespace, decision, routeCache, matching);
+        CacheLookup lookup = new CacheLookup(namespace, decision, routeCache, matching);
+        if (decision instanceof CacheDecision.SemanticHit hit && routeCache.verify().isPresent()) {
+            ApiKeyContext key = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.key() : null;
+            return verifyNearMatch(lookup, hit, routeCache.verify().get(), domainRequest, key);
+        }
+        return lookup;
+    }
+
+    /**
+     * Issue #111: asks the route's judge whether a semantic near-match answers this request. Only a confirmed
+     * near-match is served; a "no", a timeout or an error fails closed to a miss. The judge's call is the caller's,
+     * charged and logged like the tier classifier's, and linked in the request log to the request it judged.
+     */
+    private CacheLookup verifyNearMatch(
+            CacheLookup lookup, CacheDecision.SemanticHit hit, RouteCacheConfig.Verify verify, ChatCompletionRequest request, ApiKeyContext key) {
+        AtomicReference<BigDecimal> judgeCost = new AtomicReference<>(BigDecimal.ZERO);
+        SemanticCacheJudge judge = new SemanticCacheJudge(verify.route(), verify.timeout(),
+                question -> askOnBehalfOf(question, key, "cache judge", lookup.entryId(), judgeCost::set));
+        long start = System.nanoTime();
+        SemanticCacheJudge.Verdict verdict = judge.judge(request, cachedAnswer(hit.responseBodyJson()));
+        long latencyMs = elapsedMillis(start);
+        metricsPort.recordCacheVerification(request.model(), verdict, Duration.ofMillis(latencyMs));
+        CacheDecision decision = verdict.serves()
+                ? new CacheDecision.VerifiedSemanticHit(hit.cacheEntryId(), hit.responseBodyJson(), hit.similarity())
+                : new CacheDecision.SemanticRejected(hit.cacheEntryId(), hit.similarity());
+        return lookup.verified(decision, new CacheVerification(verdict, latencyMs, judgeCost.get()));
+    }
+
+    private String cachedAnswer(String responseBodyJson) {
+        ChatCompletionResponseDto cached = mapper.responseFromJson(responseBodyJson);
+        return cached.choices().isEmpty() || cached.choices().get(0).message() == null
+                ? "" : Objects.requireNonNullElse(cached.choices().get(0).message().content(), "");
+    }
+
+    private static ResponseEntity<Object> attachCacheVerificationHeaders(ResponseEntity<Object> response, CacheVerification verification) {
+        if (verification == null) {
+            return response;
+        }
+        return attachHeader(attachHeader(response, CACHE_VERIFY_MS_HEADER, String.valueOf(verification.latencyMs())),
+                CACHE_VERIFY_COST_HEADER, verification.costUsd().toPlainString());
     }
 
     private PiiScreening<ChatCompletionRequest> screenForPii(QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest) {
@@ -1247,6 +1326,9 @@ public class ChatCompletionController {
         if (cacheLookup.decision() instanceof CacheDecision.SemanticHit hit) {
             return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
+        if (cacheLookup.decision() instanceof CacheDecision.VerifiedSemanticHit hit) {
+            return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
+        }
         // Miss or Bypass: no cached response available, dispatch to the provider normally.
         CanaryGuard canary = canaryFor(domainRequest);
         return domainRequest.stream()
@@ -1364,14 +1446,14 @@ public class ChatCompletionController {
             customerBudgets.release(allowed.requestId());
         }
         ChatCompletionResponseDto dto = PiiResponseRestorer.restore(mapper.responseFromJson(responseBodyJson), vault);
-        String cacheHeaderValue = similarity != null ? "SEMANTIC_HIT" : "EXACT_HIT";
+        String cacheHeaderValue = cacheLookup.decision().headerValue();
         long inputTokens = dto.usage() != null ? dto.usage().promptTokens() : 0;
         long outputTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
         long totalMs = elapsedMillis(requestStartNanos);
         CostOutcome cost = recordObservability(
                 session, domainRequest, key, null, cacheHeaderValue, true, similarity,
                 Usage.of((int) inputTokens, (int) outputTokens), totalMs, totalMs, 1, List.of(),
-                "OK", null, null, List.of(), genAiTelemetry::record, cacheLookup.tier());
+                "OK", null, null, List.of(), genAiTelemetry::record, cacheLookup.tier(), cacheLookup.entryId());
 
         if (!streaming) {
             ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -1462,7 +1544,7 @@ public class ChatCompletionController {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
                 completion.response().usage(), totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "BLOCKED", CanaryGuard.ERROR_CODE,
-                completion.response(), finishReasons(completion.response()), span, cacheLookup.tier());
+                completion.response(), finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + CanaryGuard.ERROR_CODE, CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value(),
                 "The response revealed the system prompt and was withheld", "/v1/chat/completions");
@@ -1482,7 +1564,7 @@ public class ChatCompletionController {
      * the client actually running the tool, so replaying it is never a safe substitute for asking the model again.
      */
     private void maybeStore(CacheLookup cacheLookup, ChatCompletionRequest domainRequest, ProviderResponse response) {
-        if (!(cacheLookup.decision() instanceof CacheDecision.Miss)) {
+        if (!CacheDecision.storesResponse(cacheLookup.decision())) {
             return;
         }
         if (response instanceof ProviderResponse.Completion completion && !containsToolCalls(completion.response())) {
@@ -1536,7 +1618,7 @@ public class ChatCompletionController {
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
                         usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", canaryLeak, completion.response(),
-                        finishReasons(completion.response()), span, cacheLookup.tier());
+                        finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(COST_HEADER, cost.costUsd().toPlainString())
@@ -1567,7 +1649,7 @@ public class ChatCompletionController {
                         error.message(),
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                        Usage.of(0, 0), totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier());
+                        Usage.of(0, 0), totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.status(status)
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()))
@@ -1651,7 +1733,7 @@ public class ChatCompletionController {
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                Usage.of(0, 0), totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier());
+                Usage.of(0, 0), totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -1696,7 +1778,7 @@ public class ChatCompletionController {
             CostOutcome outcome = recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
                     StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status,
                     canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
-                    Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier());
+                    Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
             settled.set(outcome);
             return outcome;
         };
@@ -1757,7 +1839,7 @@ public class ChatCompletionController {
                     StreamTokens tokens = StreamTokens.of(reportedUsage.get(), estimatedTokens);
                     releaseStreamQuota(key, allowed, tokens.total());
                     // F4.6: never cache a cancelled stream or one that errored.
-                    if (cacheLookup.decision() instanceof CacheDecision.Miss && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
+                    if (CacheDecision.storesResponse(cacheLookup.decision()) && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
                         storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get());
                     }
                     if (settled.get() == null) {
@@ -1846,7 +1928,7 @@ public class ChatCompletionController {
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
         return recordObservability(session, domainRequest, key, servedByProvider, cacheOutcomeLabel, isCacheHit, similarity,
                 Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null,
-                List.of(), genAiTelemetry::record, Optional.empty());
+                List.of(), genAiTelemetry::record, Optional.empty(), UUID.randomUUID());
     }
 
     private CostOutcome recordObservability(
@@ -1855,7 +1937,7 @@ public class ChatCompletionController {
             Usage usage, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode,
             ChatCompletionResponse response, List<String> finishReasons, GenAiTelemetryPort.GenAiSpan span,
-            Optional<RouteSelection> tier) {
+            Optional<RouteSelection> tier, UUID entryId) {
         String routeAlias = tier.map(RouteSelection::routeAlias).orElse(domainRequest.model());
         long inputTokens = usage.promptTokens();
         long outputTokens = usage.completionTokens();
@@ -1884,7 +1966,7 @@ public class ChatCompletionController {
 
         Optional<BigDecimal> tierSavingsUsd = isCacheHit ? Optional.empty() : recordTierSavings(tier, costUsd, usage);
         RequestLogEntry entry = new RequestLogEntry(
-                UUID.randomUUID(), apiKeyId, null, routeAlias, attributedProvider, upstreamModel,
+                entryId, apiKeyId, null, routeAlias, attributedProvider, upstreamModel,
                 null, null, domainRequest.stream(), cacheOutcomeLabel, similarity,
                 (int) inputTokens, (int) outputTokens, costUsd, savedUsd,
                 (int) ttfbMs, (int) totalMs, attemptCount, failoverChain,
