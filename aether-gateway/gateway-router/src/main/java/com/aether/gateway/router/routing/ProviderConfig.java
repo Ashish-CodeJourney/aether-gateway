@@ -10,8 +10,15 @@ package com.aether.gateway.router.routing;
  * this parser stays a pure function over YAML text with no environment
  * access; resolving the named variable to an actual key happens where
  * adapters are wired up (a Spring bean factory method), not here.
+ * {@code credentialsRef} (issue #115) instead names an encrypted
+ * credential stored through the admin API; at most one of the two is set.
  */
-public record ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud) {
+public record ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
+                             String credentialsRef) {
+
+    public ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud) {
+        this(name, baseUrl, type, apiKeyEnvVar, cloud, null);
+    }
 
     public ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar) {
         this(name, baseUrl, type, apiKeyEnvVar, CloudSettings.NONE);
