@@ -651,4 +651,86 @@ class BatchControllerTest {
             assertThat(entry.outputTokens()).isEqualTo(5);
         });
     }
+
+    private static final String ANTHROPIC_BATCH = """
+            {"requests":[
+              {"custom_id":"a","params":{"model":"gpt","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}},
+              {"custom_id":"b","params":{"model":"gpt","max_tokens":50,"messages":[{"role":"user","content":"yo"}]}}
+            ]}
+            """;
+
+    private static WebTestClient.ResponseSpec createAnthropicBatch(Fixture fixture, String body) {
+        return fixture.client().post().uri("/v1/messages/batches")
+                .header("x-api-key", RAW_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchange();
+    }
+
+    @Test
+    void anAnthropicMessageBatchIsAcceptedWithAnXApiKeyAndAnsweredInAnthropicShape() {
+        var fixture = fixture();
+
+        createAnthropicBatch(fixture, ANTHROPIC_BATCH).expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("message_batch")
+                .jsonPath("$.id").value(id -> assertThat(id.toString()).startsWith("batch_"))
+                .jsonPath("$.processing_status").isEqualTo("in_progress")
+                .jsonPath("$.request_counts.processing").isEqualTo(2);
+
+        String sent = fixture.batches().uploads.get("file-up-0");
+        assertThat(sent.lines()).hasSize(2);
+        assertThat(sent).contains("\"custom_id\":\"a\"", "\"model\":\"gpt-4o-mini\"", "\"max_tokens\":50", "\"content\":\"hi\"");
+    }
+
+    @Test
+    void anEndedAnthropicMessageBatchReportsItsResultsInAnthropicFormat() {
+        var fixture = fixture();
+        String batchId = createAnthropicBatch(fixture, ANTHROPIC_BATCH.replace("\"gpt\"", "\"claude\"")).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        fixture.nativeBatches().status = "completed";
+
+        fixture.client().get().uri("/v1/messages/batches/" + batchId).header("x-api-key", RAW_KEY).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.processing_status").isEqualTo("ended")
+                .jsonPath("$.request_counts.succeeded").isEqualTo(1)
+                .jsonPath("$.request_counts.errored").isEqualTo(1)
+                .jsonPath("$.results_url").isEqualTo("/v1/messages/batches/" + batchId + "/results");
+
+        String results = fixture.client().get().uri("/v1/messages/batches/" + batchId + "/results").header("x-api-key", RAW_KEY)
+                .exchange().expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+
+        List<String> lines = results.lines().toList();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0)).contains("\"custom_id\":\"a\"", "\"type\":\"succeeded\"", "\"type\":\"message\"", "\"text\":\"hello\"");
+        assertThat(lines.get(1)).contains("\"custom_id\":\"b\"", "\"type\":\"errored\"", "\"message\":\"too long\"");
+        assertThat(fixture.requestLog()).hasSize(1);
+    }
+
+    @Test
+    void anotherKeyCannotSeeOrCancelAnAnthropicMessageBatch() {
+        var fixture = fixture();
+        String batchId = createAnthropicBatch(fixture, ANTHROPIC_BATCH).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        fixture.client().get().uri("/v1/messages/batches/" + batchId).header("x-api-key", OTHER_RAW_KEY).exchange()
+                .expectStatus().isNotFound();
+        fixture.client().post().uri("/v1/messages/batches/" + batchId + "/cancel").header("x-api-key", OTHER_RAW_KEY).exchange()
+                .expectStatus().isNotFound();
+        fixture.client().post().uri("/v1/messages/batches/" + batchId + "/cancel").header("x-api-key", RAW_KEY).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.processing_status").isEqualTo("canceling");
+        fixture.client().get().uri("/v1/messages/batches").header("x-api-key", RAW_KEY).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.data.length()").isEqualTo(1)
+                .jsonPath("$.data[0].type").isEqualTo("message_batch");
+    }
+
+    @Test
+    void anAnthropicMessageBatchWithoutRequestsIsRefused() {
+        var fixture = fixture();
+
+        createAnthropicBatch(fixture, "{\"requests\":[]}").expectStatus().isBadRequest();
+    }
 }
