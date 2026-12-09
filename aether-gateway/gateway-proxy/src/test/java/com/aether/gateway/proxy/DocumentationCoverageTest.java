@@ -20,7 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * gateway registers must appear in the metrics reference of
  * docs/usage.md, every AETHER_* environment variable and aether.*
  * property it reads must appear in docs/configuration.md, and every
- * sidebar link of the docs site must resolve to a page.
+ * sidebar link of the docs site must resolve to a page. Every
+ * integration guide links to a runnable example that CI exercises
+ * against a lite gateway, or says plainly that it is unverified.
  */
 class DocumentationCoverageTest {
 
@@ -37,6 +39,9 @@ class DocumentationCoverageTest {
     private static final Pattern PROPERTY = Pattern.compile(
             "(?:\\$\\{|(?:bind|getProperty)\\(\")(aether\\.[a-z0-9.-]+)");
     private static final Pattern SIDEBAR_LINK = Pattern.compile("link:\\s*'(/[^'#]*)");
+    private static final Pattern EXAMPLE_LINK = Pattern.compile(
+            "https://github\\.com/Ashish-CodeJourney/aether-gateway/blob/trunk/(examples/integrations/[^)\\s#]+)");
+    private static final String UNVERIFIED_MARKER = "Unverified:";
 
     @Test
     void everyRegisteredMetricIsInTheMetricsReference() {
@@ -99,6 +104,38 @@ class DocumentationCoverageTest {
             }
         }
         assertThat(broken).as("sidebar links in docs-site/astro.config.mjs with no page").isEmpty();
+    }
+
+    @Test
+    void everyIntegrationGuideIsBackedByARunnableExampleOrMarkedUnverified() {
+        Path guides = REPO_ROOT.resolve("docs/integrations");
+        assertThat(guides).as("docs/integrations holds the integration guides").isDirectory();
+        Set<String> unbacked = new TreeSet<>();
+        walk(guides)
+                .filter(p -> p.toString().endsWith(".md") && !p.getFileName().toString().equals("index.md"))
+                .forEach(guide -> {
+                    String text = read(guide);
+                    Matcher example = EXAMPLE_LINK.matcher(text);
+                    boolean backed = false;
+                    while (example.find()) {
+                        assertThat(REPO_ROOT.resolve(example.group(1)))
+                                .as(guide.getFileName() + " links to an example that exists").exists();
+                        backed = true;
+                    }
+                    if (!backed && !text.contains(UNVERIFIED_MARKER)) {
+                        unbacked.add(guide.getFileName().toString());
+                    }
+                });
+        assertThat(unbacked)
+                .as("integration guides with neither a link to examples/integrations nor '" + UNVERIFIED_MARKER + "'")
+                .isEmpty();
+    }
+
+    @Test
+    void theDocsSiteHasAnIntegrationsSection() {
+        assertThat(read(REPO_ROOT.resolve("docs-site/astro.config.mjs")))
+                .contains("label: 'Integrations'")
+                .contains("link: '/docs/integrations/'");
     }
 
     private static String metricsReference() {
