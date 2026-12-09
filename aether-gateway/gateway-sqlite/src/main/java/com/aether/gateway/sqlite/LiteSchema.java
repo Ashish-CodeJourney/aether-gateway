@@ -228,6 +228,14 @@ public final class LiteSchema {
                         entry      TEXT NOT NULL,
                         PRIMARY KEY (api_key_id, position)
                     );
+                    """),
+            new SqliteMigration(20, """
+                    CREATE TABLE api_key_provider_credential (
+                        api_key_id      TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
+                        provider        TEXT NOT NULL,
+                        credential_name TEXT NOT NULL,
+                        PRIMARY KEY (api_key_id, provider)
+                    );
                     """));
 
     private LiteSchema() {
