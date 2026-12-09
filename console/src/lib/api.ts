@@ -94,6 +94,24 @@ export interface RequestLogEntry {
   created_at: string
 }
 
+export interface BatchJobSummary {
+  id: string
+  status: string
+  provider: string
+  route: string
+  model: string
+  createdAt: string
+  total: number
+  completed: number
+  failed: number
+  reservedTokens: number
+  inputTokens?: number
+  outputTokens?: number
+  costUsd?: number
+  customerId?: string
+  featureId?: string
+}
+
 export interface SessionSummary {
   session_id: string
   turns: number
@@ -193,6 +211,8 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
     recentRequests: (limit = 100) =>
       request<RequestLogEntry[]>(gatewayUrl, adminKey, `/admin/requests?limit=${limit}`),
 
+    batches: (keyId: string, limit = 50) =>
+      request<BatchJobSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/batches?limit=${limit}`),
     sessions: (keyId: string, limit = 50) =>
       request<SessionSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions?limit=${limit}`),
     sessionTimeline: (keyId: string, sessionId: string) =>
