@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.Set;
 
 /**
  * F2.3: parses routing.yaml (PRD section 7's shape) into domain types.
@@ -34,6 +35,26 @@ public class RoutingYamlParser {
     public static final int DEFAULT_COMPACT_TOOL_SCHEMAS_ABOVE_BYTES = 2048;
     private static final List<String> OPTIMISE_STEPS = List.of("output_cap", "whitespace", "dedupe_system", "compact_tool_schemas");
 
+    /** Issue #115: provider types that authenticate with a single API key a stored credential can supply. */
+    private static final Set<String> API_KEY_TYPES = Set.of("openai", "openai-compatible", "anthropic", "gemini", "ollama",
+            "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere");
+
+    private static String credentialsRef(String providerName, String type, Map<String, Object> providerMap) {
+        String credentialsRef = (String) providerMap.get("credentialsRef");
+        if (credentialsRef == null) {
+            return null;
+        }
+        if (providerMap.containsKey("apiKeyEnvVar")) {
+            throw new IllegalArgumentException(
+                    "Provider '" + providerName + "' must set either apiKeyEnvVar or credentialsRef, not both");
+        }
+        if (!API_KEY_TYPES.contains(type)) {
+            throw new IllegalArgumentException("Provider '" + providerName + "' of type '" + type
+                    + "' cannot use credentialsRef: it does not authenticate with an API key");
+        }
+        return credentialsRef;
+    }
+
     @SuppressWarnings("unchecked")
     public LoadedRoutingConfig parse(String yamlText) {
         Yaml yaml = new Yaml();
@@ -47,10 +68,13 @@ public class RoutingYamlParser {
         for (var entry : providersRaw.entrySet()) {
             Map<String, Object> providerMap = (Map<String, Object>) entry.getValue();
             String type = (String) providerMap.getOrDefault("type", "mock");
-            String apiKeyEnvVar = (String) providerMap.getOrDefault("apiKeyEnvVar", OpenAiCompatiblePresetDefaults.apiKeyEnvVar(type));
+            String credentialsRef = credentialsRef(entry.getKey(), type, providerMap);
+            String apiKeyEnvVar = credentialsRef != null
+                    ? null
+                    : (String) providerMap.getOrDefault("apiKeyEnvVar", OpenAiCompatiblePresetDefaults.apiKeyEnvVar(type));
             CloudSettings cloud = CloudProviderDefaults.cloudSettings(entry.getKey(), type, providerMap);
             String baseUrl = (String) providerMap.getOrDefault("baseUrl", defaultBaseUrl(type, cloud.region()));
-            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud));
+            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud, credentialsRef));
         }
 
         Map<String, RouteConfig> routes = new LinkedHashMap<>();

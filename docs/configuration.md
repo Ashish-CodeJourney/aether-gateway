@@ -78,6 +78,16 @@ Signed cost and savings receipts, off by default. See [signed receipts](/docs/us
 | — | `aether.receipts.signing-keys` | *(none)* | Map of key id to an Ed25519 key pair, `<pkcs8-base64>.<x509-base64>`. Every key listed is published at `/.well-known/aether-receipt-keys`. With receipts on and none set, an ephemeral key is generated at startup and its receipts cannot be verified after a restart |
 | `AETHER_RECEIPTS_ACTIVE_KEY_ID` | `aether.receipts.active-key-id` | *(none)* | The signing key that signs new receipts; required when `aether.receipts.signing-keys` is set |
 
+## Provider credentials
+
+Encrypted provider credentials managed through the admin API, off until a master key is set. See [stored provider credentials](/docs/usage/#stored-provider-credentials).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_CREDENTIALS_MASTER_KEY` | `aether.credentials.master-key` | *(none)* | Base64 of a 32-byte AES-256 key (`openssl rand -base64 32`). Unset: `/admin/provider-credentials` answers 503 and `credentialsRef` providers fail their calls; env-var credentials are unaffected |
+| `AETHER_CREDENTIALS_MASTER_KEY_ID` | `aether.credentials.master-key-id` | `primary` | Id stored next to every ciphertext written with the current master key |
+| `AETHER_CREDENTIALS_RETIRED_MASTER_KEYS` | `aether.credentials.retired-master-keys` | *(none)* | Comma-separated `id:base64` keys that only decrypt, kept during a master-key rotation until `POST /admin/provider-credentials/re-encrypt` has moved every row to the current key |
+
 ## Providers
 
 | Variable | Property | Default | Meaning |
