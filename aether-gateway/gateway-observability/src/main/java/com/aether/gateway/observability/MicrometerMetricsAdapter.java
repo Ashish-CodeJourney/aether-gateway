@@ -99,6 +99,22 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordToolResultClassifier(String outcome) {
+        Counter.builder("aether_gateway_tool_result_classifier_total")
+                .tag("outcome", outcome)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void recordPolicyMatch(String ruleId, String outcome) {
+        Counter.builder("aether_gateway_policy_matches_total")
+                .tags("rule", ruleId, "outcome", outcome)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
     public void recordMcpToolCall(String server, String tool, McpCallOutcome outcome, Duration duration) {
         Counter.builder("aether_gateway_mcp_tool_calls_total")
                 .tags("server", server, "tool", tool, "outcome", outcome.wireName())
@@ -152,6 +168,16 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     @Override
     public void recordCanaryLeak(String route, com.aether.gateway.core.domain.canary.CanaryMode action) {
         Counter.builder("aether_gateway_canary_leaks_total").tags("route", route, "action", action.wireName()).register(registry).increment();
+    }
+
+    @Override
+    public void recordSpendAnomaly(com.aether.gateway.core.domain.anomaly.AnomalyAction action) {
+        Counter.builder("aether_gateway_spend_anomalies_total").tag("action", action.wireName()).register(registry).increment();
+    }
+
+    @Override
+    public void recordKeyRefusal(String reason) {
+        Counter.builder("aether_gateway_key_refusals_total").tag("reason", reason).register(registry).increment();
     }
 
     @Override

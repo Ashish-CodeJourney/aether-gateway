@@ -22,6 +22,7 @@ import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
 import com.aether.gateway.providers.vertex.VertexAdapter;
 import com.aether.gateway.providers.vertex.VertexPublisher;
 import com.aether.gateway.providers.vertex.VertexSettings;
+import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
 import com.aether.gateway.router.routing.CloudSettings;
 import com.aether.gateway.router.routing.ProviderBaseUrlValidator;
 import com.aether.gateway.router.routing.ProviderConfig;
@@ -31,13 +32,26 @@ import org.springframework.web.reactive.function.client.WebClient;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 
-record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String> env, Path home) implements Function<ProviderConfig, ProviderAdapter> {
+record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String> env, Path home,
+                        Function<String, Optional<String>> storedCredentials) implements Function<ProviderConfig, ProviderAdapter> {
+
+    ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String> env, Path home) {
+        this(anthropic, env, home, name -> Optional.empty());
+    }
 
     @Override
     public ProviderAdapter apply(ProviderConfig config) {
-        String apiKey = envOrNull(config.apiKeyEnvVar());
+        if (config.credentialsRef() != null) {
+            return new StoredCredentialProviderAdapter(config.name(), config.credentialsRef(), storedCredentials,
+                    apiKey -> build(config, apiKey));
+        }
+        return build(config, envOrNull(config.apiKeyEnvVar()));
+    }
+
+    private ProviderAdapter build(ProviderConfig config, String apiKey) {
         return switch (config.type()) {
             case "echo" -> new EchoProviderAdapter(config.name());
             case "ollama" -> new OllamaAdapter(config.name(), config.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());

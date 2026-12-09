@@ -66,7 +66,7 @@ class SessionAdminControllerTest {
     private WebTestClient client() {
         var sessions = new FakeSessions(
                 List.of(new SessionSummary("run-1", 2, 200, 40, new BigDecimal("0.003000"), START, START.plusSeconds(90))),
-                List.of(turn(START, "claude-haiku-5-5", List.of()), turn(START.plusSeconds(90), "claude-sonnet-5", List.of("search", "fetch"))));
+                List.of(turn(START, "claude-haiku-5-5", List.of()), turn(START.plusSeconds(90), "claude-sonnet-5", List.of("search", "fetch")).withToolResultFlags(List.of("ignore_instructions"))));
         ApiKeyAdminPort keys = mock(ApiKeyAdminPort.class);
         when(keys.list()).thenReturn(List.of(new ApiKeySummary(KEY.toString(), "agent", "aeth_abc", List.of(), null, null, null, null, true, START)));
         return WebTestClient.bindToController(new SessionAdminController(sessions, limits, keys, Schedulers.immediate())).build();
@@ -107,7 +107,9 @@ class SessionAdminControllerTest {
                 .jsonPath("$.turns[1].provider").isEqualTo("anthropic-main")
                 .jsonPath("$.turns[1].costUsd").isEqualTo(0.0015)
                 .jsonPath("$.turns[1].toolCalls[0]").isEqualTo("search")
-                .jsonPath("$.turns[1].toolCalls[1]").isEqualTo("fetch");
+                .jsonPath("$.turns[1].toolCalls[1]").isEqualTo("fetch")
+                .jsonPath("$.turns[0].toolResultFlags.length()").isEqualTo(0)
+                .jsonPath("$.turns[1].toolResultFlags[0]").isEqualTo("ignore_instructions");
     }
 
     @Test

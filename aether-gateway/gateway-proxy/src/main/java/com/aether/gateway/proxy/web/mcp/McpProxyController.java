@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.web.mcp;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.mcp.McpAccessPolicy;
@@ -68,7 +69,8 @@ public class McpProxyController {
         this.clientIpResolver = clientIpResolver;
     }
 
-    private record Target(ApiKeyContext key, McpServer server, McpAccessPolicy policy, Optional<SessionId> session) {
+    private record Target(ApiKeyContext key, McpServer server, McpAccessPolicy policy, Optional<SessionId> session,
+                          RequestAttribution attribution) {
     }
 
     private record ToolCall(Target target, String tool, String argumentsSha256, long startNanos) {
@@ -156,20 +158,25 @@ public class McpProxyController {
                     "This API key may not be used from address " + clientIp)));
         }
         Optional<SessionId> session;
+        RequestAttribution attribution;
         try {
             session = SessionId.fromHeader(request.getHeaders().getFirst(SESSION_HEADER));
+            attribution = RequestAttribution.fromHeaders(
+                    request.getHeaders().getFirst(RequestAttribution.CUSTOMER_HEADER),
+                    request.getHeaders().getFirst(RequestAttribution.FEATURE_HEADER));
         } catch (IllegalArgumentException e) {
             return Mono.just(Either.left(new Refusal(HttpStatus.BAD_REQUEST, "null", McpJsonRpc.INVALID_REQUEST, e.getMessage())));
         }
-        return Mono.fromCallable(() -> target(key.get(), serverName, session))
+        return Mono.fromCallable(() -> target(key.get(), serverName, session, attribution))
                 .subscribeOn(virtualThreadScheduler);
     }
 
-    private Either<Refusal, Target> target(ApiKeyContext key, String serverName, Optional<SessionId> session) {
+    private Either<Refusal, Target> target(
+            ApiKeyContext key, String serverName, Optional<SessionId> session, RequestAttribution attribution) {
         McpAccessPolicy policy = access.mcpAccessFor(key.keyId()).orElse(McpAccessPolicy.NONE);
         return registry.find(serverName)
                 .filter(server -> policy.allowsServer(server.name()))
-                .<Either<Refusal, Target>>map(server -> Either.right(new Target(key, server, policy, session)))
+                .<Either<Refusal, Target>>map(server -> Either.right(new Target(key, server, policy, session, attribution)))
                 .orElseGet(() -> Either.left(new Refusal(HttpStatus.NOT_FOUND, "null", McpJsonRpc.INVALID_REQUEST,
                         "No MCP server named '" + serverName + "' is available to this API key")));
     }
@@ -284,15 +291,19 @@ public class McpProxyController {
         var record = new McpToolCall(UUID.randomUUID(), target.key().keyId(), target.server().name(), call.tool(),
                 call.argumentsSha256(), durationMs, outcome, sessionId, clock.instant());
         metrics.recordMcpToolCall(record.server(), record.tool(), outcome, Duration.ofMillis(durationMs));
-        Mono.fromRunnable(() -> persist(record))
+        Mono.fromRunnable(() -> persist(record, target.attribution()))
                 .subscribeOn(virtualThreadScheduler)
                 .subscribe(null, e -> log.warn("Could not record MCP tool call {}: {}", record.id(), e.getMessage()));
     }
 
-    private void persist(McpToolCall call) {
+    private void persist(McpToolCall call, RequestAttribution attribution) {
         callLog.record(call);
-        if (call.sessionId() != null) {
-            requestLog.log(McpRequestLogEntries.of(call));
+        boolean attributed = attribution.customerId() != null || attribution.featureId() != null;
+        if (call.sessionId() != null || attributed) {
+            requestLog.log(McpRequestLogEntries.of(call).withAttribution(attribution.customerId(), attribution.featureId()));
+        }
+        if (attribution.featureId() != null) {
+            metrics.recordFeatureRequest(attribution.featureId(), 0);
         }
     }
 

@@ -15,6 +15,10 @@ public final class MasterKeyring {
     private MasterKeyring() {
     }
 
+    public static Optional<CredentialCipher> fromSource(com.aether.gateway.core.port.MasterKeySource source, String currentId, String retired) {
+        return cipher(source.currentKey().orElse(null), currentId, retired);
+    }
+
     public static Optional<CredentialCipher> cipher(String currentBase64, String currentId, String retired) {
         if (currentBase64 == null || currentBase64.isBlank()) {
             return Optional.empty();

@@ -179,4 +179,96 @@ class KeysCommandTest {
             assertThat(result.stdout()).isEqualTo("10.0.0.0/8\n");
         }
     }
+
+    private static final String WATCHED = "{\"anomaly_action\":\"block\",\"multiplier\":4,\"min_spend_usd\":2.5,\"paused\":true,\"alert_count\":1}";
+
+    @Test
+    void anomalyWithActionWatchesTheKey() {
+        try (StubAdminServer server = StubAdminServer.start().on("PUT", "/admin/api-keys/k-1/spend-anomaly", 200, WATCHED)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--action", "block", "--multiplier", "4",
+                    "--min-spend-usd", "2.5", "--plain");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(server.requests().getFirst().body())
+                    .isEqualTo("{\"anomaly_action\":\"block\",\"multiplier\":4,\"min_spend_usd\":2.5}");
+            assertThat(result.stdout()).isEqualTo("block\t4\t2.5\tpaused\t1\n");
+        }
+    }
+
+    @Test
+    void customerBudgetsWithADefaultAndOverridesReplacesTheKeysBudgets() {
+        String stored = "{\"default_monthly_usd\":25,\"overrides\":{\"acme\":100}}";
+        try (StubAdminServer server = StubAdminServer.start().on("PUT", "/admin/api-keys/k-1/customer-budgets", 200, stored)) {
+            CliRunner.Result result = CliRunner.run(env(server),
+                    "keys", "customer-budgets", "k-1", "--default", "25", "--customer", "acme=100", "--plain");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stdout()).isEqualTo("*\t25\nacme\t100\n");
+            assertThat(server.requests().getFirst().body()).isEqualTo("{\"default_monthly_usd\":25,\"overrides\":{\"acme\":100}}");
+        }
+    }
+
+    @Test
+    void anomalyWithoutOptionsShowsTheKeysState() {
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys/k-1/spend-anomaly", 200, WATCHED)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--plain");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stdout()).isEqualTo("block\t4\t2.5\tpaused\t1\n");
+        }
+    }
+
+    @Test
+    void customerBudgetsWithClearRemovesEveryBudget() {
+        try (StubAdminServer server = StubAdminServer.start()
+                .on("PUT", "/admin/api-keys/k-1/customer-budgets", 200, "{\"default_monthly_usd\":null,\"overrides\":{}}")) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "customer-budgets", "k-1", "--clear");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(server.requests().getFirst().body()).isEqualTo("{\"overrides\":{}}");
+            assertThat(result.stderr()).contains("no customer budgets");
+        }
+    }
+
+    @Test
+    void anomalyUnpauseLetsAPausedKeyServeAgain() {
+        String unpaused = "{\"anomaly_action\":\"block\",\"multiplier\":4,\"min_spend_usd\":2.5,\"paused\":false,\"alert_count\":1}";
+        try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys/k-1/spend-anomaly/unpause", 200, unpaused)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--unpause");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stderr()).contains("unpaused");
+        }
+    }
+
+    @Test
+    void customerBudgetsWithoutOptionsShowsTheCurrentBudgets() {
+        try (StubAdminServer server = StubAdminServer.start()
+                .on("GET", "/admin/api-keys/k-1/customer-budgets", 200, "{\"default_monthly_usd\":null,\"overrides\":{\"acme\":5}}")) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "customer-budgets", "k-1", "--plain");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stdout()).isEqualTo("acme\t5\n");
+        }
+    }
+
+    @Test
+    void anomalyOffStopsWatchingTheKey() {
+        try (StubAdminServer server = StubAdminServer.start().on("DELETE", "/admin/api-keys/k-1/spend-anomaly", 204, "")) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--off");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stderr()).contains("no longer watched");
+        }
+    }
+
+    @Test
+    void aMalformedCustomerBudgetIsAUsageError() {
+        try (StubAdminServer server = StubAdminServer.start()) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "customer-budgets", "k-1", "--customer", "acme");
+
+            assertThat(result.exitCode()).isEqualTo(2);
+            assertThat(server.requests()).isEmpty();
+        }
+    }
 }

@@ -130,11 +130,47 @@ public class FullModeInfrastructureConfig {
         return new JdbcPayloadLimitsStore(jdbcClient);
     }
 
+    /** Issue #116: spend windows in Redis, so every replica shares one baseline and it survives restarts. */
+    @Bean
+    public com.aether.gateway.core.port.SpendHistoryPort spendHistoryPort(
+            StringRedisTemplate redisTemplate,
+            @org.springframework.beans.factory.annotation.Value("${aether.spend-anomaly.window:PT5M}") java.time.Duration window,
+            @org.springframework.beans.factory.annotation.Value("${aether.spend-anomaly.baseline:PT24H}") java.time.Duration baseline) {
+        return new com.aether.gateway.quota.RedisSpendHistory(redisTemplate,
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.fineRetention(window),
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.coarseRetention(window, baseline),
+                com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.bucketWidth());
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.SpendAnomalyStorePort spendAnomalyStorePort(JdbcClient jdbcClient) {
+        return new com.aether.gateway.quota.JdbcSpendAnomalyStore(jdbcClient);
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.ProviderKeyMappingStorePort providerKeyMappingStorePort(
+            JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
+        return new com.aether.gateway.quota.JdbcProviderKeyMappingStore(
+                jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
     @Bean
     public com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlistStorePort(
             JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
         return new com.aether.gateway.quota.JdbcIpAllowlistStore(
                 jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.CustomerBudgetStorePort customerBudgetStorePort(
+            JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
+        return new com.aether.gateway.quota.JdbcCustomerBudgetStore(
+                jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate) {
+        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate);
     }
 
     @Bean

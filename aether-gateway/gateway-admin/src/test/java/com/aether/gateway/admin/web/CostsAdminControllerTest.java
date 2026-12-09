@@ -1,11 +1,14 @@
 package com.aether.gateway.admin.web;
 
+import com.aether.gateway.core.domain.receipt.Receipt;
+import com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger;
 import com.aether.gateway.core.domain.tiering.Tier;
 import com.aether.gateway.core.domain.tiering.TierSavingsLedger;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 class CostsAdminControllerTest {
 
@@ -33,6 +36,32 @@ class CostsAdminControllerTest {
                 .jsonPath("$.tiering.routes[1].cheapRequests").isEqualTo(1)
                 .jsonPath("$.tiering.routes[1].costUsd").isEqualTo(0.032)
                 .jsonPath("$.tiering.routes[1].estimatedSavingsUsd").isEqualTo(0.028);
+    }
+
+    @Test
+    void reportsEachKeysReceiptSavingsTotals() {
+        var receipts = new ReceiptSavingsLedger();
+        receipts.record("key-a", new Receipt("rcpt_1", new BigDecimal("0"), new BigDecimal("0.02"), 1500, new BigDecimal("0.02"),
+                "plain", "frontier-model", "plain", null, null, "exact", false, List.of("cache")));
+
+        WebTestClient.bindToController(new CostsAdminController(new TierSavingsLedger(), receipts)).build()
+                .get().uri("/admin/costs").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.keys[0].keyId").isEqualTo("key-a")
+                .jsonPath("$.keys[0].receipts").isEqualTo(1)
+                .jsonPath("$.keys[0].costUsd").isEqualTo(0)
+                .jsonPath("$.keys[0].costWithoutGatewayUsd").isEqualTo(0.02)
+                .jsonPath("$.keys[0].costSavedUsd").isEqualTo(0.02)
+                .jsonPath("$.keys[0].tokensSaved").isEqualTo(1500);
+    }
+
+    @Test
+    void reportsNoKeysWhenReceiptsAreOff() {
+        client(new TierSavingsLedger()).get().uri("/admin/costs").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.keys").isEmpty();
     }
 
     @Test

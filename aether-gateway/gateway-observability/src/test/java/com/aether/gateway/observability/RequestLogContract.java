@@ -7,6 +7,8 @@ import com.aether.gateway.core.domain.UsageAggregate;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.SessionQueryPort;
+import com.aether.gateway.core.port.TierSavingsQueryPort;
+import com.aether.gateway.core.domain.tiering.TierSavingsLedger.RouteSavings;
 import com.aether.gateway.core.port.UsageQueryPort;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +37,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 public abstract class RequestLogContract {
 
-    public record RequestLogStore(RequestLogPort writer, RequestLogQueryPort query, UsageQueryPort usage, SessionQueryPort sessions) {
+    public record RequestLogStore(RequestLogPort writer, RequestLogQueryPort query, UsageQueryPort usage, SessionQueryPort sessions,
+                                  TierSavingsQueryPort tierSavings) {
     }
 
     /** A store with no entries in it. */
@@ -99,13 +102,43 @@ public abstract class RequestLogContract {
                 UUID.randomUUID(), 3, true, "SEMANTIC_HIT", 0.5,
                 12, 34, new BigDecimal("0.000123"), new BigDecimal("0.000045"),
                 7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW,
-                "agent-run-1", List.of("search", "fetch"), "strong", "cheap", "candidate", "acme-corp", "doc-summary");
+                "agent-run-1", List.of("search", "fetch"), "strong", "cheap", "candidate", "acme-corp", "doc-summary")
+                .withTierSavings(new BigDecimal("0.000067"));
 
         logAndAwait(List.of(logged));
 
         assertThat(store.query().recent(10))
                 .usingRecursiveFieldByFieldElementComparator(MONEY_BY_VALUE)
                 .containsExactly(logged);
+    }
+
+    private RequestLogEntry tiered(String route, String tier, String costUsd, String tierSavingsUsd) {
+        return new RequestLogEntry(
+                UUID.randomUUID(), registeredApiKeyId(), null, route, "p", "m", null, null, false, "MISS", null,
+                1, 1, new BigDecimal(costUsd), BigDecimal.ZERO, 10, 20, 1, List.of(), "OK", null, NOW,
+                null, List.of(), tier, tier)
+                .withTierSavings(tierSavingsUsd == null ? null : new BigDecimal(tierSavingsUsd));
+    }
+
+    @Test
+    void tierSavingsAreTotalledPerTieredRouteFromTheLog() {
+        logAndAwait(List.of(
+                tiered("smart", "cheap", "0.002", "0.028"),
+                tiered("smart", "strong", "0.030", "0"),
+                tiered("other", "cheap", "0.001", "0.003"),
+                tiered("smart", "cheap", "0", null),
+                entryAt(NOW)));
+
+        assertThat(store.tierSavings().tierSavingsByRoute())
+                .usingRecursiveFieldByFieldElementComparator(MONEY_BY_VALUE)
+                .containsExactly(
+                        new RouteSavings("other", 1, 1, new BigDecimal("0.001"), new BigDecimal("0.003")),
+                        new RouteSavings("smart", 2, 1, new BigDecimal("0.032"), new BigDecimal("0.028")));
+    }
+
+    @Test
+    void anEmptyLogHasNoTierSavings() {
+        assertThat(store.tierSavings().tierSavingsByRoute()).isEmpty();
     }
 
     @Test
@@ -367,5 +400,23 @@ public abstract class RequestLogContract {
     @Test
     void anUnknownSessionHasAnEmptyTimeline() {
         assertThat(store.sessions().timeline(registeredApiKeyId(), "nope")).isEmpty();
+    }
+
+    @Test
+    void aSessionTimelineShowsToolResultInjectionDetectionsByRuleName() {
+        UUID key = registeredApiKeyId();
+        var flagged = sessionTurn(key, "run", NOW, "m", "0", List.of("fetch"))
+                .withToolResultFlags(List.of("hidden_unicode", "ignore_instructions"));
+        logAndAwait(List.of(flagged));
+
+        assertThat(store.sessions().timeline(key, "run").getFirst().toolResultFlags())
+                .containsExactly("hidden_unicode", "ignore_instructions");
+    }
+
+    @Test
+    void anEntryWithoutToolResultDetectionsHasNoFlags() {
+        logAndAwait(List.of(entryAt(NOW)));
+
+        assertThat(store.query().recent(1).getFirst().toolResultFlags()).isEmpty();
     }
 }

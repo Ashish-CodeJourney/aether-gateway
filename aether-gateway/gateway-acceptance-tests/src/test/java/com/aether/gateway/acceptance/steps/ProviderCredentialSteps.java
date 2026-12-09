@@ -65,4 +65,17 @@ public class ProviderCredentialSteps {
     public void theResponseLists(String name) {
         assertThat(response.body()).contains("\"name\":\"" + name + "\"");
     }
+
+    private AcceptanceEnvironment.CreatedKey teamKey;
+
+    @Given("an API key for team C")
+    public void anApiKeyForTeamC() {
+        teamKey = AcceptanceEnvironment.createApiKeyWithId(null, null, null);
+    }
+
+    @When("an operator maps team C's key to provider credential {string} for provider {string}")
+    public void anOperatorMapsTheKey(String credential, String provider) {
+        response = AcceptanceEnvironment.adminPut("/admin/api-keys/" + teamKey.id() + "/provider-credentials",
+                "{\"providers\":{\"" + provider + "\":\"" + credential + "\"}}");
+    }
 }

@@ -39,13 +39,18 @@ public class WebhookBudgetAlertNotifier implements BudgetAlertNotifierPort {
 
     @Override
     public boolean deliver(BudgetAlert alert) {
+        return deliver(format -> BudgetAlertPayloads.render(alert, format),
+                "budget alert " + alert.id() + " for key " + alert.keyId());
+    }
+
+    /** Issue #116: the same targets, retries and backoff for any other alert (spend anomalies). */
+    boolean deliver(java.util.function.Function<WebhookTarget.Format, String> render, String description) {
         return targets.stream()
-                .map(target -> deliverTo(target, alert))
+                .map(target -> deliverTo(target, render.apply(target.format()), description))
                 .reduce(true, Boolean::logicalAnd);
     }
 
-    private boolean deliverTo(WebhookTarget target, BudgetAlert alert) {
-        String body = BudgetAlertPayloads.render(alert, target.format());
+    private boolean deliverTo(WebhookTarget target, String body, String description) {
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             if (attemptOnce(target, body)) {
                 return true;
@@ -54,7 +59,7 @@ public class WebhookBudgetAlertNotifier implements BudgetAlertNotifierPort {
                 return false;
             }
         }
-        log.warn("budget alert {} for key {} not delivered to {} after {} attempts", alert.id(), alert.keyId(), target.url().getHost(), maxAttempts);
+        log.warn("{} not delivered to {} after {} attempts", description, target.url().getHost(), maxAttempts);
         return false;
     }
 

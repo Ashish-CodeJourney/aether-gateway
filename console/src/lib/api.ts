@@ -138,6 +138,19 @@ export interface PromptVersionResponse {
   version: number
 }
 
+export type AnomalyAction = 'alert' | 'block'
+
+export interface SpendAnomalyState {
+  anomaly_action: AnomalyAction
+  multiplier: number
+  min_spend_usd: number
+  paused: boolean
+  paused_at: string | null
+  resumed_at: string | null
+  alert_count: number
+  last_alert_at: string | null
+}
+
 export function createAdminApi(gatewayUrl: string, adminKey: string) {
   return {
     listApiKeys: () => request<ApiKeySummary[]>(gatewayUrl, adminKey, '/admin/api-keys'),
@@ -147,6 +160,22 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
       request<ApiKeySummary>(gatewayUrl, adminKey, `/admin/api-keys/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     deleteApiKey: (id: string) =>
       request<void>(gatewayUrl, adminKey, `/admin/api-keys/${id}`, { method: 'DELETE' }),
+
+    ipAllowlist: (id: string) =>
+      request<{ allowed_ips: string[] }>(gatewayUrl, adminKey, `/admin/api-keys/${id}/ip-allowlist`),
+    setIpAllowlist: (id: string, allowedIps: string[]) =>
+      request<{ allowed_ips: string[] }>(gatewayUrl, adminKey, `/admin/api-keys/${id}/ip-allowlist`, {
+        method: 'PUT',
+        body: JSON.stringify({ allowed_ips: allowedIps }),
+      }),
+    spendAnomaly: (id: string) =>
+      request<SpendAnomalyState>(gatewayUrl, adminKey, `/admin/api-keys/${id}/spend-anomaly`),
+    watchSpend: (id: string, body: { anomaly_action: AnomalyAction; multiplier?: number; min_spend_usd?: number }) =>
+      request<SpendAnomalyState>(gatewayUrl, adminKey, `/admin/api-keys/${id}/spend-anomaly`, { method: 'PUT', body: JSON.stringify(body) }),
+    stopWatchingSpend: (id: string) =>
+      request<void>(gatewayUrl, adminKey, `/admin/api-keys/${id}/spend-anomaly`, { method: 'DELETE' }),
+    unpauseKey: (id: string) =>
+      request<SpendAnomalyState>(gatewayUrl, adminKey, `/admin/api-keys/${id}/spend-anomaly/unpause`, { method: 'POST' }),
 
     cacheStats: (namespace: string) =>
       request<CacheStats>(gatewayUrl, adminKey, `/admin/cache/stats?namespace=${encodeURIComponent(namespace)}`),

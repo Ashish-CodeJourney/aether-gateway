@@ -143,6 +143,25 @@ class AetherAutoConfigurationTest {
                 """.formatted(baseUrl(primary), baseUrl(fallback)));
     }
 
+    private static final String MASTER_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+    @Test
+    void aMasterKeyEnablesTheCredentialVaultThatCredentialsRefProvidersReadFrom() {
+        runner.withPropertyValues("aether.credentials.master-key=" + MASTER_KEY).run(context -> {
+            var vault = context.getBean(com.aether.gateway.core.domain.credentials.ProviderCredentialVault.class);
+            vault.create("team-a-key", "sk-stored-one");
+
+            assertThat(vault.enabled()).isTrue();
+            assertThat(vault.reveal("team-a-key")).contains("sk-stored-one");
+        });
+    }
+
+    @Test
+    void withoutAMasterKeyTheCredentialVaultIsPresentButDisabled() {
+        runner.run(context -> assertThat(context.getBean(com.aether.gateway.core.domain.credentials.ProviderCredentialVault.class)
+                .enabled()).isFalse());
+    }
+
     private static String baseUrl(MockWebServer server) {
         String url = server.url("/").toString();
         return url.substring(0, url.length() - 1);
