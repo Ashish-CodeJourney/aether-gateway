@@ -147,4 +147,96 @@ class ProviderCredentialVaultTest {
         assertThatThrownBy(() -> vault.reveal("openai")).isInstanceOf(CredentialStorageDisabledException.class);
         assertThat(vault.list()).isEmpty();
     }
+
+    private static final class CountingStore extends ForwardingStore {
+        private final java.util.concurrent.atomic.AtomicInteger finds = new java.util.concurrent.atomic.AtomicInteger();
+
+        CountingStore(MapStore delegate) {
+            super(delegate);
+        }
+
+        @Override
+        public Optional<StoredProviderCredential> find(String name) {
+            finds.incrementAndGet();
+            return super.find(name);
+        }
+    }
+
+    private static class ForwardingStore implements ProviderCredentialStorePort {
+        private final MapStore delegate;
+
+        ForwardingStore(MapStore delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean create(StoredProviderCredential credential) {
+            return delegate.create(credential);
+        }
+
+        @Override
+        public boolean replace(StoredProviderCredential credential) {
+            return delegate.replace(credential);
+        }
+
+        @Override
+        public Optional<StoredProviderCredential> find(String name) {
+            return delegate.find(name);
+        }
+
+        @Override
+        public List<StoredProviderCredential> list() {
+            return delegate.list();
+        }
+
+        @Override
+        public boolean delete(String name) {
+            return delegate.delete(name);
+        }
+    }
+
+    private static ProviderCredentialVault cachingVault(ProviderCredentialStorePort store, java.util.concurrent.atomic.AtomicReference<Instant> now) {
+        return new ProviderCredentialVault(store, Optional.of(new CredentialCipher(key("k1", 1), List.of())), now::get,
+                java.time.Duration.ofSeconds(30));
+    }
+
+    @Test
+    void revealedSecretsAreCachedForTheTtlSoTheStoreIsNotReadOnEveryCall() {
+        CountingStore store = new CountingStore(new MapStore());
+        var now = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        ProviderCredentialVault vault = cachingVault(store, now);
+        vault.create("openai", "sk-a");
+
+        assertThat(vault.reveal("openai")).contains("sk-a");
+        assertThat(vault.reveal("openai")).contains("sk-a");
+        assertThat(store.finds).hasValue(1);
+
+        now.set(NOW.plusSeconds(31));
+        assertThat(vault.reveal("openai")).contains("sk-a");
+        assertThat(store.finds).hasValue(2);
+    }
+
+    @Test
+    void rotatingOrDeletingInvalidatesTheCachedSecretAtOnce() {
+        CountingStore store = new CountingStore(new MapStore());
+        var now = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        ProviderCredentialVault vault = cachingVault(store, now);
+        vault.create("openai", "sk-old");
+        assertThat(vault.reveal("openai")).contains("sk-old");
+
+        vault.rotate("openai", "sk-new");
+        assertThat(vault.reveal("openai")).contains("sk-new");
+
+        vault.delete("openai");
+        assertThat(vault.reveal("openai")).isEmpty();
+    }
+
+    @Test
+    void aMissingCredentialIsNotCachedSoCreatingItTakesEffectOnTheNextCall() {
+        ProviderCredentialVault vault = cachingVault(new MapStore(), new java.util.concurrent.atomic.AtomicReference<>(NOW));
+
+        assertThat(vault.reveal("openai")).isEmpty();
+        vault.create("openai", "sk-a");
+        assertThat(vault.reveal("openai")).contains("sk-a");
+    }
 }
