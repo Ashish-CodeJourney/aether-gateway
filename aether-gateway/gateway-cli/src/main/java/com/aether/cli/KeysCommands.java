@@ -6,11 +6,16 @@ import picocli.CommandLine.Parameters;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.StreamSupport;
 
 @Command(name = "keys", description = "Manage gateway API keys.",
-        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class})
+        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class,
+                KeysCommands.CustomerBudgets.class})
 final class KeysCommands {
 
     static Table table(JsonNode keys) {
@@ -119,6 +124,56 @@ final class KeysCommands {
         private static Table entries(JsonNode allowlist) {
             return Table.of(List.of("ALLOWED IP"), StreamSupport.stream(allowlist.path("allowed_ips").spliterator(), false)
                     .map(entry -> List.of(entry.asString())).toList());
+        }
+    }
+
+    @Command(name = "customer-budgets",
+            description = "Show a key's monthly dollar budgets per end customer, or replace them with --default and --customer, "
+                    + "or remove them with --clear.")
+    static final class CustomerBudgets extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Option(names = "--default", paramLabel = "USD", description = "Monthly budget for every customer without an override.")
+        BigDecimal defaultUsd;
+
+        @Option(names = "--customer", paramLabel = "CUSTOMER=USD", description = "Monthly budget for one customer (repeatable).")
+        Map<String, BigDecimal> customers = new LinkedHashMap<>();
+
+        @Option(names = "--clear", description = "Remove every customer budget on the key.")
+        boolean clear;
+
+        @Override
+        protected int execute(Context context) {
+            String path = "/admin/api-keys/" + id + "/customer-budgets";
+            if (defaultUsd == null && customers.isEmpty() && !clear) {
+                JsonNode current = context.admin().get(path);
+                context.output().result(Output.Result.of(current, rows(current)));
+                return 0;
+            }
+            ObjectNode body = Json.object();
+            if (defaultUsd != null) {
+                body.put("default_monthly_usd", defaultUsd);
+            }
+            ObjectNode overrides = body.putObject("overrides");
+            customers.forEach(overrides::put);
+            JsonNode stored = context.admin().put(path, body);
+            String note = defaultUsd == null && customers.isEmpty()
+                    ? "API key " + id + " now has no customer budgets"
+                    : "Replaced the customer budgets of API key " + id;
+            context.output().result(Output.Result.of(stored, rows(stored)).withNote(note));
+            return 0;
+        }
+
+        private static Table rows(JsonNode budgets) {
+            List<List<String>> rows = new ArrayList<>();
+            JsonNode defaultUsd = budgets.path("default_monthly_usd");
+            if (defaultUsd.isNumber()) {
+                rows.add(List.of("*", defaultUsd.decimalValue().toPlainString()));
+            }
+            budgets.path("overrides").properties()
+                    .forEach(entry -> rows.add(List.of(entry.getKey(), entry.getValue().decimalValue().toPlainString())));
+            return Table.of(List.of("CUSTOMER", "MONTHLY USD"), rows);
         }
     }
 }
