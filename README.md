@@ -181,6 +181,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **Default cloud credentials.** `credentials: default` uses the AWS default chain (environment, profile, EKS IRSA, ECS/EKS container credentials, EC2 role) or Google ADC (key files, gcloud, workload identity federation, metadata server) for Bedrock and Vertex. See [cloud credentials](docs/usage.md#cloud-credentials-for-bedrock-and-vertex).
 - **Provider-native token counting.** `/v1/messages/count_tokens` and quota estimates use the provider's own count on Anthropic, Gemini, Vertex (`google`) and Bedrock, and fall back to an estimate elsewhere. See [token counting](docs/usage.md#anthropic-messages-api).
 - **Per-key reasoning budget cap.** `max_reasoning_budget_tokens` bounds `thinking` and `reasoning_effort` on every provider. See [reasoning](docs/usage.md#reasoning).
+- **Azure OpenAI.** `type: azure-openai` calls a resource's deployments (`/openai/deployments/{deployment}/...?api-version=`) or the `/openai/v1/` endpoint, with an `api-key` or Microsoft Entra ID tokens (client secret or managed identity). It uses the OpenAI translation, so a route can fail over between `openai` and `azure-openai`. See [Azure OpenAI](docs/usage.md#azure-openai).
 - **Images and documents.** Image and PDF inputs in all three client formats, translated per provider, with a clear 400 where a provider cannot take them. See [images and documents](docs/usage.md#images-and-documents).
 
 ### Provider support
@@ -205,7 +206,7 @@ What each provider type supports today. `400` means the gateway refuses the requ
 | `bedrock` | yes | yes | yes | yes | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
 | `bedrock-converse` | yes | yes | yes | yes (not `none`) | no | no; yes with `batchStorageUri` and `batchRoleArn` | 400 | 400 | reads and writes | inline only | no | stub only |
 | `ollama` | yes | yes | yes | 400 | yes | no | yes | ignored | no | inline images only | no | stub; opt-in live |
-| `azure` | planned |  |  |  |  |  |  |  |  |  |  |  |
+| `azure-openai` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes (by model ID) | stub only |
 
 ### Semantic cache (experimental)
 

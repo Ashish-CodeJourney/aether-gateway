@@ -54,6 +54,45 @@ models:
     inputPricePerMillion: 0.13
     outputPricePerMillion: 0.0
 
+  # Azure OpenAI (issue #59), Global Standard deployments, for a provider named
+  # "azure-openai" in routing.yaml. Keep each chain member's model as the OpenAI
+  # model ID and map it to a deployment with `deployments:`. Data Zone and Regional
+  # deployments cost more: override these with your own rates.
+  # https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/
+  - provider: azure-openai
+    model: gpt-4.1
+    inputPricePerMillion: 2.0
+    outputPricePerMillion: 8.0
+    cacheReadPricePerMillion: 0.5
+  - provider: azure-openai
+    model: gpt-4.1-mini
+    inputPricePerMillion: 0.4
+    outputPricePerMillion: 1.6
+    cacheReadPricePerMillion: 0.1
+  - provider: azure-openai
+    model: gpt-4o
+    inputPricePerMillion: 2.5
+    outputPricePerMillion: 10.0
+    cacheReadPricePerMillion: 1.25
+  - provider: azure-openai
+    model: gpt-4o-mini
+    inputPricePerMillion: 0.15
+    outputPricePerMillion: 0.6
+    cacheReadPricePerMillion: 0.075
+  - provider: azure-openai
+    model: o3-mini
+    inputPricePerMillion: 1.1
+    outputPricePerMillion: 4.4
+    cacheReadPricePerMillion: 0.55
+  - provider: azure-openai
+    model: text-embedding-3-small
+    inputPricePerMillion: 0.02
+    outputPricePerMillion: 0.0
+  - provider: azure-openai
+    model: text-embedding-3-large
+    inputPricePerMillion: 0.13
+    outputPricePerMillion: 0.0
+
   # ---- Built-in catalogue: provider "*" prices a vendor model ID whatever the provider is
   # called in routing.yaml. An entry above for a specific provider name wins over these.
   # Standard list prices per 1,000,000 tokens, read from each vendor's pricing page on
