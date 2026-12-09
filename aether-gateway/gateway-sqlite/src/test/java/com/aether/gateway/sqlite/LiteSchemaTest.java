@@ -117,4 +117,18 @@ class LiteSchemaTest {
             upgraded.close();
         }
     }
+
+    @Test
+    void aDatabaseBeforeVersion28GainsTheLinkedRequestColumnOnUpgrade(@TempDir Path dataDir) {
+        SqliteDatabase.open(dataDir, LiteSchema.MIGRATIONS.stream().filter(m -> m.version() < 28).toList()).close();
+
+        SqliteDatabase upgraded = LiteSchema.open(dataDir);
+        try {
+            assertThat(upgraded.schemaVersion()).isEqualTo(latestVersion());
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(linked_request_id) FROM request_log").getInt(1))).isZero();
+        } finally {
+            upgraded.close();
+        }
+    }
 }
