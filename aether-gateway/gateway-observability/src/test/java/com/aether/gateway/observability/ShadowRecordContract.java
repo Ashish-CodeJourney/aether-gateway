@@ -89,6 +89,19 @@ public abstract class ShadowRecordContract {
     }
 
     @Test
+    void retentionDeletesRecordsOlderThanTheCutoffAndKeepsTheRest() {
+        ShadowRecord old = record("chat", "OK", 1, "0.5", null, "0", T0.minusSeconds(3600));
+        ShadowRecord kept = record("chat", "OK", 2, "0.1", null, "0", T0);
+        store().save(old);
+        store().save(kept);
+
+        int deleted = store().deleteOlderThan(T0);
+
+        assertThat(deleted).isEqualTo(1);
+        assertThat(store().recent("chat", 10)).extracting(ShadowRecord::id).containsExactly(kept.id());
+    }
+
+    @Test
     void anEmptyStoreHasNoStats() {
         assertThat(store().shadowStats()).isEmpty();
         assertThat(store().recent("chat", 10)).isEmpty();
