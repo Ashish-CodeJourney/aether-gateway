@@ -50,7 +50,7 @@ public final class CacheKey {
         return switch (request.cacheTemplate()) {
             case null -> joinContents(request.messages().stream());
             case CacheTemplate.Registered registered -> new TreeMap<>(registered.variables()).entrySet().stream()
-                    .map(e -> e.getKey() + ": " + e.getValue().strip())
+                    .map(e -> e.getKey() + ". " + e.getValue().strip())
                     .collect(Collectors.joining(". "));
             case CacheTemplate.SystemPrompt ignored -> joinContents(request.messages().stream().filter(m -> !isSystem(m)));
         };
@@ -66,6 +66,21 @@ public final class CacheKey {
             case CacheTemplate.Registered registered -> Optional.of("template:" + sha256Hex(registeredIdentity(registered)));
             case CacheTemplate.SystemPrompt ignored -> Optional.of("template:" + systemIdentity(request));
         };
+    }
+
+    /**
+     * Issue #112: one comma-free token per variable of a registered prompt, naming the variable and the entity/numeric
+     * fingerprint of its value, so a semantic hit never moves a fact from one slot to another (from=Paris,to=London is
+     * not to=Paris,from=London) while a paraphrased value with the same facts still matches.
+     */
+    public static java.util.Set<String> slotTokens(ChatCompletionRequest request) {
+        if (!(request.cacheTemplate() instanceof CacheTemplate.Registered registered)) {
+            return java.util.Set.of();
+        }
+        return registered.variables().entrySet().stream()
+                .map(e -> "slot:" + sha256Hex(lengthPrefixed(e.getKey()) + "="
+                        + String.join(",", new java.util.TreeSet<>(EntityNumericGuard.fingerprint(e.getValue())))))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private static String registeredIdentity(CacheTemplate.Registered registered) {

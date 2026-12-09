@@ -7,7 +7,6 @@ import com.aether.gateway.core.domain.CacheKey;
 import com.aether.gateway.core.domain.CacheMatching;
 import com.aether.gateway.core.domain.CacheThresholdGate;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
-import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EntityNumericGuard;
 import com.aether.gateway.core.port.CachePort;
 
@@ -19,7 +18,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 
 /**
  * F4: orchestrates the exact-match (F4.1) and semantic (F4.2) lookup
@@ -170,6 +168,7 @@ public class CacheAdapter implements CachePort {
     private static Set<String> fingerprint(ChatCompletionRequest request, String candidateText) {
         Set<String> fingerprint = new HashSet<>(EntityNumericGuard.fingerprint(candidateText));
         CacheKey.templateToken(request).ifPresent(fingerprint::add);
+        fingerprint.addAll(CacheKey.slotTokens(request));
         return fingerprint;
     }
 
