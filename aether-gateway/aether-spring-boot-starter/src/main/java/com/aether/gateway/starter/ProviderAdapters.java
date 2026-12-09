@@ -60,11 +60,13 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String
                     anthropic.autoCacheSystemMinChars(), RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(config.name(), config.baseUrl(), config.cloud().region(),
-                            awsCredentialsProvider(config.cloud()), anthropic.defaultMaxTokens()),
+                            awsCredentialsProvider(config.cloud()), anthropic.defaultMaxTokens(),
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(config.cloud().batchStorageUri(), config.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(config.name(), config.baseUrl(), config.cloud().region(),
-                            awsCredentialsProvider(config.cloud()), anthropic.defaultMaxTokens()),
+                            awsCredentialsProvider(config.cloud()), anthropic.defaultMaxTokens(),
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(config.cloud().batchStorageUri(), config.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(config.name(), config.baseUrl(), config.cloud().project(), config.cloud().region(),

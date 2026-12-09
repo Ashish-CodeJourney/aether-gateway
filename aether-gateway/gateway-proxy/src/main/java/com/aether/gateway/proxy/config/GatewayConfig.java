@@ -241,11 +241,13 @@ public class GatewayConfig {
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
