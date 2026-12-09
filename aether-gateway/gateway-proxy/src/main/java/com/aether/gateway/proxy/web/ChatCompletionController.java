@@ -34,6 +34,9 @@ import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbAssigner;
 import com.aether.gateway.core.domain.tiering.Tier;
 import com.aether.gateway.core.domain.tiering.TierDecision;
+import com.aether.gateway.core.domain.tiering.TierPolicy;
+import com.aether.gateway.core.domain.tiering.TierSavings;
+import com.aether.gateway.core.domain.tiering.TierSavingsLedger;
 import com.aether.gateway.core.domain.tiering.TierSelector;
 import com.aether.gateway.core.domain.AttachmentLimit;
 import com.aether.gateway.core.domain.AttachmentsTooLargeException;
@@ -132,6 +135,7 @@ public class ChatCompletionController {
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
     private static final String COST_HEADER = "X-Aether-Cost-USD";
+    private static final String TIER_SAVINGS_HEADER = "X-Aether-Tier-Savings-USD";
     private static final String COST_UNPRICED_HEADER = "X-Aether-Cost-Unpriced";
     private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
     private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
@@ -173,6 +177,7 @@ public class ChatCompletionController {
     private final AuditExportPort auditExport;
     private final PayloadLimitsPort payloadLimitsPort;
     private PolicyPort policies = PolicyPort.NONE;
+    private TierSavingsLedger tierSavingsLedger = new TierSavingsLedger();
     private AttachmentLimit attachmentLimit = new AttachmentLimit(AttachmentLimit.DEFAULT_MAX_BYTES);
     private ToolResultPolicyLookupPort toolResultPolicy = ToolResultPolicyLookupPort.OFF;
     private PromptInjectionDetectorPort injectionDetector = new HeuristicInjectionDetector();
@@ -305,6 +310,11 @@ public class ChatCompletionController {
 
     public void setAttachmentLimit(AttachmentLimit limit) {
         this.attachmentLimit = limit;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTierSavingsLedger(TierSavingsLedger ledger) {
+        this.tierSavingsLedger = ledger;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -464,10 +474,21 @@ public class ChatCompletionController {
         return routingSource.routeFor(request.model())
                 .flatMap(RouteConfig::tiering)
                 .map(policy -> {
-                    TierDecision decision = TierSelector.decide(policy, request, Tier.fromHeader(tierHeader));
+                    TierDecision decision = TierSelector.decide(policy, request, Tier.fromHeader(tierHeader), this::askTierClassifier);
                     metricsPort.recordTierDecision(request.model(), decision);
                     return new RouteSelection(request.model(), decision.targetAlias(), decision, null);
                 });
+    }
+
+    /** Issue #28: the model classifier's question goes through the gateway's own routing, so its route may use any provider. */
+    private String askTierClassifier(ChatCompletionRequest question) {
+        return switch (chatCompletionUseCase.complete(question)) {
+            case ProviderResponse.Completion completion -> completion.response().choices().stream()
+                    .findFirst()
+                    .map(choice -> choice.message().content())
+                    .orElseThrow(() -> new IllegalStateException("tier classifier route returned no choices"));
+            default -> throw new IllegalStateException("tier classifier route did not complete");
+        };
     }
 
     /** Issue #29: an A/B route assigns the caller a sticky arm, keyed on the API key (or client IP when anonymous) or the session. */
@@ -1048,6 +1069,7 @@ public class ChatCompletionController {
                 if (cost.unpriced()) {
                     builder.header(COST_UNPRICED_HEADER, "true");
                 }
+                cost.tierSavingsUsd().ifPresent(saved -> builder.header(TIER_SAVINGS_HEADER, saved.toPlainString()));
                 if (completion.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, completion.servedByProvider());
                 }
@@ -1304,7 +1326,10 @@ public class ChatCompletionController {
 
     // ---- F6.1/F6.2/F6.3/F6.4: metrics + async request log, shared by every terminal outcome above ----
 
-    private record CostOutcome(BigDecimal costUsd, BigDecimal savedUsd, Optional<SessionTotals> sessionTotals, boolean unpriced) {
+    /** {@code tierSavingsUsd} (issue #28) is present only for a request a tiered route sent to a provider. */
+    private record CostOutcome(
+            BigDecimal costUsd, BigDecimal savedUsd, Optional<SessionTotals> sessionTotals, boolean unpriced,
+            Optional<BigDecimal> tierSavingsUsd) {
     }
 
     /**
@@ -1383,7 +1408,25 @@ public class ChatCompletionController {
                 costUsd, cacheOutcomeLabel, attemptCount, failoverChain, status, totalMs,
                 inputContent(domainRequest), outputContent(response)));
 
-        return new CostOutcome(costUsd, savedUsd, sessionGate.record(session, inputTokens + outputTokens, costUsd), unpriced);
+        Optional<BigDecimal> tierSavingsUsd = isCacheHit ? Optional.empty() : recordTierSavings(tier, costUsd, usage);
+        return new CostOutcome(costUsd, savedUsd, sessionGate.record(session, inputTokens + outputTokens, costUsd), unpriced, tierSavingsUsd);
+    }
+
+    /** Issue #28: what the request would have cost on the strong tier's primary model, less what it did cost. */
+    private Optional<BigDecimal> recordTierSavings(Optional<RouteSelection> tier, BigDecimal costUsd, Usage usage) {
+        return tier.flatMap(selection -> selection.tierDecision().map(decision -> {
+            String strongAlias = routingSource.routeFor(selection.routeAlias())
+                    .flatMap(RouteConfig::tiering)
+                    .map(TierPolicy::strongAlias)
+                    .orElse(decision.targetAlias());
+            Optional<ChainMember> strongMember = pricedChainMember(null, strongAlias);
+            Optional<BigDecimal> strongCostUsd = Optional.ofNullable(resolvePricing(null, strongMember, strongAlias))
+                    .map(pricing -> CostCalculator.costUsd(pricing, usage));
+            BigDecimal saved = TierSavings.estimate(decision, costUsd, strongCostUsd);
+            tierSavingsLedger.record(selection.routeAlias(), decision.effective(), costUsd, saved);
+            metricsPort.recordTierSavings(selection.routeAlias(), saved.doubleValue());
+            return saved;
+        }));
     }
 
     private void warnOnceUnpriced(String provider, String model) {
