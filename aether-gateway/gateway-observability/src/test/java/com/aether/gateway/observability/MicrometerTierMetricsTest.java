@@ -25,4 +25,17 @@ class MicrometerTierMetricsTest {
                 .tags("route", "smart", "classified", "cheap", "tier", "cheap", "source", "classifier").counter().count())
                 .isEqualTo(1.0);
     }
+
+    @Test
+    void estimatedTierSavingsAreSummedPerRoute() {
+        var registry = new SimpleMeterRegistry();
+        var metrics = new MicrometerMetricsAdapter(registry);
+
+        metrics.recordTierSavings("smart", 0.25);
+        metrics.recordTierSavings("smart", 0.0);
+        metrics.recordTierSavings("smart", 0.5);
+
+        assertThat(registry.get("aether_gateway_tier_savings_usd_total").tags("route", "smart").counter().count())
+                .isEqualTo(0.75);
+    }
 }
