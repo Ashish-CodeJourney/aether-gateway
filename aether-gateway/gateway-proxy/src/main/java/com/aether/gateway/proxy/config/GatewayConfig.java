@@ -100,6 +100,12 @@ import java.util.concurrent.Executors;
 @Configuration
 public class GatewayConfig {
 
+    /** Issue #28: shared by the proxy, which records tiered requests, and GET /admin/costs, which reports them. */
+    @Bean
+    public com.aether.gateway.core.domain.tiering.TierSavingsLedger tierSavingsLedger() {
+        return new com.aether.gateway.core.domain.tiering.TierSavingsLedger();
+    }
+
     @Bean
     public Scheduler virtualThreadScheduler() {
         return Schedulers.fromExecutor(Executors.newVirtualThreadPerTaskExecutor());
