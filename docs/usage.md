@@ -560,13 +560,30 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model": "chat", "messages": [{"role": "user", "content": "Summarise this"}]}'
 ```
 
-- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, whichever provider serves the request.
+- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `POST /v1/batches` (the batch's billed results carry the attribution it was created with) and MCP tool calls through `/mcp/{server}`, whichever provider serves the request.
 - **Request log.** Each request records `customer_id` and `feature_id` (`customerId`/`featureId` in `GET /admin/requests`), or null when the header was not sent.
 - **Reports.** `GET /admin/usage?groupBy=customer` or `groupBy=feature` (and `aether cost report --group-by customer|feature`) reports cost and tokens per customer or feature. Combine with `apiKeyId` (`--key`) to split one key's spend. Requests sent without the header are reported together as `unattributed`.
 - **Metrics.** Feature ids are a bounded set you choose, so each feature-attributed request increments `aether_gateway_feature_requests_total{feature}` and `aether_gateway_feature_cost_usd_total{feature}`. Customer ids can number in the thousands, so they are kept out of metrics: use the request log and the admin API for them.
 - **Without the headers** a request behaves exactly as before.
 
-Not yet available: per-customer budgets (a monthly dollar cap per customer on a key), and attribution on `/v1/embeddings`, batches and MCP calls.
+- **MCP tool calls** that carry either header are written to the request log with it (tool calls are free, so they count requests, not cost).
+
+### Per-customer monthly budgets
+
+Cap what each end customer may spend through a key each UTC month, with a default for every customer and overrides for some:
+
+```bash
+curl -X PUT http://localhost:8080/admin/api-keys/$KEY_ID/customer-budgets \
+  -H "Authorization: Bearer $AETHER_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"default_monthly_usd": 25, "overrides": {"acme-corp": 500, "trial-user-7": 0}}'
+# or: aether keys customer-budgets $KEY_ID --default 25 --customer acme-corp=500 --customer trial-user-7=0
+```
+
+- **Enforcement.** A request whose `X-Aether-Customer-Id` is at or over its budget is refused with `429 customer_budget_exceeded` before any provider is called (and before the cache), after the key's own quota; the key's quota reservation is released. Other customers on the same key are unaffected.
+- **Atomic reservation.** Like the key's token budget, a chat request reserves its estimated cost (the pessimistic token estimate priced at the route's primary model) while it is in flight, so concurrent requests cannot jointly overrun a budget; the reservation is replaced by the actual cost when the request finishes. Unpriced models reserve $0 and still stop at the budget. Embeddings reserve nothing up front and are admitted while the customer is under budget; a batch is refused at `POST /v1/batches` once the customer is at its budget, and its cost is counted when its results are downloaded and billed.
+- **Who is limited.** Only requests that send `X-Aether-Customer-Id` on a key with customer budgets. Customers without an override use the default; with no default they are unlimited. Requests without the header are never limited by customer budgets.
+- **Where spend lives.** Full mode keeps each customer's monthly spend in Redis (shared by every replica); lite mode keeps it in process memory, so it starts at $0 again after a restart. Budgets themselves are stored in Postgres or SQLite.
+- `GET /admin/api-keys/{id}/customer-budgets` returns the stored budgets; `PUT` replaces them (`{"overrides": {}}` removes every budget). Use `GET /admin/usage?groupBy=customer&apiKeyId=...` to see what each customer has spent.
 
 ## Cost-aware tiered routing
 
@@ -789,6 +806,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
 | `GET /admin/api-keys/{id}/payload-limits` · `PUT /admin/api-keys/{id}/payload-limits` | Read or replace a key's payload limits (see [payload limits](#payload-limits-for-long-agent-conversations)); a negative limit or unknown `action` is rejected with 400, an unknown key with 404, and `GET` on a key with no stored limits returns 404 |
+| `GET /admin/api-keys/{id}/customer-budgets` · `PUT /admin/api-keys/{id}/customer-budgets` | Read or replace a key's monthly dollar budgets per end customer, `{"default_monthly_usd": 25, "overrides": {"acme-corp": 500}}` (see [per-customer monthly budgets](#per-customer-monthly-budgets)); a negative amount or invalid customer id is rejected with 400, an unknown key with 404 |
 | `GET /admin/api-keys/{id}/ip-allowlist` · `PUT /admin/api-keys/{id}/ip-allowlist` | Read or replace a key's IP allowlist, `{"allowed_ips": ["10.0.0.0/8"]}` (see [per-key IP allowlists](#per-key-ip-allowlists)); an entry that is not an address or CIDR block is rejected with 400, an unknown key with 404, and an empty list allows every address |
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |

@@ -81,6 +81,11 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend inMemoryCustomerSpend() {
+        return new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+    }
+
+    @Bean
     public LiteModeStartupReport liteModeStartupReport(Environment environment) {
         return new LiteModeStartupReport(environment, System.getenv());
     }
@@ -89,6 +94,11 @@ public class LiteModeInfrastructureConfig {
     @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
     @Conditional(LiteDataDirCondition.Absent.class)
     public static class InMemoryStores {
+
+        @Bean
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore inMemoryCustomerBudgetStore() {
+            return new com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore();
+        }
 
         @Bean
         public com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore inMemoryIpAllowlistStore() {
@@ -180,6 +190,11 @@ public class LiteModeInfrastructureConfig {
                 store.registerBootstrapKey(BOOTSTRAP_KEY_NAME, bootstrapApiKey);
             }
             return store;
+        }
+
+        @Bean
+        public com.aether.gateway.quota.sqlite.SqliteCustomerBudgetStore sqliteCustomerBudgetStore(SqliteDatabase liteDatabase) {
+            return new com.aether.gateway.quota.sqlite.SqliteCustomerBudgetStore(liteDatabase);
         }
 
         @Bean

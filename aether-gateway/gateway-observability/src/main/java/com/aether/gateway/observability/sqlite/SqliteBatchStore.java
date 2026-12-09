@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.batch.BatchCounts;
 import com.aether.gateway.core.domain.batch.BatchFile;
 import com.aether.gateway.core.domain.batch.BatchFilePurpose;
 import com.aether.gateway.core.domain.batch.BatchJob;
+import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.port.BatchStorePort;
 import com.aether.gateway.sqlite.SqliteDatabase;
 
@@ -19,7 +20,7 @@ public class SqliteBatchStore implements BatchStorePort {
 
     private static final String JOB_COLUMNS = """
             id, api_key_id, provider, provider_batch_id, route_alias, model, endpoint, input_file_id, output_file_id,
-            status, total_count, completed_count, failed_count, created_at""";
+            status, total_count, completed_count, failed_count, created_at, customer_id, feature_id""";
 
     private final SqliteDatabase database;
 
@@ -69,7 +70,7 @@ public class SqliteBatchStore implements BatchStorePort {
     public void saveJob(BatchJob job) {
         database.write(c -> {
             try (PreparedStatement upsert = c.prepareStatement(
-                    "INSERT OR REPLACE INTO batch_job (" + JOB_COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    "INSERT OR REPLACE INTO batch_job (" + JOB_COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
                 upsert.setString(1, job.id());
                 upsert.setString(2, job.apiKeyId());
                 upsert.setString(3, job.provider());
@@ -84,6 +85,8 @@ public class SqliteBatchStore implements BatchStorePort {
                 upsert.setInt(12, job.counts().completed());
                 upsert.setInt(13, job.counts().failed());
                 upsert.setString(14, job.createdAt().toString());
+                upsert.setString(15, job.attribution().customerId());
+                upsert.setString(16, job.attribution().featureId());
                 return upsert.executeUpdate();
             }
         });
@@ -133,6 +136,7 @@ public class SqliteBatchStore implements BatchStorePort {
     private static BatchJob toJob(ResultSet rs) throws SQLException {
         return new BatchJob(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
                 rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10),
-                new BatchCounts(rs.getInt(11), rs.getInt(12), rs.getInt(13)), Instant.parse(rs.getString(14)));
+                new BatchCounts(rs.getInt(11), rs.getInt(12), rs.getInt(13)), Instant.parse(rs.getString(14)),
+                new RequestAttribution(rs.getString(15), rs.getString(16)));
     }
 }

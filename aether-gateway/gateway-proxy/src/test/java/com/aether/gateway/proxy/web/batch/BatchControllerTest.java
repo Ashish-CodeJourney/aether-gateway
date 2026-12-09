@@ -135,6 +135,13 @@ class BatchControllerTest {
     }
 
     private static Fixture fixture(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
+        return fixture(ipAllowlist, com.aether.gateway.core.port.CustomerBudgetStorePort.EMPTY,
+                com.aether.gateway.core.port.CustomerSpendPort.UNLIMITED);
+    }
+
+    private static Fixture fixture(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist,
+                                   com.aether.gateway.core.port.CustomerBudgetStorePort budgets,
+                                   com.aether.gateway.core.port.CustomerSpendPort spend) {
         var batches = new StubBatches();
         Map<String, ProviderAdapter> adapters = Map.of(
                 "no-batches", new StubAdapter("no-batches", Optional.empty()),
@@ -185,6 +192,8 @@ class BatchControllerTest {
                 (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
                 quotaPort, requestLog::add, InstantSource.fixed(NOW), Schedulers.immediate());
         controller.setIpAllowlist(ipAllowlist);
+        controller.setCustomerBudgetStore(budgets);
+        controller.setCustomerSpend(spend);
         return new Fixture(WebTestClient.bindToController(controller).build(), batches, requestLog, quota);
     }
 
@@ -368,5 +377,55 @@ class BatchControllerTest {
         var fixture = fixture();
 
         createBatch(fixture, RAW_KEY, "file-unknown").expectStatus().isNotFound();
+    }
+
+    private static WebTestClient.ResponseSpec createAttributedBatch(Fixture fixture, String inputFileId, String customer) {
+        return fixture.client().post().uri("/v1/batches")
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .header("X-Aether-Customer-Id", customer)
+                .header("X-Aether-Feature-Id", "nightly-summaries")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("input_file_id", inputFileId, "endpoint", "/v1/chat/completions", "completion_window", "24h"))
+                .exchange();
+    }
+
+    @Test
+    void aBatchCreatedForACustomerAndFeatureIsBilledToThem() {
+        var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        var budgets = new com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore();
+        budgets.save(KEY_ID, new com.aether.gateway.core.domain.CustomerBudgets(new BigDecimal("10"), Map.of()));
+        var fixture = fixture(com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY, budgets, spend);
+        String batchId = createAttributedBatch(fixture, uploadedFileId(fixture), "acme").expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        get(fixture, RAW_KEY, "/v1/files/" + outputFileId(fixture, batchId) + "/content").expectStatus().isOk();
+
+        assertThat(fixture.requestLog()).singleElement().satisfies(entry -> {
+            assertThat(entry.customerId()).isEqualTo("acme");
+            assertThat(entry.featureId()).isEqualTo("nightly-summaries");
+        });
+        assertThat(spend.spentThisMonth(KEY_ID, "acme")).isEqualByComparingTo("1.00");
+    }
+
+    @Test
+    void aCustomerAlreadyOverItsBudgetCannotStartABatch() {
+        var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        var budgets = new com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore();
+        budgets.save(KEY_ID, new com.aether.gateway.core.domain.CustomerBudgets(new BigDecimal("1"), Map.of()));
+        spend.charge(KEY_ID, "acme", new BigDecimal("1"));
+        var fixture = fixture(com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY, budgets, spend);
+        String fileId = uploadedFileId(fixture);
+
+        createAttributedBatch(fixture, fileId, "acme").expectStatus().isEqualTo(429)
+                .expectBody().jsonPath("$.title").isEqualTo("customer_budget_exceeded");
+        createAttributedBatch(fixture, fileId, "globex").expectStatus().isOk();
+    }
+
+    @Test
+    void anInvalidAttributionHeaderIsRefusedWith400() {
+        var fixture = fixture();
+
+        createAttributedBatch(fixture, uploadedFileId(fixture), "not valid!").expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("invalid_attribution");
     }
 }

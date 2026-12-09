@@ -351,6 +351,22 @@ public class ChatCompletionController {
     private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
     private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
 
+    private com.aether.gateway.core.port.CustomerBudgetStorePort customerBudgetStore = com.aether.gateway.core.port.CustomerBudgetStorePort.EMPTY;
+    private com.aether.gateway.core.port.CustomerSpendPort customerSpend = com.aether.gateway.core.port.CustomerSpendPort.UNLIMITED;
+    private CustomerBudgetGate customerBudgets = CustomerBudgetGate.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerBudgetStore(com.aether.gateway.core.port.CustomerBudgetStorePort store) {
+        this.customerBudgetStore = store;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerSpend(com.aether.gateway.core.port.CustomerSpendPort spend) {
+        this.customerSpend = spend;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
         this.ipAllowlist = ipAllowlist;
@@ -896,6 +912,10 @@ public class ChatCompletionController {
         record IpRateLimited() implements QuotaOutcome {
         }
 
+        /** Issue #109: the key had quota, but the request's end customer is over its monthly budget. */
+        record CustomerBudgetExceeded(ApiKeyContext key, SessionGate.Check session) implements QuotaOutcome {
+        }
+
         /** No usable API key, and this deployment does not serve anonymous traffic. */
         record Unauthenticated() implements QuotaOutcome {
         }
@@ -963,6 +983,13 @@ public class ChatCompletionController {
         String requestId = UUID.randomUUID().toString();
         QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
         return switch (decision) {
+            case QuotaDecision.Allowed allowed when !customerBudgets.admit(
+                    key.keyId(), domainRequest.attribution(), requestId, estimatedCostUsd(domainRequest, estimatedTokens)) -> {
+                quotaPort.reconcile(key.keyId(), requestId, 0);
+                quotaPort.releaseConcurrencySlot(key.keyId(), requestId);
+                sessionGate.release(session);
+                yield new QuotaOutcome.CustomerBudgetExceeded(key, session);
+            }
             case QuotaDecision.Allowed allowed -> new QuotaOutcome.Proceed(key, allowed, estimatedTokens, session);
             case QuotaDecision.Rejected rejected -> {
                 sessionGate.release(session);
@@ -980,6 +1007,9 @@ public class ChatCompletionController {
         }
         if (quotaOutcome instanceof QuotaOutcome.SessionRejected) {
             return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("session_rejected"), RouteCacheConfig.DISABLED, matching);
+        }
+        if (quotaOutcome instanceof QuotaOutcome.CustomerBudgetExceeded) {
+            return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass(CustomerBudgetGate.ERROR_CODE), RouteCacheConfig.DISABLED, matching);
         }
         if (quotaOutcome instanceof QuotaOutcome.IpRateLimited) {
             return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("ip_rate_limited"), RouteCacheConfig.DISABLED, matching);
@@ -1089,6 +1119,9 @@ public class ChatCompletionController {
         if (quotaOutcome instanceof QuotaOutcome.IpRateLimited) {
             return Mono.just(ipRateLimitedResponse(domainRequest, requestStartNanos));
         }
+        if (quotaOutcome instanceof QuotaOutcome.CustomerBudgetExceeded exceeded) {
+            return Mono.just(customerBudgetExceededResponse(exceeded, domainRequest, requestStartNanos));
+        }
         if (quotaOutcome instanceof QuotaOutcome.Unauthenticated) {
             return Mono.just(unauthenticatedResponse(domainRequest, requestStartNanos));
         }
@@ -1119,6 +1152,28 @@ public class ChatCompletionController {
         return routingSource.routeFor(domainRequest.model())
                 .map(route -> CanaryGuard.of(route.alias(), route.canary()))
                 .orElse(CanaryGuard.OFF);
+    }
+
+    private ResponseEntity<Object> customerBudgetExceededResponse(
+            QuotaOutcome.CustomerBudgetExceeded exceeded, ChatCompletionRequest domainRequest, long requestStartNanos) {
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/" + CustomerBudgetGate.ERROR_CODE,
+                CustomerBudgetGate.ERROR_CODE,
+                HttpStatus.TOO_MANY_REQUESTS.value(),
+                customerBudgets.exceededMessage(domainRequest.attribution()),
+                "/v1/chat/completions");
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(exceeded.session(), domainRequest, exceeded.key(), null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), "CUSTOMER_BUDGET_EXCEEDED", CustomerBudgetGate.ERROR_CODE);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
+    }
+
+    /** Issue #109: a pessimistic price for the request before routing, on the route's primary model; zero when unpriced. */
+    private BigDecimal estimatedCostUsd(ChatCompletionRequest domainRequest, long estimatedTokens) {
+        Optional<ChainMember> primary = pricedChainMember(null, domainRequest.model());
+        return Optional.ofNullable(resolvePricing(null, primary, domainRequest.model()))
+                .map(pricing -> CostCalculator.costUsd(pricing, Usage.of(0, (int) Math.min(Integer.MAX_VALUE, estimatedTokens))))
+                .orElse(BigDecimal.ZERO);
     }
 
     private ResponseEntity<Object> sessionRejectedResponse(
@@ -1199,6 +1254,7 @@ public class ChatCompletionController {
         if (key != null && allowed != null) {
             quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
             quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+            customerBudgets.release(allowed.requestId());
         }
         ChatCompletionResponseDto dto = PiiResponseRestorer.restore(mapper.responseFromJson(responseBodyJson), vault);
         String cacheHeaderValue = similarity != null ? "SEMANTIC_HIT" : "EXACT_HIT";
@@ -1341,6 +1397,7 @@ public class ChatCompletionController {
                 : 0;
         quotaPort.reconcile(key.keyId(), allowed.requestId(), actualTokens);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+        customerBudgets.release(allowed.requestId());
     }
 
     private void reconcileAndReleaseOnFailure(ApiKeyContext key, QuotaDecision.Allowed allowed) {
@@ -1349,6 +1406,7 @@ public class ChatCompletionController {
         }
         quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+        customerBudgets.release(allowed.requestId());
     }
 
     private void releaseStreamQuota(ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens) {
@@ -1357,6 +1415,7 @@ public class ChatCompletionController {
         }
         quotaPort.reconcile(key.keyId(), allowed.requestId(), estimatedTokens);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+        customerBudgets.release(allowed.requestId());
     }
 
     private ResponseEntity<Object> toResponseEntity(
@@ -1728,6 +1787,7 @@ public class ChatCompletionController {
                 tier.map(RouteSelection::abArm).orElse(null))
                 .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId());
         requestLogPort.log(entry);
+        customerBudgets.charge(key != null ? key.keyId() : null, domainRequest.attribution(), costUsd);
         if (domainRequest.attribution().featureId() != null) {
             metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());
         }
