@@ -31,7 +31,7 @@ class JdbcIpAllowlistStoreIntegrationTest extends IpAllowlistStoreContract {
         Path migrationsDir = Path.of("../../db/migrations").toAbsolutePath().normalize();
         Flyway.configure().dataSource(dataSource).locations("filesystem:" + migrationsDir).load().migrate();
         JdbcClient jdbcClient = JdbcClient.create(dataSource);
-        store = new JdbcIpAllowlistStore(jdbcClient);
+        store = new JdbcIpAllowlistStore(jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
         keys = new JdbcApiKeyAdminRepository(jdbcClient);
     }
 
@@ -48,5 +48,29 @@ class JdbcIpAllowlistStoreIntegrationTest extends IpAllowlistStoreContract {
     @Override
     protected String existingKeyId() {
         return keys.create("ip-allowlist", List.of(), null, null, null, null).summary().id();
+    }
+
+    @org.junit.jupiter.api.Test
+    void aConcurrentReaderNeverSeesTheListEmptyWhileItIsReplaced() throws Exception {
+        String keyId = existingKeyId();
+        var list = com.aether.gateway.core.domain.IpAllowlist.of(List.of("10.0.0.0/8", "192.168.0.0/16"));
+        store.save(keyId, list);
+        var sawEmpty = new java.util.concurrent.atomic.AtomicBoolean();
+        var done = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread reader = Thread.ofVirtual().start(() -> {
+            while (!done.get()) {
+                if (store.find(keyId).entries().isEmpty()) {
+                    sawEmpty.set(true);
+                }
+            }
+        });
+
+        for (int i = 0; i < 300; i++) {
+            store.save(keyId, list);
+        }
+        done.set(true);
+        reader.join();
+
+        org.assertj.core.api.Assertions.assertThat(sawEmpty).isFalse();
     }
 }
