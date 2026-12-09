@@ -61,4 +61,8 @@ public interface MetricsPort {
     /** Issue #31: prompt-injection signals found in tool results, counted per rule, with the action the key's policy took. */
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
+
+    /** Issue #31: one consultation of the optional tool-result classifier: injection, clean, fail_open or fail_closed. */
+    default void recordToolResultClassifier(String outcome) {
+    }
 }
