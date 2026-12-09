@@ -22,8 +22,9 @@ public class ProviderCredentialsConfig {
             ProviderCredentialStorePort providerCredentialStorePort,
             @Value("${aether.credentials.master-key:}") String masterKey,
             @Value("${aether.credentials.master-key-id:primary}") String masterKeyId,
-            @Value("${aether.credentials.retired-master-keys:}") String retiredMasterKeys) {
+            @Value("${aether.credentials.retired-master-keys:}") String retiredMasterKeys,
+            @Value("${aether.credentials.cache-ttl:PT30S}") java.time.Duration cacheTtl) {
         return new ProviderCredentialVault(providerCredentialStorePort,
-                MasterKeyring.cipher(masterKey, masterKeyId, retiredMasterKeys), InstantSource.system());
+                MasterKeyring.cipher(masterKey, masterKeyId, retiredMasterKeys), InstantSource.system(), cacheTtl);
     }
 }
