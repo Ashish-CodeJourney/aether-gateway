@@ -18,3 +18,17 @@ Feature: Per-key payload limits for long agent conversations
     When the agent sends a conversation whose earlier tool result is 400 bytes
     Then the payload limit response status is 200
     And the response reports trimmed bytes greater than 300
+
+  @m13 @payload-limits
+  Scenario: Screenshots over the key's image limit are refused in reject mode
+    Given an API key whose payload limits are {"max_image_bytes": 4000, "action": "reject"}
+    When the agent sends a conversation with two screenshots of 3000 bytes each
+    Then the payload limit response status is 413
+    And the payload limit error is "images_too_large"
+
+  @m13 @payload-limits
+  Scenario: Older screenshots are trimmed in trim mode
+    Given an API key whose payload limits are {"max_image_bytes": 4000, "action": "trim", "keep_recent_turns": 1}
+    When the agent sends a conversation with two screenshots of 3000 bytes each
+    Then the payload limit response status is 200
+    And the response reports trimmed bytes greater than 2900

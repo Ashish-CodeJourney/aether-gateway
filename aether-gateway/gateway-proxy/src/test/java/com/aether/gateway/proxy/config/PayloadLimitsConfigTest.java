@@ -27,9 +27,10 @@ class PayloadLimitsConfigTest {
                         "aether.payload-limits.default.max-tool-result-bytes=65536",
                         "aether.payload-limits.default.max-messages=60",
                         "aether.payload-limits.default.action=trim",
-                        "aether.payload-limits.default.keep-recent-turns=3")
+                        "aether.payload-limits.default.keep-recent-turns=3",
+                        "aether.payload-limits.default.max-image-bytes=2000000")
                 .run(context -> {
-                    PayloadLimits expected = new PayloadLimits(65536, 60, PayloadLimits.OverLimitAction.TRIM, 3);
+                    PayloadLimits expected = new PayloadLimits(65536, 60, PayloadLimits.OverLimitAction.TRIM, 3, 2_000_000L);
                     PayloadLimitsPort port = context.getBean(PayloadLimitsPort.class);
                     assertThat(port.limitsFor(KEY_ID)).isEqualTo(expected);
                     assertThat(port.limitsFor(null)).isEqualTo(expected);

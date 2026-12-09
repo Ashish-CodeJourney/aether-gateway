@@ -43,6 +43,25 @@ public class PayloadLimitsSteps {
                 JSON.writeValueAsString(body), key.rawKey(), Map.of("X-Aether-No-Cache", "true"));
     }
 
+    @When("the agent sends a conversation with two screenshots of {int} bytes each")
+    public void theAgentSendsAConversationWithTwoScreenshots(int bytes) throws Exception {
+        String dataUrl = "data:image/png;base64," + "A".repeat(bytes / 3 * 4);
+        Map<String, Object> body = Map.of(
+                "model", "mock",
+                "messages", List.of(
+                        screenshotTurn("what is on screen?", dataUrl),
+                        Map.of("role", "assistant", "content", "a login form"),
+                        screenshotTurn("and now?", dataUrl)));
+        response = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions",
+                JSON.writeValueAsString(body), key.rawKey(), Map.of("X-Aether-No-Cache", "true"));
+    }
+
+    private static Map<String, Object> screenshotTurn(String text, String dataUrl) {
+        return Map.of("role", "user", "content", List.of(
+                Map.of("type", "text", "text", text),
+                Map.of("type", "image_url", "image_url", Map.of("url", dataUrl))));
+    }
+
     @Then("the payload limit response status is {int}")
     public void thePayloadLimitResponseStatusIs(int status) {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(status);

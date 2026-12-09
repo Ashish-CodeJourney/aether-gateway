@@ -53,18 +53,20 @@ class PayloadLimitsAdminControllerTest {
 
         client.put().uri("/admin/api-keys/{id}/payload-limits", KEY)
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("maxToolResultBytes", 65536, "maxMessages", 60, "action", "trim", "keepRecentTurns", 3))
+                .bodyValue(Map.of("maxToolResultBytes", 65536, "maxMessages", 60, "action", "trim", "keepRecentTurns", 3,
+                        "maxImageBytes", 2_000_000))
                 .exchange()
                 .expectStatus().isOk();
 
-        assertThat(store.find(KEY.toString())).contains(new PayloadLimits(65536, 60, PayloadLimits.OverLimitAction.TRIM, 3));
+        assertThat(store.find(KEY.toString())).contains(new PayloadLimits(65536, 60, PayloadLimits.OverLimitAction.TRIM, 3, 2_000_000L));
         client.get().uri("/admin/api-keys/{id}/payload-limits", KEY)
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.maxToolResultBytes").isEqualTo(65536)
                 .jsonPath("$.action").isEqualTo("trim")
-                .jsonPath("$.keepRecentTurns").isEqualTo(3);
+                .jsonPath("$.keepRecentTurns").isEqualTo(3)
+                .jsonPath("$.maxImageBytes").isEqualTo(2_000_000);
     }
 
     @Test
