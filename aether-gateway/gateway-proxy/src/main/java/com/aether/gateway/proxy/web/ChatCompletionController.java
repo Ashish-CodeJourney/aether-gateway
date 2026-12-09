@@ -27,6 +27,7 @@ import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.RouteCacheConfig;
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.SessionTotals;
 import com.aether.gateway.core.domain.StreamAttribution;
@@ -147,6 +148,10 @@ public class ChatCompletionController {
     private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
     private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
+    private static final String RUN_BUDGET_HEADER = "X-Aether-Run-Budget-USD";
+    private static final String RUN_MAX_STEPS_HEADER = "X-Aether-Run-Max-Steps";
+    private static final String RUN_BUDGET_REMAINING_HEADER = "X-Aether-Run-Budget-Remaining-USD";
+    private static final String RUN_STEPS_REMAINING_HEADER = "X-Aether-Run-Steps-Remaining";
     private static final String TIER_HEADER = "X-Aether-Tier";
     private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
     private static final String AB_ARM_HEADER = "X-Aether-AB-Arm";
@@ -381,12 +386,14 @@ public class ChatCompletionController {
         AtomicReference<OptimisedRequest> optimisations = new AtomicReference<>();
         AtomicReference<String> requestedModel = new AtomicReference<>();
         AtomicReference<String> receiptKeyId = new AtomicReference<>(ANONYMOUS_NAMESPACE);
+        AtomicReference<SessionGate.Check> sessionCheck = new AtomicReference<>();
         OptimizationsApplied optimizations = new OptimizationsApplied();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
                     ChatCompletionRequest requested = mapper.toDomain(effectiveDto).withAttribution(attributionOf(httpRequest));
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
+                    RunLimits runLimits = parseRunLimits(httpRequest, sessionId);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
                     requestedModel.set(requested.model());
                     resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
@@ -420,9 +427,10 @@ public class ChatCompletionController {
                     RouteCacheConfig routeCache = routeCacheFor(domainRequest);
                     CacheMatching cacheMatching = CacheMatching.forRoute(
                             routeCache, CacheThresholdGate.effectiveThreshold(routeCache, defaultCacheThreshold, thresholdHeader));
-                    return Mono.fromCallable(() -> checkQuota(resolvedKey, clientIp, domainRequest, sessionId))
+                    return Mono.fromCallable(() -> checkQuota(resolvedKey, clientIp, domainRequest, sessionId, runLimits))
                             .subscribeOn(virtualThreadScheduler)
                             .flatMap(quotaOutcome -> {
+                                trackedSession(quotaOutcome).ifPresent(sessionCheck::set);
                                 ToolResultScreening toolScreening = screenToolResults(quotaOutcome, domainRequest);
                                 if (toolScreening instanceof ToolResultScreening.Blocked blocked) {
                                     return Mono.just(toolResultRejectedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
@@ -456,11 +464,14 @@ public class ChatCompletionController {
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
+                .map(response -> attachRunHeaders(response, sessionCheck.get()))
                 .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidAttributionException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, InvalidAttributionException.ERROR_CODE, e.getMessage())))
+                .onErrorResume(InvalidRunLimitsException.class,
+                        e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_run_limits", e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_session_id", e.getMessage())))
                 .onErrorResume(PromptNotFoundException.class,
@@ -482,6 +493,49 @@ public class ChatCompletionController {
         InvalidSessionIdException(String message) {
             super(message);
         }
+    }
+
+    private static final class InvalidRunLimitsException extends RuntimeException {
+        InvalidRunLimitsException(String message) {
+            super(message);
+        }
+    }
+
+    /** Issue #110: per-run budget and step ceiling, only meaningful together with a session. */
+    private static RunLimits parseRunLimits(ServerHttpRequest httpRequest, Optional<SessionId> sessionId) {
+        RunLimits limits;
+        try {
+            limits = RunLimits.fromHeaders(
+                    httpRequest.getHeaders().getFirst(RUN_BUDGET_HEADER), httpRequest.getHeaders().getFirst(RUN_MAX_STEPS_HEADER));
+        } catch (IllegalArgumentException e) {
+            throw new InvalidRunLimitsException(e.getMessage());
+        }
+        if (!limits.isEmpty() && sessionId.isEmpty()) {
+            throw new InvalidRunLimitsException("Run limits require X-Aether-Session-Id");
+        }
+        return limits;
+    }
+
+    private static Optional<SessionGate.Check.Tracked> trackedSession(QuotaOutcome outcome) {
+        SessionGate.Check check = switch (outcome) {
+            case QuotaOutcome.Proceed proceed -> proceed.session();
+            default -> null;
+        };
+        return check instanceof SessionGate.Check.Tracked tracked ? Optional.of(tracked) : Optional.empty();
+    }
+
+    private static ResponseEntity<Object> attachRunHeaders(ResponseEntity<Object> response, SessionGate.Check check) {
+        if (!(check instanceof SessionGate.Check.Tracked tracked) || tracked.run().isEmpty()) {
+            return response;
+        }
+        String sessionCost = response.getHeaders().getFirst(SESSION_COST_HEADER);
+        SessionTotals totals = sessionCost == null
+                ? tracked.totals()
+                : new SessionTotals(tracked.totals().turns(), tracked.totals().tokens(), new java.math.BigDecimal(sessionCost));
+        ResponseEntity<Object> withBudget = attachHeader(response, RUN_BUDGET_REMAINING_HEADER,
+                tracked.run().remainingBudgetUsd(totals).map(java.math.BigDecimal::toPlainString).orElse(null));
+        return attachHeader(withBudget, RUN_STEPS_REMAINING_HEADER,
+                tracked.run().remainingSteps(totals).map(String::valueOf).orElse(null));
     }
 
     private static RequestAttribution attributionOf(ServerHttpRequest httpRequest) {
@@ -792,13 +846,14 @@ public class ChatCompletionController {
         return apiKeyLookupPort.findByRawKey(rawKey);
     }
 
-    private QuotaOutcome checkQuota(Optional<ApiKeyContext> resolvedKey, String clientIp, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId) {
+    private QuotaOutcome checkQuota(
+            Optional<ApiKeyContext> resolvedKey, String clientIp, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits) {
         if (resolvedKey.isEmpty()) {
             return anonymousOutcome(clientIp, sessionId);
         }
         ApiKeyContext key = resolvedKey.get();
         key.requireThinkingWithinCap(domainRequest.thinking());
-        return checkQuotaForKey(key, domainRequest, sessionId);
+        return checkQuotaForKey(key, domainRequest, sessionId, runLimits);
     }
 
     /**
@@ -819,8 +874,9 @@ public class ChatCompletionController {
         return ipRateLimitPort.tryConsume(clientIp) ? new QuotaOutcome.Unmetered(sessionGate.check(null, sessionId, List.of())) : new QuotaOutcome.IpRateLimited();
     }
 
-    private QuotaOutcome checkQuotaForKey(ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId) {
-        SessionGate.Check session = sessionGate.check(key.keyId(), sessionId, domainRequest.messages());
+    private QuotaOutcome checkQuotaForKey(
+            ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits) {
+        SessionGate.Check session = sessionGate.check(key.keyId(), sessionId, domainRequest.messages(), runLimits);
         if (session instanceof SessionGate.Check.Rejected rejection) {
             return new QuotaOutcome.SessionRejected(key, rejection);
         }
