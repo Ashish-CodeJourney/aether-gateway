@@ -151,6 +151,52 @@ export interface SpendAnomalyState {
   last_alert_at: string | null
 }
 
+export interface AbArmStats {
+  route: string
+  arm: string
+  requests: number
+  errors: number
+  error_rate: number
+  avg_latency_ms: number
+  cost_usd: number
+  avg_cost_usd: number
+}
+
+export interface ShadowRouteStats {
+  route: string
+  candidate_route: string
+  mirrored: number
+  errors: number
+  error_rate: number
+  avg_latency_ms: number
+  avg_primary_latency_ms: number
+  cost_usd: number
+  judged: number
+  avg_judge_score: number | null
+}
+
+export interface Experiments {
+  ab_arms: AbArmStats[]
+  shadows: ShadowRouteStats[]
+}
+
+export interface ShadowRecord {
+  id: string
+  candidate_route: string
+  status: string
+  error_code: string | null
+  primary_latency_ms: number
+  latency_ms: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+  primary_output: string | null
+  output: string | null
+  judge_score: number | null
+  judge_cost_usd: number
+  created_at: string
+}
+
 export function createAdminApi(gatewayUrl: string, adminKey: string) {
   return {
     listApiKeys: () => request<ApiKeySummary[]>(gatewayUrl, adminKey, '/admin/api-keys'),
@@ -197,6 +243,10 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
       request<SessionSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions?limit=${limit}`),
     sessionTimeline: (keyId: string, sessionId: string) =>
       request<SessionTimeline>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions/${encodeURIComponent(sessionId)}`),
+
+    experiments: () => request<Experiments>(gatewayUrl, adminKey, '/admin/experiments'),
+    shadowRecords: (route: string, limit = 20) =>
+      request<ShadowRecord[]>(gatewayUrl, adminKey, `/admin/experiments/shadow/${encodeURIComponent(route)}/records?limit=${limit}`),
 
     providerHealth: () => request<BreakerStatus[]>(gatewayUrl, adminKey, '/admin/providers/health'),
 
