@@ -1,5 +1,6 @@
 package com.aether.gateway.core.domain.canary;
 
+import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import org.junit.jupiter.api.Test;
@@ -28,14 +29,28 @@ class CanaryTest {
     }
 
     @Test
-    void theMarkerIsPrependedToAnExistingSystemPrompt() {
+    void theMarkerIsAppendedSoTheOriginalSystemPromptStaysAnUnchangedPrefixForProviderPromptCaching() {
         Canary canary = Canary.random();
 
         ChatCompletionRequest injected = canary.injectInto(request(new ChatMessage("system", "Be terse."), new ChatMessage("user", "hi")));
 
         assertThat(injected.messages()).hasSize(2);
-        assertThat(injected.messages().get(0).content()).isEqualTo(canary.marker() + "\nBe terse.");
+        assertThat(injected.messages().get(0).content()).startsWith("Be terse.").isEqualTo("Be terse.\n" + canary.marker());
         assertThat(injected.messages().get(1).content()).isEqualTo("hi");
+    }
+
+    @Test
+    void aSystemMessageWithACacheBreakpointIsLeftByteIdenticalAndTheMarkerFollowsInItsOwnSystemMessage() {
+        Canary canary = Canary.random();
+        ChatMessage cached = new ChatMessage("system", "Long cached instructions.").withCacheControl(CacheControl.EPHEMERAL);
+
+        ChatCompletionRequest injected = canary.injectInto(request(cached, new ChatMessage("user", "hi")));
+
+        assertThat(injected.messages()).hasSize(3);
+        assertThat(injected.messages().get(0)).isEqualTo(cached);
+        assertThat(injected.messages().get(1).role()).isEqualTo("system");
+        assertThat(injected.messages().get(1).content()).isEqualTo(canary.marker());
+        assertThat(injected.messages().get(1).cacheControl()).isNull();
     }
 
     @Test
