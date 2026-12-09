@@ -198,6 +198,13 @@ class BatchControllerTest {
         }
     }
 
+    private static final ThreadLocal<InMemoryBatchStore> STORE = ThreadLocal.withInitial(InMemoryBatchStore::new);
+
+    @org.junit.jupiter.api.BeforeEach
+    void freshStore() {
+        STORE.set(new InMemoryBatchStore());
+    }
+
     private static Fixture fixture() {
         return fixture(com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY);
     }
@@ -268,7 +275,7 @@ class BatchControllerTest {
                 SMALL_RAW_KEY, new ApiKeyContext(SMALL_KEY_ID, null, null, 150L));
         var pricing = new ModelPricing("openai", "gpt-4o-mini", new BigDecimal("1.00"), new BigDecimal("2.00"));
         var controller = new BatchController(
-                raw -> Optional.ofNullable(keys.get(raw)), routing, new InMemoryBatchStore(),
+                raw -> Optional.ofNullable(keys.get(raw)), routing, STORE.get(),
                 (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
                 quotaPort, requestLog::add, InstantSource.fixed(NOW), Schedulers.immediate());
         controller.setIpAllowlist(ipAllowlist);
@@ -732,5 +739,19 @@ class BatchControllerTest {
         var fixture = fixture();
 
         createAnthropicBatch(fixture, "{\"requests\":[]}").expectStatus().isBadRequest();
+    }
+
+    @Test
+    void aSettledBatchRecordsItsUsageAndCostForOperators() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+
+        fixture.controller().pollUnsettled(10);
+
+        assertThat(STORE.get().usage(batchId)).get().satisfies(usage -> {
+            assertThat(usage.inputTokens()).isEqualTo(1_000_000);
+            assertThat(usage.outputTokens()).isEqualTo(500_000);
+            assertThat(usage.costUsd()).isEqualByComparingTo("1.00");
+        });
     }
 }

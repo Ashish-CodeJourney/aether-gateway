@@ -158,4 +158,18 @@ public abstract class BatchStoreContract {
         assertThat(store().unsettledJobs(10)).extracting(BatchJob::id).doesNotContain("batch_keep");
         assertThat(store().claimSettlement("batch_keep")).isFalse();
     }
+
+    @Test
+    void aSettledJobKeepsItsUsageAndCost() {
+        store().saveJob(job("batch_usage", KEY, T0));
+
+        store().recordUsage("batch_usage", new com.aether.gateway.core.domain.batch.BatchUsage(120, 30, new java.math.BigDecimal("0.004500")));
+
+        assertThat(store().usage("batch_usage")).get().satisfies(usage -> {
+            assertThat(usage.inputTokens()).isEqualTo(120);
+            assertThat(usage.outputTokens()).isEqualTo(30);
+            assertThat(usage.costUsd()).isEqualByComparingTo("0.0045");
+        });
+        assertThat(store().usage("missing")).isEmpty();
+    }
 }
