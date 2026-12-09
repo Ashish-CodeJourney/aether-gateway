@@ -58,7 +58,8 @@ public final class PiiShield {
                 .toList();
         return new ChatCompletionRequest(
                 original.model(), messages, original.stream(), original.temperature(), original.tools(), original.toolChoice())
-                .withAttribution(original.attribution());
+                .withAttribution(original.attribution())
+                .withToolResultFlags(original.toolResultFlags());
     }
 
     private static ChatMessage rebuildMessage(ChatMessage message, Iterator<String> redacted) {

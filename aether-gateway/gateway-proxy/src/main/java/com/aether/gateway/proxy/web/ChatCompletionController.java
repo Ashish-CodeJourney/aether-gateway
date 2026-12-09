@@ -453,8 +453,10 @@ public class ChatCompletionController {
                             .flatMap(quotaOutcome -> {
                                 trackedSession(quotaOutcome).ifPresent(sessionCheck::set);
                                 ToolResultScreening toolScreening = screenToolResults(quotaOutcome, domainRequest);
+                                List<String> toolResultFlags = List.copyOf(new java.util.TreeSet<>(toolScreening.detections().keySet()));
                                 if (toolScreening instanceof ToolResultScreening.Blocked blocked) {
-                                    return Mono.just(toolResultRejectedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
+                                    return Mono.just(toolResultRejectedResponse(
+                                            quotaOutcome, blocked, domainRequest.withToolResultFlags(toolResultFlags), requestStartNanos));
                                 }
                                 if (toolScreening instanceof ToolResultScreening.Flagged flagged) {
                                     flaggedToolRules.set(String.join(",", new java.util.TreeSet<>(flagged.detections().keySet())));
@@ -462,9 +464,9 @@ public class ChatCompletionController {
                                 if (toolScreening instanceof ToolResultScreening.Stripped stripped) {
                                     strippedToolRules.set(String.join(",", new java.util.TreeSet<>(stripped.detections().keySet())));
                                 }
-                                ChatCompletionRequest screenedRequest = toolScreening instanceof ToolResultScreening.Stripped stripped
+                                ChatCompletionRequest screenedRequest = (toolScreening instanceof ToolResultScreening.Stripped stripped
                                         ? stripped.request()
-                                        : domainRequest;
+                                        : domainRequest).withToolResultFlags(toolResultFlags);
                                 return Mono
                                     .fromCallable(() -> screenForPii(quotaOutcome, screenedRequest))
                                     .subscribeOn(virtualThreadScheduler)
@@ -1673,7 +1675,8 @@ public class ChatCompletionController {
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.effective().label()).orElse(null),
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.classified().label()).orElse(null),
                 tier.map(RouteSelection::abArm).orElse(null))
-                .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId());
+                .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId())
+                .withToolResultFlags(domainRequest.toolResultFlags());
         requestLogPort.log(entry);
         if (domainRequest.attribution().featureId() != null) {
             metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());

@@ -31,7 +31,8 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
     private static final String COLUMNS = """
             id, api_key_id, trace_id, route_alias, provider, model, prompt_id, prompt_version, streamed, cache_outcome,
             similarity, input_tokens, output_tokens, cost_usd, saved_usd, ttfb_ms, total_ms, attempt_count,
-            failover_chain, status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id""";
+            failover_chain, status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id,
+            tool_result_flags""";
 
     private final SqliteDatabase database;
     private final int capacity;
@@ -45,7 +46,7 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
     public void log(RequestLogEntry entry) {
         database.write(c -> {
             try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+                    "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
                 bind(insert, entry);
                 insert.executeUpdate();
             }
@@ -191,7 +192,8 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
         s.setString(27, e.abArm());
         s.setString(28, e.customerId());
         s.setString(29, e.featureId());
-        s.setLong(30, nanosOf(e.createdAt()));
+        s.setString(30, String.join(CHAIN_SEPARATOR, e.toolResultFlags()));
+        s.setLong(31, nanosOf(e.createdAt()));
     }
 
     private static List<RequestLogEntry> entries(PreparedStatement select) throws SQLException {
@@ -234,7 +236,8 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
                 rs.getString("tier_classified"),
                 rs.getString("ab_arm"),
                 rs.getString("customer_id"),
-                rs.getString("feature_id"));
+                rs.getString("feature_id"),
+                chainOf(rs.getString("tool_result_flags")));
     }
 
     private static List<String> chainOf(String stored) {

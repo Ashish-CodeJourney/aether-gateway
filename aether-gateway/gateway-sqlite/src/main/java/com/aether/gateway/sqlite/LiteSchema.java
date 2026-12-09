@@ -228,6 +228,9 @@ public final class LiteSchema {
                         entry      TEXT NOT NULL,
                         PRIMARY KEY (api_key_id, position)
                     );
+                    """),
+            new SqliteMigration(22, """
+                    ALTER TABLE request_log ADD COLUMN tool_result_flags TEXT NOT NULL DEFAULT '';
                     """));
 
     private LiteSchema() {

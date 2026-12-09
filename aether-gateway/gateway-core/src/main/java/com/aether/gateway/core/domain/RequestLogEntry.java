@@ -35,10 +35,24 @@ public record RequestLogEntry(
         String tierClassified,
         String abArm,
         String customerId,
-        String featureId) {
+        String featureId,
+        List<String> toolResultFlags) {
     public RequestLogEntry {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+        toolResultFlags = toolResultFlags == null ? List.of() : List.copyOf(toolResultFlags);
+    }
+
+    public RequestLogEntry(
+            UUID id, UUID apiKeyId, String traceId, String routeAlias, String provider, String model,
+            UUID promptId, Integer promptVersion, boolean streamed, String cacheOutcome, Double similarity,
+            Integer inputTokens, Integer outputTokens, BigDecimal costUsd, BigDecimal savedUsd,
+            Integer ttfbMs, Integer totalMs, Integer attemptCount, List<String> failoverChain,
+            String status, String errorCode, Instant createdAt, String sessionId, List<String> toolCalls,
+            String tier, String tierClassified, String abArm, String customerId, String featureId) {
+        this(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome, similarity,
+                inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, List.of());
     }
 
     public RequestLogEntry(
@@ -57,7 +71,14 @@ public record RequestLogEntry(
     public RequestLogEntry withAttribution(String customer, String feature) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
-                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customer, feature);
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customer, feature, toolResultFlags);
+    }
+
+    /** Issue #31: the prompt-injection rules this request's tool results matched (rule names only, never content). */
+    public RequestLogEntry withToolResultFlags(List<String> rules) {
+        return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
+                similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, rules);
     }
 
     public RequestLogEntry(
