@@ -75,6 +75,7 @@ class BatchControllerTest {
         private int results;
         private volatile String finalStatus = "completed";
         private volatile String errorFile;
+        private volatile String output = OUTPUT;
 
         @Override
         public String uploadInput(byte[] jsonl) {
@@ -108,7 +109,7 @@ class BatchControllerTest {
         @Override
         public synchronized BatchResults results(String providerOutputFileId) {
             results++;
-            return new BatchResults(OUTPUT.getBytes(StandardCharsets.UTF_8), 1_000_000, 500_000);
+            return new BatchResults(output.getBytes(StandardCharsets.UTF_8), 1_000_000, 500_000);
         }
     }
 
@@ -753,5 +754,21 @@ class BatchControllerTest {
             assertThat(usage.outputTokens()).isEqualTo(500_000);
             assertThat(usage.costUsd()).isEqualByComparingTo("1.00");
         });
+    }
+
+    @Test
+    void anAnthropicMessageBatchOnAnOpenAiProviderReportsItsResultsInAnthropicFormat() {
+        var fixture = fixture();
+        fixture.batches().output = """
+                {"id":"r1","custom_id":"a","response":{"status_code":200,"request_id":"q1","body":{"object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"mock batch reply"}}],"usage":{"prompt_tokens":10,"completion_tokens":12,"total_tokens":22}}},"error":null}
+                """;
+        String batchId = createAnthropicBatch(fixture, ANTHROPIC_BATCH).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        fixture.client().get().uri("/v1/messages/batches/" + batchId).header("x-api-key", RAW_KEY).exchange().expectStatus().isOk();
+
+        String results = fixture.client().get().uri("/v1/messages/batches/" + batchId + "/results").header("x-api-key", RAW_KEY)
+                .exchange().expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+
+        assertThat(results).contains("\"type\":\"succeeded\"", "\"text\":\"mock batch reply\"");
     }
 }
