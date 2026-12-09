@@ -60,4 +60,31 @@ public class PromptRegistrySteps {
         client.putJson(AcceptanceEnvironment.gatewayBaseUrl() + "/admin/prompts/" + promptName + "/aliases/" + alias,
                 "{\"version\": " + version + "}", ADMIN_HEADERS);
     }
+
+    @Given("a prompt with two versions that both fill an {string} slot")
+    public void aPromptWithTwoVersionsThatBothFillASlot(String slot) throws Exception {
+        promptName = "template-cache-" + java.util.UUID.randomUUID();
+        client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/admin/prompts", "{\"name\": \"" + promptName + "\"}", null, ADMIN_HEADERS);
+        for (int i = 0; i < 2; i++) {
+            client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/admin/prompts/" + promptName + "/versions",
+                    "{\"template\": [{\"role\": \"system\", \"content\": \"You help with orders.\"},"
+                            + " {\"role\": \"user\", \"content\": \"Where is order {{" + slot + "}}?\"}], \"variables\": [\"" + slot + "\"]}",
+                    null, ADMIN_HEADERS);
+        }
+    }
+
+    @When("a client asks prompt version {int} on the {string} route with order {string}")
+    public void aClientAsksPromptVersionWithOrder(int version, String route, String order) throws Exception {
+        lastCompletionResponse = client.postJson(
+                AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions",
+                "{\"model\": \"" + route + "\", \"stream\": false, \"variables\": {\"order\": \"" + order + "\"}}",
+                null,
+                Map.of("X-Aether-Prompt", promptName + "@" + version));
+    }
+
+    @Then("the templated reply was served with cache outcome {string}")
+    public void theTemplatedReplyWasServedWithCacheOutcome(String outcome) {
+        assertThat(lastCompletionResponse.statusCode()).as(lastCompletionResponse.body()).isEqualTo(200);
+        assertThat(lastCompletionResponse.headers().firstValue("X-Aether-Cache")).hasValue(outcome);
+    }
 }

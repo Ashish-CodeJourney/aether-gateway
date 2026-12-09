@@ -241,7 +241,8 @@ public class RoutingYamlParser {
         OptionalDouble threshold = thresholdRaw == null ? OptionalDouble.empty() : OptionalDouble.of(thresholdRaw.doubleValue());
         Duration ttl = parseDuration((String) cacheRaw.getOrDefault("ttl", "6h"));
         boolean semantic = !Boolean.FALSE.equals(cacheRaw.getOrDefault("semantic", Boolean.TRUE));
-        return new RouteCacheConfig(enabled, threshold, ttl, semantic);
+        boolean template = Boolean.TRUE.equals(cacheRaw.getOrDefault("template", Boolean.FALSE));
+        return new RouteCacheConfig(enabled, threshold, ttl, semantic, template);
     }
 
     /** Supports routing.yaml's shorthand duration suffixes (s/m/h/d) as well as full ISO-8601 ("PT6H"). */

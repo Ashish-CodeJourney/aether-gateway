@@ -109,7 +109,7 @@ public record PayloadLimits(Integer maxToolResultBytes, Integer maxMessages, Ove
             return new PayloadOutcome.Within(request, 0);
         }
         return new PayloadOutcome.Within(new ChatCompletionRequest(request.model(), result, request.stream(), request.temperature(),
-                request.tools(), request.toolChoice(), request.thinking(), request.options(), request.responseFormat(), request.attribution()), trimmedBytes);
+                request.tools(), request.toolChoice(), request.thinking(), request.options(), request.responseFormat(), request.attribution()).withCacheTemplate(request.cacheTemplate()), trimmedBytes);
     }
 
     private int firstKeptIndex(List<ChatMessage> messages) {
