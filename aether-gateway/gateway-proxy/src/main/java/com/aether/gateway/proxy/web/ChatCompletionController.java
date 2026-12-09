@@ -694,6 +694,9 @@ public class ChatCompletionController {
                 null, List.of(), null, null, null)
                 .withAttribution(question.attribution().customerId(), question.attribution().featureId()));
         customerBudgets.charge(key != null ? key.keyId() : null, question.attribution(), costUsd);
+        if (key != null && spendAnomalyMonitor != null) {
+            spendAnomalyMonitor.record(key.keyId(), costUsd);
+        }
         metricsPort.recordRequest(new RequestMetrics(
                 provider, model, question.model(), keyTag, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
                 costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
