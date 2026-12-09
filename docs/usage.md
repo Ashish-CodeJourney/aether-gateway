@@ -779,6 +779,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
 | `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
+| `GET /admin/api-keys/{id}/provider-credentials` · `PUT /admin/api-keys/{id}/provider-credentials` | Read or replace a key's "bring your own provider key" mapping: `{"providers": {"openai-main": "team-a-openai"}}` maps a `routing.yaml` provider to a stored credential name (400 if no such credential, 404 for an unknown key). `{"providers": {}}` clears it. Names only; no secret is accepted or returned. See [stored provider credentials](#stored-provider-credentials) |
 | `POST /admin/provider-credentials` · `GET /admin/provider-credentials` · `PUT /admin/provider-credentials/{name}` · `DELETE /admin/provider-credentials/{name}` · `POST /admin/provider-credentials/re-encrypt` | Create (`{"name", "secret"}`, 201, 409 if the name exists), list, rotate (`{"secret"}`) and delete encrypted provider credentials, and re-encrypt every row under the current master key. Responses carry `name`, `keyId`, `createdAt` and `updatedAt` only; the secret is never returned. 503 when no master key is configured. See [stored provider credentials](#stored-provider-credentials) |
 
 ## Stored provider credentials
@@ -798,12 +799,37 @@ providers:
 ```
 
 - **Encryption**: AES-256-GCM with a random 96-bit nonce per write. The row stores the master key id, nonce and ciphertext only, and the credential name is bound in as associated data, so a ciphertext copied onto another row does not decrypt. Postgres (full mode) and SQLite (lite mode with `AETHER_LITE_DATA_DIR`) hold no plaintext; lite mode without a data directory keeps the ciphertext in memory.
-- **Rotation**: `PUT /admin/provider-credentials/{name}` takes effect on the next request with no restart. The key is decrypted in memory when the upstream call is built and is never logged or returned.
+- **Rotation**: `PUT /admin/provider-credentials/{name}` takes effect on the next request with no restart. The key is decrypted in memory when the upstream call is built and is never logged or returned. Decrypted keys are cached in memory for `AETHER_CREDENTIALS_CACHE_TTL` (30 s by default) so the database is not read on every call; a rotate or delete drops the entry at once on the instance that served it, and other replicas pick the change up within the TTL.
 - **Providers**: every provider that authenticates with one API key can use `credentialsRef`: `openai`, `openai-compatible`, the OpenAI-compatible presets, `anthropic`, `gemini` and `ollama`. `bedrock`, `bedrock-converse` and `vertex` use [cloud credentials](#cloud-credentials-for-bedrock-and-vertex) and refuse `credentialsRef` at load, as does a provider that sets both `credentialsRef` and `apiKeyEnvVar`. A call through a provider whose referenced credential does not exist fails over like any other provider error.
 - **Master-key rotation**: set the new key as `AETHER_CREDENTIALS_MASTER_KEY` with a new `AETHER_CREDENTIALS_MASTER_KEY_ID`, list the old one in `AETHER_CREDENTIALS_RETIRED_MASTER_KEYS` as `id:base64`, restart, then call `POST /admin/provider-credentials/re-encrypt`. Once it reports the rows moved, drop the retired key.
-- **Not yet**: per-API-key "bring your own provider key" mapping, KMS-backed master keys, and scrubbing key-shaped strings from logs are planned follow-ups to issue #115.
+- **Master-key source**: `AETHER_CREDENTIALS_MASTER_KEY_SOURCE` picks where the current master key comes from. `env` (default) reads `AETHER_CREDENTIALS_MASTER_KEY`; `file` reads `AETHER_CREDENTIALS_MASTER_KEY_FILE`, for a mounted Kubernetes/Docker secret or a file a Vault agent renders; `aws-kms` keeps only a KMS-wrapped key in config (`AETHER_CREDENTIALS_KMS_WRAPPED_MASTER_KEY`, `AETHER_CREDENTIALS_KMS_REGION`) and unwraps it with one signed `kms:Decrypt` call at startup, using the standard AWS credential chain. Retired keys are always given as `id:base64` in `AETHER_CREDENTIALS_RETIRED_MASTER_KEYS`. Other KMSs plug in behind the same `MasterKeySource` port.
 
-See ADR-020 for the design.
+```bash
+# aws-kms: wrap a fresh master key once, keep only the CiphertextBlob
+aws kms generate-data-key --key-id alias/aether --key-spec AES_256 \
+  --query CiphertextBlob --output text   # -> AETHER_CREDENTIALS_KMS_WRAPPED_MASTER_KEY
+```
+
+### Bring your own provider key
+
+An API key can call a provider with its own stored credential instead of the provider's. Store the team's key, then map the gateway API key to it per provider:
+
+```bash
+curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/provider-credentials -H "X-Aether-Admin-Key: $ADMIN_KEY" \
+  -H 'Content-Type: application/json' -d '{"providers": {"openai-main": "team-a-openai"}}'
+```
+
+- Requests authenticated with that key go to `openai-main` with `team-a-openai`; every other provider in the route's chain, and every other key, keep the provider's own credential. Anonymous requests never use a mapping.
+- It applies to chat completions (`/v1/chat/completions`, `/v1/responses` and `/v1/messages`, streaming or not), embeddings and Anthropic `count_tokens` calls the key makes. Batch jobs are submitted with the provider's own credential.
+- Every provider that authenticates with one API key honours a mapping: `openai`, `openai-compatible`, the OpenAI-compatible presets, `anthropic`, `gemini` and `ollama`. `bedrock`, `bedrock-converse` and `vertex` use cloud credentials and ignore mappings.
+- A mapping to a credential that was later deleted fails that provider's attempt (it fails over like any provider error) rather than quietly falling back to the gateway's own key.
+- Mapping changes apply at once on the instance that took them and within `AETHER_CREDENTIALS_CACHE_TTL` elsewhere.
+
+### Secrets in logs
+
+The gateway's log configuration (`logback-spring.xml`) passes every log message and stack trace through a scrubber that replaces common key shapes with `[REDACTED]`: `sk-…` (OpenAI, Anthropic, OpenRouter), `AIza…` and `ya29.…` (Google), `AKIA…`/`ASIA…` (AWS access key ids), `gsk_…` (Groq), `xai-…`, this gateway's own `aeth_…` keys, `Bearer …` tokens and `api_key=`/`x-api-key:` values. It is a safety net: nothing in the gateway logs a key on purpose. It covers the default console log pattern; if you replace the logging configuration with your own (for example structured JSON logs), keep the `ScrubbedMessageConverter`/`ScrubbedThrowableConverter` conversion rules.
+
+See ADR-020 and ADR-023 for the design.
 
 
 ## MCP gateway

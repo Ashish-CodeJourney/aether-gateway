@@ -118,7 +118,7 @@ public class AnthropicMessagesController {
 
     private ResponseEntity<Object> countWithinRateLimit(Optional<ApiKeyContext> key, ChatCompletionRequestDto request) {
         if (key.isEmpty()) {
-            return count(request);
+            return count(null, request);
         }
         String requestId = UUID.randomUUID().toString();
         if (quotaPort.checkAndReserve(key.get(), requestId, 0) instanceof QuotaDecision.Rejected rejected) {
@@ -126,15 +126,16 @@ public class AnthropicMessagesController {
                     .body(AnthropicErrorDto.of("rate_limit_error", "Request rejected by quota: " + rejected.reason()));
         }
         try {
-            return count(request);
+            return count(key.get().keyId(), request);
         } finally {
             quotaPort.reconcile(key.get().keyId(), requestId, 0);
             quotaPort.releaseConcurrencySlot(key.get().keyId(), requestId);
         }
     }
 
-    private ResponseEntity<Object> count(ChatCompletionRequestDto request) {
-        return tokenCountUseCase.countInputTokens(mapper.toDomain(request))
+    private ResponseEntity<Object> count(String keyId, ChatCompletionRequestDto request) {
+        return tokenCountUseCase.countInputTokens(mapper.toDomain(request)
+                        .withAttribution(com.aether.gateway.core.domain.RequestAttribution.NONE.forApiKey(keyId)))
                 .map(counted -> ResponseEntity.ok()
                         .header(TOKEN_COUNT_HEADER, "provider")
                         .header(PROVIDER_HEADER, counted.provider())
