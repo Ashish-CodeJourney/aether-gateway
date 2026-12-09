@@ -163,6 +163,7 @@ public final class AcceptanceEnvironment {
         // ANONYMOUS_NAMESPACE convention above), so the suite opts back
         // in explicitly rather than silently relying on the default.
         gatewayEnv.put("AETHER_SECURITY_ALLOW_ANONYMOUS", "true");
+        gatewayEnv.put("AETHER_MCP_ALLOWED_INTERNAL_HOSTS", "localhost");
         gatewayProcess = startJar(System.getProperty("gateway.proxy.jar"), gatewayEnv);
         waitForHealthy(gatewayBaseUrl());
 
