@@ -32,3 +32,27 @@ Feature: Per-key payload limits for long agent conversations
     When the agent sends a conversation with two screenshots of 3000 bytes each
     Then the payload limit response status is 200
     And the response reports trimmed bytes greater than 2900
+
+  @m13 @payload-limits
+  Scenario: A key without a message limit is held to the standard 100 messages
+    Given an API key whose payload limits are {"action": "reject"}
+    When the agent sends a conversation of 120 messages to "/v1/chat/completions"
+    Then the payload limit response status is 413
+    And the payload limit error is "too_many_messages"
+
+  @m13 @payload-limits
+  Scenario: A key may raise its message limit above 100
+    Given an API key whose payload limits are {"max_messages": 150, "action": "reject"}
+    When the agent sends a conversation of 120 messages to "/v1/chat/completions"
+    Then the payload limit response status is 200
+
+  @m13 @payload-limits
+  Scenario Outline: The Anthropic Messages and Responses endpoints apply the same limits
+    Given an API key whose payload limits are {"max_messages": 2, "action": "reject"}
+    When the agent sends a conversation of 3 messages to "<path>"
+    Then the payload limit response status is 413
+
+    Examples:
+      | path          |
+      | /v1/messages  |
+      | /v1/responses |

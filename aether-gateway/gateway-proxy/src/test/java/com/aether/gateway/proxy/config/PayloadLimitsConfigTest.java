@@ -17,8 +17,8 @@ class PayloadLimitsConfigTest {
             .withUserConfiguration(PayloadLimitsConfig.class);
 
     @Test
-    void noConfigurationMeansNoLimits() {
-        runner.run(context -> assertThat(context.getBean(PayloadLimitsPort.class).limitsFor(KEY_ID)).isEqualTo(PayloadLimits.NONE));
+    void noConfigurationMeansOnlyTheStandardMessageCeiling() {
+        runner.run(context -> assertThat(context.getBean(PayloadLimitsPort.class).limitsFor(KEY_ID)).isEqualTo(PayloadLimits.NONE.cappedAt(1000)));
     }
 
     @Test
@@ -46,10 +46,31 @@ class PayloadLimitsConfigTest {
                 .withPropertyValues("aether.payload-limits.default.max-tool-result-bytes=1000")
                 .run(context -> {
                     PayloadLimitsPort port = context.getBean(PayloadLimitsPort.class);
-                    assertThat(port.limitsFor(KEY_ID)).isEqualTo(stored);
+                    assertThat(port.limitsFor(KEY_ID)).isEqualTo(stored.cappedAt(1000));
                     assertThat(port.limitsFor("6a2f4c1e-0000-4000-8000-000000000099").maxToolResultBytes()).isEqualTo(1000);
                     assertThat(port.limitsFor(null).maxToolResultBytes()).isEqualTo(1000);
                 });
+    }
+
+    @Test
+    void aKeyMayRaiseItsMessageLimitUpToTheDefaultHardCeiling() {
+        InMemoryPayloadLimitsStore store = new InMemoryPayloadLimitsStore();
+        store.save(KEY_ID, new PayloadLimits(null, 5000, PayloadLimits.OverLimitAction.REJECT, 0));
+        runner.withBean(PayloadLimitsStorePort.class, () -> store)
+                .run(context -> {
+                    PayloadLimitsPort port = context.getBean(PayloadLimitsPort.class);
+                    assertThat(port.limitsFor(KEY_ID).maxMessages()).isEqualTo(PayloadLimitsConfig.DEFAULT_HARD_MAX_MESSAGES);
+                    assertThat(port.limitsFor(null).maxMessages()).isEqualTo(100);
+                });
+    }
+
+    @Test
+    void theHardCeilingIsConfigurable() {
+        InMemoryPayloadLimitsStore store = new InMemoryPayloadLimitsStore();
+        store.save(KEY_ID, new PayloadLimits(null, 500, PayloadLimits.OverLimitAction.REJECT, 0));
+        runner.withBean(PayloadLimitsStorePort.class, () -> store)
+                .withPropertyValues("aether.payload-limits.hard-max-messages=300")
+                .run(context -> assertThat(context.getBean(PayloadLimitsPort.class).limitsFor(KEY_ID).maxMessages()).isEqualTo(300));
     }
 
     @Test

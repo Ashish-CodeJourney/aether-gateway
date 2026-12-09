@@ -227,6 +227,41 @@ class PayloadLimitsTest {
                 exceeded -> assertThat(exceeded.errorCode()).isEqualTo("images_too_large"));
     }
 
+    private static ChatCompletionRequest conversationOf(int size) {
+        return request(IntStream.range(0, size).mapToObj(i -> user("m" + i)).toArray(ChatMessage[]::new));
+    }
+
+    @Test
+    void withoutAPerKeyMessageLimitTheStandardCeilingOfOneHundredApplies() {
+        assertThat(PayloadLimits.NONE.apply(conversationOf(100))).isInstanceOf(PayloadOutcome.Within.class);
+        assertThat(PayloadLimits.NONE.apply(conversationOf(101))).isInstanceOfSatisfying(PayloadOutcome.Exceeded.class,
+                exceeded -> assertThat(exceeded.errorCode()).isEqualTo("too_many_messages"));
+    }
+
+    @Test
+    void aKeyMayRaiseItsMessageLimitAboveOneHundred() {
+        assertThat(reject(null, 150).apply(conversationOf(120))).isInstanceOf(PayloadOutcome.Within.class);
+    }
+
+    @Test
+    void theHardCeilingCapsAKeysRaisedMessageLimit() {
+        assertThat(reject(null, 150).cappedAt(130).maxMessages()).isEqualTo(130);
+        assertThat(reject(null, 50).cappedAt(130).maxMessages()).isEqualTo(50);
+    }
+
+    @Test
+    void theHardCeilingAppliesToKeysWithoutAMessageLimit() {
+        assertThat(PayloadLimits.NONE.cappedAt(1000).maxMessages()).isEqualTo(PayloadLimits.DEFAULT_MAX_MESSAGES);
+        assertThat(PayloadLimits.NONE.cappedAt(40).maxMessages()).isEqualTo(40);
+    }
+
+    @Test
+    void cappingKeepsEveryOtherLimit() {
+        PayloadLimits limits = new PayloadLimits(10, 150, PayloadLimits.OverLimitAction.TRIM, 2, 99L);
+
+        assertThat(limits.cappedAt(120)).isEqualTo(new PayloadLimits(10, 120, PayloadLimits.OverLimitAction.TRIM, 2, 99L));
+    }
+
     @Test
     void negativeImageLimitIsRefused() {
         assertThatThrownBy(() -> new PayloadLimits(null, null, PayloadLimits.OverLimitAction.REJECT, 0, -1L))
