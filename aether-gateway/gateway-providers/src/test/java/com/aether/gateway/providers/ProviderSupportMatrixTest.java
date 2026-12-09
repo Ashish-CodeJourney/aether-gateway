@@ -12,6 +12,9 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
+import com.aether.gateway.providers.azure.AzureCredential;
+import com.aether.gateway.providers.azure.AzureOpenAiAdapter;
+import com.aether.gateway.providers.azure.AzureOpenAiSettings;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
 import com.aether.gateway.providers.bedrock.BedrockConverseAdapter;
 import com.aether.gateway.providers.bedrock.BedrockSettings;
@@ -104,6 +107,8 @@ class ProviderSupportMatrixTest {
         map.put("bedrock-converse", url -> new BedrockConverseAdapter(
                 new BedrockSettings("p", url, "us-east-1", credentials, 1024), Clock.systemUTC(), RestClient.builder(), WebClient.builder()));
         map.put("ollama", url -> new OllamaAdapter("p", url, null, RestClient.builder(), WebClient.builder()));
+        map.put("azure-openai", url -> new AzureOpenAiAdapter(new AzureOpenAiSettings("p", url, "2024-10-21", Map.of()),
+                AzureCredential.apiKey("key"), RestClient.builder(), WebClient.builder()));
         return map;
     }
 
@@ -115,8 +120,7 @@ class ProviderSupportMatrixTest {
         for (String file : List.of("README.md", "docs/usage.md")) {
             Table table = table(file);
             assertThat(table.rows().keySet()).as(file).containsAll(PROVIDERS.keySet());
-            assertThat(table.rows()).as(file).containsKey("azure");
-            assertThat(table.rows().get("azure").get(1).toLowerCase(Locale.ROOT)).as(file).startsWith("planned");
+            assertThat(table.rows()).as(file).doesNotContainKey("azure");
         }
     }
 
