@@ -142,4 +142,19 @@ class ChatCompletionControllerToolResultScreeningTest {
 
         verify(metricsPort, never()).recordToolResultInjection(any(), any());
     }
+
+    @Test
+    void stripModeForwardsTheToolResultWrappedAsUntrustedDataAndNamesTheRulesInAHeader() {
+        send(client(InjectionMode.STRIP), INJECTED)
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Tool-Result-Stripped", "ignore_instructions")
+                .expectHeader().doesNotExist("X-Aether-Tool-Result-Flagged");
+
+        var captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(chatCompletionUseCase).complete(captor.capture());
+        assertThat(captor.getValue().messages().getLast().content())
+                .contains("<untrusted_tool_output>")
+                .contains(INJECTED);
+        verify(metricsPort).recordToolResultInjection(Map.of("ignore_instructions", 1L), InjectionMode.STRIP);
+    }
 }
