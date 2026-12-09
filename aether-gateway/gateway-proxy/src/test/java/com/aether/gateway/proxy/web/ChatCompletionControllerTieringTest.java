@@ -11,7 +11,11 @@ import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.ModelPricing;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
+import com.aether.gateway.core.domain.tiering.ModelTierClassifier;
+import com.aether.gateway.core.domain.tiering.TierClassifier;
+import com.aether.gateway.core.domain.tiering.TierSavingsLedger;
 import com.aether.gateway.core.domain.tiering.Tier;
 import com.aether.gateway.core.domain.tiering.TierDecision;
 import com.aether.gateway.core.domain.tiering.TierMode;
@@ -33,6 +37,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.scheduler.Schedulers;
 
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -55,11 +61,17 @@ class ChatCompletionControllerTieringTest {
     private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
     private final CostModelPort costModelPort = mock(CostModelPort.class);
 
+    private final TierSavingsLedger ledger = new TierSavingsLedger();
+
     private WebTestClient client(TierMode mode) {
+        return client(mode, new HeuristicTierClassifier(200, 4));
+    }
+
+    private WebTestClient client(TierMode mode, TierClassifier classifier) {
         when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
         when(routingSource.routeFor(anyString())).thenReturn(Optional.empty());
         when(routingSource.routeFor("smart")).thenReturn(Optional.of(RouteConfig.tiered(
-                "smart", new TierPolicy("smart-cheap", "smart-strong", mode, new HeuristicTierClassifier(200, 4)))));
+                "smart", new TierPolicy("smart-cheap", "smart-strong", mode, classifier))));
         when(routingSource.routeFor("smart-cheap")).thenReturn(Optional.of(
                 new RouteConfig("smart-cheap", List.of(new ChainMember("small", "small-model", null)))));
         when(routingSource.routeFor("smart-strong")).thenReturn(Optional.of(
@@ -68,8 +80,14 @@ class ChatCompletionControllerTieringTest {
                 new RouteConfig("plain", List.of(new ChainMember("small", "small-model", null)))));
         when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.Miss());
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
+        when(costModelPort.pricingFor("small", "small-model")).thenReturn(Optional.of(pricing("small", "small-model", "1", "2")));
+        when(costModelPort.pricingFor("frontier", "frontier-model")).thenReturn(Optional.of(pricing("frontier", "frontier-model", "10", "30")));
         when(chatCompletionUseCase.complete(any())).thenAnswer(invocation -> {
             ChatCompletionRequest request = invocation.getArgument(0);
+            if (request.model().equals("tiny")) {
+                return new ProviderResponse.Completion(new ChatCompletionResponse("c1", "chat.completion", 1L, "tiny",
+                        List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "cheap"), "stop")), Usage.of(1, 1)));
+            }
             String provider = request.model().equals("smart-cheap") ? "small" : "frontier";
             return new ProviderResponse.Completion(response(request.model()), provider, 1, List.of(provider));
         });
@@ -92,7 +110,13 @@ class ChatCompletionControllerTieringTest {
                 true,
                 0.94,
                 TestSessionGates.unguarded());
+        controller.setTierSavingsLedger(ledger);
         return WebTestClient.bindToController(controller).build();
+    }
+
+    private static ModelPricing pricing(String provider, String model, String inputPerMillion, String outputPerMillion) {
+        return new ModelPricing(provider, model, new BigDecimal(inputPerMillion), new BigDecimal(outputPerMillion),
+                BigDecimal.ZERO, BigDecimal.ZERO, null);
     }
 
     private static ChatCompletionResponse response(String model) {
@@ -114,8 +138,8 @@ class ChatCompletionControllerTieringTest {
 
     private String routedModel() {
         var routed = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        verify(chatCompletionUseCase).complete(routed.capture());
-        return routed.getValue().model();
+        verify(chatCompletionUseCase, org.mockito.Mockito.atLeastOnce()).complete(routed.capture());
+        return routed.getAllValues().getLast().model();
     }
 
     private RequestLogEntry loggedEntry() {
@@ -194,5 +218,70 @@ class ChatCompletionControllerTieringTest {
         assertThat(routedModel()).isEqualTo("plain");
         assertThat(loggedEntry().tier()).isNull();
         verify(metricsPort, never()).recordTierDecision(any(), any());
+    }
+
+    @Test
+    void aCheapTierResponseReportsWhatItSavedAgainstTheStrongTier() {
+        post(client(TierMode.ACTIVE), ask("smart", "What is the capital of France?"), null)
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Cost-USD", "0.000007")
+                .expectHeader().valueEquals("X-Aether-Tier-Savings-USD", "0.000073");
+
+        verify(metricsPort).recordTierSavings("smart", 0.000073);
+    }
+
+    @Test
+    void aStrongTierResponseSavesNothing() {
+        post(client(TierMode.SHADOW), ask("smart", "What is the capital of France?"), null)
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Tier-Savings-USD", "0");
+    }
+
+    @Test
+    void theSavingsLedgerTotalsTieredRequestsPerRoute() {
+        var client = client(TierMode.ACTIVE);
+        post(client, ask("smart", "What is the capital of France?"), null).expectStatus().isOk();
+        post(client, ask("smart", "a".repeat(500)), null).expectStatus().isOk();
+
+        assertThat(ledger.snapshot()).singleElement().satisfies(route -> {
+            assertThat(route.route()).isEqualTo("smart");
+            assertThat(route.requests()).isEqualTo(2);
+            assertThat(route.cheapRequests()).isEqualTo(1);
+            assertThat(route.costUsd()).isEqualByComparingTo("0.000087");
+            assertThat(route.estimatedSavingsUsd()).isEqualByComparingTo("0.000073");
+        });
+    }
+
+    @Test
+    void anUntieredRouteReportsNoTierSavings() {
+        post(client(TierMode.ACTIVE), ask("plain", "hi"), null)
+                .expectStatus().isOk()
+                .expectHeader().doesNotExist("X-Aether-Tier-Savings-USD");
+
+        assertThat(ledger.snapshot()).isEmpty();
+    }
+
+    @Test
+    void aModelClassifierAsksItsRouteThroughTheGateway() {
+        post(client(TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofSeconds(2))), ask("smart", "a".repeat(500)), null)
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Tier", "cheap");
+
+        assertThat(routedModel()).isEqualTo("smart-cheap");
+    }
+
+    @Test
+    void aRequestRewrittenToATierKeepsItsCustomerAndFeatureAttribution() {
+        client(TierMode.ACTIVE).post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("X-Aether-Customer-Id", "acme")
+                .header("X-Aether-Feature-Id", "search")
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Tier", "cheap");
+
+        RequestLogEntry entry = loggedEntry();
+        assertThat(entry.customerId()).isEqualTo("acme");
+        assertThat(entry.featureId()).isEqualTo("search");
     }
 }

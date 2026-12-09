@@ -304,8 +304,23 @@ original alias is kept for the request log's `route_alias`, next to
 `tier` and `tier_classified` (Flyway V13, SQLite lite schema 11).
 See [usage](../usage.md#cost-aware-tiered-routing) for configuration.
 
-Not yet built: a model-based classifier with a time budget, and an
-estimated-savings figure against always using the strong tier.
+`ModelTierClassifier` (`classifier: {type: model, route, timeoutMs}`)
+asks a chain route to answer `cheap` or `strong`. The parser creates it
+unbound; the proxy binds a `TierModelClient` that calls the chat
+completion use case, so the classifier stays in gateway-core with no
+HTTP or provider dependency. The call runs on a virtual thread and is
+abandoned after `timeoutMs`; a timeout, an error or an unclear answer
+counts as a strong choice.
+
+Estimated savings (`TierSavings`) price a cheap-tier request's usage at
+the strong tier's first chain member and subtract what it cost, floored
+at zero. The proxy reports it per request (`X-Aether-Tier-Savings-USD`,
+kept on the request's cost outcome for receipts), in a per-route
+counter, and in an in-memory `TierSavingsLedger` behind
+`GET /admin/costs`. No schema change: the ledger resets on restart.
+
+Not yet built: a `gateway-bench` benchmark, a durable savings column in
+the request log, and cost accounting for the classifier's own calls.
 
 ## A/B routes
 

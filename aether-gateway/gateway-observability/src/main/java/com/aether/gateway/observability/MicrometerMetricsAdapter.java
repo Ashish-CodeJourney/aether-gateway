@@ -181,6 +181,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordTierSavings(String routeAlias, double savedUsd) {
+        Counter.builder("aether_gateway_tier_savings_usd_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .register(registry)
+                .increment(savedUsd);
+    }
+
+    @Override
     public void recordAbAssignment(String routeAlias, String arm) {
         Counter.builder("aether_gateway_ab_assignments_total")
                 .tag("route", nullToUnknown(routeAlias))

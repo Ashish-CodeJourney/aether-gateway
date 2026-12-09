@@ -15,7 +15,15 @@ public final class TierSelector {
     }
 
     public static TierDecision decide(TierPolicy policy, ChatCompletionRequest request, Optional<Tier> override) {
-        Tier classified = classifySafely(policy.classifier(), request);
+        return decide(policy, request, override, TierModelClient.UNAVAILABLE);
+    }
+
+    public static TierDecision decide(
+            TierPolicy policy, ChatCompletionRequest request, Optional<Tier> override, TierModelClient modelClient) {
+        if (override.isPresent() && policy.classifier().callsModel()) {
+            return decision(policy, override.get(), override.get(), TierDecision.Source.OVERRIDE);
+        }
+        Tier classified = classifySafely(policy.classifier().bind(modelClient), request);
         if (override.isPresent()) {
             return decision(policy, classified, override.get(), TierDecision.Source.OVERRIDE);
         }

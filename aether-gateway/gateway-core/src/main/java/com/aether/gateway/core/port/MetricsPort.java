@@ -34,6 +34,10 @@ public interface MetricsPort {
     default void recordTierDecision(String routeAlias, TierDecision decision) {
     }
 
+    /** Issue #28: estimated USD a tiered request saved against always using the strong tier (zero when it did not). */
+    default void recordTierSavings(String routeAlias, double savedUsd) {
+    }
+
     /** Issue #29: one request assigned to an arm of an A/B route. */
     default void recordAbAssignment(String routeAlias, String arm) {
     }

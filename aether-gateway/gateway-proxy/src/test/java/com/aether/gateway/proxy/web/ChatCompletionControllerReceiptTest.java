@@ -37,6 +37,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +58,7 @@ class ChatCompletionControllerReceiptTest {
     private final RoutingSource routingSource = mock(RoutingSource.class);
     private final CostModelPort costModelPort = mock(CostModelPort.class);
     private final ReceiptKeyRing ring = ReceiptKeyRing.generate("k1");
+    private final AtomicReference<Usage> providerUsage = new AtomicReference<>(USAGE);
 
     private WebTestClient client(CacheDecision cacheDecision, ReceiptIssuer issuer) {
         IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
@@ -83,7 +85,9 @@ class ChatCompletionControllerReceiptTest {
         when(chatCompletionUseCase.complete(any())).thenAnswer(invocation -> {
             ChatCompletionRequest request = invocation.getArgument(0);
             String provider = request.model().equals("smart-cheap") ? "small" : "frontier";
-            return new ProviderResponse.Completion(response(provider + "-model"), provider, 1, List.of(provider));
+            return new ProviderResponse.Completion(new ChatCompletionResponse("r1", "chat.completion", 1L, provider + "-model",
+                    List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "Paris"), "stop")), providerUsage.get()),
+                    provider, 1, List.of(provider));
         });
         var controller = new ChatCompletionController(
                 chatCompletionUseCase,
@@ -125,12 +129,48 @@ class ChatCompletionControllerReceiptTest {
     }
 
     private JsonNode receipt(WebTestClient client, String model) {
-        String header = client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(ask(model)).exchange()
+        return decode(exchange(client, model, null).getFirst("X-Aether-Receipt"));
+    }
+
+    private static org.springframework.http.HttpHeaders exchange(WebTestClient client, String model, String forcedTier) {
+        var request = client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON);
+        if (forcedTier != null) {
+            request = request.header("X-Aether-Tier", forcedTier);
+        }
+        return request.bodyValue(ask(model)).exchange()
                 .expectStatus().isOk()
-                .returnResult(String.class).getResponseHeaders().getFirst("X-Aether-Receipt");
+                .returnResult(String.class).getResponseHeaders();
+    }
+
+    private static JsonNode decode(String header) {
         assertThat(header).isNotNull();
         return JsonMapper.builder().build().readTree(new String(Base64.getUrlDecoder().decode(header), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aTieredReceiptsSavingIsTheSameFigureAsTheTierSavingsHeader() {
+        providerUsage.set(Usage.withCache(200, 500, 0, 800));
+        var client = client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true));
+        when(costModelPort.pricingFor("frontier", "frontier-model")).thenReturn(Optional.of(new ModelPricing(
+                "frontier", "frontier-model", new BigDecimal("10"), new BigDecimal("20"), BigDecimal.ZERO, new BigDecimal("1"), null)));
+
+        var headers = exchange(client, "smart", null);
+        JsonNode receipt = decode(headers.getFirst("X-Aether-Receipt"));
+
+        assertThat(money(receipt, "cost_saved_usd")).isEqualByComparingTo(headers.getFirst("X-Aether-Tier-Savings-USD"));
+        assertThat(money(receipt, "cost_without_gateway_usd"))
+                .isEqualByComparingTo(new BigDecimal(headers.getFirst("X-Aether-Cost-USD")).add(new BigDecimal(headers.getFirst("X-Aether-Tier-Savings-USD"))));
+    }
+
+    @Test
+    void aForcedStrongTierReceiptListsNoTierOptimisationAndNoSaving() {
+        var headers = exchange(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "smart", "strong");
+        JsonNode receipt = decode(headers.getFirst("X-Aether-Receipt"));
+
+        assertThat(receipt.get("tier").asString()).isEqualTo("strong");
+        assertThat(receipt.get("optimizations_applied").toString()).doesNotContain("tier");
+        assertThat(money(receipt, "cost_saved_usd")).isEqualByComparingTo("0");
+        assertThat(headers.getFirst("X-Aether-Tier-Savings-USD")).isEqualTo("0");
     }
 
     private static BigDecimal money(JsonNode receipt, String field) {
