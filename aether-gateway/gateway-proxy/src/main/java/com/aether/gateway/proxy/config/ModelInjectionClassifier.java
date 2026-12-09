@@ -30,6 +30,11 @@ public final class ModelInjectionClassifier implements InjectionClassifierPort {
     }
 
     @Override
+    public InjectionClassifierPort chargedTo(ChatCompletionUseCase callerChat) {
+        return new ModelInjectionClassifier(callerChat, model);
+    }
+
+    @Override
     public boolean isInjection(String text) {
         var request = new ChatCompletionRequest(model, List.of(
                 new ChatMessage("system", INSTRUCTIONS),

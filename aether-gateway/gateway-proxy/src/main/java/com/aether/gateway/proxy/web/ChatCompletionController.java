@@ -968,11 +968,58 @@ public class ChatCompletionController {
             return new ToolResultScreening.Passed(Map.of());
         }
         InjectionMode mode = toolResultPolicy.modeFor(proceed.key().keyId());
-        ToolResultScreening screening = ToolResultScreener.screen(domainRequest, mode, injectionDetector);
+        PromptInjectionDetectorPort detector = mode == InjectionMode.OFF
+                ? injectionDetector
+                : injectionDetector.chargedTo(question -> askInjectionClassifier(question.withAttribution(domainRequest.attribution()), proceed.key()));
+        ToolResultScreening screening = ToolResultScreener.screen(domainRequest, mode, detector);
         if (!screening.detections().isEmpty()) {
             metricsPort.recordToolResultInjection(screening.detections(), mode);
         }
         return screening;
+    }
+
+    /**
+     * Issue #31: the injection classifier's call is the caller's, as for the tier classifier (#28): it is reserved
+     * against and reconciled to their key's quota, and logged under their key and attribution on the classifier's
+     * route. A quota rejection skips the call and surfaces as a classifier failure, so the configured fail mode applies.
+     */
+    private ProviderResponse askInjectionClassifier(ChatCompletionRequest question, ApiKeyContext key) {
+        QuotaDecision decision = quotaPort.checkAndReserve(key, UUID.randomUUID().toString(), tokenEstimator.estimatePessimisticTotal(question));
+        if (!(decision instanceof QuotaDecision.Allowed allowed)) {
+            throw new IllegalStateException("the key's quota rejected the tool-result classifier call");
+        }
+        long start = System.nanoTime();
+        try {
+            ProviderResponse response = chatCompletionUseCase.complete(question);
+            if (!(response instanceof ProviderResponse.Completion completion)) {
+                reconcileAndReleaseOnFailure(key, allowed);
+                return response;
+            }
+            reconcileAndRelease(key, allowed, completion);
+            logInjectionClassifierCall(question, key, completion, elapsedMillis(start));
+            return completion;
+        } catch (RuntimeException e) {
+            reconcileAndReleaseOnFailure(key, allowed);
+            throw e;
+        }
+    }
+
+    private void logInjectionClassifierCall(ChatCompletionRequest question, ApiKeyContext key, ProviderResponse.Completion completion, long totalMs) {
+        Usage usage = completion.response().usage();
+        Optional<ChainMember> member = pricedChainMember(completion.servedByProvider(), question.model());
+        String model = member.map(ChainMember::model).orElse(question.model());
+        ModelPricing pricing = resolvePricing(completion.servedByProvider(), member, question.model());
+        BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
+        String provider = completion.servedByProvider() != null ? completion.servedByProvider() : (pricing != null ? pricing.provider() : null);
+        requestLogPort.log(new RequestLogEntry(
+                UUID.randomUUID(), UUID.fromString(key.keyId()), null, question.model(), provider, model,
+                null, null, false, "BYPASS", null, usage.promptTokens(), usage.completionTokens(), costUsd, BigDecimal.ZERO,
+                (int) totalMs, (int) totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, Instant.now(),
+                null, List.of(), null, null, null)
+                .withAttribution(question.attribution().customerId(), question.attribution().featureId()));
+        metricsPort.recordRequest(new RequestMetrics(
+                provider, model, question.model(), key.keyId(), "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
+                costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
     }
 
     private ResponseEntity<Object> toolResultRejectedResponse(

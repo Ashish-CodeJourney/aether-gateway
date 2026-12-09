@@ -9,4 +9,9 @@ package com.aether.gateway.core.port;
 public interface InjectionClassifierPort {
 
     boolean isInjection(String text) throws Exception;
+
+    /** The same classifier, calling its model through {@code chat} so the call is charged to that caller. */
+    default InjectionClassifierPort chargedTo(ChatCompletionUseCase chat) {
+        return this;
+    }
 }

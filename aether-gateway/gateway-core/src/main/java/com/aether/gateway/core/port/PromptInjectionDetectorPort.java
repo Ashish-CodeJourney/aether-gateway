@@ -13,4 +13,9 @@ import java.util.List;
 public interface PromptInjectionDetectorPort {
 
     List<String> detect(String text);
+
+    /** The same detector with any model call it makes charged to a caller, through that caller's chat path. */
+    default PromptInjectionDetectorPort chargedTo(ChatCompletionUseCase chat) {
+        return this;
+    }
 }

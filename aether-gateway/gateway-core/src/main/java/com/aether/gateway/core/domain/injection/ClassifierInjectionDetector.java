@@ -1,5 +1,6 @@
 package com.aether.gateway.core.domain.injection;
 
+import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.InjectionClassifierPort;
 import com.aether.gateway.core.port.PromptInjectionDetectorPort;
 
@@ -31,6 +32,11 @@ public final class ClassifierInjectionDetector implements PromptInjectionDetecto
         this.budget = budget;
         this.failMode = failMode;
         this.outcomes = outcomes;
+    }
+
+    @Override
+    public PromptInjectionDetectorPort chargedTo(ChatCompletionUseCase chat) {
+        return new ClassifierInjectionDetector(rules, classifier.chargedTo(chat), budget, failMode, outcomes);
     }
 
     @Override
