@@ -400,6 +400,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Tier-Classified` | Present only on a tiered route: the tier the classifier chose. Differs from `X-Aether-Tier` in shadow mode and when the client forced a tier |
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
+| `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
 | `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful completions only |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
@@ -449,7 +450,7 @@ A successful non-streamed `/v1/chat/completions` response carries it in `X-Aethe
 | `tier` / `ab_arm` | The tier or A/B arm that served, or `null` |
 | `cache` | `exact`, `semantic` or `miss` (a bypass counts as `miss`) |
 | `fallback_used` | `true` when more than one provider was tried |
-| `optimizations_applied` | Sorted names of what changed the cost: `cache`, `tier` (the cheap tier served), `payload_trim`, `pii_redaction` |
+| `optimizations_applied` | Sorted names of what changed the cost: `cache`, `tier` (the cheap tier served), `payload_trim`, `pii_redaction`, and each applied [cost optimisation](#cost-optimisations-output-caps-and-prompt-cleanup) step (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) |
 | `receipt_id` | Unique id, `rcpt_<uuid>` |
 | `signature` / `signing_key_id` | Ed25519 signature (base64url, no padding) and the id of the key that made it |
 
@@ -600,6 +601,31 @@ aether:
 ```
 
 (or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
+
+## Cost optimisations: output caps and prompt cleanup
+
+A route can opt in to request rewrites that cut cost without changing what the request means. Every step is off by default; with no `optimise:` block a request is forwarded exactly as before.
+
+```yaml
+routes:
+  - alias: chat
+    chain:
+      - { provider: openai-main, model: gpt-5-mini }
+    optimise:
+      output_cap: 1024            # max_tokens applied when the client sent none
+      whitespace: true            # collapse whitespace runs in prose
+      dedupe_system: true         # drop exact duplicate system messages
+      compact_tool_schemas: 4096  # strip schema descriptions/examples from tools larger than 4096 bytes (true = 2048)
+```
+
+| Step | What it does | What it never touches |
+|---|---|---|
+| `output_cap` | Sets `max_tokens` when the request has none | A client-set `max_tokens`, even a higher one |
+| `whitespace` | In system, user and assistant text, collapses runs of spaces and tabs to one, drops trailing spaces and keeps at most one blank line in a row | Anything inside a ```` ``` ```` code fence (an unclosed fence protects the rest of the message), each line's leading indentation, tool results (`role: "tool"`) and tool-call arguments |
+| `dedupe_system` | Drops a system message identical to an earlier one, keeping the first | User and assistant messages, and system messages that differ in any way |
+| `compact_tool_schemas` | For a tool definition above the threshold, removes `description` and `examples` from every node of its `parameters` schema | The tool's name, its own description, `strict`, and every structural keyword (`type`, `required`, `enum`, `anyOf`, ...), so tool calls validate the same; a parameter named `description` is kept |
+
+An unknown key in the block fails routing.yaml validation, so a typo is not silently ignored. The steps run in the order above, after PII screening and payload limits and before the cache key is computed, so cached responses are keyed on the optimised request. Each step that changed the request is listed in the `X-Aether-Optimisations` response header and counted in `aether_gateway_optimisations_applied_total`, with an estimate of the prompt tokens it saved in `aether_gateway_optimisation_tokens_saved_total`. The rewrites are provider-neutral: they happen before the request reaches any adapter, so every provider sees the same optimised request. They apply to `POST /v1/chat/completions`, streamed or not, on chain routes (a tiered or A/B route uses the `optimise:` block of the route it picked).
 
 ## Controlling the cache per request
 
@@ -803,6 +829,8 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
+| `aether_gateway_optimisations_applied_total` | counter | `step` (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) | Requests a cost-optimisation step changed |
+| `aether_gateway_optimisation_tokens_saved_total` | counter | `step` | Estimated prompt tokens the step removed (characters / 4, before minus after; always 0 for `output_cap`, which bounds output instead) |
 | `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |

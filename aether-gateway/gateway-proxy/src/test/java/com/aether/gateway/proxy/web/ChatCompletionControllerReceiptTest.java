@@ -71,6 +71,9 @@ class ChatCompletionControllerReceiptTest {
         when(routingSource.routeFor("plain")).thenReturn(Optional.of(
                 new RouteConfig("plain", List.of(new ChainMember("frontier", "frontier-model", null)),
                         new com.aether.gateway.core.domain.RouteCacheConfig(true, java.util.OptionalDouble.empty(), java.time.Duration.ofHours(1), false))));
+        when(routingSource.routeFor("lean")).thenReturn(Optional.of(
+                new RouteConfig("lean", List.of(new ChainMember("frontier", "frontier-model", null)))
+                        .withOptimise(new com.aether.gateway.core.domain.optimise.OptimisationSettings(256, true, false, null))));
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
         when(costModelPort.pricingFor("small", "small-model")).thenReturn(Optional.of(
                 new ModelPricing("small", "small-model", new BigDecimal("1"), new BigDecimal("2"))));
@@ -118,7 +121,7 @@ class ChatCompletionControllerReceiptTest {
     }
 
     private static ChatCompletionRequestDto ask(String model) {
-        return new ChatCompletionRequestDto(model, List.of(new ChatMessageDto("user", "What is the capital of France?")), false, null, null, null);
+        return new ChatCompletionRequestDto(model, List.of(new ChatMessageDto("user", "What is  the capital of France?")), false, null, null, null);
     }
 
     private JsonNode receipt(WebTestClient client, String model) {
@@ -186,5 +189,12 @@ class ChatCompletionControllerReceiptTest {
         assertThat(receipt.get("signing_key_id").asString()).isEqualTo("k1");
         assertThat(receipt.get("signature").asString()).isNotBlank();
         assertThat(receipt.get("receipt_id").asString()).startsWith("rcpt_");
+    }
+
+    @Test
+    void theRoutesAppliedCostOptimisationsAreListedOnTheReceipt() {
+        JsonNode receipt = receipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "lean");
+
+        assertThat(receipt.get("optimizations_applied").toString()).isEqualTo("[\"output_cap\",\"whitespace\"]");
     }
 }
