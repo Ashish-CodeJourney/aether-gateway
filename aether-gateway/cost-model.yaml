@@ -58,6 +58,9 @@ models:
   # "azure-openai" in routing.yaml. Keep each chain member's model as the OpenAI
   # model ID and map it to a deployment with `deployments:`. Data Zone and Regional
   # deployments cost more: override these with your own rates.
+  # Global Standard list prices per 1,000,000 tokens, read from the Azure Retail Prices API
+  # (https://prices.azure.com/api/retail/prices, serviceName 'Foundry Models', eastus2,
+  # "glbl" meters; gpt-4o is the 2024-08-06/2024-11-20 version) on 2026-12-09.
   # https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/
   - provider: azure-openai
     model: gpt-4.1
