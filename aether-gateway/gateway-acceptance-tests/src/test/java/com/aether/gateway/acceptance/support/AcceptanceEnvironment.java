@@ -142,6 +142,9 @@ public final class AcceptanceEnvironment {
         // configured, so every scenario calling an /admin/** endpoint
         // needs this - a fixed test-only value, never a production secret.
         gatewayEnv.put("AETHER_ADMIN_API_KEY", ADMIN_API_KEY);
+        // Issue #115: a fixed, test-only all-zero AES-256 master key so the
+        // provider-credential scenarios can store encrypted credentials.
+        gatewayEnv.put("AETHER_CREDENTIALS_MASTER_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         // Phase 12 (M9): F9.5's per-IP anonymous rate limit exists for a
         // real anonymous client, not for this test harness - every
         // scenario in this suite that omits Authorization (the
