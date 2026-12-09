@@ -35,6 +35,8 @@ import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.ToolsNotSupportedException;
 import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbAssigner;
+import com.aether.gateway.core.domain.experiment.ShadowMirror;
+import com.aether.gateway.core.domain.experiment.ShadowPolicy;
 import com.aether.gateway.core.domain.tiering.Tier;
 import com.aether.gateway.core.domain.tiering.TierDecision;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
@@ -156,6 +158,7 @@ public class ChatCompletionController {
     private static final String RUN_STEPS_REMAINING_HEADER = "X-Aether-Run-Steps-Remaining";
     private static final String TIER_HEADER = "X-Aether-Tier";
     private static final String TIER_CLASSIFIED_HEADER = "X-Aether-Tier-Classified";
+    private static final String SHADOW_KEY_TAG = "shadow";
     private static final String AB_ARM_HEADER = "X-Aether-AB-Arm";
     private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
@@ -333,6 +336,28 @@ public class ChatCompletionController {
         this.attachmentLimit = limit;
     }
 
+    private ShadowMirror shadowMirror;
+
+    /** Issue #29: shadow mirroring needs somewhere to keep its records; without a store, shadow blocks are ignored. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setShadowRecords(com.aether.gateway.core.port.ShadowRecordPort store) {
+        setShadowMirroring(store, java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor(), java.time.Clock.systemUTC());
+    }
+
+    public void setShadowMirroring(com.aether.gateway.core.port.ShadowRecordPort store, java.util.concurrent.Executor executor, java.time.Clock clock) {
+        this.shadowMirror = new ShadowMirror(store, this::callShadowRoute, executor, clock, new ShadowMirror.Metrics() {
+            @Override
+            public void outcome(String route, String outcome) {
+                metricsPort.recordShadow(route, outcome);
+            }
+
+            @Override
+            public void cost(String route, BigDecimal costUsd) {
+                metricsPort.recordShadowCost(route, costUsd.doubleValue());
+            }
+        });
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setTierSavingsLedger(TierSavingsLedger ledger) {
         this.tierSavingsLedger = ledger;
@@ -440,7 +465,9 @@ public class ChatCompletionController {
         AtomicReference<String> receiptKeyId = new AtomicReference<>(ANONYMOUS_NAMESPACE);
         AtomicReference<SessionGate.Check> sessionCheck = new AtomicReference<>();
         OptimizationsApplied optimizations = new OptimizationsApplied();
-        return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
+        return Mono.fromCallable(() -> resolveMessages(
+                        promptArmReference(promptReferenceHeader, requestDto, authorization, sessionIdHeader, clientIp),
+                        requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
                     RequestAttribution attribution = attributionOf(httpRequest);
@@ -526,7 +553,8 @@ public class ChatCompletionController {
                                                 .map(ignored -> checkCache(quotaOutcome, optimised, noCachePresent, routeCache, cacheMatching)
                                                         .withTier(tiering))
                                                 .subscribeOn(virtualThreadScheduler)
-                                                .flatMap(cacheLookup -> dispatch(quotaOutcome, optimised, cacheLookup, requestStartNanos, passed.vault()));
+                                                .flatMap(cacheLookup -> dispatch(quotaOutcome, optimised, cacheLookup, requestStartNanos, passed.vault()))
+                                                .doOnNext(response -> mirrorToShadow(optimised, resolvedKey, response, passed.vault(), requestStartNanos));
                                         }
                                     });
                             });
@@ -723,15 +751,83 @@ public class ChatCompletionController {
                 costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
     }
 
+    /**
+     * Issue #29: when the served route has a shadow block, a sampled share of its requests is sent to the candidate
+     * route as well, on another thread, after the client's response is built. The request mirrored is the one
+     * dispatched, so PII redaction and optimisation already apply; the primary's answer is kept only when no PII was
+     * redacted from it, so shadow records never hold restored PII.
+     */
+    private void mirrorToShadow(ChatCompletionRequest dispatched, Optional<ApiKeyContext> key, ResponseEntity<Object> response,
+                                PiiVault vault, long requestStartNanos) {
+        if (shadowMirror == null || !response.getStatusCode().is2xxSuccessful()) {
+            return;
+        }
+        routingSource.routeFor(dispatched.model()).flatMap(RouteConfig::shadow).ifPresent(policy -> {
+            String primaryOutput = vault.isEmpty() && response.getBody() instanceof ChatCompletionResponseDto dto
+                    ? dto.choices().stream().findFirst().map(choice -> choice.message().content()).orElse(null)
+                    : null;
+            shadowMirror.mirror(policy, new ShadowMirror.Primary(dispatched.model(), UUID.randomUUID().toString(), dispatched,
+                    key.map(ApiKeyContext::keyId).orElse(null), (int) elapsedMillis(requestStartNanos), primaryOutput));
+        });
+    }
+
+    /**
+     * Issue #29: a shadow or judge call goes through the gateway's own routing, so the candidate may be any provider.
+     * It is priced like any other call and counted in the request metrics under the "shadow" key tag, but it is not
+     * reserved against the caller's key quota, charged to their customer budget, or written to the request log:
+     * its spend is kept in the shadow record and limited by the route's own daily shadow budget.
+     */
+    private ShadowMirror.Call callShadowRoute(ChatCompletionRequest request) {
+        long start = System.nanoTime();
+        ProviderResponse.Completion completion = switch (chatCompletionUseCase.complete(request)) {
+            case ProviderResponse.Completion done -> done;
+            default -> throw new IllegalStateException("shadow route did not complete");
+        };
+        long totalMs = elapsedMillis(start);
+        Usage usage = completion.response().usage();
+        Optional<ChainMember> member = pricedChainMember(completion.servedByProvider(), request.model());
+        String model = member.map(ChainMember::model).orElse(request.model());
+        ModelPricing pricing = resolvePricing(completion.servedByProvider(), member, request.model());
+        BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
+        String provider = completion.servedByProvider() != null ? completion.servedByProvider() : (pricing != null ? pricing.provider() : null);
+        metricsPort.recordRequest(new RequestMetrics(
+                provider, model, request.model(), SHADOW_KEY_TAG, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
+                costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
+        String output = completion.response().choices().stream().findFirst().map(choice -> choice.message().content()).orElse(null);
+        return new ShadowMirror.Call("OK", null, (int) totalMs, usage.promptTokens(), usage.completionTokens(), costUsd, output);
+    }
+
+    /**
+     * Issue #29: on an A/B route whose arms name prompt versions, the caller's {@code X-Aether-Prompt} is rewritten to
+     * the assigned arm's version. Assignment is a pure hash, so this agrees with the arm chosen for routing later.
+     */
+    private String promptArmReference(String promptReferenceHeader, ChatCompletionRequestDto requestDto, String authorization,
+                                      String sessionIdHeader, String clientIp) {
+        if (promptReferenceHeader == null || requestDto.model() == null) {
+            return promptReferenceHeader;
+        }
+        return routingSource.routeFor(requestDto.model())
+                .flatMap(RouteConfig::abSplit)
+                .filter(policy -> policy.arms().stream().anyMatch(arm -> arm.prompt().isPresent()))
+                .map(policy -> AbAssigner.assign(policy, requestDto.model(),
+                        stickyValue(policy, parseSessionId(sessionIdHeader), resolveKey(authorization), clientIp)))
+                .map(arm -> arm.promptReference(promptReferenceHeader))
+                .orElse(promptReferenceHeader);
+    }
+
+    private static String stickyValue(
+            com.aether.gateway.core.domain.experiment.AbPolicy policy, Optional<SessionId> sessionId, Optional<ApiKeyContext> key, String clientIp) {
+        String keyIdentity = key.map(ApiKeyContext::keyId).orElse("anonymous:" + clientIp);
+        return policy.stickiness().stickyValue(sessionId.map(SessionId::value), keyIdentity);
+    }
+
     /** Issue #29: an A/B route assigns the caller a sticky arm, keyed on the API key (or client IP when anonymous) or the session. */
     private Optional<RouteSelection> abRoutingFor(
             ChatCompletionRequest request, Optional<SessionId> sessionId, Optional<ApiKeyContext> key, String clientIp) {
         return routingSource.routeFor(request.model())
                 .flatMap(RouteConfig::abSplit)
                 .map(policy -> {
-                    String keyIdentity = key.map(ApiKeyContext::keyId).orElse("anonymous:" + clientIp);
-                    String sticky = policy.stickiness().stickyValue(sessionId.map(SessionId::value), keyIdentity);
-                    AbArm arm = AbAssigner.assign(policy, request.model(), sticky);
+                    AbArm arm = AbAssigner.assign(policy, request.model(), stickyValue(policy, sessionId, key, clientIp));
                     metricsPort.recordAbAssignment(request.model(), arm.name());
                     return new RouteSelection(request.model(), arm.routeAlias(), null, arm.name());
                 });
