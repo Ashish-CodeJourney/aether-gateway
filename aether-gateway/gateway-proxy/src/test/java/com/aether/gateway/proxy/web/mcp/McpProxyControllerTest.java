@@ -337,6 +337,32 @@ class McpProxyControllerTest {
     }
 
     @Test
+    void aToolCallForACustomerAndFeatureIsAttributedInTheRequestLog() throws IOException {
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github")
+                .header("X-Aether-Customer-Id", "acme")
+                .header("X-Aether-Feature-Id", "issue-triage")
+                .bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk();
+
+        assertThat(fixture.requestLog()).singleElement().satisfies(entry -> {
+            assertThat(entry.customerId()).isEqualTo("acme");
+            assertThat(entry.featureId()).isEqualTo("issue-triage");
+            assertThat(entry.toolCalls()).containsExactly("get_issue");
+        });
+    }
+
+    @Test
+    void anInvalidAttributionHeaderIsABadRequest() throws IOException {
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github").header("X-Aether-Customer-Id", "not valid!")
+                .bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isBadRequest();
+
+        assertThat(upstream.received()).isEmpty();
+    }
+
+    @Test
     void aMalformedSessionHeaderIsABadRequest() throws IOException {
         var fixture = fixture(StubMcpServer.json(), grant("*"));
 
