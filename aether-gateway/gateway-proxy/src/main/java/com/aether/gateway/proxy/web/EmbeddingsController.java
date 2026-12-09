@@ -33,6 +33,7 @@ import reactor.core.scheduler.Scheduler;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -102,6 +103,15 @@ public class EmbeddingsController {
     }
 
     private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
+    private com.aether.gateway.core.port.PolicyPort policies = com.aether.gateway.core.port.PolicyPort.NONE;
+    private com.aether.gateway.router.routing.RoutingSource routingSource;
+
+    /** Issue #32: the same policies.yaml rules chat completions obey; providers and models come from the embedding route's chain. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicies(com.aether.gateway.core.port.PolicyPort policies, com.aether.gateway.router.routing.RoutingSource routingSource) {
+        this.policies = policies;
+        this.routingSource = routingSource;
+    }
 
     private record Outcome(String provider, String model, long inputTokens, BigDecimal costUsd, int attempts,
                            List<String> failoverChain, String status, String errorCode) {
@@ -131,7 +141,22 @@ public class EmbeddingsController {
                     refusalStatus(refused), refused.code()), startNanos);
             return refusal(refused);
         }
+        String policyDryRunRule = null;
         if (admission instanceof Admission.Admitted admitted) {
+            var policyRequest = PolicyRequests.forRoute(Optional.of(admitted.key()), received.model(),
+                    routingSource == null ? Optional.empty() : routingSource.routeFor(received.model()), null, null, null);
+            var decision = PolicyRequests.evaluateAndRecord(policies.current(), policyRequest, Optional.of(admitted.key()), metricsPort);
+            if (decision instanceof com.aether.gateway.core.domain.policy.PolicyDecision.Denied denied) {
+                requestAdmission.settle(admission, 0);
+                record(received, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                        "POLICY_DENIED", "policy_denied"), startNanos);
+                return ResponseEntity.status(403).header("X-Aether-Policy-Rule", denied.ruleId())
+                        .body(EmbeddingsErrorDto.of(403, "policy_denied",
+                                "Denied by policy rule '" + denied.ruleId() + "': " + denied.reason(), "model"));
+            }
+            if (decision instanceof com.aether.gateway.core.domain.policy.PolicyDecision.WouldDeny wouldDeny) {
+                policyDryRunRule = wouldDeny.ruleId();
+            }
             PiiPolicy policy = piiPolicyLookupPort.policyFor(admitted.key().keyId());
             PiiScreening<EmbeddingRequest> screening = PiiShield.screen(received, policy);
             if (!screening.detections().isEmpty()) {
@@ -168,6 +193,9 @@ public class EmbeddingsController {
                         .header(COST_HEADER, cost.stripTrailingZeros().toPlainString());
                 if (success.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, success.servedByProvider());
+                }
+                if (policyDryRunRule != null) {
+                    builder.header("X-Aether-Policy-Dry-Run", policyDryRunRule);
                 }
                 quotaHeader(builder, admission);
                 yield builder.body((Object) EmbeddingsDtoMapper.toDto(success.response(), EmbeddingsDtoMapper.wantsBase64(dto)));
