@@ -52,6 +52,12 @@ public class TieredRoutingSteps {
         assertThat(lastResponse.headers().firstValue("X-Aether-Provider")).contains(provider);
     }
 
+    @Then("the response is served by the {string} tier")
+    public void theResponseIsServedByTheTier(String tier) {
+        assertThat(lastResponse.statusCode()).isEqualTo(200);
+        assertThat(lastResponse.headers().firstValue("X-Aether-Tier")).contains(tier);
+    }
+
     @Then("the classifier's choice is reported as {string}")
     public void theClassifiersChoiceIsReportedAs(String tier) {
         assertThat(lastResponse.headers().firstValue("X-Aether-Tier-Classified")).contains(tier);
@@ -80,7 +86,7 @@ public class TieredRoutingSteps {
                 .filter(r -> alias.equals(r.path("route").asString()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("no tiering entry for " + alias + " in " + response.body()));
-        assertThat(route.path("cheapRequests").asLong()).isGreaterThanOrEqualTo(cheapRequests);
-        assertThat(route.has("estimatedSavingsUsd")).isTrue();
+        assertThat(route.path("cheap_requests").asLong()).as(response.body()).isGreaterThanOrEqualTo(cheapRequests);
+        assertThat(route.has("estimated_savings_usd")).isTrue();
     }
 }
