@@ -102,6 +102,10 @@ aether keys revoke <id>
 aether keys allowlist <id>                        # show the key's IP allowlist
 aether keys allowlist <id> --ip 10.0.0.0/8 --ip 203.0.113.9   # replace it
 aether keys allowlist <id> --clear                # allow every address again
+aether keys anomaly <id>                          # show spend anomaly settings and pause state
+aether keys anomaly <id> --action block --multiplier 5 --min-spend-usd 2.00   # watch the key
+aether keys anomaly <id> --unpause                # let a key paused by a spend spike serve again
+aether keys anomaly <id> --off                    # stop watching the key
 ```
 
 `keys create` prints the raw key on stdout, and only the raw key, so it can be captured directly:
