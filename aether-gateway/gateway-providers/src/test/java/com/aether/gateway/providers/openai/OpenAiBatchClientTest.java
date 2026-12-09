@@ -60,7 +60,7 @@ class OpenAiBatchClientTest {
     void createsABatchFromTheUploadedFile() throws InterruptedException {
         server.enqueue(json(200, BATCH_JSON.formatted("validating", "null")));
 
-        ProviderBatch batch = batches.create("file-up-in", "/v1/chat/completions", "24h");
+        ProviderBatch batch = batches.create(com.aether.gateway.core.domain.batch.BatchSubmission.ofFile("file-up-in"), "/v1/chat/completions", "24h");
 
         RecordedRequest request = take();
         assertThat(request.getPath()).isEqualTo("/v1/batches");

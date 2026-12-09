@@ -59,7 +59,8 @@ public class OpenAiBatchClient implements BatchCapability {
     }
 
     @Override
-    public ProviderBatch create(String providerInputFileId, String endpoint, String completionWindow) {
+    public ProviderBatch create(com.aether.gateway.core.domain.batch.BatchSubmission submission, String endpoint, String completionWindow) {
+        String providerInputFileId = submission.providerInputFileId();
         Map<String, String> body = Map.of(
                 "input_file_id", providerInputFileId, "endpoint", endpoint, "completion_window", completionWindow);
         return toBatch(call(() -> restClient.post().uri("/batches")

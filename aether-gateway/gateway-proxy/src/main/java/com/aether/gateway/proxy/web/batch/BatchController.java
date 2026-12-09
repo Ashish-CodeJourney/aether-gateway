@@ -176,7 +176,7 @@ public class BatchController {
                 .filter(file -> file.purpose() == BatchFilePurpose.INPUT)
                 .orElseThrow(() -> notFound("No batch input file '" + inputFileId + "'"));
         requireCustomerWithinBudget(key, attribution);
-        ProviderBatch created = capability(input.provider(), key.keyId()).create(input.providerFileId(), endpoint, window);
+        ProviderBatch created = capability(input.provider(), key.keyId()).create(com.aether.gateway.core.domain.batch.BatchSubmission.ofFile(input.providerFileId()), endpoint, window);
         var job = new BatchJob(newId("batch_"), key.keyId(), input.provider(), created.id(), input.routeAlias(), input.model(),
                 endpoint, input.id(), null, created.status(), created.counts(), clock.instant(), attribution);
         store.saveJob(job);

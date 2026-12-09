@@ -69,7 +69,8 @@ class BatchControllerTest {
         }
 
         @Override
-        public ProviderBatch create(String providerInputFileId, String endpoint, String completionWindow) {
+        public ProviderBatch create(com.aether.gateway.core.domain.batch.BatchSubmission submission, String endpoint, String completionWindow) {
+        String providerInputFileId = submission.providerInputFileId();
             if (!uploads.containsKey(providerInputFileId)) {
                 throw new BatchProviderException(400, "unknown file");
             }
