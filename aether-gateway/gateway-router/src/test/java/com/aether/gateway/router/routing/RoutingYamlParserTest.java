@@ -232,6 +232,46 @@ class RoutingYamlParserTest {
         assertThat(provider.apiKeyEnvVar()).isEqualTo("GROQ_API_KEY");
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "openrouter, https://openrouter.ai/api/v1, OPENROUTER_API_KEY",
+            "mistral, https://api.mistral.ai/v1, MISTRAL_API_KEY",
+            "deepseek, https://api.deepseek.com, DEEPSEEK_API_KEY",
+            "xai, https://api.x.ai/v1, XAI_API_KEY",
+            "together, https://api.together.ai/v1, TOGETHER_API_KEY",
+            "groq, https://api.groq.com/openai/v1, GROQ_API_KEY",
+            "cohere, https://api.cohere.ai/compatibility/v1, COHERE_API_KEY"})
+    void anOpenAiCompatiblePresetNeedsOnlyItsTypeToGetItsBaseUrlAndApiKeyEnvVar(String type, String baseUrl, String apiKeyEnvVar) {
+        String yaml = """
+                providers:
+                  p:
+                    type: %s
+                routes: []
+                """.formatted(type);
+
+        var provider = parser.parse(yaml).providers().get("p");
+
+        assertThat(provider.baseUrl()).isEqualTo(baseUrl);
+        assertThat(provider.apiKeyEnvVar()).isEqualTo(apiKeyEnvVar);
+    }
+
+    @Test
+    void aPresetKeepsAnExplicitBaseUrlAndApiKeyEnvVar() {
+        String yaml = """
+                providers:
+                  p:
+                    type: mistral
+                    baseUrl: https://eu.example.com/v1
+                    apiKeyEnvVar: MY_KEY
+                routes: []
+                """;
+
+        var provider = parser.parse(yaml).providers().get("p");
+
+        assertThat(provider.baseUrl()).isEqualTo("https://eu.example.com/v1");
+        assertThat(provider.apiKeyEnvVar()).isEqualTo("MY_KEY");
+    }
+
     @Test
     void leavesCloudSettingsEmptyForProvidersThatAreNotCloudHosted() {
         String yaml = """

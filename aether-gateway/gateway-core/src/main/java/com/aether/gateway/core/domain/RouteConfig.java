@@ -1,5 +1,7 @@
 package com.aether.gateway.core.domain;
 
+import com.aether.gateway.core.domain.optimise.OptimisationSettings;
+
 import com.aether.gateway.core.domain.experiment.AbPolicy;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
 
@@ -9,11 +11,15 @@ import java.util.Optional;
 /**
  * F2.3: a routing.yaml route entry, model alias to an ordered provider chain, plus F4.7's optional per-route cache config.
  * Issue #28: a tiered route has no chain of its own; {@code tiering} names the cheap and strong routes it chooses between.
+ * Issue #113: {@code optimise} holds the route's opt-in cost optimisations, all off by default.
  * Issue #29: an A/B route has no chain of its own either; {@code abSplit} names the routes it splits traffic between.
  */
 public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering,
-                          Optional<AbPolicy> abSplit) {
+                          Optional<AbPolicy> abSplit, OptimisationSettings optimise) {
     public RouteConfig {
+        if (optimise == null) {
+            optimise = OptimisationSettings.OFF;
+        }
         chain = List.copyOf(chain);
         if (cache == null) {
             cache = RouteCacheConfig.DISABLED;
@@ -24,6 +30,11 @@ public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfi
         if (abSplit == null) {
             abSplit = Optional.empty();
         }
+    }
+
+    public RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering,
+                       Optional<AbPolicy> abSplit) {
+        this(alias, chain, cache, tiering, abSplit, OptimisationSettings.OFF);
     }
 
     public RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering) {
@@ -44,6 +55,11 @@ public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfi
 
     public static RouteConfig ab(String alias, AbPolicy policy) {
         return new RouteConfig(alias, List.of(), RouteCacheConfig.DISABLED, Optional.empty(), Optional.of(policy));
+    }
+
+    /** Issue #113: the same route with its opt-in {@code optimise:} block. */
+    public RouteConfig withOptimise(OptimisationSettings settings) {
+        return new RouteConfig(alias, chain, cache, tiering, abSplit, settings);
     }
 
     public boolean isChainRoute() {

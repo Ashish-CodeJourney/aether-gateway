@@ -23,7 +23,7 @@ Free and open source (MIT). Java 25 / Spring Boot 4.1.
   <a href="https://ashish-codejourney.github.io/aether-gateway/#watch"><b>▶ Watch the 70-second demo</b></a>
 </p>
 
-**[Documentation](https://ashish-codejourney.github.io/aether-gateway/)**: setup guide, usage guide, architecture decision records and design docs.
+**[Documentation](https://ashish-codejourney.github.io/aether-gateway/)**: setup guide, usage guide, [integration guides](https://ashish-codejourney.github.io/aether-gateway/docs/integrations/) for frameworks and agents, architecture decision records and design docs.
 
 ## Who it's for
 
@@ -169,6 +169,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **A/B traffic split.** Split real traffic between routes by weight, with the arm in a header, the request log and a metric. First increment: no shadow traffic or per-arm console view yet. See [A/B split](docs/usage.md#ab-traffic-split-between-routes).
 - **Policy rules.** Organisation-wide allow and deny rules on key tags, route and temperature in a hot-reloadable `policies.yaml`, with a dry-run mode. See [policy rules](docs/usage.md#policy-rules).
 - **Per-key payload limits.** Cap tool-result size and message count for long agent conversations, by rejecting or trimming old tool results. See [payload limits](docs/usage.md#payload-limits-for-long-agent-conversations).
+- **Opt-in cost optimisations.** Per route, cap output when the client sets no `max_tokens`, collapse whitespace outside code, drop duplicate system messages and compact large tool schemas; applied steps are reported in `X-Aether-Optimisations`. See [cost optimisations](docs/usage.md#cost-optimisations-output-caps-and-prompt-cleanup).
 - **Tool-result prompt-injection screening.** Rule-based screening of tool output before it reaches a provider, to flag or block. See [tool-result screening](docs/usage.md#tool-result-screening-prompt-injection).
 - **Prompt evaluation runs and promotion gate.** Store a test set per prompt, run it against a version, and block alias promotion until the version passes. See [evaluating a prompt version](docs/usage.md#evaluating-a-prompt-version-before-promoting-it).
 - **Audit export to S3.** A tamper-evident, hash-chained JSON Lines copy of the request log in any S3-compatible bucket. See [audit export](docs/usage.md#audit-export-to-object-storage).
@@ -184,7 +185,14 @@ What each provider type supports today. `400` means the gateway refuses the requ
 <!-- provider-support-matrix -->
 | Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `openai-compatible` (also `openai`, `groq`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `openai-compatible` (also `openai`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `openrouter` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `mistral` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `deepseek` | yes | yes | yes | yes | no | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `xai` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `together` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `groq` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `cohere` | yes | yes | yes | yes | yes | yes | 400 unless `high` | reads cached tokens | inline and URL | no | stub only |
 | `gemini` | yes | yes | yes | yes | yes | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
 | `vertex` (publisher `google`) | yes | yes | yes | yes | no | yes | yes | reads cached tokens | inline only | no | stub only |
 | `anthropic` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |

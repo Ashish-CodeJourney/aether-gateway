@@ -150,6 +150,12 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordOptimisation(String step, long tokensSaved) {
+        Counter.builder("aether_gateway_optimisations_applied_total").tag("step", step).register(registry).increment();
+        Counter.builder("aether_gateway_optimisation_tokens_saved_total").tag("step", step).register(registry).increment(tokensSaved);
+    }
+
+    @Override
     public void sessionRejected(String reason) {
         Counter.builder("aether_gateway_session_rejections_total").tag("reason", reason).register(registry).increment();
     }

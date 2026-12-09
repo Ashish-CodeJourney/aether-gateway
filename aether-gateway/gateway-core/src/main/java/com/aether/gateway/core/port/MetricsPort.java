@@ -46,6 +46,10 @@ public interface MetricsPort {
     default void recordPayloadTrimmed(long bytes) {
     }
 
+    /** Issue #113: one optimisation step applied to a request, with its estimated prompt tokens saved. */
+    default void recordOptimisation(String step, long tokensSaved) {
+    }
+
     /** Issue #31: prompt-injection signals found in tool results, counted per rule, with the action the key's policy took. */
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
