@@ -166,7 +166,7 @@ class ChatCompletionControllerCanaryTest {
                 .expectBody(String.class).returnResult().getResponseBody();
 
         String token = forwardedToken();
-        assertThat(forwardedSystemPrompt.get()).endsWith(SYSTEM_PROMPT);
+        assertThat(forwardedSystemPrompt.get()).startsWith(SYSTEM_PROMPT);
         assertThat(body).contains(SYSTEM_PROMPT).doesNotContain(token);
         assertThat(storedResponse()).doesNotContain(token);
         verify(metricsPort).recordCanaryLeak("chat", CanaryMode.FLAG);
