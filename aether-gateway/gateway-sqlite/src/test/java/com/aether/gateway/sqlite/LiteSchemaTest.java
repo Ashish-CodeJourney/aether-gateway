@@ -39,11 +39,25 @@ class LiteSchemaTest {
 
         SqliteDatabase upgraded = LiteSchema.open(dataDir);
         try {
-            assertThat(upgraded.schemaVersion()).isEqualTo(17);
+            assertThat(upgraded.schemaVersion()).isGreaterThanOrEqualTo(17);
             assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
                     "SELECT count(*) FROM api_key_ip_allowlist").getInt(1))).isZero();
             assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
                     "SELECT count(*) FROM provider_credential").getInt(1))).isZero();
+        } finally {
+            upgraded.close();
+        }
+    }
+
+    @Test
+    void aDatabaseAtVersion17GainsTheSpendAnomalyTableOnUpgrade(@TempDir Path dataDir) {
+        SqliteDatabase.open(dataDir, LiteSchema.MIGRATIONS.stream().filter(m -> m.version() <= 17).toList()).close();
+
+        SqliteDatabase upgraded = LiteSchema.open(dataDir);
+        try {
+            assertThat(upgraded.schemaVersion()).isGreaterThanOrEqualTo(21);
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(*) FROM api_key_spend_anomaly").getInt(1))).isZero();
         } finally {
             upgraded.close();
         }
