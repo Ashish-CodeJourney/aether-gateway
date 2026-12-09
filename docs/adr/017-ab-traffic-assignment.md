@@ -43,7 +43,9 @@ store.
   callers whose bucket crosses an arm boundary.
 - With few distinct callers the observed split can differ noticeably
   from the weights; it converges as callers grow.
-- Shadow mirroring, A/B between prompt-registry versions, the console
-  comparison view and judge scoring are later increments of issue #29.
-  Shadow calls will need their own budget and must stay off the client
-  latency path; they are deliberately not part of this decision.
+- An arm may also name a prompt-registry version (`prompt:`); the same
+  hash picks the prompt version, so a caller keeps route and prompt
+  together. Shadow mirroring and judge scoring are decided separately
+  in [ADR-027](027-shadow-traffic.md).
+- Per-arm cost, latency and error rate are totalled from the request
+  log's `ab_arm` column for `GET /admin/experiments` and the console.

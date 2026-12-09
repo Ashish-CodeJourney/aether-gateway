@@ -47,6 +47,33 @@ public class BedrockAdapter implements ProviderAdapter {
         this.clock = clock;
         this.restClient = restBuilder.build();
         this.webClient = webBuilder.build();
+        this.batches = settings.batchConfigured()
+                ? Optional.of(new BedrockBatchClient(settings, new BedrockBatchClient.Format() {
+                    @Override
+                    public String invocationType() {
+                        return null;
+                    }
+
+                    @Override
+                    public JsonNode modelInput(ChatCompletionRequest request) {
+                        return AnthropicMessages.mapper().valueToTree(AnthropicMessages.toWireRequest(request, settings.defaultMaxTokens(), false)
+                                .forHostedPlatform(PLATFORM_VERSION, false));
+                    }
+
+                    @Override
+                    public com.aether.gateway.core.domain.ChatCompletionResponse response(JsonNode modelOutput, String recordId) {
+                        return AnthropicMessages.toDomainResponse(AnthropicMessages.mapper().treeToValue(modelOutput, WireAnthropicResponse.class));
+                    }
+                }, clock, restBuilder.clone()))
+                : Optional.empty();
+    }
+
+    private final Optional<com.aether.gateway.core.port.BatchCapability> batches;
+
+    /** Issue #26: Bedrock batch inference with InvokeModel bodies, when an S3 location and service role are configured. */
+    @Override
+    public Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+        return batches;
     }
 
     @Override

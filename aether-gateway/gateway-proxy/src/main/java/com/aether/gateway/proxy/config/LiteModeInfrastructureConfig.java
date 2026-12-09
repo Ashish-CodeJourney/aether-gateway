@@ -73,6 +73,11 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.McpToolCallRateLimitPort mcpToolCallRateLimitPort() {
+        return new com.aether.gateway.quota.inmemory.InMemoryMcpToolCallRateLimiter();
+    }
+
+    @Bean
     public InMemoryIpRateLimitAdapter inMemoryIpRateLimitAdapter(
             InstantSource liteModeClock,
             @Value("${aether.security.anonymous-ip-rps-limit:5}") int anonymousIpRpsLimit,
@@ -172,6 +177,11 @@ public class LiteModeInfrastructureConfig {
         @Bean
         public InMemoryMcpToolCallLog inMemoryMcpToolCallLog(@Value("${aether.lite.mcp-tool-calls.capacity:10000}") int capacity) {
             return new InMemoryMcpToolCallLog(capacity);
+        }
+
+        @Bean
+        public com.aether.gateway.observability.inmemory.InMemoryShadowRecordStore inMemoryShadowRecordStore() {
+            return new com.aether.gateway.observability.inmemory.InMemoryShadowRecordStore(10_000);
         }
 
         @Bean
@@ -278,6 +288,11 @@ public class LiteModeInfrastructureConfig {
         @Bean
         public SqliteMcpToolCallLog sqliteMcpToolCallLog(SqliteDatabase liteDatabase) {
             return new SqliteMcpToolCallLog(liteDatabase);
+        }
+
+        @Bean
+        public com.aether.gateway.observability.sqlite.SqliteShadowRecordStore sqliteShadowRecordStore(SqliteDatabase liteDatabase) {
+            return new com.aether.gateway.observability.sqlite.SqliteShadowRecordStore(liteDatabase);
         }
 
         @Bean

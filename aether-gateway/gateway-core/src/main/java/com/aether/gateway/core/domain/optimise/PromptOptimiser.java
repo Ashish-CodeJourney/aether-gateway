@@ -78,7 +78,7 @@ public final class PromptOptimiser {
     private static ChatCompletionRequest copy(
             ChatCompletionRequest r, List<ChatMessage> messages, List<String> tools, GenerationOptions options) {
         return new ChatCompletionRequest(r.model(), messages, r.stream(), r.temperature(), tools, r.toolChoice(), r.thinking(),
-                options, r.responseFormat(), r.attribution(), r.toolResultFlags());
+                options, r.responseFormat(), r.attribution(), r.toolResultFlags(), r.cacheTemplate());
     }
 
     private static ChatCompletionRequest collapseWhitespace(ChatCompletionRequest request) {

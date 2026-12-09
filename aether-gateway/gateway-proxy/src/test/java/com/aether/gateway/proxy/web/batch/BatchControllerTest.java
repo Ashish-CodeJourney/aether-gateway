@@ -8,7 +8,18 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.BreakerState;
+import com.aether.gateway.core.domain.ChatCompletionChoice;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ProviderBreakerStatus;
+import com.aether.gateway.core.domain.TokenEstimator;
+import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.domain.batch.BatchCounts;
+import com.aether.gateway.core.domain.batch.BatchOutcome;
+import com.aether.gateway.core.domain.batch.BatchRequest;
+import com.aether.gateway.core.domain.batch.BatchSubmission;
+import com.aether.gateway.core.port.BreakerStatusUseCase;
 import com.aether.gateway.core.domain.batch.BatchProviderException;
 import com.aether.gateway.core.domain.batch.BatchResults;
 import com.aether.gateway.core.domain.batch.ProviderBatch;
@@ -43,6 +54,8 @@ class BatchControllerTest {
     private static final String OTHER_RAW_KEY = "ak_live_other";
     private static final String KEY_ID = "11111111-1111-1111-1111-111111111111";
     private static final String OTHER_KEY_ID = "22222222-2222-2222-2222-222222222222";
+    private static final String SMALL_RAW_KEY = "ak_live_small";
+    private static final String SMALL_KEY_ID = "33333333-3333-3333-3333-333333333333";
     private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
 
     private static final String INPUT = """
@@ -60,6 +73,9 @@ class BatchControllerTest {
         private final Map<String, String> uploads = new ConcurrentHashMap<>();
         private final List<String> cancelled = new CopyOnWriteArrayList<>();
         private int results;
+        private volatile String finalStatus = "completed";
+        private volatile String errorFile;
+        private volatile String output = OUTPUT;
 
         @Override
         public String uploadInput(byte[] jsonl) {
@@ -69,7 +85,8 @@ class BatchControllerTest {
         }
 
         @Override
-        public ProviderBatch create(String providerInputFileId, String endpoint, String completionWindow) {
+        public ProviderBatch create(BatchSubmission submission, String endpoint, String completionWindow) {
+        String providerInputFileId = submission.providerInputFileId();
             if (!uploads.containsKey(providerInputFileId)) {
                 throw new BatchProviderException(400, "unknown file");
             }
@@ -78,7 +95,9 @@ class BatchControllerTest {
 
         @Override
         public ProviderBatch retrieve(String providerBatchId) {
-            return new ProviderBatch(providerBatchId, "completed", "file-up-out", new BatchCounts(2, 2, 0));
+            return "completed".equals(finalStatus)
+                    ? new ProviderBatch(providerBatchId, "completed", "file-up-out", new BatchCounts(2, 2, 0), errorFile)
+                    : new ProviderBatch(providerBatchId, finalStatus, null, new BatchCounts(2, 0, 2));
         }
 
         @Override
@@ -90,7 +109,7 @@ class BatchControllerTest {
         @Override
         public synchronized BatchResults results(String providerOutputFileId) {
             results++;
-            return new BatchResults(OUTPUT.getBytes(StandardCharsets.UTF_8), 1_000_000, 500_000);
+            return new BatchResults(output.getBytes(StandardCharsets.UTF_8), 1_000_000, 500_000);
         }
     }
 
@@ -135,7 +154,62 @@ class BatchControllerTest {
     private record Reconciled(String keyId, String requestId, long tokens) {
     }
 
-    private record Fixture(WebTestClient client, StubBatches batches, List<RequestLogEntry> requestLog, List<Reconciled> quota) {
+    private record Reserved(String keyId, String requestId, long tokens) {
+    }
+
+    private record Fixture(WebTestClient client, StubBatches batches, List<RequestLogEntry> requestLog, List<Reconciled> quota,
+                           List<Reserved> reserved, BatchController controller, NativeBatches nativeBatches) {
+    }
+
+    /** A provider with no file API: it takes domain requests at creation and answers per-line outcomes. */
+    private static final class NativeBatches implements BatchCapability {
+        private final List<BatchRequest> received = new CopyOnWriteArrayList<>();
+        private volatile String status = "in_progress";
+
+        @Override
+        public boolean storesInput() {
+            return false;
+        }
+
+        @Override
+        public ProviderBatch create(BatchSubmission submission, String endpoint, String completionWindow) {
+            received.addAll(submission.requests());
+            return new ProviderBatch("msgbatch_1", "in_progress", null, new BatchCounts(submission.requests().size(), 0, 0));
+        }
+
+        @Override
+        public ProviderBatch retrieve(String providerBatchId) {
+            return "completed".equals(status)
+                    ? new ProviderBatch(providerBatchId, "completed", providerBatchId, new BatchCounts(2, 1, 1))
+                    : new ProviderBatch(providerBatchId, status, null, new BatchCounts(2, 0, 0));
+        }
+
+        @Override
+        public ProviderBatch cancel(String providerBatchId) {
+            return new ProviderBatch(providerBatchId, "cancelling", null, new BatchCounts(2, 0, 0));
+        }
+
+        @Override
+        public BatchResults results(String providerOutputFileId) {
+            var response = new ChatCompletionResponse("msg_1", "chat.completion", NOW.getEpochSecond(), "claude-haiku",
+                    List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "hello"), "stop")), Usage.of(10, 5));
+            return BatchResults.of(List.of(
+                    BatchOutcome.succeeded("a", response),
+                    BatchOutcome.failed("b", 400, "invalid_request", "too long")));
+        }
+    }
+
+    private static final ThreadLocal<InMemoryBatchStore> STORE = ThreadLocal.withInitial(InMemoryBatchStore::new);
+
+    @org.junit.jupiter.api.BeforeEach
+    void freshStore() {
+        STORE.set(new InMemoryBatchStore());
+    }
+
+    /** Each reading is a second after the last, so batches created in turn have distinct, ordered creation times. */
+    private static InstantSource ticking() {
+        var ticks = new java.util.concurrent.atomic.AtomicLong();
+        return () -> NOW.plusSeconds(ticks.getAndIncrement());
     }
 
     private static Fixture fixture() {
@@ -151,12 +225,18 @@ class BatchControllerTest {
                                    com.aether.gateway.core.port.CustomerBudgetStorePort budgets,
                                    com.aether.gateway.core.port.CustomerSpendPort spend) {
         var batches = new StubBatches();
+        var nativeBatches = new NativeBatches();
         Map<String, ProviderAdapter> adapters = Map.of(
                 "no-batches", new StubAdapter("no-batches", Optional.empty()),
-                "openai", new StubAdapter("openai", Optional.of(batches)));
+                "openai", new StubAdapter("openai", Optional.of(batches)),
+                "broken", new StubAdapter("broken", Optional.of(batches)),
+                "anthropic", new StubAdapter("anthropic", Optional.of(nativeBatches)));
         Map<String, RouteConfig> routes = Map.of(
                 "gpt", new RouteConfig("gpt", List.of(new ChainMember("no-batches", "local-model", null),
                         new ChainMember("openai", "gpt-4o-mini", null))),
+                "guarded", new RouteConfig("guarded", List.of(new ChainMember("broken", "broken-model", null),
+                        new ChainMember("openai", "gpt-4o-mini", null))),
+                "claude", new RouteConfig("claude", List.of(new ChainMember("anthropic", "claude-haiku", null))),
                 "local", new RouteConfig("local", List.of(new ChainMember("no-batches", "local-model", null))));
         RoutingSource routing = new RoutingSource() {
             @Override
@@ -176,10 +256,15 @@ class BatchControllerTest {
         };
         List<RequestLogEntry> requestLog = new CopyOnWriteArrayList<>();
         List<Reconciled> quota = new CopyOnWriteArrayList<>();
+        List<Reserved> reserved = new CopyOnWriteArrayList<>();
         QuotaPort quotaPort = new QuotaPort() {
             @Override
             public QuotaDecision checkAndReserve(ApiKeyContext key, String requestId, long estimatedTokens) {
-                throw new UnsupportedOperationException();
+                if (key.monthlyTokenBudget() != null && estimatedTokens > key.monthlyTokenBudget()) {
+                    return new QuotaDecision.Rejected("budget_exceeded", key.monthlyTokenBudget());
+                }
+                reserved.add(new Reserved(key.keyId(), requestId, estimatedTokens));
+                return new QuotaDecision.Allowed(requestId, 0, false);
             }
 
             @Override
@@ -193,16 +278,32 @@ class BatchControllerTest {
         };
         Map<String, ApiKeyContext> keys = Map.of(
                 RAW_KEY, new ApiKeyContext(KEY_ID, null, null, null),
-                OTHER_RAW_KEY, new ApiKeyContext(OTHER_KEY_ID, null, null, null));
+                OTHER_RAW_KEY, new ApiKeyContext(OTHER_KEY_ID, null, null, null),
+                SMALL_RAW_KEY, new ApiKeyContext(SMALL_KEY_ID, null, null, 150L));
         var pricing = new ModelPricing("openai", "gpt-4o-mini", new BigDecimal("1.00"), new BigDecimal("2.00"));
         var controller = new BatchController(
-                raw -> Optional.ofNullable(keys.get(raw)), routing, new InMemoryBatchStore(),
+                raw -> Optional.ofNullable(keys.get(raw)), routing, STORE.get(),
                 (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
-                quotaPort, requestLog::add, InstantSource.fixed(NOW), Schedulers.immediate());
+                quotaPort, requestLog::add, ticking(), Schedulers.immediate());
         controller.setIpAllowlist(ipAllowlist);
         controller.setCustomerBudgetStore(budgets);
         controller.setCustomerSpend(spend);
-        return new Fixture(WebTestClient.bindToController(controller).build(), batches, requestLog, quota);
+        controller.setTokenEstimator(new TokenEstimator(100));
+        controller.setBreakerStatus(new BreakerStatusUseCase() {
+            @Override
+            public List<ProviderBreakerStatus> allStatuses() {
+                return List.of();
+            }
+
+            @Override
+            public Optional<ProviderBreakerStatus> statusFor(String provider) {
+                return "broken".equals(provider)
+                        ? Optional.of(new ProviderBreakerStatus("broken", "broken-model", BreakerState.OPEN))
+                        : Optional.empty();
+            }
+        });
+        return new Fixture(WebTestClient.bindToController(controller).build(), batches, requestLog, quota, reserved, controller,
+                nativeBatches);
     }
 
     private static WebTestClient.ResponseSpec upload(Fixture fixture, String rawKey, String jsonl) {
@@ -367,7 +468,10 @@ class BatchControllerTest {
             assertThat(entry.status()).isEqualTo("OK");
             assertThat(entry.cacheOutcome()).isEqualTo("BYPASS");
         });
-        assertThat(fixture.quota()).containsExactly(new Reconciled(KEY_ID, "batch:" + outputFileId, 1_500_000));
+        assertThat(fixture.reserved()).containsExactly(new Reserved(KEY_ID, "batch:" + batchId, 202));
+        assertThat(fixture.quota()).containsExactly(
+                new Reconciled(KEY_ID, "batch:" + batchId, 202),
+                new Reconciled(KEY_ID, "batch-settle:" + batchId, 1_500_000 - 202));
     }
 
     @Test
@@ -375,9 +479,10 @@ class BatchControllerTest {
         var fixture = fixture();
         String outputFileId = outputFileId(fixture, createdBatchId(fixture));
 
+        int readBySettlement = fixture.batches().results;
+
         get(fixture, OTHER_RAW_KEY, "/v1/files/" + outputFileId + "/content").expectStatus().isNotFound();
-        assertThat(fixture.batches().results).isZero();
-        assertThat(fixture.requestLog()).isEmpty();
+        assertThat(fixture.batches().results).isEqualTo(readBySettlement);
     }
 
     @Test
@@ -446,5 +551,230 @@ class BatchControllerTest {
 
         createAttributedBatch(fixture, uploadedFileId(fixture), "not valid!").expectStatus().isBadRequest()
                 .expectBody().jsonPath("$.title").isEqualTo("invalid_attribution");
+    }
+
+    @Test
+    void aBatchWhoseEstimateExceedsTheRemainingBudgetIsRefusedWhenCreated() {
+        var fixture = fixture();
+        String fileId = upload(fixture, SMALL_RAW_KEY, INPUT).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        createBatch(fixture, SMALL_RAW_KEY, fileId).expectStatus().isEqualTo(429)
+                .expectBody().jsonPath("$.title").isEqualTo("budget_exceeded");
+        assertThat(fixture.reserved()).isEmpty();
+    }
+
+    @Test
+    void aBatchThatEndsWithoutResultsGivesItsReservationBack() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+        fixture.batches().finalStatus = "failed";
+
+        get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("failed");
+        get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk();
+
+        assertThat(fixture.quota()).containsExactly(
+                new Reconciled(KEY_ID, "batch:" + batchId, 202),
+                new Reconciled(KEY_ID, "batch-settle:" + batchId, -202));
+        assertThat(fixture.requestLog()).isEmpty();
+    }
+
+    @Test
+    void theBackgroundPollerSettlesAFinishedBatchNobodyAskedAbout() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+
+        assertThat(fixture.controller().pollUnsettled(10)).isEqualTo(1);
+        assertThat(fixture.controller().pollUnsettled(10)).isZero();
+
+        assertThat(fixture.requestLog()).singleElement().satisfies(entry -> assertThat(entry.traceId()).isEqualTo(batchId));
+        get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("completed");
+        assertThat(fixture.requestLog()).hasSize(1);
+    }
+
+    @Test
+    void theProvidersErrorFileIsRelayedUnderAGatewayId() {
+        var fixture = fixture();
+        fixture.batches().errorFile = "file-up-err";
+        String batchId = createdBatchId(fixture);
+
+        String errorFileId = get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("error_file_id").toString();
+
+        assertThat(errorFileId).startsWith("file-").isNotEqualTo("file-up-err");
+        get(fixture, RAW_KEY, "/v1/files/" + errorFileId + "/content").expectStatus().isOk();
+        get(fixture, OTHER_RAW_KEY, "/v1/files/" + errorFileId + "/content").expectStatus().isNotFound();
+        assertThat(fixture.requestLog()).hasSize(1);
+    }
+
+    @Test
+    void aKeysBatchesAreListedNewestFirstInOpenAiShape() {
+        var fixture = fixture();
+        String first = createdBatchId(fixture);
+        createdBatchId(fixture);
+
+        get(fixture, RAW_KEY, "/v1/batches?limit=1").expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.object").isEqualTo("list")
+                .jsonPath("$.data.length()").isEqualTo(1)
+                .jsonPath("$.has_more").isEqualTo(true);
+        get(fixture, RAW_KEY, "/v1/batches").expectStatus().isOk()
+                .expectBody().jsonPath("$.data.length()").isEqualTo(2)
+                .jsonPath("$.data[1].id").isEqualTo(first);
+        get(fixture, OTHER_RAW_KEY, "/v1/batches").expectStatus().isOk()
+                .expectBody().jsonPath("$.data.length()").isEqualTo(0);
+    }
+
+    @Test
+    void aProviderWhoseBreakerIsOpenIsSkippedWhenChoosingWhereABatchRuns() {
+        var fixture = fixture();
+
+        upload(fixture, RAW_KEY, INPUT.replace("\"gpt\"", "\"guarded\"")).expectStatus().isOk();
+
+        assertThat(fixture.batches().uploads.get("file-up-0")).contains("\"model\":\"gpt-4o-mini\"");
+    }
+
+    @Test
+    void aProviderWithoutAFileApiGetsTheLinesAsRequestsAndItsResultsComeBackInOpenAiFormat() {
+        var fixture = fixture();
+        String fileId = upload(fixture, RAW_KEY, INPUT.replace("\"gpt\"", "\"claude\"")).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        String batchId = createBatch(fixture, RAW_KEY, fileId).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        assertThat(fixture.nativeBatches().received).extracting(BatchRequest::customId).containsExactly("a", "b");
+        assertThat(fixture.nativeBatches().received.getFirst().request().model()).isEqualTo("claude-haiku");
+        assertThat(fixture.nativeBatches().received.getFirst().request().messages().getFirst().content()).isEqualTo("hi");
+
+        fixture.nativeBatches().status = "completed";
+        String outputFileId = outputFileId(fixture, batchId);
+        String output = get(fixture, RAW_KEY, "/v1/files/" + outputFileId + "/content").expectStatus().isOk()
+                .expectBody(String.class).returnResult().getResponseBody();
+
+        List<String> lines = output.lines().toList();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0)).contains("\"custom_id\":\"a\"", "\"status_code\":200", "\"content\":\"hello\"",
+                "\"prompt_tokens\":10", "\"error\":null");
+        assertThat(lines.get(1)).contains("\"custom_id\":\"b\"", "\"response\":null", "\"code\":\"invalid_request\"",
+                "\"message\":\"too long\"");
+        assertThat(fixture.requestLog()).singleElement().satisfies(entry -> {
+            assertThat(entry.provider()).isEqualTo("anthropic");
+            assertThat(entry.inputTokens()).isEqualTo(10);
+            assertThat(entry.outputTokens()).isEqualTo(5);
+        });
+    }
+
+    private static final String ANTHROPIC_BATCH = """
+            {"requests":[
+              {"custom_id":"a","params":{"model":"gpt","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}},
+              {"custom_id":"b","params":{"model":"gpt","max_tokens":50,"messages":[{"role":"user","content":"yo"}]}}
+            ]}
+            """;
+
+    private static WebTestClient.ResponseSpec createAnthropicBatch(Fixture fixture, String body) {
+        return fixture.client().post().uri("/v1/messages/batches")
+                .header("x-api-key", RAW_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchange();
+    }
+
+    @Test
+    void anAnthropicMessageBatchIsAcceptedWithAnXApiKeyAndAnsweredInAnthropicShape() {
+        var fixture = fixture();
+
+        createAnthropicBatch(fixture, ANTHROPIC_BATCH).expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("message_batch")
+                .jsonPath("$.id").value(id -> assertThat(id.toString()).startsWith("batch_"))
+                .jsonPath("$.processing_status").isEqualTo("in_progress")
+                .jsonPath("$.request_counts.processing").isEqualTo(2);
+
+        String sent = fixture.batches().uploads.get("file-up-0");
+        assertThat(sent.lines()).hasSize(2);
+        assertThat(sent).contains("\"custom_id\":\"a\"", "\"model\":\"gpt-4o-mini\"", "\"max_tokens\":50", "\"content\":\"hi\"");
+    }
+
+    @Test
+    void anEndedAnthropicMessageBatchReportsItsResultsInAnthropicFormat() {
+        var fixture = fixture();
+        String batchId = createAnthropicBatch(fixture, ANTHROPIC_BATCH.replace("\"gpt\"", "\"claude\"")).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        fixture.nativeBatches().status = "completed";
+
+        fixture.client().get().uri("/v1/messages/batches/" + batchId).header("x-api-key", RAW_KEY).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.processing_status").isEqualTo("ended")
+                .jsonPath("$.request_counts.succeeded").isEqualTo(1)
+                .jsonPath("$.request_counts.errored").isEqualTo(1)
+                .jsonPath("$.results_url").isEqualTo("/v1/messages/batches/" + batchId + "/results");
+
+        String results = fixture.client().get().uri("/v1/messages/batches/" + batchId + "/results").header("x-api-key", RAW_KEY)
+                .exchange().expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+
+        List<String> lines = results.lines().toList();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0)).contains("\"custom_id\":\"a\"", "\"type\":\"succeeded\"", "\"type\":\"message\"", "\"text\":\"hello\"");
+        assertThat(lines.get(1)).contains("\"custom_id\":\"b\"", "\"type\":\"errored\"", "\"message\":\"too long\"");
+        assertThat(fixture.requestLog()).hasSize(1);
+    }
+
+    @Test
+    void anotherKeyCannotSeeOrCancelAnAnthropicMessageBatch() {
+        var fixture = fixture();
+        String batchId = createAnthropicBatch(fixture, ANTHROPIC_BATCH).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        fixture.client().get().uri("/v1/messages/batches/" + batchId).header("x-api-key", OTHER_RAW_KEY).exchange()
+                .expectStatus().isNotFound();
+        fixture.client().post().uri("/v1/messages/batches/" + batchId + "/cancel").header("x-api-key", OTHER_RAW_KEY).exchange()
+                .expectStatus().isNotFound();
+        fixture.client().post().uri("/v1/messages/batches/" + batchId + "/cancel").header("x-api-key", RAW_KEY).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.processing_status").isEqualTo("canceling");
+        fixture.client().get().uri("/v1/messages/batches").header("x-api-key", RAW_KEY).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.data.length()").isEqualTo(1)
+                .jsonPath("$.data[0].type").isEqualTo("message_batch");
+    }
+
+    @Test
+    void anAnthropicMessageBatchWithoutRequestsIsRefused() {
+        var fixture = fixture();
+
+        createAnthropicBatch(fixture, "{\"requests\":[]}").expectStatus().isBadRequest();
+    }
+
+    @Test
+    void aSettledBatchRecordsItsUsageAndCostForOperators() {
+        var fixture = fixture();
+        String batchId = createdBatchId(fixture);
+
+        fixture.controller().pollUnsettled(10);
+
+        assertThat(STORE.get().usage(batchId)).get().satisfies(usage -> {
+            assertThat(usage.inputTokens()).isEqualTo(1_000_000);
+            assertThat(usage.outputTokens()).isEqualTo(500_000);
+            assertThat(usage.costUsd()).isEqualByComparingTo("1.00");
+        });
+    }
+
+    @Test
+    void anAnthropicMessageBatchOnAnOpenAiProviderReportsItsResultsInAnthropicFormat() {
+        var fixture = fixture();
+        fixture.batches().output = """
+                {"id":"r1","custom_id":"a","response":{"status_code":200,"request_id":"q1","body":{"object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"mock batch reply"}}],"usage":{"prompt_tokens":10,"completion_tokens":12,"total_tokens":22}}},"error":null}
+                """;
+        String batchId = createAnthropicBatch(fixture, ANTHROPIC_BATCH).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        fixture.client().get().uri("/v1/messages/batches/" + batchId).header("x-api-key", RAW_KEY).exchange().expectStatus().isOk();
+
+        String results = fixture.client().get().uri("/v1/messages/batches/" + batchId + "/results").header("x-api-key", RAW_KEY)
+                .exchange().expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+
+        assertThat(results).contains("\"type\":\"succeeded\"", "\"text\":\"mock batch reply\"");
     }
 }

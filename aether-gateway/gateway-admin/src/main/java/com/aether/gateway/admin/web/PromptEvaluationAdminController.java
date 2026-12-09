@@ -3,9 +3,12 @@ package com.aether.gateway.admin.web;
 import com.aether.gateway.core.domain.eval.EvalRunRequest;
 import com.aether.gateway.core.domain.eval.Evaluator;
 import com.aether.gateway.core.port.EvaluationStorePort;
+import com.aether.gateway.core.domain.eval.Expectation;
 import com.aether.gateway.core.port.EvaluationTargetPort;
+import com.aether.gateway.core.port.JudgePort;
 import com.aether.gateway.core.port.PromptRegistryPort;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,14 +30,19 @@ public class PromptEvaluationAdminController {
     private final PromptRegistryPort prompts;
     private final EvaluationStorePort store;
     private final EvaluationTargetPort target;
+    private final JudgePort judge;
+    private final String defaultJudgeModel;
     private final InstantSource clock;
     private final Scheduler virtualThreadScheduler;
 
     public PromptEvaluationAdminController(PromptRegistryPort prompts, EvaluationStorePort store, EvaluationTargetPort target,
+                                           JudgePort judge, @Value("${aether.evaluation.judge-model:}") String defaultJudgeModel,
                                            @Qualifier("gatewayClock") InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
         this.prompts = prompts;
         this.store = store;
         this.target = target;
+        this.judge = judge;
+        this.defaultJudgeModel = defaultJudgeModel;
         this.clock = gatewayClock;
         this.virtualThreadScheduler = virtualThreadScheduler;
     }
@@ -62,7 +70,8 @@ public class PromptEvaluationAdminController {
     public Mono<ResponseEntity<Object>> evaluate(
             @PathVariable("name") String name, @PathVariable("version") int version, @RequestBody EvaluateRequestDto request) {
         return Mono.fromCallable(() -> {
-                    var runRequest = new EvalRunRequest(name, version, request.model(), request.minScore() == null ? 1.0 : request.minScore());
+                    var runRequest = new EvalRunRequest(name, version, request.model(), request.minScore() == null ? 1.0 : request.minScore(),
+                            request.judgeModel() == null || request.judgeModel().isBlank() ? defaultJudgeModel : request.judgeModel());
                     if (prompts.findByNameAndVersion(name, version).isEmpty()) {
                         return problem(HttpStatus.NOT_FOUND, "prompt_not_found", "prompt " + name + "@" + version + " does not exist");
                     }
@@ -70,7 +79,11 @@ public class PromptEvaluationAdminController {
                     if (cases.isEmpty()) {
                         return problem(HttpStatus.CONFLICT, "evaluation_cases_missing", "prompt " + name + " has no evaluation cases");
                     }
-                    var run = Evaluator.run(runRequest, cases, target, UUID.randomUUID().toString(), clock.instant());
+                    if (runRequest.judgeModel() == null && cases.stream().anyMatch(c -> c.expectation() instanceof Expectation.Judge)) {
+                        return problem(HttpStatus.BAD_REQUEST, "invalid_request",
+                                "prompt " + name + " has judge cases but no judge model: set aether.evaluation.judge-model or pass judge_model");
+                    }
+                    var run = Evaluator.run(runRequest, cases, target, judge, UUID.randomUUID().toString(), clock.instant());
                     store.saveRun(run);
                     return ResponseEntity.status(HttpStatus.CREATED).body((Object) EvalRunDto.from(run));
                 })

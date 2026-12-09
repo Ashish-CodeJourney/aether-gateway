@@ -233,6 +233,23 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordShadow(String routeAlias, String outcome) {
+        Counter.builder("aether_gateway_shadow_requests_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .tag("outcome", nullToUnknown(outcome))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void recordShadowCost(String routeAlias, double costUsd) {
+        Counter.builder("aether_gateway_shadow_cost_usd_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .register(registry)
+                .increment(costUsd);
+    }
+
+    @Override
     public void recordAbAssignment(String routeAlias, String arm) {
         Counter.builder("aether_gateway_ab_assignments_total")
                 .tag("route", nullToUnknown(routeAlias))
@@ -251,5 +268,29 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .tag("feature", nullToUnknown(featureId))
                 .register(registry)
                 .increment(costUsd);
+    }
+
+    @Override
+    public void recordBatchCreated(String provider) {
+        Counter.builder("aether_gateway_batches_created_total")
+                .tag("provider", nullToUnknown(provider))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void recordBatchSettled(String provider, String status, long inputTokens, long outputTokens, double costUsd) {
+        String providerTag = nullToUnknown(provider);
+        Counter.builder("aether_gateway_batches_settled_total")
+                .tag("provider", providerTag)
+                .tag("status", nullToUnknown(status))
+                .register(registry)
+                .increment();
+        Counter.builder("aether_gateway_batch_tokens_total").tag("provider", providerTag).tag("direction", "input")
+                .register(registry).increment(inputTokens);
+        Counter.builder("aether_gateway_batch_tokens_total").tag("provider", providerTag).tag("direction", "output")
+                .register(registry).increment(outputTokens);
+        Counter.builder("aether_gateway_batch_cost_usd_total").tag("provider", providerTag)
+                .register(registry).increment(costUsd);
     }
 }

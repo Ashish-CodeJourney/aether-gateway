@@ -22,7 +22,9 @@ final class CloudProviderDefaults {
                     (String) providerMap.getOrDefault("awsSessionTokenEnvVar", "AWS_SESSION_TOKEN"),
                     null,
                     null,
-                    credentialsMode(providerName, providerMap));
+                    credentialsMode(providerName, providerMap),
+                    (String) providerMap.get("batchStorageUri"),
+                    (String) providerMap.get("batchRoleArn"));
             case "vertex" -> new CloudSettings(
                     required(providerName, providerMap, "region"),
                     required(providerName, providerMap, "project"),
@@ -31,7 +33,8 @@ final class CloudProviderDefaults {
                     null,
                     (String) providerMap.get("serviceAccountEnvVar"),
                     vertexPublisher(providerName, providerMap),
-                    credentialsMode(providerName, providerMap));
+                    credentialsMode(providerName, providerMap),
+                    (String) providerMap.get("batchBucket"));
             default -> CloudSettings.NONE;
         };
     }

@@ -163,6 +163,12 @@ public final class AcceptanceEnvironment {
         // ANONYMOUS_NAMESPACE convention above), so the suite opts back
         // in explicitly rather than silently relying on the default.
         gatewayEnv.put("AETHER_SECURITY_ALLOW_ANONYMOUS", "true");
+        gatewayEnv.put("AETHER_MCP_ALLOWED_INTERNAL_HOSTS", "localhost");
+        // Issue #33: audit records go to an in-process OTLP logs endpoint,
+        // with body capture off for every key.
+        gatewayEnv.put("AETHER_AUDIT_ENABLED", "true");
+        gatewayEnv.put("AETHER_AUDIT_SINK", "otlp");
+        gatewayEnv.put("AETHER_AUDIT_OTLP_ENDPOINT", AuditLogReceiver.start());
         gatewayProcess = startJar(System.getProperty("gateway.proxy.jar"), gatewayEnv);
         waitForHealthy(gatewayBaseUrl());
 
@@ -173,6 +179,7 @@ public final class AcceptanceEnvironment {
         if (gatewayProcess != null) {
             gatewayProcess.destroy();
         }
+        AuditLogReceiver.stop();
         if (mockPrimaryProcess != null) {
             mockPrimaryProcess.destroy();
         }
@@ -409,6 +416,27 @@ public final class AcceptanceEnvironment {
                     arms:
                       - { name: control, route: ab-control, weight: 50 }
                       - { name: candidate, route: ab-candidate, weight: 50 }
+                  - alias: prompt-ab
+                    strategy: ab
+                    sticky: session
+                    arms:
+                      - { name: control, route: ab-control, weight: 50, prompt: 1 }
+                      - { name: candidate, route: ab-control, weight: 50, prompt: 2 }
+                  - alias: shadow-tenth
+                    chain:
+                      - provider: mock-fallback
+                        model: mock-shadow
+                    shadow: { route: ab-candidate, percent: 10, daily_budget_usd: 100 }
+                  - alias: shadow-judged
+                    chain:
+                      - provider: mock-fallback
+                        model: mock-shadow
+                    shadow: { route: ab-candidate, percent: 100, daily_budget_usd: 100, judge: ab-control }
+                  - alias: shadow-no-budget
+                    chain:
+                      - provider: mock-fallback
+                        model: mock-shadow
+                    shadow: { route: ab-candidate, percent: 100, daily_budget_usd: 0 }
                   - alias: mock-lenient-cache
                     chain:
                       - provider: mock-primary

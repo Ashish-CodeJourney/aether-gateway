@@ -43,6 +43,14 @@ public interface MetricsPort {
     }
 
     /** Issue #29: one request assigned to an arm of an A/B route. */
+    /** Issue #29: a shadow mirror's outcome for a route: ok, error, skipped_budget or dropped. */
+    default void recordShadow(String routeAlias, String outcome) {
+    }
+
+    /** Issue #29: spend on a route's shadow (candidate plus judge) calls, charged to its shadow budget. */
+    default void recordShadowCost(String routeAlias, double costUsd) {
+    }
+
     default void recordAbAssignment(String routeAlias, String arm) {
     }
 
@@ -80,5 +88,13 @@ public interface MetricsPort {
 
     /** Issue #32: a policy rule matched a request; outcome is deny, would_deny or force. */
     default void recordPolicyMatch(String ruleId, String outcome) {
+    }
+
+    /** Issue #26: a batch was submitted to {@code provider}. */
+    default void recordBatchCreated(String provider) {
+    }
+
+    /** Issue #26: a batch ended with {@code status} and was settled against the key's budget with its usage and batch-priced cost. */
+    default void recordBatchSettled(String provider, String status, long inputTokens, long outputTokens, double costUsd) {
     }
 }

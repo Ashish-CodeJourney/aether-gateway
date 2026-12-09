@@ -206,6 +206,43 @@ class CacheAdapterIntegrationTest {
         assertThat(hit.similarity()).isGreaterThanOrEqualTo(0.5);
     }
 
+    private ChatCompletionRequest templatedRequest(int version, String question) {
+        return new ChatCompletionRequest("mock", List.of(
+                new ChatMessage("system", "You are the Acme support assistant. Be concise, polite and accurate. " + question),
+                new ChatMessage("user", question)), false)
+                .withCacheTemplate(com.aether.gateway.core.domain.CacheTemplate.registered("support", version, java.util.Map.of("question", question)));
+    }
+
+    @Test
+    void aTemplatedRequestMatchesSemanticallyOnItsVariablesOnly() {
+        String namespace = "ns-" + UUID.randomUUID();
+        cacheAdapter.store(namespace, templatedRequest(3, "What's the capital of France?"), "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        CacheDecision decision = cacheAdapter.lookup(namespace, templatedRequest(3, "Can you tell me France's capital city?"), SEMANTIC, false);
+
+        assertThat(decision).isInstanceOf(CacheDecision.SemanticHit.class);
+    }
+
+    @Test
+    void aNewTemplateVersionNeverServesAnAnswerCachedUnderTheOldOne() {
+        String namespace = "ns-" + UUID.randomUUID();
+        cacheAdapter.store(namespace, templatedRequest(3, "What's the capital of France?"), "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        assertThat(cacheAdapter.lookup(namespace, templatedRequest(4, "What's the capital of France?"), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.Miss.class);
+        assertThat(cacheAdapter.lookup(namespace, templatedRequest(4, "Can you tell me France's capital city?"), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.Miss.class);
+    }
+
+    @Test
+    void anUntemplatedRequestNeverSemanticallyMatchesATemplatedEntry() {
+        String namespace = "ns-" + UUID.randomUUID();
+        cacheAdapter.store(namespace, templatedRequest(3, "What's the capital of France?"), "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        assertThat(cacheAdapter.lookup(namespace, requestFor("question: What's the capital of France?"), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.Miss.class);
+    }
+
     private ChatCompletionRequest thinkingRequestFor(String content) {
         return new ChatCompletionRequest("mock", List.of(new ChatMessage("user", content)), false, null, List.of(), null,
                 new com.aether.gateway.core.domain.ThinkingConfig(2048));

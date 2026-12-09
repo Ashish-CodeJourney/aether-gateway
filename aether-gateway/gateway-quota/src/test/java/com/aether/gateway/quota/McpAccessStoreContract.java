@@ -82,4 +82,17 @@ public abstract class McpAccessStoreContract {
 
         assertThat(store().access().mcpAccessFor(keyId)).isEmpty();
     }
+
+    @Test
+    void aToolCallRateLimitRoundTripsAndCanBeCleared() {
+        String keyId = newKeyId();
+        var limited = new McpAccessPolicy(Map.of("github", Set.of("*"))).withToolCallsPerMinute(12);
+
+        store().access().updateMcpAccess(keyId, limited);
+        assertThat(store().access().mcpAccessFor(keyId)).contains(limited);
+
+        var unlimited = new McpAccessPolicy(Map.of("github", Set.of("*")));
+        store().access().updateMcpAccess(keyId, unlimited);
+        assertThat(store().access().mcpAccessFor(keyId)).contains(unlimited);
+    }
 }

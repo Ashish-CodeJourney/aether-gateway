@@ -33,25 +33,25 @@ A stream is billed at the token usage the provider reports when it finishes (Ant
 What each provider type (the `type:` of a provider in `routing.yaml`) does with each gateway feature today. `yes` means the gateway translates the feature to that provider. `400` means the gateway refuses the request with that status before calling the provider (and does not fail over, since a 400 ends the chain walk). `no` means the feature is not available there, and the request is answered without it.
 
 <!-- provider-support-matrix -->
-| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
-| `openrouter` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `mistral` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
-| `cohere` | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
-| `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
-| `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
-| `vertex` (publisher `anthropic`)[^vertex-default] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no (gateway estimate) | `cache_control` markers; reads and writes | no[^platform-ids] | service account or ADC | stub server only |
-| `bedrock`[^bedrock-models] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
-| `bedrock-converse` | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
-| `ollama` | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no (gateway estimate) | no | no (local) | optional API key | stub server; opt-in live test |
-| `echo`, `mock` | yes | yes | no | no | no | no | no | no | no | no | `mock` only | no | no | test models | none | in-process / test fixture |
-| `azure` | planned | | | | | | | | | | | | | | | |
+| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Batch API | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
+| `openrouter` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `mistral` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
+| `cohere` | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes (inline requests) | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
+| `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
+| `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes (Message Batches) | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
+| `vertex` (publisher `anthropic`)[^vertex-default] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | no (gateway estimate) | `cache_control` markers; reads and writes | no[^platform-ids] | service account or ADC | stub server only |
+| `bedrock`[^bedrock-models] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
+| `bedrock-converse` | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
+| `ollama` | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no | no (gateway estimate) | no | no (local) | optional API key | stub server; opt-in live test |
+| `echo`, `mock` | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | in-process / test fixture |
+| `azure` | planned |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 
 [^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
 [^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Everything else (for example `seed`, documents, image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
@@ -345,30 +345,66 @@ Errors keep the gateway's RFC 9457 fields and add OpenAI's `error` object (`mess
 
 ## Batch API
 
-Offline work (evaluations, backfills, classification) can go through a provider's batch API at about half the normal price, with the same keys, budgets and request log. The gateway speaks OpenAI's batch API, so `client.files.create(purpose="batch")` and `client.batches.create(...)` in any OpenAI SDK work against it:
+Offline work (evaluations, backfills, classification) can go through a provider's batch API at about half the normal price, with the same keys, budgets and request log. The gateway speaks OpenAI's batch API, so `client.files.create(purpose="batch")` and `client.batches.create(...)` in any OpenAI SDK work against it, and Anthropic's Message Batches API, so `client.messages.batches.create(...)` in an Anthropic SDK works too. Both run through the same pipeline, whichever provider the batch lands on.
 
 ```bash
-# 1. Upload JSONL input. Every line's body.model is a route alias, and all lines must name the same one.
-curl http://localhost:8080/v1/files \
-  -H "Authorization: Bearer $AETHER_API_KEY" \
+# 1. Upload OpenAI batch input: one request per line, each body.model naming a route alias.
+curl http://localhost:8080/v1/files -H "Authorization: Bearer $AETHER_API_KEY" \
   -F purpose=batch -F file=@input.jsonl
 # 2. Start the batch.
 curl http://localhost:8080/v1/batches \
   -H "Authorization: Bearer $AETHER_API_KEY" -H "Content-Type: application/json" \
-  -d '{"input_file_id": "file-...", "endpoint": "/v1/chat/completions", "completion_window": "24h"}'
-# 3. Poll it; once it is completed it has an output_file_id.
+  -d '{"input_file_id":"file-...","endpoint":"/v1/chat/completions","completion_window":"24h"}'
+# 3. Check on it (or list them all with GET /v1/batches).
 curl http://localhost:8080/v1/batches/batch_... -H "Authorization: Bearer $AETHER_API_KEY"
 # 4. Download the results (OpenAI's batch output format, one JSON object per line).
-curl http://localhost:8080/v1/files/file-.../content -H "Authorization: Bearer $AETHER_API_KEY"
+curl http://localhost:8080/v1/files/file-batch_.../content -H "Authorization: Bearer $AETHER_API_KEY"
 ```
 
-`POST /v1/batches/{id}/cancel` cancels a batch.
+`POST /v1/batches/{id}/cancel` cancels a batch, and `GET /v1/batches?limit=&after=` lists the key's batches, newest first, in OpenAI's list shape.
 
-- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `openai-compatible`, `groq`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
-- **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`.
-- **Billing.** Usage is counted when the results file is first downloaded: the tokens are added to the key's monthly token budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the summed tokens and the cost at batch prices. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading again does not charge again.
+The Anthropic-compatible endpoints take the key as `x-api-key` (or `Authorization: Bearer`):
 
-Not there yet: the Anthropic Message Batches API (`/v1/messages/batches`) and batch adapters for Anthropic, Gemini, Vertex and Bedrock; reserving the estimated tokens when a batch is submitted (a batch is not checked against the remaining budget up front); a background poller (a batch's status is refreshed when you retrieve it); listing batches (`GET /v1/batches`) and an admin and console view; batch metrics.
+```bash
+curl http://localhost:8080/v1/messages/batches -H "x-api-key: $AETHER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"requests":[{"custom_id":"a","params":{"model":"chat","max_tokens":256,"messages":[{"role":"user","content":"hi"}]}}]}'
+curl http://localhost:8080/v1/messages/batches/batch_... -H "x-api-key: $AETHER_API_KEY"          # processing_status, request_counts
+curl http://localhost:8080/v1/messages/batches/batch_.../results -H "x-api-key: $AETHER_API_KEY"  # Anthropic results JSONL
+```
+
+`POST /v1/messages/batches/{id}/cancel` and `GET /v1/messages/batches` work as in Anthropic's API. Each request's `params` is translated as `/v1/messages` translates a request, so a Message Batch can run on any provider, not only Anthropic, and an OpenAI batch can run on Anthropic.
+
+- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API and whose circuit breaker is not open, rewrites each line's `model` to that provider's model, and pins the batch there; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. If no provider in the route qualifies, the upload is refused with `400`. Which provider types have a batch API is in the *Batch API* column of the [provider support matrix](#provider-support-matrix):
+
+  | Provider type | Provider batch API | Input | Needs |
+  |---|---|---|---|
+  | `openai`, `openai-compatible`, `groq` | OpenAI `/v1/files` and `/v1/batches` | the uploaded JSONL, passed through | nothing |
+  | `anthropic` | Message Batches (`/v1/messages/batches`) | requests translated at creation | nothing |
+  | `gemini` | Gemini API batch mode (`models/{model}:batchGenerateContent`, inline requests) | requests translated at creation | nothing |
+  | `vertex` (both publishers) | Vertex AI batch prediction (`batchPredictionJobs`) | translated JSONL written to Cloud Storage | `batchBucket`, a bucket the service account can read and write |
+  | `bedrock`, `bedrock-converse` | Bedrock batch inference (`CreateModelInvocationJob`) | translated JSONL written to S3 (`InvokeModel` bodies for `bedrock`, Converse for `bedrock-converse`) | `batchStorageUri` (`s3://bucket/prefix`) and `batchRoleArn`, an IAM service role Bedrock assumes to read and write it |
+
+  Ollama and the other presets have no batch API. For providers without a file API of their own, the gateway keeps the uploaded input itself (in Postgres, or SQLite in durable lite mode, otherwise in memory) until the batch is created, and writes their results back out in OpenAI's batch output format (or Anthropic's, through `/v1/messages/batches/{id}/results`). Each provider's own limits still apply: Anthropic requires every `custom_id` to be 1-64 letters, digits, `_` or `-`; Bedrock requires a minimum number of records per job (100 for most models) and refuses smaller batches with `400`; the gateway does not delete Vertex and Bedrock input and output objects, so set a lifecycle rule on the bucket.
+
+  ```yaml
+  providers:
+    vertex-main:
+      type: vertex
+      project: my-project
+      region: us-central1
+      publisher: google
+      batchBucket: my-batch-bucket
+    bedrock-main:
+      type: bedrock
+      region: us-east-1
+      batchStorageUri: s3://my-batch-bucket/aether
+      batchRoleArn: arn:aws:iam::123456789012:role/BedrockBatchRole
+  ```
+- **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`. A provider's error file is relayed as `error_file_id`, under a gateway id, for the providers that keep one (OpenAI-compatible).
+- **Budget.** When a batch is created, its estimated tokens (the same pessimistic estimate as chat, summed over its lines) are reserved against the key's monthly token budget. A batch that does not fit is refused with `429` and title `budget_exceeded`, before anything is sent to the provider. Customer budgets (`X-Aether-Customer-Id`) refuse a batch once the customer is at its budget.
+- **Settlement and billing.** When a batch ends, its reservation is settled once against its real usage: the summed tokens replace the estimate in the key's budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the tokens and the cost at batch prices. A batch that ends with no results (failed, expired, cancelled before any finished) gives its reservation back. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading results, now or later, never charges again.
+- **Background poller.** Every minute (`aether.batches.poll-interval`) the gateway refreshes up to `aether.batches.poll-batch-size` unsettled batches, oldest first, so a batch is settled and billed even if nobody retrieves it or downloads its results. Retrieving a batch refreshes it too.
+- **Operators.** `GET /admin/api-keys/{id}/batches?limit=` lists a key's batches with status, request counts, reserved tokens and, once settled, real tokens and cost. The console's **Batches** tab shows the same. Batch metrics are in the [metrics reference](#metrics-reference).
 
 ## Authentication
 
@@ -562,7 +598,7 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model": "chat", "messages": [{"role": "user", "content": "Summarise this"}]}'
 ```
 
-- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `POST /v1/batches` (the batch's billed results carry the attribution it was created with) and MCP tool calls through `/mcp/{server}`, whichever provider serves the request.
+- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `POST /v1/batches` and `POST /v1/messages/batches` (the batch's billed results carry the attribution it was created with) and MCP tool calls through `/mcp/{server}`, whichever provider serves the request.
 - **Request log.** Each request records `customer_id` and `feature_id` (`customerId`/`featureId` in `GET /admin/requests`), or null when the header was not sent.
 - **Reports.** `GET /admin/usage?groupBy=customer` or `groupBy=feature` (and `aether cost report --group-by customer|feature`) reports cost and tokens per customer or feature. Combine with `apiKeyId` (`--key`) to split one key's spend. Requests sent without the header are reported together as `unattributed`.
 - **Metrics.** Feature ids are a bounded set you choose, so each feature-attributed request increments `aether_gateway_feature_requests_total{feature}` and `aether_gateway_feature_cost_usd_total{feature}`. Customer ids can number in the thousands, so they are kept out of metrics: use the request log and the admin API for them.
@@ -582,7 +618,7 @@ curl -X PUT http://localhost:8080/admin/api-keys/$KEY_ID/customer-budgets \
 ```
 
 - **Enforcement.** A request whose `X-Aether-Customer-Id` is at or over its budget is refused with `429 customer_budget_exceeded` before any provider is called (and before the cache), after the key's own quota; the key's quota reservation is released. Other customers on the same key are unaffected.
-- **Atomic reservation.** Like the key's token budget, a chat request reserves its estimated cost (the pessimistic token estimate priced at the route's primary model) while it is in flight, so concurrent requests cannot jointly overrun a budget; the reservation is replaced by the actual cost when the request finishes. Unpriced models reserve $0 and still stop at the budget. Embeddings reserve nothing up front and are admitted while the customer is under budget; a batch is refused at `POST /v1/batches` once the customer is at its budget, and its cost is counted when its results are downloaded and billed.
+- **Atomic reservation.** Like the key's token budget, a chat request reserves its estimated cost (the pessimistic token estimate priced at the route's primary model) while it is in flight, so concurrent requests cannot jointly overrun a budget; the reservation is replaced by the actual cost when the request finishes. Unpriced models reserve $0 and still stop at the budget. Embeddings reserve nothing up front and are admitted while the customer is under budget; a batch is refused at `POST /v1/batches` once the customer is at its budget, and its cost is counted when the batch ends and is settled.
 - **Who is limited.** Only requests that send `X-Aether-Customer-Id` on a key with customer budgets. Customers without an override use the default; with no default they are unlimited. Requests without the header are never limited by customer budgets.
 - **Where spend lives.** Full mode keeps each customer's monthly spend in Redis (shared by every replica); lite mode keeps it in process memory and, with a data directory (`AETHER_LITE_DATA_DIR`), rebuilds each customer's month-to-date spend from the request log at startup; without one it starts at $0 after a restart. Budgets themselves are stored in Postgres or SQLite.
 - `GET /admin/api-keys/{id}/customer-budgets` returns the stored budgets; `PUT` replaces them (`{"overrides": {}}` removes every budget). Use `GET /admin/usage?groupBy=customer&apiKeyId=...` to see what each customer has spent.
@@ -666,24 +702,67 @@ Clients call `"model": "chat"`.
 
 A/B routing applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not.
 
-Not yet available (issue #29): shadow traffic to a candidate chain, A/B between prompt-registry versions, a per-arm comparison view in the console and judge-model scoring.
+### A/B between prompt versions
+
+An arm can also name a version (or alias) of a [prompt registry](#the-prompt-registry) prompt with `prompt:`. A request that sends `X-Aether-Prompt: <name>@<anything>` then renders that version of the named prompt instead of the one in its header, so two arms on the same route compare prompt versions on real traffic:
+
+```yaml
+  - alias: support
+    strategy: ab
+    sticky: session
+    arms:
+      - { name: control,   route: chat-v1, weight: 50, prompt: 3 }
+      - { name: candidate, route: chat-v1, weight: 50, prompt: 4 }   # or an alias, e.g. prompt: candidate
+```
+
+The arm is chosen with the same sticky hash as the route, so a caller keeps both its route and its prompt version. `X-Aether-Prompt-Version` reports the version rendered and `X-Aether-AB-Arm` the arm. An arm without `prompt:` leaves the client's reference alone, and requests without `X-Aether-Prompt` are unaffected. Prompt arms apply to `/v1/chat/completions`, where `X-Aether-Prompt` is read.
+
+### Shadow traffic
+
+A chain route can mirror a share of its requests to a candidate route with a `shadow:` block. The client only ever gets the primary route's response; the candidate is called afterwards on a background thread, so it adds no latency to the client and its failures are never seen by the client:
+
+```yaml
+  - alias: chat
+    chain:
+      - { provider: openai, model: gpt-4o-mini }
+    shadow:
+      route: chat-v2           # a chain route in the same file; any provider
+      percent: 10              # share of requests mirrored, 0-100
+      daily_budget_usd: 5.00   # shadow spend per UTC day; 0 or absent mirrors nothing
+      judge: judge-route       # optional: a chain route that scores the candidate's answer
+```
+
+- **Off by default.** A route without `shadow:` is never mirrored.
+- **Sampling:** each request is mirrored with probability `percent`/100, so at 10% about one request in ten produces a shadow record.
+- **What is mirrored:** the request as it was dispatched to the primary, so [PII redaction](#pii-redaction), payload limits and the route's optimisations already apply; the shadow call is never streamed.
+- **Separate budget:** shadow calls are not reserved against the caller's key quota, not charged to their [customer budget](#per-customer-monthly-budgets) or spend-anomaly baseline, and not written to the request log, so they never show up as the caller's spend. They are priced from `cost-model.yaml` like any other call, counted in the request metrics under the key tag `shadow`, and charged to the route's own `daily_budget_usd`: once that day's shadow spend (candidate plus judge, summed from the shadow records) reaches it, no further shadow calls are made until midnight UTC and `aether_gateway_shadow_requests_total{outcome="skipped_budget"}` counts the skipped ones.
+- **Shadow records:** each mirrored request stores the candidate's status, latency, tokens, cost and answer next to the primary's latency and answer (`GET /admin/experiments/shadow/{route}/records`). The primary's answer is stored only when no PII was redacted from the request, so a record never holds restored PII. Lite mode keeps them in the SQLite data file (in memory without a data directory), full mode in Postgres. Records older than `aether.shadow.retention-days` (default 30, see [configuration](configuration.md)) are deleted at startup and once a day, in every mode.
+- **Judge scoring:** with `judge:`, a successful shadow call is followed by a call to the judge route, which sees the user's latest message, the primary answer and the candidate answer and replies with a score from 1 (candidate much worse) to 10 (much better), 5 meaning as good. The judge may be any provider. Its cost counts toward the shadow budget; an answer that is not a number from 1 to 10 leaves the record unscored. Streamed primary requests are mirrored but not judged, because the gateway does not keep a streamed answer.
+- `route` and `judge` must name chain routes in the same file and `percent` must be between 0 and 100; both are checked when `routing.yaml` is loaded or reloaded.
+
+Shadowing applies to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not. On an A/B or tiered route, the `shadow:` block of the chain route that served the request applies.
+
+### Comparing arms and shadows
+
+`GET /admin/experiments` (and the console's **Experiments** screen) compares, per A/B arm, requests, error rate, average latency, total and average cost from the request log; and per shadowed route, mirrored calls, the candidate's error rate and average latency next to the primary's average latency, shadow spend and the judge's average score.
 
 ## Payload limits for long agent conversations
 
-Agent conversations grow with every tool result they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions` (`PUT /admin/api-keys/{id}/payload-limits`):
+Agent conversations grow with every tool result and screenshot they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, which share one pipeline (`PUT /admin/api-keys/{id}/payload-limits`). `POST /v1/embeddings` carries no conversation and is not covered:
 
 ```json
-{"max_tool_result_bytes": 65536, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
+{"max_tool_result_bytes": 65536, "max_image_bytes": 2000000, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
 ```
 
 | Field | Meaning |
 |---|---|
 | `max_tool_result_bytes` | Largest single tool result (`role: "tool"` message content, in UTF-8 bytes). Omit or `null` for no limit |
-| `max_messages` | Most messages one request may carry, at most the gateway-wide ceiling of 100. Omit or `null` for no per-key limit |
+| `max_image_bytes` | Most decoded bytes of inline images (base64 `image_url` data URLs) across the whole request. Images given by URL and PDF documents do not count. Omit or `null` for no limit |
+| `max_messages` | Most messages one request may carry. May be above 100, up to the gateway-wide hard ceiling `aether.payload-limits.hard-max-messages` (default 1000). Omit or `null` for the standard ceiling of 100 |
 | `action` | `reject` (default) or `trim` |
-| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results intact (default `0`: trim them all) |
+| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results and images intact (default `0`: trim them all) |
 
-In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original), the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
+In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large`, `images_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original) and, when the key sets `max_image_bytes`, every inline image in those older messages is removed and `[image trimmed by gateway: N bytes]` is appended to the message text, the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, recent images over `max_image_bytes`, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
 
 Limits a key has no stored value for come from the gateway-wide default, which also applies to anonymous traffic:
 
@@ -692,12 +771,13 @@ aether:
   payload-limits:
     default:
       max-tool-result-bytes: 262144
+      max-image-bytes: 5000000
       max-messages: 100
       action: reject       # or trim
       keep-recent-turns: 0
 ```
 
-(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
+(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. A key or default with no `max_messages` (and anonymous traffic) is held to 100 messages. No key goes above `aether.payload-limits.hard-max-messages` (default `1000`), whatever is stored for it. A request over its message ceiling gets `413` `too_many_messages`. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
 
 ## Per-key IP allowlists
 
@@ -780,6 +860,17 @@ An unknown key in the block fails routing.yaml validation, so a typo is not sile
 
 Whether a route caches at all, and whether it matches semantically or only exactly, is per-route configuration: `cache.semantic: false` in `routing.yaml` makes a route exact-only (identical requests only, no embeddings). See [Routing policy](./design/routing-policy.md).
 
+### Caching a stable template with variable slots
+
+When many requests share one long template and differ only in a few values, the cache keys on the template and the values instead of the full rendered text:
+
+- A request with `X-Aether-Prompt` is cached on the prompt's id, its exact version and its `variables`. The same version with the same values (whitespace-normalised) is an exact hit. Publishing a new version is always a miss, so answers cached under the old version are never served.
+- A route with `cache.template: true` in `routing.yaml` treats its system prompt as the template: the key is a hash of the normalised system prompt plus the other turns, and any edit to the system prompt is a miss.
+- Semantic matching for these requests embeds only the variable part (the values, or the non-system turns). The template and version, and which value went into which variable, must match exactly for a semantic hit.
+- If PII screening finds anything in the request, it is cached on its full redacted text instead.
+
+This works the same for every provider. See [Semantic cache correctness](./design/cache-correctness.md#template-aware-keys-issue-112).
+
 ## Verified semantic cache
 
 A semantic match only says two questions are close. "What is the capital of Austria?" and "What is the capital of Australia?" can score above the threshold and still need different answers. A route can name a judge route that must confirm each semantic near-match before it is served:
@@ -839,12 +930,21 @@ curl -X PUT http://localhost:8080/admin/prompts/support-reply/evaluation \
 # 2. Run it against version 3 through a route of your choice.
 curl -X POST http://localhost:8080/admin/prompts/support-reply/versions/3/evaluate \
   -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
-  -d '{"model": "fast", "min_score": 1.0}'
+  -d '{"model": "fast", "min_score": 1.0, "judge_model": "grader"}'
+
+# or from the CLI; exits 1 when the run fails, so it can gate a deploy script
+aether eval run support-reply 3 --model fast --judge-model grader
 ```
 
-- **Expectation types:** `exact` (the whole reply equals `value`), `contains` (the reply includes `value`) and `regex` (`value` is found anywhere in the reply, Java regex syntax). An invalid regex or an unknown type is rejected with 400 when the set is saved.
+- **Expectation types:**
+  - `exact` (the whole reply equals `value`), `contains` (the reply includes `value`) and `regex` (`value` is found anywhere in the reply, Java regex syntax).
+  - `json_schema`: `value` is a JSON Schema (as a string); the reply must be JSON, optionally inside a Markdown code fence, that satisfies it. The keywords checked are `type` (one or a list), `properties`, `required`, `additionalProperties: false`, `items` and `enum`; other keywords are ignored. A failure names the first violation with its path, for example `$.status: not one of the allowed values`.
+  - `judge`: `value` is a rubric in plain language ("Apologises and offers a refund"). A judge model reads the rubric and the reply and answers PASS or FAIL with a one-sentence reason; a FAIL fails the case with `judge: <reason>`. The judge is any route alias, so any provider can grade: set `AETHER_EVALUATION_JUDGE_MODEL` for a default, or pass `judge_model` on a run. The judge call goes through the gateway like the case itself (same evaluation key, cache bypassed, `temperature` 0), and its cost and latency are added to the case's. A run over a set with judge cases and no judge model is rejected with 400.
+
+  An invalid regex, an invalid schema, an empty rubric or an unknown type is rejected with 400 when the set is saved.
 - **How cases run:** each case is sent to the gateway's own `/v1/chat/completions` with `X-Aether-Prompt: <name>@<version>` and the case's `variables`, so it goes through normal routing, failover, quotas, PII screening, cost accounting and the request log, with the cache bypassed. Set `AETHER_EVALUATION_API_KEY` to bill evaluation traffic to a dedicated API key (recommended); without it, cases are sent with no API key. Cases run one after another and the call returns when the last one finishes. The gateway reaches itself at `http://127.0.0.1:<server port>`; override that with `AETHER_EVALUATION_BASE_URL` if needed.
 - **Result:** `201` with the stored run: `id`, `score` (the share of cases that passed), `min_score` (default `1.0`), `passed` (`score >= min_score`) and, per case, `passed`, `output`, `failure` (why it failed, including gateway errors such as `gateway returned 400: prompt_variable_validation_failed: ...`), `latency_ms`, `cost_usd` (left out when the model is not priced in `cost-model.yaml`), `input_tokens` and `output_tokens`. `404` for an unknown prompt version, `409 evaluation_cases_missing` when the prompt has no cases, `400` without a `model`.
+- **Reviewing results:** the operator console's **Prompts** screen lists each version's runs and shows a run's failing cases side by side (case, expectation, actual output, reason, cost, latency); `aether eval show <run-id>` prints the same in a terminal.
 - **Promotion gate:** with `"gate_required": true`, `PUT /admin/prompts/{name}/aliases/{alias}` only accepts a version whose *latest* run passed; otherwise it answers `409 evaluation_gate_failed` and the alias stays where it was. This applies to every alias and to rollbacks too: re-run the evaluation for the old version, or save the set with `"gate_required": false`, to roll back to a version that has no passing run.
 
 ## Admin API
@@ -863,6 +963,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/policies` · `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=&maxTokens=&topP=&providers=&models=` | List the rules in force; hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
+| `GET /admin/experiments` · `GET /admin/experiments/shadow/{route}/records?limit=50` | Per-arm requests, error rate, latency and cost of every A/B route, and per-route totals of shadow traffic (mirrored calls, candidate error rate and latency, primary latency, spend, average judge score); a shadowed route's most recent shadow records, newest first (`limit` 1-200, otherwise 400). See [shadow traffic](#shadow-traffic) |
 | `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier, over the request log plus requests since startup: totals and a per-route breakdown under `tiering`; per-key [receipt](#per-key-savings-totals) totals under `keys` |
 | `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`, `customer`, `feature`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
@@ -875,7 +976,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/customer-budgets` · `PUT /admin/api-keys/{id}/customer-budgets` | Read or replace a key's monthly dollar budgets per end customer, `{"default_monthly_usd": 25, "overrides": {"acme-corp": 500}}` (see [per-customer monthly budgets](#per-customer-monthly-budgets)); a negative amount or invalid customer id is rejected with 400, an unknown key with 404 |
 | `GET /admin/api-keys/{id}/ip-allowlist` · `PUT /admin/api-keys/{id}/ip-allowlist` | Read or replace a key's IP allowlist, `{"allowed_ips": ["10.0.0.0/8"]}` (see [per-key IP allowlists](#per-key-ip-allowlists)); an entry that is not an address or CIDR block is rejected with 400, an unknown key with 404, and an empty list allows every address |
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
-| `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
+| `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants and tool-call rate limit: `{"servers": {"github": ["get_issue"], "docs": ["*"]}, "tool_calls_per_minute": 60}` (omit or `null` for no limit) |
 | `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
 | `GET /admin/api-keys/{id}/provider-credentials` · `PUT /admin/api-keys/{id}/provider-credentials` | Read or replace a key's "bring your own provider key" mapping: `{"providers": {"openai-main": "team-a-openai"}}` maps a `routing.yaml` provider to a stored credential name (400 if no such credential, 404 for an unknown key). `{"providers": {}}` clears it. Names only; no secret is accepted or returned. See [stored provider credentials](#stored-provider-credentials) |
 | `POST /admin/provider-credentials` · `GET /admin/provider-credentials` · `PUT /admin/provider-credentials/{name}` · `DELETE /admin/provider-credentials/{name}` · `POST /admin/provider-credentials/re-encrypt` | Create (`{"name", "secret"}`, 201, 409 if the name exists), list, rotate (`{"secret"}`) and delete encrypted provider credentials, and re-encrypt every row under the current master key. Responses carry `name`, `keyId`, `createdAt` and `updatedAt` only; the secret is never returned. 503 when no master key is configured. See [stored provider credentials](#stored-provider-credentials) |
@@ -936,7 +1037,12 @@ Register a remote MCP server once and point MCP clients at `/mcp/{server}` with 
 
 - **Credentials** are referenced by environment variable name (`credential_env`); the gateway reads the variable at call time and sends it upstream as a bearer token. The secret is never stored, and a missing variable fails the call with 502.
 - **Access** is deny by default. A key sees a server only if it has a grant for it (otherwise 404), `tools/list` shows only granted tools, and a `tools/call` for any other tool is refused with JSON-RPC error `-32602` without reaching the server.
-- **Audit**: every `tools/call` is recorded with key, server, tool, a SHA-256 of its arguments, duration and outcome (`ok`, `tool_error`, `denied`, `upstream_error`), readable at `GET /admin/mcp/tool-calls`. Calls sent with `X-Aether-Session-Id` also appear in that session's timeline. Metrics: `aether_gateway_mcp_tool_calls_total` and `aether_gateway_mcp_tool_call_duration`, tagged by server, tool and outcome.
+- **Internal servers**: URLs that resolve to private addresses are rejected at registration. List trusted internal hosts in `aether.mcp.allowed-internal-hosts` (comma-separated host names, case-insensitive) to register them anyway; every other host is still SSRF-checked.
+- **Rate limits**: `tool_calls_per_minute` on a key's MCP access caps its `tools/call` requests per calendar minute, across all servers. A call over the limit gets HTTP 429, a `Retry-After` header and JSON-RPC error `-32029`, is never forwarded, and is audited as `rate_limited`. Other methods (`tools/list`, `initialize`) are not counted. In full mode the count is kept in Redis, so the limit is shared by every replica; in lite mode it is kept in memory.
+- **Response size**: `tools/call` and `tools/list` responses are read whole, up to `aether.mcp.max-response-bytes` (default 10 MiB), before being relayed. A larger response is replaced by HTTP 502 with JSON-RPC error `-32603` and audited as `response_too_large`. Progress events on an SSE tool-call stream therefore reach the client together with the result. Other methods stream through unchanged.
+- **PII screening** (opt-in): with `aether.mcp.pii-screening=true`, each key's [PII policy](#pii-redaction) is applied to tool calls. In `redact` and `mask` modes, personal data in string values of the tool arguments is replaced with placeholders such as `[EMAIL_1]` before the call reaches the MCP server, and personal data in the tool result is replaced the same way before it reaches the client (placeholders are not restored). In `block` mode, a call whose arguments contain personal data is refused with JSON-RPC error `-32602` and a result containing personal data is replaced by JSON-RPC error `-32603`; both are audited as `pii_blocked`. Detections count in `aether_gateway_pii_detections_total`.
+- **Console**: the MCP tab registers and removes servers, edits each key's grants and rate limit, and shows the recent tool-call audit.
+- **Audit**: every `tools/call` is recorded with key, server, tool, a SHA-256 of its arguments, duration and outcome (`ok`, `tool_error`, `denied`, `upstream_error`, `rate_limited`, `response_too_large`, `pii_blocked`), readable at `GET /admin/mcp/tool-calls`. Calls sent with `X-Aether-Session-Id` also appear in that session's timeline. Metrics: `aether_gateway_mcp_tool_calls_total` and `aether_gateway_mcp_tool_call_duration`, tagged by server, tool and outcome.
 
 See ADR-014 for the transport and security model.
 ## PII redaction
@@ -1135,7 +1241,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_spend_anomalies_total` | counter | `action` (`alert`, `block`) | [Spend anomalies](#spend-anomaly-alerts) detected |
 | `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |
 | `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
-| `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
+| `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`, `rate_limited`, `response_too_large`, `pii_blocked`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
 | `aether_gateway_optimisations_applied_total` | counter | `step` (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) | Requests a cost-optimisation step changed |
@@ -1146,8 +1252,14 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_cache_verification_duration` | timer | `route` | Cache judge latency |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
+| `aether_gateway_shadow_requests_total` | counter | `route`, `outcome` | Shadow mirrors of a route's requests: `ok`, `error`, `skipped_budget` (the route's daily shadow budget is spent) or `dropped` |
+| `aether_gateway_shadow_cost_usd_total` | counter | `route` | Spend on a route's shadow and judge calls, charged to its shadow budget |
 | `aether_gateway_feature_requests_total` | counter | `feature` | Requests sent with `X-Aether-Feature-Id` |
 | `aether_gateway_feature_cost_usd_total` | counter | `feature` | Cost in USD of requests sent with `X-Aether-Feature-Id` |
+| `aether_gateway_batches_created_total` | counter | `provider` | Batches submitted to a provider's batch API |
+| `aether_gateway_batches_settled_total` | counter | `provider`, `status` | Batches that ended and were settled against their key's budget, by final status |
+| `aether_gateway_batch_tokens_total` | counter | `provider`, `direction` (`input`, `output`) | Tokens used by settled batches |
+| `aether_gateway_batch_cost_usd_total` | counter | `provider` | Cost in USD of settled batches at batch prices |
 | `aether_audit_records_exported_total` | counter | none | Records written to the audit bucket |
 | `aether_audit_records_failed_total` | counter | `reason` (`upload`, `buffer_full`) | Audit records dropped |
 | `gen_ai_client_operation_duration_seconds` | timer (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `error_type` | OpenTelemetry GenAI operation duration |
@@ -1203,13 +1315,13 @@ Alerts fire when usage crosses a threshold percentage of either budget, and when
 
 Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
 
-### Audit export to object storage
+### Audit export to object storage or OTLP
 
-The gateway can copy every logged chat and embeddings request to an S3-compatible bucket (AWS S3, MinIO, Ceph, R2 and similar) as a tamper-evident audit trail. It works the same in full and lite mode and is off by default. See ADR-013 for the design.
+The gateway can copy every logged chat and embeddings request to object storage as a tamper-evident audit trail, or send it as OTLP log records. `AETHER_AUDIT_SINK` picks one destination: `s3` (any S3-compatible store: AWS S3, MinIO, Ceph, R2 and similar; the default), `gcs` (Google Cloud Storage), `azure-blob` (Azure Blob Storage) or `otlp` (an OpenTelemetry Collector or any OTLP/HTTP logs endpoint). It works the same in full and lite mode and is off by default. See ADR-013 and ADR-029 for the design.
 
 Each record carries request metadata only: API key id, route, provider, upstream model, input and output tokens, cost and savings, latency, attempt count, failover chain, status and error code (including quota, session and PII-block refusals), session id and cache status. Raw API keys and provider credentials are never exported.
 
-Records are written as JSON Lines, one file per hour (or sooner once a file reaches the record limit), under `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`. The first line of a file is a header naming the previous file's SHA-256; the last line is a trailer with the record count and the SHA-256 of every byte above it. The same two hashes are set as `x-amz-meta-sha256` and `x-amz-meta-previous-sha256`. The first file of a chain links to 64 zeros. To verify a chain, list one process-start prefix in key order, recompute each file's hash, compare it with the trailer, and check that each header names the previous file's hash. A missing, edited or reordered file breaks the chain.
+Records are written as JSON Lines, one file per hour (or sooner once a file reaches the record limit), under `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`. The first line of a file is a header naming the previous file's SHA-256; the last line is a trailer with the record count and the SHA-256 of every byte above it. The same two hashes are set as object metadata: `x-amz-meta-sha256` and `x-amz-meta-previous-sha256` on S3, `sha256` and `previous-sha256` on GCS, `sha256` and `previous_sha256` on Azure Blob. The first file of a chain links to 64 zeros. To verify a chain, list one process-start prefix in key order, recompute each file's hash, compare it with the trailer, and check that each header names the previous file's hash. A missing, edited or reordered file breaks the chain.
 
 Prompt and response bodies are left out unless a key is listed in `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS`. For those keys the bodies are always passed through PII redaction with every category enabled before they are written, whatever the key's own PII policy is, so the export holds placeholders such as `[EMAIL_1]` and never the original values. Streamed responses and embeddings inputs are not captured.
 
@@ -1223,6 +1335,14 @@ Export runs on a background thread with a bounded buffer and never delays or fai
 | `AETHER_AUDIT_S3_BUCKET` | *(required)* | Destination bucket. It must already exist |
 | `AETHER_AUDIT_S3_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | *(required)* | Credentials with `s3:PutObject` on the bucket |
 | `AETHER_AUDIT_S3_SESSION_TOKEN` | *(none)* | For temporary credentials |
+| `AETHER_AUDIT_SINK` | `s3` | `s3`, `gcs`, `azure-blob` or `otlp` |
+| `AETHER_AUDIT_GCS_BUCKET` | *(required for gcs)* | Destination bucket. It must already exist. Needs `storage.objects.create` |
+| `AETHER_AUDIT_GCS_AUTH` / `_ENDPOINT` | `adc` / `https://storage.googleapis.com` | `adc` uses the Google credential chain below; `none` sends no token, for emulators such as fake-gcs-server |
+| `AETHER_AUDIT_AZURE_ACCOUNT` / `_CONTAINER` / `_ACCOUNT_KEY` | *(required for azure-blob)* | Storage account, existing container and base64 account key (Shared Key) |
+| `AETHER_AUDIT_AZURE_ENDPOINT` | `https://<account>.blob.core.windows.net` | Override for Azurite or sovereign clouds |
+| `AETHER_AUDIT_OTLP_ENDPOINT` | *(required for otlp)* | Full logs URL, for example `http://otel-collector:4318/v1/logs` |
+| `AETHER_AUDIT_OTLP_HEADERS` | *(none)* | Comma-separated `name=value` request headers, for example `authorization=Bearer ...`. Values are never logged |
+| `AETHER_AUDIT_OTLP_MAX_BATCH` | `512` | Records per OTLP request |
 | `AETHER_AUDIT_PREFIX` | `audit` | Key prefix |
 | `AETHER_AUDIT_INSTANCE_ID` | host name | Separates the chains of different replicas |
 | `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `10000` | Seals a file early once it holds this many records |
@@ -1230,7 +1350,9 @@ Export runs on a background thread with a bounded buffer and never delays or fai
 | `AETHER_AUDIT_MAX_ATTEMPTS` / `_BACKOFF` | `4` / `PT1S` | Upload retries per file. The backoff doubles each retry |
 | `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | *(none)* | Comma-separated API key ids whose redacted prompt and response bodies are exported |
 
-The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost. Export over OTLP logs is not available yet.
+The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock, GCS bucket retention policies or Azure immutable storage if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost.
+
+With `AETHER_AUDIT_SINK=otlp`, records are batched (up to `AETHER_AUDIT_OTLP_MAX_BATCH`, or whatever has arrived after a second) and posted as OTLP/HTTP JSON. Each record is one log record with resource attributes `service.name=aether-gateway` and `service.instance.id`, attributes `event.name=aether.audit.request`, `aether.audit.id`, `aether.audit.route`, `aether.audit.provider`, `aether.audit.model` and `aether.audit.status`, and the same JSON line as the object-storage files as its body. OTLP has no files, so there is no checksum chain; retention and tamper evidence are the job of the log store behind the collector. Retries, dropping and the metrics above work the same as for object storage.
 
 ## Cloud credentials for Bedrock and Vertex
 

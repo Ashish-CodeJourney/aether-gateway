@@ -2,10 +2,13 @@ package com.aether.gateway.router.routing;
 
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Optional;
 
 import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbStickiness;
+import com.aether.gateway.core.domain.experiment.ShadowPolicy;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
 import com.aether.gateway.core.domain.tiering.TierMode;
 
@@ -202,6 +205,89 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void anAbArmMayNameAPromptVersion() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart-ab
+                    strategy: ab
+                    arms:
+                      - { name: control, route: smart-strong, weight: 1 }
+                      - { name: candidate, route: smart-strong, weight: 1, prompt: 3 }
+                """;
+
+        var split = parser.parse(yaml).routes().get("smart-ab").abSplit().orElseThrow();
+
+        assertThat(split.arms()).containsExactly(
+                new AbArm("control", "smart-strong", 1),
+                new AbArm("candidate", "smart-strong", 1, "3"));
+    }
+
+    @Test
+    void parsesAChainRoutesShadowMirror() {
+        String yaml = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 10, daily_budget_usd: 2.5, judge: smart-cheap }
+                """;
+
+        var shadow = parser.parse(yaml).routes().get("shadowed").shadow().orElseThrow();
+
+        assertThat(shadow).isEqualTo(new ShadowPolicy("smart-strong", 10, new BigDecimal("2.5"), Optional.of("smart-cheap")));
+    }
+
+    @Test
+    void shadowingIsOffUnlessARouteAsksForIt() {
+        assertThat(parser.parse(TIER_ROUTES).routes().get("smart-cheap").shadow()).isEmpty();
+    }
+
+    @Test
+    void aShadowWithoutABudgetSpendsNothing() {
+        String yaml = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 10 }
+                """;
+
+        var shadow = parser.parse(yaml).routes().get("shadowed").shadow().orElseThrow();
+
+        assertThat(shadow.dailyBudgetUsd()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    void refusesAShadowOrJudgeRouteThatIsNotAChainRoute() {
+        String shadowNowhere = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: nowhere, percent: 10, daily_budget_usd: 1 }
+                """;
+        String judgeNowhere = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 10, daily_budget_usd: 1, judge: elsewhere }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(shadowNowhere)).hasMessageContaining("nowhere");
+        assertThatThrownBy(() -> parser.parse(judgeNowhere)).hasMessageContaining("elsewhere");
+    }
+
+    @Test
+    void refusesAShadowPercentAboveHundred() {
+        String yaml = TIER_ROUTES + """
+                  - alias: shadowed
+                    chain:
+                      - { provider: small, model: small-model }
+                    shadow: { route: smart-strong, percent: 150, daily_budget_usd: 1 }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("shadowed");
+    }
+
+    @Test
     void refusesAnUnknownAbStickiness() {
         String yaml = TIER_ROUTES + """
                   - alias: smart-ab
@@ -387,6 +473,29 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void parsesABedrockProvidersBatchStorageAndRole() {
+        String yaml = """
+                providers:
+                  bedrock-batch:
+                    type: bedrock-converse
+                    region: us-east-1
+                    batchStorageUri: s3://batch-bucket/aether
+                    batchRoleArn: arn:aws:iam::123456789012:role/BatchRole
+                  bedrock-plain:
+                    type: bedrock
+                    region: us-east-1
+                routes: []
+                """;
+
+        var providers = parser.parse(yaml).providers();
+
+        assertThat(providers.get("bedrock-batch").cloud().batchStorageUri()).isEqualTo("s3://batch-bucket/aether");
+        assertThat(providers.get("bedrock-batch").cloud().batchRoleArn()).isEqualTo("arn:aws:iam::123456789012:role/BatchRole");
+        assertThat(providers.get("bedrock-plain").cloud().batchStorageUri()).isNull();
+        assertThat(providers.get("bedrock-plain").cloud().batchRoleArn()).isNull();
+    }
+
+    @Test
     void defaultsBedrockCredentialEnvVarNamesToTheStandardAwsOnes() {
         String yaml = """
                 providers:
@@ -434,6 +543,22 @@ class RoutingYamlParserTest {
 
         assertThat(provider.baseUrl()).isEqualTo("https://us-east5-aiplatform.googleapis.com");
         assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east5", "acme-prod", null, null, null, "VERTEX_SA_JSON", "anthropic"));
+    }
+
+    @Test
+    void readsTheBatchBucketOfAVertexProvider() {
+        String yaml = """
+                providers:
+                  vertex-gemini:
+                    type: vertex
+                    region: us-central1
+                    project: acme-prod
+                    publisher: google
+                    batchBucket: acme-batches
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("vertex-gemini").cloud().batchBucket()).isEqualTo("acme-batches");
     }
 
     @Test
@@ -638,6 +763,38 @@ class RoutingYamlParserTest {
         LoadedRoutingConfig config = parser.parse(yaml);
 
         assertThat(config.routes().get("fast-chat").cache().semantic()).isFalse();
+    }
+
+    @Test
+    void aCacheBlockCanOptInToTemplateAwareCaching() {
+        String yaml = """
+                providers:
+                  mock-primary:
+                    baseUrl: http://localhost:8082
+                routes:
+                  - alias: fast-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                        weight: 100
+                    cache:
+                      enabled: true
+                      template: true
+                      ttl: 6h
+                  - alias: plain
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                        weight: 100
+                    cache:
+                      enabled: true
+                      ttl: 6h
+                """;
+
+        LoadedRoutingConfig config = parser.parse(yaml);
+
+        assertThat(config.routes().get("fast-chat").cache().template()).isTrue();
+        assertThat(config.routes().get("plain").cache().template()).isFalse();
     }
 
     @Test

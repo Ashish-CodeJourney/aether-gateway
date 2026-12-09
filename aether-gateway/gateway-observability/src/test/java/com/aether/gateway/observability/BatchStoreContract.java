@@ -93,4 +93,83 @@ public abstract class BatchStoreContract {
         assertThat(store().claimUsage("file-out")).isTrue();
         assertThat(store().claimUsage("file-out")).isFalse();
     }
+
+    @Test
+    void aFileKeepsItsEstimatedTokens() {
+        BatchFile file = new BatchFile("file-est", KEY, "anthropic", "", BatchFilePurpose.INPUT, "claude", "claude-haiku", T0, 1234);
+
+        store().saveFile(file);
+
+        assertThat(store().findFile("file-est")).contains(file);
+    }
+
+    @Test
+    void inputContentKeptByTheGatewayIsReadBack() {
+        store().saveFile(file("file-held", BatchFilePurpose.INPUT));
+
+        store().saveInputContent("file-held", "{\"custom_id\":\"a\"}\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThat(store().inputContent("file-held")).get()
+                .satisfies(bytes -> assertThat(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("{\"custom_id\":\"a\"}\n"));
+        assertThat(store().inputContent("missing")).isEmpty();
+    }
+
+    @Test
+    void aJobKeepsItsReservationAndErrorFile() {
+        BatchJob job = job("batch_res", KEY, T0).withReservedTokens(5000);
+        store().saveJob(job);
+
+        BatchJob done = job.withProgress("completed", new BatchCounts(2, 1, 1), "file-out", "file-err");
+        store().saveJob(done);
+
+        assertThat(store().findJob("batch_res")).contains(done);
+        assertThat(done.reservedTokens()).isEqualTo(5000);
+        assertThat(done.errorFileId()).isEqualTo("file-err");
+    }
+
+    @Test
+    void aJobIsSettledOnlyOnce() {
+        store().saveJob(job("batch_settle", KEY, T0));
+
+        assertThat(store().claimSettlement("batch_settle")).isTrue();
+        assertThat(store().claimSettlement("batch_settle")).isFalse();
+        assertThat(store().claimSettlement("missing")).isFalse();
+    }
+
+    @Test
+    void unsettledJobsAreOldestFirstAndLeaveSettledOnesOut() {
+        store().saveJob(job("batch_u_new", KEY, T0.plusSeconds(5)));
+        store().saveJob(job("batch_u_old", KEY, T0));
+        store().saveJob(job("batch_u_done", KEY, T0.plusSeconds(1)));
+        store().claimSettlement("batch_u_done");
+
+        assertThat(store().unsettledJobs(10)).extracting(BatchJob::id).containsExactly("batch_u_old", "batch_u_new");
+        assertThat(store().unsettledJobs(1)).extracting(BatchJob::id).containsExactly("batch_u_old");
+    }
+
+    @Test
+    void savingAJobAgainDoesNotUnsettleIt() {
+        BatchJob job = job("batch_keep", KEY, T0);
+        store().saveJob(job);
+        store().claimSettlement("batch_keep");
+
+        store().saveJob(job.withProgress("completed", new BatchCounts(1, 1, 0), "file-out"));
+
+        assertThat(store().unsettledJobs(10)).extracting(BatchJob::id).doesNotContain("batch_keep");
+        assertThat(store().claimSettlement("batch_keep")).isFalse();
+    }
+
+    @Test
+    void aSettledJobKeepsItsUsageAndCost() {
+        store().saveJob(job("batch_usage", KEY, T0));
+
+        store().recordUsage("batch_usage", new com.aether.gateway.core.domain.batch.BatchUsage(120, 30, new java.math.BigDecimal("0.004500")));
+
+        assertThat(store().usage("batch_usage")).get().satisfies(usage -> {
+            assertThat(usage.inputTokens()).isEqualTo(120);
+            assertThat(usage.outputTokens()).isEqualTo(30);
+            assertThat(usage.costUsd()).isEqualByComparingTo("0.0045");
+        });
+        assertThat(store().usage("missing")).isEmpty();
+    }
 }

@@ -27,7 +27,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort {
+public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort,
+        com.aether.gateway.core.port.AbArmStatsQueryPort {
 
     private static final String CHAIN_SEPARATOR = "\u001F";
     private static final String COLUMNS = """
@@ -97,6 +98,15 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
             }
         });
         return UsageAggregator.aggregate(window, from, to, groupBy, apiKeyId);
+    }
+
+    @Override
+    public List<com.aether.gateway.core.domain.experiment.ArmStats> abArmStats() {
+        return com.aether.gateway.core.domain.experiment.ArmStats.totalsOf(database.read(c -> {
+            try (PreparedStatement select = c.prepareStatement("SELECT " + COLUMNS + " FROM request_log WHERE ab_arm IS NOT NULL")) {
+                return entries(select);
+            }
+        }));
     }
 
     @Override

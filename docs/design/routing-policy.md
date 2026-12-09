@@ -29,6 +29,7 @@ routes:
     cache:                # optional; absent means caching is off for this route
       enabled: true
       semantic: false     # optional, default true; false = exact-match only
+      template: true      # optional, default false; key on system prompt + other turns
       threshold: 0.94     # optional; defaults to aether.cache.default-threshold
       ttl: 6h             # optional, default 6h; s/m/h/d suffixes or ISO-8601
       verify:             # optional; a judge route confirms each semantic near-match
@@ -86,6 +87,14 @@ routes:
     correctness](./cache-correctness.md)). Prefer `semantic: false` unless
     a route's answers can tolerate the semantic cache's measured
     false-hit rate.
+  - **`template`** (issue #112) treats the route's system prompt as a
+    template. The cache keys on a hash of the normalised system prompt
+    plus the other turns, and semantic matching embeds only the other
+    turns, so a long shared system prompt no longer dominates the
+    similarity. Any edit to the system prompt is a miss. Requests that use
+    a registered prompt (`X-Aether-Prompt`) are always keyed this way, on
+    the prompt's id, version and variables, whatever this setting says.
+    See [Semantic cache correctness](./cache-correctness.md#template-aware-keys-issue-112).
   - **`threshold`** is the cosine-similarity floor for a semantic hit.
     The threshold actually applied is, in order of precedence: a valid
     `X-Aether-Cache-Threshold` request header, then this route's
@@ -355,8 +364,27 @@ alias is kept for the request log's `route_alias`, next to `ab_arm`
 (Flyway V16, SQLite lite schema 13). See
 [usage](../usage.md#ab-traffic-split-between-routes) for configuration.
 
-Not yet built: shadow mirroring to a candidate chain, A/B between prompt
-versions, and the console comparison view.
+An arm may carry `prompt:` (a prompt-registry version or alias). The
+proxy computes the arm before rendering `X-Aether-Prompt` and swaps the
+reference's version for the arm's; because assignment is a pure hash it
+agrees with the arm chosen for routing a moment later.
+
+## Shadow mirroring
+
+A chain route may carry `shadow: {route, percent, daily_budget_usd,
+judge}` (`ShadowPolicy`, gateway-core). After the primary response is
+built, `ShadowMirror` samples the request by hashing a fresh request id,
+checks the day's shadow spend in `ShadowRecordPort` against the budget,
+and on a virtual thread calls the candidate (and optionally the judge)
+through the ordinary routing use case. Each call is priced like any
+other and stored as a `ShadowRecord` (Flyway V30, SQLite lite schema
+25); it never touches the caller's key quota, customer budget or the
+request log. See [ADR-027](../adr/027-shadow-traffic.md) and
+[usage](../usage.md#shadow-traffic).
+
+`GET /admin/experiments` reads per-arm totals from the request log
+(`AbArmStatsQueryPort`) and per-route shadow totals from the shadow
+records.
 
 ## Reload
 

@@ -49,7 +49,7 @@ public final class ToolResultScreener {
                 .map(entry -> entry.rules().isEmpty() ? entry.message() : neutralise(entry.message(), entry.rules()))
                 .toList();
         return new ChatCompletionRequest(request.model(), messages, request.stream(), request.temperature(), request.tools(),
-                request.toolChoice(), request.thinking(), request.options(), request.responseFormat(), request.attribution());
+                request.toolChoice(), request.thinking(), request.options(), request.responseFormat(), request.attribution()).withCacheTemplate(request.cacheTemplate());
     }
 
     private static ChatMessage neutralise(ChatMessage message, List<String> rules) {

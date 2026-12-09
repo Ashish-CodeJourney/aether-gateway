@@ -17,7 +17,8 @@ import java.util.List;
 import java.util.UUID;
 
 /** Read-only counterpart to {@link JdbcRequestLogWriter}; the console's request explorer screen. */
-public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, SessionQueryPort, TierSavingsQueryPort {
+public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, SessionQueryPort, TierSavingsQueryPort,
+        com.aether.gateway.core.port.AbArmStatsQueryPort {
 
     private static final String SELECT_ENTRIES = """
             SELECT id, api_key_id, trace_id, route_alias, provider, model,
@@ -97,6 +98,29 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                 rs.getBigDecimal("tier_savings_usd"),
                 List.of((String[]) rs.getArray("tool_result_flags").getArray()),
                 rs.getObject("linked_request_id", UUID.class));
+    }
+
+    @Override
+    public List<com.aether.gateway.core.domain.experiment.ArmStats> abArmStats() {
+        return jdbcClient.sql("""
+                        SELECT route_alias, ab_arm,
+                               COUNT(*) AS requests,
+                               COUNT(*) FILTER (WHERE status <> 'OK') AS errors,
+                               COALESCE(SUM(total_ms), 0) AS total_ms,
+                               COALESCE(SUM(cost_usd), 0) AS cost_usd
+                        FROM request_log
+                        WHERE ab_arm IS NOT NULL
+                        GROUP BY route_alias, ab_arm
+                        ORDER BY route_alias, ab_arm
+                        """)
+                .query((rs, rowNum) -> new com.aether.gateway.core.domain.experiment.ArmStats(
+                        rs.getString("route_alias"),
+                        rs.getString("ab_arm"),
+                        rs.getLong("requests"),
+                        rs.getLong("errors"),
+                        rs.getLong("total_ms"),
+                        rs.getBigDecimal("cost_usd")))
+                .list();
     }
 
     @Override

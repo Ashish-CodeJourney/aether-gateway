@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbPolicy;
 import com.aether.gateway.core.domain.experiment.AbStickiness;
+import com.aether.gateway.core.domain.experiment.ShadowPolicy;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
 import com.aether.gateway.core.domain.tiering.ModelTierClassifier;
 import com.aether.gateway.core.domain.tiering.TierClassifier;
@@ -15,6 +16,7 @@ import com.aether.gateway.core.domain.tiering.TierMode;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
 import org.yaml.snakeyaml.Yaml;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -107,6 +109,10 @@ public class RoutingYamlParser {
                 requireChainRoute(routes, route.alias(), verify.route())));
         routes.values().forEach(route -> route.abSplit().ifPresent(policy ->
                 policy.arms().forEach(arm -> requireChainRoute(routes, route.alias(), arm.routeAlias()))));
+        routes.values().forEach(route -> route.shadow().ifPresent(policy -> {
+            requireChainRoute(routes, route.alias(), policy.candidateRoute());
+            policy.judgeRoute().ifPresent(judge -> requireChainRoute(routes, route.alias(), judge));
+        }));
 
         return new LoadedRoutingConfig(providers, routes);
     }
@@ -123,7 +129,24 @@ public class RoutingYamlParser {
         RouteCacheConfig cacheConfig = parseCacheConfig(alias, (Map<String, Object>) routeMap.get("cache"));
         return new RouteConfig(alias, chain, cacheConfig)
                 .withOptimise(parseOptimise(alias, (Map<String, Object>) routeMap.get("optimise")))
-                .withCanary(parseCanary(alias, routeMap.get("canary")));
+                .withCanary(parseCanary(alias, routeMap.get("canary")))
+                .withShadow(parseShadow(alias, (Map<String, Object>) routeMap.get("shadow")));
+    }
+
+    /** Issue #29: a chain route's optional {@code shadow: {route, percent, daily_budget_usd, judge}}; absent means off. */
+    private static Optional<ShadowPolicy> parseShadow(String alias, Map<String, Object> raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(new ShadowPolicy(
+                    (String) raw.get("route"),
+                    ((Number) raw.getOrDefault("percent", 0)).doubleValue(),
+                    new BigDecimal(String.valueOf(raw.getOrDefault("daily_budget_usd", "0"))),
+                    Optional.ofNullable((String) raw.get("judge"))));
+        } catch (IllegalArgumentException | ClassCastException e) {
+            throw new IllegalArgumentException("Route '" + alias + "' has an invalid shadow block: " + e.getMessage(), e);
+        }
     }
 
     /** Issue #114: {@code canary: off|flag|block}; YAML reads a bare {@code on}/{@code off} as a boolean, so true means flag. */
@@ -211,7 +234,8 @@ public class RoutingYamlParser {
         List<Map<String, Object>> armsRaw = (List<Map<String, Object>>) routeMap.getOrDefault("arms", List.of());
         List<AbArm> arms = armsRaw.stream()
                 .map(arm -> new AbArm((String) arm.get("name"), (String) arm.get("route"),
-                        ((Number) arm.getOrDefault("weight", 1)).intValue()))
+                        ((Number) arm.getOrDefault("weight", 1)).intValue(),
+                        arm.get("prompt") == null ? null : String.valueOf(arm.get("prompt"))))
                 .toList();
         String sticky = (String) routeMap.getOrDefault("sticky", "key");
         AbStickiness stickiness = switch (sticky) {
@@ -250,7 +274,8 @@ public class RoutingYamlParser {
         if (verify.isPresent() && !semantic) {
             throw new IllegalArgumentException("Route '" + alias + "' verifies cache matches but has semantic: false; only semantic matches are verified");
         }
-        return new RouteCacheConfig(enabled, threshold, ttl, semantic, verify);
+        boolean template = Boolean.TRUE.equals(cacheRaw.getOrDefault("template", Boolean.FALSE));
+        return new RouteCacheConfig(enabled, threshold, ttl, semantic, template, verify);
     }
 
     /** Issue #111: {@code cache.verify: {route, timeoutMs}} names the judge route that confirms semantic near-matches. */

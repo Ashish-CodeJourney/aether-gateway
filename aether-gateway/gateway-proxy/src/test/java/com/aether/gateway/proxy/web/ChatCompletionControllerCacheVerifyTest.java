@@ -84,11 +84,15 @@ class ChatCompletionControllerCacheVerifyTest {
     }
 
     private WebTestClient client(CacheDecision decision, Function<ChatCompletionRequest, String> judge, Duration timeout) {
+        return client(decision, judge, timeout, false);
+    }
+
+    private WebTestClient client(CacheDecision decision, Function<ChatCompletionRequest, String> judge, Duration timeout, boolean template) {
         when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
         when(routingSource.routeFor(anyString())).thenReturn(Optional.empty());
         when(routingSource.routeFor("chat")).thenReturn(Optional.of(new RouteConfig("chat",
                 List.of(new ChainMember("frontier", "frontier-model", null)),
-                new RouteCacheConfig(true, OptionalDouble.empty(), Duration.ofHours(1), true,
+                new RouteCacheConfig(true, OptionalDouble.empty(), Duration.ofHours(1), true, template,
                         Optional.of(new RouteCacheConfig.Verify("judge", timeout))))));
         when(routingSource.routeFor("judge")).thenReturn(Optional.of(
                 new RouteConfig("judge", List.of(new ChainMember("small", "judge-model", null)))));
@@ -295,5 +299,25 @@ class ChatCompletionControllerCacheVerifyTest {
         ask(client(nearMatch(), q -> "yes")).expectStatus().isOk();
 
         verify(metricsPort).recordCacheVerification(eq("chat"), eq(SemanticCacheJudge.Verdict.CONFIRMED), any());
+    }
+
+    @Test
+    void aTemplatedNearMatchIsJudgedAndTheRejectedRequestIsStoredUnderItsTemplate() {
+        ask(client(nearMatch(), q -> "no", Duration.ofSeconds(2), true))
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Cache", "SEMANTIC_REJECTED");
+
+        verify(cachePort).lookup(anyString(), argThat(r -> r != null && r.cacheTemplate() != null), any(), anyBoolean());
+        verify(cachePort).store(eq(KEY_ID), argThat(r -> r != null && r.cacheTemplate() != null), anyString(), any(), any());
+        verify(chatCompletionUseCase).complete(argThat(r -> r != null && r.model().equals("judge")));
+    }
+
+    @Test
+    void aTemplatedNearMatchTheJudgeConfirmsIsServed() {
+        ask(client(nearMatch(), q -> "yes", Duration.ofSeconds(2), true))
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Cache", "SEMANTIC_VERIFIED_HIT");
+
+        verifyProviderCalled(0);
     }
 }

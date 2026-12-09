@@ -84,4 +84,19 @@ class McpAccessAdminControllerTest {
         clientFor(access).get().uri("/admin/api-keys/{id}/mcp-access", UNKNOWN).exchange().expectStatus().isNotFound();
         put(access, UNKNOWN, "{\"servers\":{\"github\":[\"*\"]}}").expectStatus().isNotFound();
     }
+
+    @Test
+    void setsAndClearsAToolCallsPerMinuteLimit() {
+        var access = new FakeAccess();
+
+        put(access, KEY, "{\"servers\":{\"docs\":[\"*\"]},\"tool_calls_per_minute\":30}")
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.tool_calls_per_minute").isEqualTo(30);
+        assertThat(access.mcpAccessFor(KEY)).contains(new McpAccessPolicy(Map.of("docs", Set.of("*"))).withToolCallsPerMinute(30));
+
+        put(access, KEY, "{\"servers\":{\"docs\":[\"*\"]}}")
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.tool_calls_per_minute").doesNotExist();
+        put(access, KEY, "{\"servers\":{},\"tool_calls_per_minute\":0}").expectStatus().isBadRequest();
+    }
 }

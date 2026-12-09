@@ -326,7 +326,8 @@ values the detectors miss are hashed and stored as before.
 
 When a key's payload limits are in `trim` mode (issue #35), older tool
 results are replaced with a placeholder of the form
-`[trimmed by gateway: N bytes]` *before* the cache is consulted, in the
+`[trimmed by gateway: N bytes]` (and older inline images, when the key
+sets `max_image_bytes`, with `[image trimmed by gateway: N bytes]`) *before* the cache is consulted, in the
 same place PII redaction runs. The cache key, the semantic embedding,
 the entity/numeric guard and the stored prompt are all computed on the
 trimmed request, because:
@@ -350,6 +351,52 @@ Requests refused with 413 never reach the cache. Tool-calling requests
 are bypassed by the existing rules anyway, so in practice this matters
 for a final, tool-free turn of an agent conversation whose history
 carries tool results.
+
+## Template-aware keys (issue #112)
+
+A request that names a registered prompt (`X-Aether-Prompt`), or that
+goes to a route with `cache.template: true`, is cached on (template,
+variable part) instead of its full rendered text. See ADR-031.
+
+- **Registered prompt**: the exact key is the prompt's immutable id, its
+  exact version, and its variable values (sorted by name,
+  whitespace-normalised). The request parameters (model, temperature,
+  options, tools, response format, thinking) stay in the key as before.
+  Two requests with the same version and values hit even if their
+  rendered text differs in whitespace. A new version is always a miss,
+  even if its text is the same, and so is a different value for any
+  variable.
+- **`cache.template: true` route**: the system (and developer) messages
+  are the template, identified by a hash of their whitespace-normalised
+  text. The key is that hash plus every other turn. Any edit to the
+  system prompt is a miss.
+- **Semantic matching embeds only the variable part**: the variable
+  values (`name. value` per variable) for a registered prompt, and the
+  non-system turns for a template route. The template text therefore no
+  longer dominates the embedding.
+- **Extra guard tokens**: the fingerprint of a templated request
+  also holds a `template:` token naming the template and its version, and
+  one `slot:` token per variable that binds that variable's numbers,
+  dates and entities to its name. Fingerprints must be equal for a
+  semantic hit, so:
+  - no semantic hit crosses templates or template versions,
+  - an untemplated request never matches a templated entry (or the
+    reverse),
+  - moving a fact between slots (`from=Paris, to=London` vs
+    `from=London, to=Paris`) is never a hit,
+  - a paraphrased value with the same facts can still hit, which is the
+    point of semantic matching.
+- **PII**: if PII screening detected anything, the request loses its
+  template and falls back to the full-text key on the redacted text. Raw
+  variable values are therefore never hashed or stored as semantic text
+  for a request that carried PII.
+- **Prompt optimisation** (issue #113) keeps the template. It changes
+  only whitespace and caps, which the key either normalises or already
+  contains.
+
+Different variable values never share an exact entry. A semantic hit
+between different values still needs the similarity threshold and an
+identical fingerprint, exactly as for untemplated requests.
 
 ## Chosen threshold: 0.94
 
