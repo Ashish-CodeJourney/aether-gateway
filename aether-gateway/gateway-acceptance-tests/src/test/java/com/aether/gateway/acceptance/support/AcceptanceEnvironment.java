@@ -280,6 +280,10 @@ public final class AcceptanceEnvironment {
         return adminCall(() -> ADMIN_CLIENT.get(gatewayBaseUrl() + path, adminHeaders()));
     }
 
+    public static HttpResponse<String> adminPost(String path, String jsonBody) {
+        return adminCall(() -> ADMIN_CLIENT.postJson(gatewayBaseUrl() + path, jsonBody, null, adminHeaders()));
+    }
+
     public static HttpResponse<String> adminPut(String path, String jsonBody) {
         return adminCall(() -> ADMIN_CLIENT.putJson(gatewayBaseUrl() + path, jsonBody, adminHeaders()));
     }
