@@ -23,6 +23,10 @@ class SpendAnomalyMonitorTest {
     private static final Instant START = Instant.parse("2026-12-01T00:00:00Z");
 
     private record Fixture(SpendAnomalyMonitor monitor, InMemorySpendAnomalyStore store, List<SpendAnomaly> alerts, AtomicReference<Instant> now) {
+        void watch(AnomalyAction action) {
+            store.configure(KEY, new SpendAnomalySettings(action, new BigDecimal("3"), new BigDecimal("1.00")));
+        }
+
         void at(Duration offset) {
             now.set(START.plus(offset));
         }
@@ -32,9 +36,14 @@ class SpendAnomalyMonitorTest {
         }
     }
 
-    private static Fixture fixture(AnomalyAction action, String multiplier, String minSpend) {
+    private static Fixture fixture(AnomalyAction action) {
+        Fixture f = unwatched();
+        f.watch(action);
+        return f;
+    }
+
+    private static Fixture unwatched() {
         var store = new InMemorySpendAnomalyStore();
-        store.configure(KEY, new SpendAnomalySettings(action, new BigDecimal(multiplier), new BigDecimal(minSpend)));
         List<SpendAnomaly> alerts = new ArrayList<>();
         SpendAnomalyNotifierPort notifier = anomaly -> alerts.add(anomaly);
         var now = new AtomicReference<>(START);
@@ -60,7 +69,7 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void spendBelowTheFloorNeverAlerts() {
-        Fixture f = fixture(AnomalyAction.ALERT, "3", "1.00");
+        Fixture f = fixture(AnomalyAction.ALERT);
 
         f.spend("0.40");
         f.spend("0.40");
@@ -70,7 +79,7 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void aSpikeOverTheFloorWithNoBaselineFiresOneAlert() {
-        Fixture f = fixture(AnomalyAction.ALERT, "3", "1.00");
+        Fixture f = fixture(AnomalyAction.ALERT);
 
         f.spend("0.60");
         f.spend("0.60");
@@ -86,11 +95,12 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void spendInLineWithTheBaselineDoesNotAlert() {
-        Fixture f = fixture(AnomalyAction.ALERT, "3", "1.00");
+        Fixture f = unwatched();
         for (int minute = 0; minute < 60; minute++) {
             f.at(Duration.ofMinutes(minute));
             f.spend("1.00");
         }
+        f.watch(AnomalyAction.ALERT);
         f.at(Duration.ofMinutes(62));
         f.spend("1.00");
         f.spend("1.00");
@@ -100,11 +110,12 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void spendFarAboveTheBaselineAlerts() {
-        Fixture f = fixture(AnomalyAction.ALERT, "3", "1.00");
+        Fixture f = unwatched();
         for (int minute = 0; minute < 60; minute++) {
             f.at(Duration.ofMinutes(minute));
             f.spend("0.01");
         }
+        f.watch(AnomalyAction.ALERT);
         f.at(Duration.ofMinutes(66));
         f.spend("1.00");
         f.spend("1.00");
@@ -115,7 +126,7 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void blockModePausesTheKeyUntilAnOperatorUnpausesIt() {
-        Fixture f = fixture(AnomalyAction.BLOCK, "3", "1.00");
+        Fixture f = fixture(AnomalyAction.BLOCK);
 
         f.spend("2.00");
 
@@ -134,7 +145,7 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void anOngoingSpikeAlertsAtMostOncePerWindow() {
-        Fixture f = fixture(AnomalyAction.ALERT, "3", "1.00");
+        Fixture f = fixture(AnomalyAction.ALERT);
 
         f.spend("2.00");
         f.at(Duration.ofSeconds(20));
@@ -148,7 +159,7 @@ class SpendAnomalyMonitorTest {
 
     @Test
     void aKeyWithoutAnomalySettingsIsNeverWatched() {
-        Fixture f = fixture(AnomalyAction.BLOCK, "3", "1.00");
+        Fixture f = fixture(AnomalyAction.BLOCK);
         String other = "6a2f4c1e-0000-4000-8000-000000000999";
 
         f.monitor().record(other, new BigDecimal("50"));
