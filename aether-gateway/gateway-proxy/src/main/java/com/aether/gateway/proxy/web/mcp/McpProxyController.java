@@ -69,6 +69,22 @@ public class McpProxyController {
         this.clientIpResolver = clientIpResolver;
     }
 
+    private static final int RATE_LIMITED = -32029;
+
+    private McpProxySettings settings = McpProxySettings.DEFAULTS;
+    private com.aether.gateway.core.port.PiiPolicyLookupPort piiPolicies = keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF;
+    private final com.aether.gateway.core.domain.mcp.McpToolCallRateLimiter rateLimiter = new com.aether.gateway.core.domain.mcp.McpToolCallRateLimiter();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSettings(McpProxySettings settings) {
+        this.settings = settings;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPiiPolicies(com.aether.gateway.core.port.PiiPolicyLookupPort piiPolicies) {
+        this.piiPolicies = piiPolicies;
+    }
+
     private record Target(ApiKeyContext key, McpServer server, McpAccessPolicy policy, Optional<SessionId> session,
                           RequestAttribution attribution) {
     }
@@ -202,7 +218,8 @@ public class McpProxyController {
                 ? clientResponse -> relayFilteredToolsList(target, clientResponse, response)
                 : clientResponse -> relay(clientResponse, response, clientResponse.bodyToFlux(DataBuffer.class));
         return forward(target, HttpMethod.POST, body, request, message.idJson(), relay)
-                .onErrorResume(UpstreamUnavailable.class, e -> writeError(response, e.refusal()));
+                .onErrorResume(UpstreamUnavailable.class, e -> writeError(response, e.refusal()))
+                .onErrorResume(ResponseTooLarge.class, e -> writeError(response, tooLarge(message.idJson(), target)));
     }
 
     private Mono<Void> toolCall(Target target, McpJsonRpc.Message message, byte[] body, ServerWebExchange exchange) {
@@ -214,8 +231,48 @@ public class McpProxyController {
             return writeJson(response, HttpStatus.OK, McpJsonRpc.error(message.idJson(), McpJsonRpc.INVALID_PARAMS,
                     "Tool '" + tool + "' is not allowed for this API key"));
         }
-        return forward(target, HttpMethod.POST, body, exchange.getRequest(), message.idJson(),
-                clientResponse -> relayToolCall(call, clientResponse, response))
+        var limit = target.policy().toolCallsPerMinute();
+        if (limit.isPresent()) {
+            var decision = rateLimiter.tryAcquire(target.key().keyId(), limit.getAsInt(), clock.instant());
+            if (!decision.allowed()) {
+                audit(call, McpCallOutcome.RATE_LIMITED);
+                response.getHeaders().set(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1, decision.retryAfter().toSeconds())));
+                return writeJson(response, HttpStatus.TOO_MANY_REQUESTS, McpJsonRpc.error(message.idJson(), RATE_LIMITED,
+                        "This API key may make " + limit.getAsInt() + " MCP tool calls per minute; retry later"));
+            }
+        }
+        if (!settings.piiScreening()) {
+            return forwardToolCall(call, message, body, com.aether.gateway.core.domain.pii.PiiPolicy.OFF, exchange);
+        }
+        return Mono.fromCallable(() -> piiPolicies.policyFor(target.key().keyId()))
+                .subscribeOn(virtualThreadScheduler)
+                .flatMap(policy -> screenedToolCall(call, message, body, policy, exchange));
+    }
+
+    private Mono<Void> screenedToolCall(ToolCall call, McpJsonRpc.Message message, byte[] body,
+                                        com.aether.gateway.core.domain.pii.PiiPolicy policy, ServerWebExchange exchange) {
+        if (!policy.active()) {
+            return forwardToolCall(call, message, body, policy, exchange);
+        }
+        McpPiiScreen.Screened screened = McpPiiScreen.request(body, policy);
+        if (!screened.found()) {
+            return forwardToolCall(call, message, body, policy, exchange);
+        }
+        metrics.recordPiiDetections(screened.detections(), policy.mode());
+        if (policy.mode() == com.aether.gateway.core.domain.pii.PiiMode.BLOCK) {
+            audit(call, McpCallOutcome.PII_BLOCKED);
+            return writeJson(exchange.getResponse(), HttpStatus.OK, McpJsonRpc.error(message.idJson(), McpJsonRpc.INVALID_PARAMS,
+                    "Tool arguments contain personal data (" + screened.detections().keySet().stream().map(Enum::name).sorted()
+                            .collect(java.util.stream.Collectors.joining(", ")) + ") and this API key blocks it"));
+        }
+        return forwardToolCall(call, message, screened.body(), policy, exchange);
+    }
+
+    private Mono<Void> forwardToolCall(ToolCall call, McpJsonRpc.Message message, byte[] body,
+                                       com.aether.gateway.core.domain.pii.PiiPolicy policy, ServerWebExchange exchange) {
+        ServerHttpResponse response = exchange.getResponse();
+        return forward(call.target(), HttpMethod.POST, body, exchange.getRequest(), message.idJson(),
+                clientResponse -> relayToolCall(call, message.idJson(), policy, clientResponse, response))
                 .onErrorResume(UpstreamUnavailable.class, e -> {
                     audit(call, McpCallOutcome.UPSTREAM_ERROR);
                     return writeError(response, e.refusal());
@@ -257,21 +314,63 @@ public class McpProxyController {
 
     private Mono<Void> relayFilteredToolsList(Target target, ClientResponse clientResponse, ServerHttpResponse response) {
         boolean sse = isSse(clientResponse);
-        return clientResponse.bodyToMono(byte[].class)
-                .defaultIfEmpty(new byte[0])
+        return boundedBody(clientResponse)
                 .flatMap(bytes -> relay(clientResponse, response, Flux.just(response.bufferFactory().wrap(
                         McpJsonRpc.filterToolsList(bytes, sse, tool -> target.policy().allowsTool(target.server().name(), tool))))));
     }
 
-    private Mono<Void> relayToolCall(ToolCall call, ClientResponse clientResponse, ServerHttpResponse response) {
+    private static final class ResponseTooLarge extends RuntimeException {
+        ResponseTooLarge() {
+            super("response too large", null, false, false);
+        }
+    }
+
+    private Mono<byte[]> boundedBody(ClientResponse clientResponse) {
+        int max = settings.maxResponseBytes();
+        return DataBufferUtils.join(clientResponse.bodyToFlux(DataBuffer.class), max)
+                .map(buffer -> {
+                    byte[] bytes = new byte[buffer.readableByteCount()];
+                    buffer.read(bytes);
+                    DataBufferUtils.release(buffer);
+                    return bytes;
+                })
+                .defaultIfEmpty(new byte[0])
+                .onErrorMap(org.springframework.core.io.buffer.DataBufferLimitException.class, e -> new ResponseTooLarge());
+    }
+
+    private Refusal tooLarge(String idJson, Target target) {
+        return new Refusal(HttpStatus.BAD_GATEWAY, idJson, McpJsonRpc.INTERNAL_ERROR, "MCP server '" + target.server().name()
+                + "' sent a response larger than " + settings.maxResponseBytes() + " bytes");
+    }
+
+    private Mono<Void> relayToolCall(ToolCall call, String idJson, com.aether.gateway.core.domain.pii.PiiPolicy policy,
+                                     ClientResponse clientResponse, ServerHttpResponse response) {
         boolean sse = isSse(clientResponse);
-        var copy = new BoundedCopy();
-        Flux<DataBuffer> body = clientResponse.bodyToFlux(DataBuffer.class)
-                .doOnNext(copy::append)
-                .doOnComplete(() -> audit(call, clientResponse.statusCode().is2xxSuccessful()
-                        ? McpJsonRpc.outcomeOf(copy.bytes(), sse)
-                        : McpCallOutcome.UPSTREAM_ERROR));
-        return relay(clientResponse, response, body);
+        return boundedBody(clientResponse)
+                .flatMap(bytes -> {
+                    McpCallOutcome outcome = clientResponse.statusCode().is2xxSuccessful()
+                            ? McpJsonRpc.outcomeOf(bytes, sse)
+                            : McpCallOutcome.UPSTREAM_ERROR;
+                    if (!policy.active()) {
+                        audit(call, outcome);
+                        return relay(clientResponse, response, Flux.just(response.bufferFactory().wrap(bytes)));
+                    }
+                    McpPiiScreen.Screened screened = McpPiiScreen.response(bytes, sse, policy);
+                    if (screened.found()) {
+                        metrics.recordPiiDetections(screened.detections(), policy.mode());
+                    }
+                    if (screened.found() && policy.mode() == com.aether.gateway.core.domain.pii.PiiMode.BLOCK) {
+                        audit(call, McpCallOutcome.PII_BLOCKED);
+                        return writeJson(response, HttpStatus.OK, McpJsonRpc.error(idJson, McpJsonRpc.INTERNAL_ERROR,
+                                "The tool result contains personal data and this API key blocks it"));
+                    }
+                    audit(call, outcome);
+                    return relay(clientResponse, response, Flux.just(response.bufferFactory().wrap(screened.body())));
+                })
+                .onErrorResume(ResponseTooLarge.class, e -> {
+                    audit(call, McpCallOutcome.RESPONSE_TOO_LARGE);
+                    return writeError(response, tooLarge(idJson, call.target()));
+                });
     }
 
     private static Mono<Void> relay(ClientResponse clientResponse, ServerHttpResponse response, Flux<DataBuffer> body) {
