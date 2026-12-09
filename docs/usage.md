@@ -403,7 +403,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
 | `X-Aether-Canary-Leak` | `true` when a non-streamed response revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
-| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages` |
+| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages`; a stream carries it on its [final `aether` chunk or event](#receipts-on-streamed-responses) instead |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 | `X-Aether-Run-Budget-Remaining-USD` · `X-Aether-Run-Steps-Remaining` | Present only when the run set `X-Aether-Run-Budget-USD` / `X-Aether-Run-Max-Steps` (see [per-run budget](#per-run-budget-and-step-ceiling)) - what the run has left after this turn |
 
@@ -434,7 +434,7 @@ On `/v1/responses` the same object is set on the `response` of the final `respon
 
 A receipt is one signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default; turn it on for every key with `aether.receipts.enabled=true`, or for single keys with `aether.receipts.keys.<key-id>=true` (a key can also opt out with `false`). See [configuration](/docs/configuration/#receipts). Building a receipt adds no provider call: it uses the cost and usage the gateway already computed.
 
-A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
+A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. With `aether.receipts.in-body=true`, a non-streamed `/v1/chat/completions` body also carries the same signed JSON as `aether.receipt` (`/v1/responses` and `/v1/messages` keep their own body shapes and carry it in the header only). Decoded:
 
 ```json
 {"ab_arm":null,"cache":"miss","cost_saved_usd":"0.018","cost_usd":"0.002","cost_without_gateway_usd":"0.020",
@@ -446,9 +446,9 @@ A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messag
 | Field | Meaning |
 |---|---|
 | `cost_usd` | What the request cost: `X-Aether-Cost-USD`, so `0` for a cache hit |
-| `cost_without_gateway_usd` | The same usage priced at the primary model of the route the client asked for, with no gateway cache and no tiering. Provider prompt-cache reads and writes are priced at that model's cache rates, exactly as `cost_usd` prices them: the provider's prompt cache is not a gateway saving. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
+| `cost_without_gateway_usd` | The same usage priced at the primary model of the route the client asked for, with no gateway cache and no tiering. Provider prompt-cache reads and writes are priced at that model's cache rates, exactly as `cost_usd` prices them: the provider's prompt cache is not a gateway saving. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Tokens payload trimming removed are added back as input tokens on that model. Never less than `cost_usd`; equal to it when the model has no price |
 | `cost_saved_usd` | `cost_without_gateway_usd - cost_usd` |
-| `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, else `0` |
+| `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, plus the input tokens [payload trimming](#payload-limits-for-long-agent-conversations) removed (`X-Aether-Trimmed-Bytes / 4`, the same 4-bytes-per-token estimate quota reservations use) |
 | `requested_model` / `route_alias` / `served_model` | The `model` the client sent, the route that handled it, and the model named in the response |
 | `tier` / `ab_arm` | The tier or A/B arm that served, or `null` |
 | `cache` | `exact`, `semantic` or `miss` (a bypass counts as `miss`) |
@@ -485,9 +485,23 @@ Exit codes: `0` the signature is valid; `1` the receipt was altered (`INVALID_SI
 
 Inside `ChatCompletionController.complete`, each request has one `OptimizationsApplied` ledger (`com.aether.gateway.core.domain.receipt`). A step that changes what the request costs calls `optimizations.record("<snake_case_name>")` before the response is built; names are deduplicated and sorted, so recording order does not affect the signature. Document a new name in the table above.
 
-### Not yet covered
+### Receipts on streamed responses
 
-Streamed responses carry no receipt yet, and `GET /admin/costs` does not yet total savings per key (issue #108).
+A stream's headers are sent before its cost is known, so a streamed response has no `X-Aether-Receipt` header. Its receipt rides on the final `aether` chunk, the one sent just before `data: [DONE]`, as `aether.receipt`: the same signed JSON object, not base64-encoded:
+
+```text
+data: {"id":"aether-...","object":"chat.completion.chunk","created":1765280000,"model":"small-model","choices":[],
+       "usage":{...},"aether":{"cost_usd":0.002,"provider_cache_read_tokens":0,"provider_cache_write_tokens":0,
+       "receipt":{"ab_arm":null,"cache":"miss",...,"signature":"m2Vh...","signing_key_id":"2026-06"}}}
+
+data: [DONE]
+```
+
+A streamed cache hit replays the stored answer and then sends the same final `aether` chunk (cost `0`), so it carries its receipt too. A stream that fails, is cancelled or is blocked mid-way never reaches that chunk and has no receipt; nothing was settled for it to attest to. `/v1/responses` streams carry it on the `response.completed` event as `response.aether.receipt`, and `/v1/messages` streams on the `message_delta` event as `aether.receipt`. Pass `aether.receipt` (as JSON) to `aether receipt verify`.
+
+### Per-key savings totals
+
+`GET /admin/costs` lists, under `keys`, each API key's totals over every receipt the gateway issued since it started: `receipts`, `costUsd`, `costWithoutGatewayUsd`, `costSavedUsd` and `tokensSaved`, exactly the sums of the receipts that key's holder can verify (`anonymous` for unauthenticated traffic). Requests without a receipt are not counted, so the list is empty while receipts are off. Like the `tiering` section it resets on restart.
 
 ## Agent sessions and runaway guards
 
@@ -767,7 +781,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=` | Hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
-| `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier since the gateway started: totals and a per-route breakdown under `tiering` |
+| `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier since the gateway started: totals and a per-route breakdown under `tiering`; per-key [receipt](#per-key-savings-totals) totals under `keys` |
 | `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`, `customer`, `feature`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests?limit=100&before=&beforeId=` | Request log explorer (provider, cache outcome, cost, latency per request), newest first, ordered by `createdAt` then `id`. Pass the `createdAt` and `id` of the last entry of a page as `before` (ISO instant) and `beforeId` to get the entries older than it; the two must be given together, otherwise 400 |

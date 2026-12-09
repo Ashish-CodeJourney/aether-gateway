@@ -48,8 +48,8 @@ if receipts issued before a key change still check out afterwards.
 
 - Other features add to `optimizations_applied` by calling
   `OptimizationsApplied.record(name)` on the request's ledger.
-- Streamed responses and per-key savings totals in `GET /admin/costs` are
-  follow-ups; the canonical form defined here is what they will sign.
+- Streamed responses and per-key savings totals in `GET /admin/costs` were
+  follow-ups; see the third update below.
 
 ## Update (issue #108, second increment)
 
@@ -72,3 +72,37 @@ if receipts issued before a key change still check out afterwards.
 - With receipts on and no keys configured, an ephemeral key is generated at
   startup; its receipts stop verifying after a restart. Production
   deployments must configure keys.
+
+## Update (issue #108, third increment)
+
+- **Streams carry the receipt in-band, on the final `aether` chunk.** A
+  stream's headers leave before its usage and cost are known, so a header
+  is impossible and HTTP trailers are not an option: browsers' `fetch` and
+  every mainstream OpenAI SDK ignore them, and HTTP/1.1 chunked trailers are
+  dropped by many proxies. The gateway already ends a successful stream with
+  a summary chunk (`choices: []`, `usage`, `aether.cost_usd`) that clients
+  parse, so `aether.receipt` holds the signed JSON there, unencoded. The
+  controller adds it at the same end-of-pipeline step that sets the header
+  on non-streamed responses, by rewriting only that summary chunk; the
+  streaming body itself is untouched. A streamed cache-hit replay now sends
+  the same summary chunk (cost `0`), so it gets a receipt too. A stream that
+  fails or is cancelled never reaches the summary and gets no receipt.
+  `/v1/responses` and `/v1/messages` streams already copy the summary's
+  `aether` object onto `response.completed` and `message_delta`, so they
+  carry the receipt with no extra code.
+- **Optional body field.** `aether.receipts.in-body` adds the same signed
+  JSON as `aether.receipt` to a non-streamed chat completion body. It is a
+  gateway setting, not a request header, so clients that parse bodies
+  strictly are never surprised by an unrequested field.
+- **`tokens_saved` includes payload trimming.** Trimmed bytes are converted
+  at 4 bytes per token (the estimator quota reservations use) and priced as
+  input on the counterfactual route, so `cost_without_gateway_usd` covers
+  trimming as the issue specifies.
+- **Per-key savings totals live in an in-memory `ReceiptSavingsLedger`,**
+  reported under `keys` in `GET /admin/costs`. They are the sums of issued
+  receipts, so no new figure is invented that a key holder cannot verify.
+  No migration: the request log already carries `api_key_id`, `cost_usd` and
+  the cache saving (`saved_usd`), so a persistent `/admin/costs` can total
+  cache savings per key from it; tier and trimming savings are not in the
+  request log, and persisting them would need new columns. Like the
+  `tiering` section, the ledger resets on restart.
