@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.stream.StreamSupport;
 
 @Command(name = "keys", description = "Manage gateway API keys.",
-        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class})
+        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class})
 final class KeysCommands {
 
     static Table table(JsonNode keys) {
@@ -82,6 +82,43 @@ final class KeysCommands {
             context.output().result(Output.Result.of(Json.object().put("id", id).put("revoked", true), Table.single(id))
                     .withNote("Revoked API key " + id));
             return 0;
+        }
+    }
+
+    @Command(name = "allowlist",
+            description = "Show a key's IP allowlist, or replace it with --ip (repeatable) or empty it with --clear.")
+    static final class Allowlist extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Option(names = "--ip", description = "Address or CIDR block the key may be used from (repeatable).")
+        List<String> ips = List.of();
+
+        @Option(names = "--clear", description = "Remove the restriction: the key may be used from any address.")
+        boolean clear;
+
+        @Override
+        protected int execute(Context context) {
+            String path = "/admin/api-keys/" + id + "/ip-allowlist";
+            if (ips.isEmpty() && !clear) {
+                JsonNode current = context.admin().get(path);
+                context.output().result(Output.Result.of(current, entries(current)));
+                return 0;
+            }
+            ObjectNode body = Json.object();
+            var array = body.putArray("allowed_ips");
+            ips.forEach(array::add);
+            JsonNode stored = context.admin().put(path, body);
+            String note = ips.isEmpty()
+                    ? "API key " + id + " may now be used from any address"
+                    : "API key " + id + " may now be used only from " + String.join(", ", ips);
+            context.output().result(Output.Result.of(stored, entries(stored)).withNote(note));
+            return 0;
+        }
+
+        private static Table entries(JsonNode allowlist) {
+            return Table.of(List.of("ALLOWED IP"), StreamSupport.stream(allowlist.path("allowed_ips").spliterator(), false)
+                    .map(entry -> List.of(entry.asString())).toList());
         }
     }
 }

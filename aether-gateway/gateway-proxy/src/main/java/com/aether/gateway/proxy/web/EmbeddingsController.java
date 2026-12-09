@@ -101,6 +101,8 @@ public class EmbeddingsController {
         this.genAiTelemetry = genAiTelemetry;
     }
 
+    private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
+
     private record Outcome(String provider, String model, long inputTokens, BigDecimal costUsd, int attempts,
                            List<String> failoverChain, String status, String errorCode) {
     }
@@ -204,6 +206,7 @@ public class EmbeddingsController {
         return switch (refused.code()) {
             case "unauthenticated" -> "UNAUTHENTICATED";
             case "ip_rate_limited" -> "IP_RATE_LIMITED";
+            case "ip_not_allowed" -> "IP_NOT_ALLOWED";
             default -> "QUOTA_EXCEEDED";
         };
     }
@@ -248,10 +251,13 @@ public class EmbeddingsController {
                 outcome.attempts(), outcome.failoverChain(), outcome.status(), totalMs, null, null));
     }
 
-    /** Remote address only, never X-Forwarded-For, for the same reason as the chat endpoint. */
-    private static String clientIp(ServerHttpRequest request) {
-        var remoteAddress = request.getRemoteAddress();
-        return remoteAddress != null && remoteAddress.getAddress() != null
-                ? remoteAddress.getAddress().getHostAddress() : "unknown";
+    /** The connection's address, or the forwarded client address when it came through a trusted proxy (issue #116). */
+    private String clientIp(ServerHttpRequest request) {
+        return clientIpResolver.resolve(request);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClientIpResolver(ClientIpResolver clientIpResolver) {
+        this.clientIpResolver = clientIpResolver;
     }
 }

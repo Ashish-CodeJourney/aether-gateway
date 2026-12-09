@@ -248,9 +248,27 @@ public class BatchController {
         return store.findFile(id).filter(file -> file.apiKeyId().equals(key.keyId()));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
+        this.ipAllowlist = ipAllowlist;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClientIpResolver(com.aether.gateway.proxy.web.ClientIpResolver clientIpResolver) {
+        this.clientIpResolver = clientIpResolver;
+    }
+
+    private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
+    private com.aether.gateway.proxy.web.ClientIpResolver clientIpResolver = new com.aether.gateway.proxy.web.ClientIpResolver(List.of());
+
     private Mono<ResponseEntity<Object>> authenticated(ServerHttpRequest request,
                                                        java.util.function.Function<ApiKeyContext, Mono<ResponseEntity<Object>>> handler) {
-        return bearer(request).flatMap(keys::findByRawKey)
+        Optional<ApiKeyContext> key = bearer(request).flatMap(keys::findByRawKey);
+        String clientIp = clientIpResolver.resolve(request);
+        if (key.isPresent() && !ipAllowlist.find(key.get().keyId()).permits(clientIp)) {
+            return Mono.just(error(HttpStatus.FORBIDDEN, "ip_not_allowed", "This API key may not be used from address " + clientIp));
+        }
+        return key
                 .map(handler)
                 .orElseGet(() -> Mono.just(error(HttpStatus.UNAUTHORIZED,
                         "A valid API key is required. Send it as 'Authorization: Bearer <key>'.")))
@@ -338,7 +356,10 @@ public class BatchController {
     }
 
     private static ResponseEntity<Object> error(HttpStatus status, String detail) {
-        String code = status.name().toLowerCase(java.util.Locale.ROOT);
+        return error(status, status.name().toLowerCase(java.util.Locale.ROOT), detail);
+    }
+
+    private static ResponseEntity<Object> error(HttpStatus status, String code, String detail) {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .body(new ErrorEnvelopeDto("https://aether.dev/problems/" + code, code, status.value(), detail, null));

@@ -3,8 +3,10 @@ package com.aether.gateway.proxy.web;
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.IpAllowlistStorePort;
 import com.aether.gateway.core.port.IpRateLimitPort;
 import com.aether.gateway.core.port.QuotaPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -39,6 +41,7 @@ public class RequestAdmission {
     private final QuotaPort quotaPort;
     private final IpRateLimitPort ipRateLimitPort;
     private final boolean allowAnonymous;
+    private IpAllowlistStorePort ipAllowlist = IpAllowlistStorePort.EMPTY;
 
     public RequestAdmission(
             ApiKeyLookupPort apiKeyLookupPort,
@@ -51,13 +54,20 @@ public class RequestAdmission {
         this.allowAnonymous = allowAnonymous;
     }
 
+    @Autowired(required = false)
+    public void setIpAllowlist(IpAllowlistStorePort ipAllowlist) {
+        this.ipAllowlist = ipAllowlist;
+    }
+
     public Admission admit(String authorization, String clientIp, long estimatedTokens) {
         if (authorization == null || authorization.isBlank()) {
             return anonymous(clientIp);
         }
         String rawKey = authorization.startsWith("Bearer ") ? authorization.substring(7) : authorization;
         return apiKeyLookupPort.findByRawKey(rawKey)
-                .map(key -> reserve(key, estimatedTokens))
+                .map(key -> ipAllowlist.find(key.keyId()).permits(clientIp)
+                        ? reserve(key, estimatedTokens)
+                        : new Admission.Refused(403, "ip_not_allowed", "This API key may not be used from address " + clientIp, null))
                 .orElseGet(() -> anonymous(clientIp));
     }
 

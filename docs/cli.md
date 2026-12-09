@@ -99,6 +99,9 @@ The admin key is sent as `X-Aether-Admin-Key`. It must match the gateway's `AETH
 aether keys list                                  # ID, NAME, PREFIX, STATUS, TAGS
 aether keys create --name ci --tag team-a --rps-limit 10 --monthly-token-budget 5000000 --max-reasoning-budget 8192
 aether keys revoke <id>
+aether keys allowlist <id>                        # show the key's IP allowlist
+aether keys allowlist <id> --ip 10.0.0.0/8 --ip 203.0.113.9   # replace it
+aether keys allowlist <id> --clear                # allow every address again
 ```
 
 `keys create` prints the raw key on stdout, and only the raw key, so it can be captured directly:

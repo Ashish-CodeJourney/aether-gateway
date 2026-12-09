@@ -347,6 +347,19 @@ public class ChatCompletionController {
         this.injectionDetector = detector;
     }
 
+    private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
+    private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
+        this.ipAllowlist = ipAllowlist;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClientIpResolver(ClientIpResolver clientIpResolver) {
+        this.clientIpResolver = clientIpResolver;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setReceipts(ReceiptIssuer receipts) {
         this.receipts = receipts;
@@ -398,6 +411,9 @@ public class ChatCompletionController {
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     RunLimits runLimits = parseRunLimits(httpRequest, sessionId);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
+                    if (resolvedKey.isPresent() && !ipAllowlist.find(resolvedKey.get().keyId()).permits(clientIp)) {
+                        return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp));
+                    }
                     requestedModel.set(requested.model());
                     resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
                     Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
@@ -722,6 +738,14 @@ public class ChatCompletionController {
         return decision;
     }
 
+    private static ResponseEntity<Object> ipNotAllowedResponse(ApiKeyContext key, String clientIp) {
+        log.info("key {} refused: client address {} is not in its IP allowlist", key.keyId(), clientIp);
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/ip_not_allowed", "ip_not_allowed", HttpStatus.FORBIDDEN.value(),
+                "This API key may not be used from address " + clientIp, "/v1/chat/completions");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body((Object) body);
+    }
+
     private ResponseEntity<Object> policyDeniedResponse(PolicyDecision.Denied denied) {
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/policy_denied", "policy_denied", HttpStatus.FORBIDDEN.value(),
@@ -827,17 +851,9 @@ public class ChatCompletionController {
         }
     }
 
-    /**
-     * F9.5: extracted only from the connection's own remote address, not
-     * an {@code X-Forwarded-For}-style header - this service has no
-     * documented trusted-reverse-proxy configuration, and honouring a
-     * client-controlled header here would make the limit trivially
-     * bypassable by whoever it's meant to constrain.
-     */
+    /** F9.5 / issue #116: the connection's address, or the forwarded client address when it came through a trusted proxy. */
     private String clientIp(ServerHttpRequest request) {
-        var remoteAddress = request.getRemoteAddress();
-        return remoteAddress != null && remoteAddress.getAddress() != null
-                ? remoteAddress.getAddress().getHostAddress() : "unknown";
+        return clientIpResolver.resolve(request);
     }
 
     private Optional<ApiKeyContext> resolveKey(String authorization) {

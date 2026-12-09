@@ -131,6 +131,13 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlistStorePort(
+            JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
+        return new com.aether.gateway.quota.JdbcIpAllowlistStore(
+                jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
     public SessionLimitsPort sessionLimitsPort(JdbcClient jdbcClient) {
         return new JdbcSessionLimits(jdbcClient);
     }

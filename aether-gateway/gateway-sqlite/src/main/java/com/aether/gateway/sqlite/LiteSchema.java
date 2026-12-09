@@ -220,6 +220,14 @@ public final class LiteSchema {
                         created_at  TEXT NOT NULL,
                         updated_at  TEXT NOT NULL
                     );
+                    """),
+            new SqliteMigration(17, """
+                    CREATE TABLE api_key_ip_allowlist (
+                        api_key_id TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
+                        position   INTEGER NOT NULL,
+                        entry      TEXT NOT NULL,
+                        PRIMARY KEY (api_key_id, position)
+                    );
                     """));
 
     private LiteSchema() {

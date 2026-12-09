@@ -91,6 +91,11 @@ public class LiteModeInfrastructureConfig {
     public static class InMemoryStores {
 
         @Bean
+        public com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore inMemoryIpAllowlistStore() {
+            return new com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore();
+        }
+
+        @Bean
         public InMemoryBudgetAlertDedupe inMemoryBudgetAlertDedupe() {
             return new InMemoryBudgetAlertDedupe();
         }
@@ -175,6 +180,11 @@ public class LiteModeInfrastructureConfig {
                 store.registerBootstrapKey(BOOTSTRAP_KEY_NAME, bootstrapApiKey);
             }
             return store;
+        }
+
+        @Bean
+        public com.aether.gateway.quota.sqlite.SqliteIpAllowlistStore sqliteIpAllowlistStore(SqliteDatabase liteDatabase) {
+            return new com.aether.gateway.quota.sqlite.SqliteIpAllowlistStore(liteDatabase);
         }
 
         @Bean

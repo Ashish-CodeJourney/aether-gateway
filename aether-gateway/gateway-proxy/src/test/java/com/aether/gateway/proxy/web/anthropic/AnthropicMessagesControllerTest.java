@@ -335,6 +335,27 @@ class AnthropicMessagesControllerTest {
     }
 
     @Test
+    void countingTokensIsRefusedForAKeyUsedFromOutsideItsIpAllowlist() {
+        var allowlists = new com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore();
+        allowlists.save(KEY.keyId(), com.aether.gateway.core.domain.IpAllowlist.of(List.of("10.0.0.0/8")));
+        var controller = new AnthropicMessagesController(
+                chatController(false), apiKeyLookupPort, quotaPort, tokenCountUseCase, new ChatCompletionDtoMapper(), false);
+        controller.setIpAllowlist(allowlists);
+
+        WebTestClient.bindToController(controller).build().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"claude-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectBody()
+                .jsonPath("$.error.type").isEqualTo("permission_error");
+
+        org.mockito.Mockito.verify(tokenCountUseCase, org.mockito.Mockito.never()).countInputTokens(any());
+        org.mockito.Mockito.verify(quotaPort, org.mockito.Mockito.never()).checkAndReserve(any(), anyString(), anyLong());
+    }
+
+    @Test
     void countingTokensNeedsAKnownKey() {
         client().post().uri("/v1/messages/count_tokens")
                 .header("x-api-key", "nope")

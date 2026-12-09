@@ -149,6 +149,7 @@ class McpProxyControllerTest {
                 raw -> Optional.of(new ApiKeyContext(KEY_ID, null, null, null, null)).filter(k -> raw.equals(RAW_KEY)),
                 registry, access, callLog, requestLog::add, metrics, WebClient.builder().build(), environment::get,
                 InstantSource.fixed(NOW), Schedulers.immediate());
+        controller.setIpAllowlist(ipAllowlist);
         return new Fixture(WebTestClient.bindToController(controller).build(), audit, requestLog, metrics);
     }
 
@@ -166,6 +167,21 @@ class McpProxyControllerTest {
                 .header("Accept", "application/json, text/event-stream")
                 .header("MCP-Protocol-Version", "2025-11-25")
                 .contentType(MediaType.APPLICATION_JSON);
+    }
+
+    private final com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore ipAllowlist =
+            new com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore();
+
+    @Test
+    void refusesAKeyUsedFromOutsideItsIpAllowlistBeforeContactingTheServer() throws IOException {
+        ipAllowlist.save(KEY_ID, com.aether.gateway.core.domain.IpAllowlist.of(List.of("10.0.0.0/8")));
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github").bodyValue(INITIALIZE).exchange()
+                .expectStatus().isForbidden()
+                .expectBody().jsonPath("$.error.message").value(message -> assertThat(message.toString()).contains("may not be used from address"));
+
+        assertThat(upstream.received()).isEmpty();
     }
 
     @Test
