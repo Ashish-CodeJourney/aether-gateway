@@ -365,6 +365,13 @@ public class ChatCompletionController {
         this.receipts = receipts;
     }
 
+    private com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger receiptSavings = new com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReceiptSavingsLedger(com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger ledger) {
+        this.receiptSavings = ledger;
+    }
+
     /**
      * F5: quota enforcement only applies to requests that present a
      * recognized API key. Mandatory authentication on every request is
@@ -484,7 +491,7 @@ public class ChatCompletionController {
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
                 .map(response -> attachRunHeaders(response, sessionCheck.get()))
-                .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations))
+                .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations, trimmedBytes.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidAttributionException.class,
@@ -647,54 +654,109 @@ public class ChatCompletionController {
     }
 
     /**
-     * Issue #108: a signed receipt for a successful non-streamed completion, built from what the
-     * response already says (cost header, cache header, usage) plus the request's route selection,
-     * so it adds no provider call. The counterfactual prices the same usage on the route the client
-     * asked for (the strong tier of a tiered route) at its primary chain member.
+     * Issue #108: a signed receipt for a successful completion, built from what the response already
+     * says (cost header or the stream's final {@code aether} chunk, cache header, usage) plus the
+     * request's route selection, so it adds no provider call. A non-streamed response carries it in
+     * {@code X-Aether-Receipt} (and in the body's {@code aether.receipt} when configured); a stream,
+     * whose headers are sent before its cost is known, carries it on the final {@code aether} chunk.
+     * The counterfactual prices the same usage on the route the client asked for (the strong tier of a
+     * tiered route) at its primary chain member, plus any tokens payload trimming removed.
      */
     private ResponseEntity<Object> attachReceipt(
-            ResponseEntity<Object> response, String requestedModel, RouteSelection selection, String keyId, OptimizationsApplied optimizations) {
-        if (!receipts.issuesFor(keyId) || !response.getStatusCode().is2xxSuccessful()
-                || !(response.getBody() instanceof ChatCompletionResponseDto dto)) {
+            ResponseEntity<Object> response, String requestedModel, RouteSelection selection, String keyId,
+            OptimizationsApplied optimizations, long trimmedBytes) {
+        if (!receipts.issuesFor(keyId) || !response.getStatusCode().is2xxSuccessful()) {
             return response;
         }
-        String cacheHeader = response.getHeaders().getFirst(CACHE_HEADER);
+        ReceiptRequest request = new ReceiptRequest(requestedModel, selection, keyId, optimizations, trimmedBytes / BYTES_PER_TOKEN, response.getHeaders());
+        if (response.getBody() instanceof ChatCompletionResponseDto dto) {
+            String costHeader = response.getHeaders().getFirst(COST_HEADER);
+            String signed = signReceipt(request, costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO,
+                    dto.usage() != null ? dto.usage().toDomain() : Usage.of(0, 0), dto.model(),
+                    Optional.ofNullable(response.getHeaders().getFirst(TIER_SAVINGS_HEADER)).map(BigDecimal::new));
+            String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(signed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ResponseEntity<Object> withHeader = attachHeader(response, RECEIPT_HEADER, encoded);
+            return receipts.inBody()
+                    ? ResponseEntity.status(withHeader.getStatusCode()).headers(withHeader.getHeaders()).body(dto.withReceipt(signed))
+                    : withHeader;
+        }
+        if (response.getBody() instanceof Flux<?> events) {
+            return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
+                    .body(events.map(event -> withStreamReceipt(event, request)));
+        }
+        return response;
+    }
+
+    private static final long BYTES_PER_TOKEN = 4;
+
+    private record ReceiptRequest(
+            String requestedModel, RouteSelection selection, String keyId, OptimizationsApplied optimizations,
+            long trimmedTokens, org.springframework.http.HttpHeaders headers) {
+    }
+
+    private Object withStreamReceipt(Object event, ReceiptRequest request) {
+        if (!(event instanceof ServerSentEvent<?> sse) || !(sse.data() instanceof String data) || !data.contains("\"aether\"")) {
+            return event;
+        }
+        StreamChunkResponseDto chunk = mapper.streamChunkFromJson(data);
+        if (chunk.aether() == null || !chunk.choices().isEmpty()) {
+            return event;
+        }
+        String signed = signReceipt(request, chunk.aether().costUsd(),
+                chunk.usage() != null ? chunk.usage().toDomain() : Usage.of(0, 0), chunk.model(), Optional.empty());
+        return ServerSentEvent.builder(mapper.toJson(new StreamChunkResponseDto(chunk.id(), chunk.object(), chunk.created(), chunk.model(),
+                chunk.choices(), chunk.usage(), chunk.aether().withReceipt(signed)))).build();
+    }
+
+    private String signReceipt(ReceiptRequest request, BigDecimal cost, Usage usage, String servedModel, Optional<BigDecimal> tierSavings) {
+        String cacheHeader = request.headers().getFirst(CACHE_HEADER);
         String cache = "EXACT_HIT".equals(cacheHeader) ? "exact" : "SEMANTIC_HIT".equals(cacheHeader) ? "semantic" : "miss";
         boolean cacheHit = !cache.equals("miss");
         if (cacheHit) {
-            optimizations.record("cache");
+            request.optimizations().record("cache");
         }
+        RouteSelection selection = request.selection();
         Optional<TierDecision> tierDecision = Optional.ofNullable(selection).flatMap(RouteSelection::tierDecision);
         if (tierDecision.map(decision -> decision.effective() == Tier.CHEAP).orElse(false)) {
-            optimizations.record("tier");
+            request.optimizations().record("tier");
         }
-        Usage usage = dto.usage() != null ? dto.usage().toDomain() : Usage.of(0, 0);
-        String costHeader = response.getHeaders().getFirst(COST_HEADER);
-        BigDecimal cost = costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO;
-        String tierSavings = response.getHeaders().getFirst(TIER_SAVINGS_HEADER);
-        BigDecimal withoutGateway = tierSavings != null
-                ? cost.add(new BigDecimal(tierSavings))
-                : counterfactualCost(requestedModel, selection, usage)
+        BigDecimal routing = tierSavings
+                .map(cost::add)
+                .orElseGet(() -> counterfactualCost(request.requestedModel(), selection, usage)
                         .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
-                        .orElse(cost);
-        String failoverChain = response.getHeaders().getFirst(FAILOVER_CHAIN_HEADER);
+                        .orElse(cost));
+        BigDecimal withoutGateway = routing.add(trimmingSaving(request, usage));
+        String failoverChain = request.headers().getFirst(FAILOVER_CHAIN_HEADER);
         Receipt receipt = new Receipt(
                 "rcpt_" + UUID.randomUUID(),
                 cost,
                 withoutGateway,
-                cacheHit ? (long) usage.promptTokens() + usage.completionTokens() : 0,
+                (cacheHit ? (long) usage.promptTokens() + usage.completionTokens() : 0) + request.trimmedTokens(),
                 withoutGateway.subtract(cost),
-                requestedModel,
-                dto.model(),
-                selection != null ? selection.routeAlias() : requestedModel,
+                request.requestedModel(),
+                servedModel,
+                selection != null ? selection.routeAlias() : request.requestedModel(),
                 tierDecision.map(decision -> decision.effective().label()).orElse(null),
                 selection != null ? selection.abArm() : null,
                 cache,
                 failoverChain != null && failoverChain.contains(","),
-                optimizations.names());
-        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(receipts.keyRing().sign(receipt).toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        return attachHeader(response, RECEIPT_HEADER, encoded);
+                request.optimizations().names());
+        receiptSavings.record(request.keyId(), receipt);
+        return receipts.keyRing().sign(receipt).toJson();
+    }
+
+    /** What the tokens payload trimming removed would have cost as input on the counterfactual route. */
+    private BigDecimal trimmingSaving(ReceiptRequest request, Usage usage) {
+        if (request.trimmedTokens() == 0) {
+            return BigDecimal.ZERO;
+        }
+        int trimmed = (int) request.trimmedTokens();
+        Usage untrimmed = new Usage(usage.promptTokens() + trimmed, usage.completionTokens(), usage.totalTokens() + trimmed,
+                usage.cacheWriteTokens(), usage.cacheReadTokens());
+        return counterfactualCost(request.requestedModel(), request.selection(), untrimmed)
+                .flatMap(withTrimmed -> counterfactualCost(request.requestedModel(), request.selection(), usage).map(withTrimmed::subtract))
+                .orElse(BigDecimal.ZERO);
     }
 
     private Optional<BigDecimal> counterfactualCost(String requestedModel, RouteSelection selection, Usage usage) {
@@ -1169,6 +1231,7 @@ public class ChatCompletionController {
                 .delayElements(STREAM_REPLAY_WORD_DELAY)
                 .map(word -> streamChunkEvent(id, dto.model(), word, false))
                 .concatWith(Mono.just(streamChunkEvent(id, dto.model(), "", true)))
+                .concatWith(Mono.fromSupplier(() -> costSummaryEvent(id, dto.model(), cost, dto.usage() != null ? dto.usage().toDomain() : null)))
                 .concatWith(Mono.just(ServerSentEvent.<String>builder("[DONE]").build()));
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()

@@ -65,7 +65,7 @@ class ChatCompletionControllerReceiptTest {
     private final CostModelPort costModelPort = mock(CostModelPort.class);
     private final ReceiptKeyRing ring = ReceiptKeyRing.generate("k1");
     private final AtomicReference<Usage> providerUsage = new AtomicReference<>(USAGE);
-    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final AtomicReference<PayloadLimits> payloadLimits = new AtomicReference<>(PayloadLimits.NONE);
     private final ReceiptSavingsLedger ledger = new ReceiptSavingsLedger();
 
@@ -102,9 +102,9 @@ class ChatCompletionControllerReceiptTest {
                     List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "Paris"), "stop")), providerUsage.get()),
                     provider, 1, List.of(provider));
         });
-        when(chatStreamUseCase.stream(any())).thenAnswer(invocation -> JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
+        org.mockito.Mockito.doAnswer(invocation -> JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
                 new ProviderResponse.StreamChunk("s", 0, "Paris", false),
-                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", providerUsage.get()))));
+                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", providerUsage.get())))).when(chatStreamUseCase).stream(any());
         var controller = new ChatCompletionController(
                 chatCompletionUseCase, chatStreamUseCase, mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
                 ipRateLimitPort, new TokenEstimator(12), cachePort, routingSource, mock(MetricsPort.class),
