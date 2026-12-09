@@ -9,8 +9,8 @@ class InMemorySpendHistoryTest extends SpendHistoryContract {
     private SpendHistoryPort last;
 
     @Override
-    protected SpendHistoryPort history(long retentionBuckets) {
-        last = new InMemorySpendHistory(retentionBuckets);
+    protected SpendHistoryPort history(long fineRetention, long coarseRetention) {
+        last = new InMemorySpendHistory(fineRetention, coarseRetention);
         return last;
     }
 

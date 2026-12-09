@@ -183,7 +183,7 @@ class SpendAnomalyMonitorTest {
         var store = new InMemorySpendAnomalyStore();
         store.configure(KEY, new SpendAnomalySettings(AnomalyAction.ALERT, new BigDecimal("3"), new BigDecimal("1.00")));
         List<SpendAnomaly> alerts = new ArrayList<>();
-        var history = new InMemorySpendHistory(10_000);
+        var history = new InMemorySpendHistory(100, 100);
         Clock clock = Clock.fixed(START, ZoneOffset.UTC);
         var replicaA = new SpendAnomalyMonitor(store, alerts::add, clock, Duration.ofMinutes(5), Duration.ofHours(1), history);
         var replicaB = new SpendAnomalyMonitor(store, alerts::add, clock, Duration.ofMinutes(5), Duration.ofHours(1), history);

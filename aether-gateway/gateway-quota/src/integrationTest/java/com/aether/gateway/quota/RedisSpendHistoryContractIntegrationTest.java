@@ -37,8 +37,8 @@ class RedisSpendHistoryContractIntegrationTest extends SpendHistoryContract {
     }
 
     @Override
-    protected SpendHistoryPort history(long retentionBuckets) {
-        return new RedisSpendHistory(template, retentionBuckets, Duration.ofSeconds(10));
+    protected SpendHistoryPort history(long fineRetention, long coarseRetention) {
+        return new RedisSpendHistory(template, fineRetention, coarseRetention, Duration.ofSeconds(10));
     }
 
     @Override
@@ -48,7 +48,7 @@ class RedisSpendHistoryContractIntegrationTest extends SpendHistoryContract {
 
     @Test
     void spendExpiresAfterTheRetentionSoRedisDoesNotGrowForever() {
-        new RedisSpendHistory(template, 6, Duration.ofSeconds(10)).add("ttl-key", 100, new BigDecimal("1"));
+        new RedisSpendHistory(template, 6, 2, Duration.ofSeconds(10)).add("ttl-key", 100, new BigDecimal("1"));
 
         Long ttl = template.getExpire("spend:ttl-key");
         assertThat(ttl).isPositive().isLessThanOrEqualTo(60);
