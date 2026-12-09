@@ -36,6 +36,13 @@ What each provider type (the `type:` of a provider in `routing.yaml`) does with 
 | Provider type | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
+| `openrouter` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `mistral` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
+| `cohere` | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
 | `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
 | `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
 | `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
@@ -46,7 +53,9 @@ What each provider type (the `type:` of a provider in `routing.yaml`) does with 
 | `echo`, `mock` | yes | yes | no | no | no | no | no | no | no | no | `mock` only | no | no | test models | none | in-process / test fixture |
 | `azure` | planned | | | | | | | | | | | | | | | |
 
-[^aliases]: `openai` and `groq` are the same adapter under other names; OpenAI, Groq, xAI, DeepSeek, LiteLLM, vLLM, TGI and other OpenAI-compatible hosts all use it.
+[^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
+[^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Everything else (for example `seed`, documents, image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
+[^per-route-pricing]: OpenRouter, Together and Cohere publish no per-model price list the catalogue can cite (OpenRouter prices vary by upstream). Add your models to `cost-model.yaml`.
 [^vertex-default]: `anthropic` is the default publisher when `cloud.publisher` is not set.
 [^bedrock-models]: `bedrock` speaks Anthropic's Messages format through InvokeModel, so it serves Anthropic models; `bedrock-converse` serves any model through the Converse API.
 [^effort]: A `thinking` budget is sent as the nearest `reasoning_effort` at or above it. OpenAI does not return reasoning text.
@@ -67,13 +76,48 @@ Notes:
 
 **Keeping it true.** `ProviderSupportMatrixTest` in `gateway-providers` reads this table and the one in the README, and probes each adapter against a stub server: every `400` cell must be refused before any upstream call, every refused feature must say `400`, and the embeddings and token-counting cells must match whether the adapter reaches the provider. A PR that changes what a provider supports must update both tables (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
 
+## OpenAI-compatible presets
+
+Seven providers that speak (close to) the OpenAI chat-completions format have a named `type`. A preset fills in the provider's base URL and the conventional API key variable, and refuses with a `400` before calling the provider only what its API docs explicitly say it does not support. Anything the docs are silent on is sent, and the provider's own answer is returned. (Document URLs are refused on every OpenAI-compatible type, presets included, because the OpenAI wire format has no way to send them.) `baseUrl` and `apiKeyEnvVar` can still be set to override the defaults.
+
+```yaml
+providers:
+  mistral-main:
+    type: mistral          # reads MISTRAL_API_KEY, calls https://api.mistral.ai/v1
+routes:
+  - alias: chat
+    chain:
+      - { provider: mistral-main, model: mistral-small-latest }
+```
+
+| `type` | Default base URL | Default API key variable | Refused with 400 | Embeddings | Batch API |
+|---|---|---|---|---|---|
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | document URLs | yes | no |
+| `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | document URLs | yes | no |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | document URLs, `json_schema` | no | no |
+| `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | document URLs | no | no |
+| `together` | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | document URLs | yes (dedicated endpoints only) | no |
+| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | document URLs | no | yes |
+| `cohere` | `https://api.cohere.ai/compatibility/v1` | `COHERE_API_KEY` | document URLs, `reasoning_effort` other than `high` | yes | no |
+
+**Upgrade note for existing `groq` providers.** `groq` used to be a plain alias of `openai-compatible`. It is now a preset, which changes two things:
+
+- A `groq` provider with no `apiKeyEnvVar` now reads `GROQ_API_KEY`; before, it sent no key. A provider with no `baseUrl` now calls `https://api.groq.com/openai/v1`.
+- Embeddings are no longer sent to Groq, which has no embeddings endpoint. A route that embeds through Groq now skips it in the chain, or answers `400 embeddings_not_supported` if Groq is its only provider.
+
+Documents, image URLs, the batch API and every other parameter behave as before.
+
+Where a provider takes `json_object` but not `json_schema`, send `response_format: {"type": "json_object"}`. Reasoning text comes back in each provider's own field (`reasoning` on OpenRouter and Groq, `reasoning_content` on DeepSeek) and is not translated yet. Limits that depend on the model (for example, xAI reasoning models refuse `stop`, and DeepSeek refuses a forced tool choice in thinking mode) are left to the provider, whose error is returned as is.
+
+Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistral](https://docs.mistral.ai/api/endpoint/chat), [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/), [xAI](https://docs.x.ai/docs/api-reference), [Together](https://docs.together.ai/docs/openai-api-compatibility), [Groq](https://console.groq.com/docs/openai), [Cohere](https://docs.cohere.com/docs/compatibility-api).
+
 ## Tool calling
 
 Send OpenAI-format `tools` and `tool_choice`, and replay assistant `tool_calls` and `role: "tool"` results in later turns, exactly as you would to OpenAI. Replies carry `tool_calls` with `finish_reason: "tool_calls"`, and streams carry `delta.tool_calls`. Requests that use tools are never cached. How each provider type handles them:
 
 | Provider type | Tools | `tool_choice` |
 |---|---|---|
-| OpenAI-compatible (`openai`, `groq`, `openai-compatible`) | Sent unchanged | Sent unchanged |
+| OpenAI-compatible (`openai`, `openai-compatible` and the named presets) | Sent unchanged | Sent unchanged |
 | Anthropic | Translated to `tools` / `tool_use` / `tool_result` | `auto`, `none`, `required`, named function |
 | Gemini | Translated to `functionDeclarations` / `functionCall` / `functionResponse` | `auto`→`AUTO`, `none`→`NONE`, `required`→`ANY`, named function→`ANY` restricted to that function |
 | Bedrock Converse (`bedrock-converse`) | Translated to `toolConfig.tools[].toolSpec` / `toolUse` / `toolResult` | `auto`→`auto`, `required`→`any`, named function→`tool`; `none` returns `400 tool_choice_not_supported`, because Converse has no way to say it |
@@ -293,7 +337,7 @@ curl -X POST http://localhost:8080/v1/embeddings \
 - `input` is a string or an array of strings (up to 2048). Token-id arrays are rejected with `400`: a route can span providers with different tokenizers, so token ids would only ever mean something to one of them.
 - `encoding_format` is `float` (default) or `base64` (little-endian float32 bytes, as OpenAI returns). `dimensions` is passed through to providers that support shortened embeddings.
 
-Embeddings go through the same authentication, quota (the reservation is the estimated input tokens) and failover chain as chat. A provider with no embeddings API (Anthropic) is skipped and the next chain member is tried; if no member of the route supports embeddings, the response is a `400 embeddings_not_supported`. Supported providers: OpenAI-compatible (`openai`, `groq`, `openai-compatible` types), Ollama (`/api/embed`), Gemini (`batchEmbedContents`) and the mock provider (deterministic vectors, for tests). Ollama and Gemini don't always report token counts; usage then falls back to the gateway's own estimate.
+Embeddings go through the same authentication, quota (the reservation is the estimated input tokens) and failover chain as chat. A provider with no embeddings API (Anthropic) is skipped and the next chain member is tried; if no member of the route supports embeddings, the response is a `400 embeddings_not_supported`. Supported providers: OpenAI-compatible (`openai`, `openai-compatible`, and the `openrouter`, `mistral`, `together` and `cohere` presets), Ollama (`/api/embed`), Gemini (`batchEmbedContents`) and the mock provider (deterministic vectors, for tests). Ollama and Gemini don't always report token counts; usage then falls back to the gateway's own estimate.
 
 Responses carry `X-Aether-Provider`, `X-Aether-Attempts` (every provider call made across the chain, retries included), `X-Aether-Cost-USD` and `X-Aether-Quota-Remaining`. Cost uses `cost-model.yaml` with an output price of `0`; an entry is matched by the upstream model first, then the route alias, and an unpriced model costs `0`. There is no `X-Aether-Cache`: embeddings are never cached, since an indexing job rarely asks for the same vector twice and the semantic cache is keyed on chat messages.
 
@@ -320,7 +364,7 @@ curl http://localhost:8080/v1/files/file-.../content -H "Authorization: Bearer $
 
 `POST /v1/batches/{id}/cancel` cancels a batch.
 
-- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `groq`, `openai-compatible`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
+- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `openai-compatible`, `groq`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
 - **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`.
 - **Billing.** Usage is counted when the results file is first downloaded: the tokens are added to the key's monthly token budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the summed tokens and the cost at batch prices. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading again does not charge again.
 

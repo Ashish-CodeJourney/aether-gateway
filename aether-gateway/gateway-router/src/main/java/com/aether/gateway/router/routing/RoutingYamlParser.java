@@ -38,9 +38,9 @@ public class RoutingYamlParser {
         for (var entry : providersRaw.entrySet()) {
             Map<String, Object> providerMap = (Map<String, Object>) entry.getValue();
             String type = (String) providerMap.getOrDefault("type", "mock");
-            String apiKeyEnvVar = (String) providerMap.get("apiKeyEnvVar");
+            String apiKeyEnvVar = (String) providerMap.getOrDefault("apiKeyEnvVar", OpenAiCompatiblePresetDefaults.apiKeyEnvVar(type));
             CloudSettings cloud = CloudProviderDefaults.cloudSettings(entry.getKey(), type, providerMap);
-            String baseUrl = (String) providerMap.getOrDefault("baseUrl", CloudProviderDefaults.baseUrl(type, cloud.region()));
+            String baseUrl = (String) providerMap.getOrDefault("baseUrl", defaultBaseUrl(type, cloud.region()));
             providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud));
         }
 
@@ -169,5 +169,10 @@ public class RoutingYamlParser {
             case 'd' -> Duration.ofDays(amount);
             default -> throw new IllegalArgumentException("Unsupported TTL unit in '" + value + "'");
         };
+    }
+
+    private static String defaultBaseUrl(String type, String region) {
+        String presetBaseUrl = OpenAiCompatiblePresetDefaults.baseUrl(type);
+        return presetBaseUrl != null ? presetBaseUrl : CloudProviderDefaults.baseUrl(type, region);
     }
 }

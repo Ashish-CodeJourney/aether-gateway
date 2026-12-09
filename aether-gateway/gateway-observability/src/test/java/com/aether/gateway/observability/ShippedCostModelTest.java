@@ -24,6 +24,8 @@ class ShippedCostModelTest {
         assertThat(shipped.pricingFor("xai", "grok-4.3")).isPresent();
         assertThat(shipped.pricingFor("groq", "openai/gpt-oss-120b")).isPresent();
         assertThat(shipped.pricingFor("deepseek", "deepseek-flash")).isPresent();
+        assertThat(shipped.pricingFor("mistral", "mistral-small-latest")).isPresent();
+        assertThat(shipped.pricingFor("mistral", "mistral-large-4-0")).isPresent();
     }
 
     @Test

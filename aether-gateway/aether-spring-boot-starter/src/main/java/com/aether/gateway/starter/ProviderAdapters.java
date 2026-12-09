@@ -12,6 +12,7 @@ import com.aether.gateway.providers.gemini.GeminiAdapter;
 import com.aether.gateway.providers.mock.MockProviderAdapter;
 import com.aether.gateway.providers.ollama.OllamaAdapter;
 import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
+import com.aether.gateway.providers.openai.OpenAiCompatiblePreset;
 import com.aether.gateway.providers.cloudauth.AwsDefaultCredentialChain;
 import com.aether.gateway.providers.vertex.AccessTokens;
 import com.aether.gateway.providers.vertex.GoogleApplicationDefaultCredentials;
@@ -55,8 +56,11 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String
                     new VertexSettings(config.name(), config.baseUrl(), config.cloud().project(), config.cloud().region(),
                             anthropic.defaultMaxTokens(), VertexPublisher.fromName(config.cloud().publisher())),
                     vertexTokens(config.cloud()), RestClient.builder(), WebClient.builder());
-            case "groq", "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
+            case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
                     config.name(), config.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
+            case "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere" -> new OpenAiCompatibleAdapter(
+                    config.name(), config.baseUrl(), apiKey, OpenAiCompatiblePreset.forType(config.type()),
+                    RestClient.builder(), WebClient.builder());
             default -> new MockProviderAdapter(config.name(), config.baseUrl(), RestClient.builder(), WebClient.builder());
         };
     }
