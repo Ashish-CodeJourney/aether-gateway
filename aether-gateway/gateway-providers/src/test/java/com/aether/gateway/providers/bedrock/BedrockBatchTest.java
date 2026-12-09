@@ -138,10 +138,9 @@ class BedrockBatchTest {
     }
 
     @Test
-    void retrievingMapsBedrockStatusesToOpenAiNamesAndPointsAtTheOutput() throws InterruptedException {
-        server.enqueue(json(job("InProgress")));
-        server.enqueue(json(job("Completed")));
-        server.enqueue(json("{\"totalRecordCount\":2,\"processedRecordCount\":2,\"successRecordCount\":1,\"errorRecordCount\":1}"));
+    void retrievingReadsTheJobsRecordCountsAndPointsAtTheOutput() throws InterruptedException {
+        server.enqueue(json(job("InProgress", 2, 1, 0)));
+        server.enqueue(json(job("Completed", 2, 1, 1)));
 
         BatchCapability batches = invokeBatches();
         ProviderBatch running = batches.retrieve(JOB_ARN);
@@ -152,13 +151,27 @@ class BedrockBatchTest {
         assertThat(get.getPath()).isEqualTo("/control/model-invocation-job/" + JOB_ARN.replace(":", "%3A").replace("/", "%2F"));
         assertThat(running.status()).isEqualTo("in_progress");
         assertThat(running.outputFileId()).isNull();
-        take();
-        assertThat(take().getPath()).isEqualTo("/s3/batch-bucket/aether/f1/output/abc123def456/manifest.json.out");
+        assertThat(running.counts()).isEqualTo(new com.aether.gateway.core.domain.batch.BatchCounts(2, 1, 0));
         assertThat(done.status()).isEqualTo("completed");
         assertThat(done.outputFileId()).isEqualTo("s3://batch-bucket/aether/f1/output/abc123def456/input.jsonl.out");
-        assertThat(done.counts().total()).isEqualTo(2);
-        assertThat(done.counts().completed()).isEqualTo(1);
-        assertThat(done.counts().failed()).isEqualTo(1);
+        assertThat(done.counts()).isEqualTo(new com.aether.gateway.core.domain.batch.BatchCounts(2, 1, 1));
+        take();
+        assertThat(server.getRequestCount()).as("counts come from GetModelInvocationJob, not the manifest").isEqualTo(2);
+    }
+
+    @Test
+    void aStoppedOrPartiallyCompletedJobStillHasTheOutputOfTheRecordsItProcessed() {
+        server.enqueue(json(job("Stopped", 2, 1, 0)));
+        server.enqueue(json(job("PartiallyCompleted", 2, 1, 0)));
+
+        BatchCapability batches = invokeBatches();
+        ProviderBatch stopped = batches.retrieve(JOB_ARN);
+        ProviderBatch partial = batches.retrieve(JOB_ARN);
+
+        assertThat(stopped.status()).isEqualTo("cancelled");
+        assertThat(stopped.outputFileId()).isEqualTo("s3://batch-bucket/aether/f1/output/abc123def456/input.jsonl.out");
+        assertThat(partial.status()).isEqualTo("completed");
+        assertThat(partial.outputFileId()).isNotNull();
     }
 
     @Test
@@ -233,11 +246,16 @@ class BedrockBatchTest {
     }
 
     private static String job(String status) {
+        return job(status, 0, 0, 0);
+    }
+
+    private static String job(String status, int total, int succeeded, int errored) {
         return """
-                {"jobArn":"%s","status":"%s","modelId":"%s",
+                {"jobArn":"%s","status":"%s","modelId":"%s","totalRecordCount":%d,"processedRecordCount":%d,
+                 "successRecordCount":%d,"errorRecordCount":%d,
                  "inputDataConfig":{"s3InputDataConfig":{"s3Uri":"s3://batch-bucket/aether/f1/input.jsonl"}},
                  "outputDataConfig":{"s3OutputDataConfig":{"s3Uri":"s3://batch-bucket/aether/f1/output/"}}}
-                """.formatted(JOB_ARN, status, MODEL);
+                """.formatted(JOB_ARN, status, MODEL, total, succeeded + errored, succeeded, errored);
     }
 
     private RecordedRequest take() throws InterruptedException {
