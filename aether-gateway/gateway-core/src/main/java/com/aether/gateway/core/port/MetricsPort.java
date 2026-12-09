@@ -62,6 +62,10 @@ public interface MetricsPort {
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
 
+    /** Issue #31: one consultation of the optional tool-result classifier: injection, clean, fail_open or fail_closed. */
+    default void recordToolResultClassifier(String outcome) {
+    }
+
     /** Issue #116: a recognised key refused before any quota or provider call; {@code reason} is ip_not_allowed or key_paused_anomaly. */
     default void recordKeyRefusal(String reason) {
     }

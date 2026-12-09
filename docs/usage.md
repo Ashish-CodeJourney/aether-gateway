@@ -837,7 +837,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests?limit=100&before=&beforeId=` | Request log explorer (provider, cache outcome, cost, latency per request), newest first, ordered by `createdAt` then `id`. Pass the `createdAt` and `id` of the last entry of a page as `before` (ISO instant) and `beforeId` to get the entries older than it; the two must be given together, otherwise 400 |
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
-| `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
+| `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost, the tool call names it carried and the tool-result screening rules that fired (`toolResultFlags`) (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
 | `GET /admin/api-keys/{id}/payload-limits` · `PUT /admin/api-keys/{id}/payload-limits` | Read or replace a key's payload limits (see [payload limits](#payload-limits-for-long-agent-conversations)); a negative limit or unknown `action` is rejected with 400, an unknown key with 404, and `GET` on a key with no stored limits returns 404 |
 | `GET` · `PUT` · `DELETE /admin/api-keys/{id}/spend-anomaly` · `POST /admin/api-keys/{id}/spend-anomaly/unpause` | Read, set or remove a key's [spend anomaly](#spend-anomaly-alerts) settings, `{"anomaly_action": "block", "multiplier": 5, "min_spend_usd": 1.00}`, and unpause a key paused in block mode; an invalid action or a multiplier not above 1 is rejected with 400, an unknown or unwatched key with 404 |
@@ -935,6 +935,7 @@ Agents feed tool output (web pages, files, API responses) back to the model, and
 |---|---|
 | `off` (default) | Nothing is checked |
 | `flag` | The request goes on unchanged; the response carries `X-Aether-Tool-Result-Flagged: <rules>` (comma-separated, e.g. `hidden_unicode,ignore_instructions`) |
+| `strip` | The request goes on with each suspicious tool result neutralised: hidden Unicode is removed, chat-template tokens are replaced with `[removed control token]`, and the text is wrapped in `<untrusted_tool_output>` tags behind a note telling the model to treat it as data. The response carries `X-Aether-Tool-Result-Stripped: <rules>`. Clean tool results are forwarded untouched |
 | `block` | `400 tool_result_rejected`, naming the rules that fired, never the content. No provider is called, the quota reservation is released, and the request log records status `TOOL_RESULT_BLOCKED` |
 
 ```yaml
@@ -947,9 +948,23 @@ aether:
 
 The default detector is rule-based. Rules: `ignore_instructions` (an imperative such as "ignore/disregard all previous instructions"), `role_override` ("you are now ..."), `new_instructions` ("new instructions:"), `reveal_system_prompt` ("reveal the system prompt"), `chat_template_token` (`<|im_start|>`, `[INST]`, `<<SYS>>` and similar) and `hidden_unicode` (zero-width spaces, bidirectional overrides, Unicode tag characters; the zero-width joiner used by emoji is allowed). Phrases must read as an instruction to the model, so code identifiers and documentation that merely mention "instructions" or "system prompt" pass. `aether_gateway_tool_result_injection_total{rule,action}` counts detections.
 
+**Optional classifier.** Set `aether.tool-screening.classifier.model` to a route alias and tool results the rules find clean are also judged by that model, served by whichever provider the route points at (OpenAI-compatible, Anthropic, Gemini, Vertex, Bedrock, Bedrock Converse or Ollama) through the normal routing chain. The classifier call belongs to the caller: it is reserved against and reconciled to their key's quota, admitted against and charged to their customer budget, counted in the key's spend-anomaly window and the cost metrics, and written to the request log as its own row under their key and attribution, with the classifier route as `route_alias`. If the quota or the customer budget rejects it, the classifier is not called and the fail mode applies. A positive verdict is reported as rule `classifier`. Each call has a latency budget (`aether.tool-screening.classifier.timeout`, default `2s`). When the call overruns the budget or fails, `fail-mode: open` (the default) lets the text pass, and `fail-mode: closed` reports rule `classifier_unavailable`, so the key's mode (flag, strip or block) applies. `aether_gateway_tool_result_classifier_total{outcome}` counts each consultation as `injection`, `clean`, `fail_open` or `fail_closed`.
+
+```yaml
+aether:
+  tool-screening:
+    default-mode: block
+    classifier:
+      model: injection-judge    # a route alias from routing.yml
+      timeout: 1500ms
+      fail-mode: open           # or closed
+```
+
+**Logging.** The request log, and so the [session timeline](#agent-sessions-and-runaway-guards), records the rule names that fired as `toolResultFlags` for flagged, stripped and blocked requests. The tool output itself is never logged.
+
 Where it runs: after prompt resolution, tier routing, [payload limits](#payload-limits-for-long-agent-conversations) (so a trimmed tool result is screened in its trimmed form), the attachment size cap and the quota reservation, and before [PII redaction](#pii-redaction), so the detector sees the text the client sent rather than PII placeholders. A blocked request never reaches the cache or a provider.
 
-Not yet available: a `strip` mode, a model-based classifier (the detector sits behind `PromptInjectionDetectorPort`, so one can be added) with a latency budget, per-key policy through the admin API, and detections in the session timeline.
+The per-key mode comes from configuration (`aether.tool-screening.keys`); it is not yet editable through the admin API.
 
 ## Canary tokens (system prompt leakage)
 
@@ -1084,6 +1099,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_tool_result_classifier_total` | counter | `outcome` | Consultations of the optional tool-result classifier: `injection`, `clean`, `fail_open`, `fail_closed` |
 | `aether_gateway_key_refusals_total` | counter | `reason` (`ip_not_allowed`, `key_paused_anomaly`) | Requests with a valid key refused before quota: outside the key's [IP allowlist](#per-key-ip-allowlists), or the key is paused after a [spend anomaly](#spend-anomaly-alerts) |
 | `aether_gateway_spend_anomalies_total` | counter | `action` (`alert`, `block`) | [Spend anomalies](#spend-anomaly-alerts) detected |
 | `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |

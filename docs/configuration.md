@@ -65,8 +65,11 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_MESSAGES` | `aether.payload-limits.default.max-messages` | *(no limit)* | Most messages in one request |
 | `AETHER_PAYLOAD_LIMITS_DEFAULT_ACTION` | `aether.payload-limits.default.action` | `reject` | `reject` (413) or `trim` old tool results |
 | `AETHER_PAYLOAD_LIMITS_DEFAULT_KEEP_RECENT_TURNS` | `aether.payload-limits.default.keep-recent-turns` | `0` | In `trim` mode, user turns whose tool results are never trimmed |
-| `AETHER_TOOL_SCREENING_DEFAULT_MODE` | `aether.tool-screening.default-mode` | `off` | `off`, `flag` or `block` for every key |
+| `AETHER_TOOL_SCREENING_DEFAULT_MODE` | `aether.tool-screening.default-mode` | `off` | `off`, `flag`, `strip` or `block` for every key |
 | — | `aether.tool-screening.keys` | *(none)* | Map of API key id to mode, overriding the default for that key |
+| `AETHER_TOOL_SCREENING_CLASSIFIER_MODEL` | `aether.tool-screening.classifier.model` | *(none)* | Route alias of a model that also judges tool results the rules find clean |
+| `AETHER_TOOL_SCREENING_CLASSIFIER_TIMEOUT` | `aether.tool-screening.classifier.timeout` | `2s` | Latency budget for one classifier call |
+| `AETHER_TOOL_SCREENING_CLASSIFIER_FAIL_MODE` | `aether.tool-screening.classifier.fail-mode` | `open` | `open` lets text pass when the classifier overruns or fails; `closed` reports `classifier_unavailable` |
 
 ## Receipts
 

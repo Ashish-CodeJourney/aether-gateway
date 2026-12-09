@@ -159,6 +159,7 @@ public class ChatCompletionController {
     private static final String AB_ARM_HEADER = "X-Aether-AB-Arm";
     private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
+    private static final String TOOL_RESULT_STRIPPED_HEADER = "X-Aether-Tool-Result-Stripped";
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
     private static final String POLICY_FORCED_HEADER = "X-Aether-Policy-Forced";
@@ -430,6 +431,7 @@ public class ChatCompletionController {
         AtomicReference<RouteSelection> resolvedSelection = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
+        AtomicReference<String> strippedToolRules = new AtomicReference<>();
         AtomicReference<String> policyDryRunRule = new AtomicReference<>();
         AtomicReference<String> policyForcedRules = new AtomicReference<>();
         // Issue #113: the optimisation steps applied to this request, kept for the response header (and request receipts).
@@ -497,14 +499,22 @@ public class ChatCompletionController {
                             .flatMap(quotaOutcome -> {
                                 trackedSession(quotaOutcome).ifPresent(sessionCheck::set);
                                 ToolResultScreening toolScreening = screenToolResults(quotaOutcome, domainRequest);
+                                List<String> toolResultFlags = List.copyOf(new java.util.TreeSet<>(toolScreening.detections().keySet()));
                                 if (toolScreening instanceof ToolResultScreening.Blocked blocked) {
-                                    return Mono.just(toolResultRejectedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
+                                    return Mono.just(toolResultRejectedResponse(
+                                            quotaOutcome, blocked, domainRequest.withToolResultFlags(toolResultFlags), requestStartNanos));
                                 }
                                 if (toolScreening instanceof ToolResultScreening.Flagged flagged) {
                                     flaggedToolRules.set(String.join(",", new java.util.TreeSet<>(flagged.detections().keySet())));
                                 }
+                                if (toolScreening instanceof ToolResultScreening.Stripped stripped) {
+                                    strippedToolRules.set(String.join(",", new java.util.TreeSet<>(stripped.detections().keySet())));
+                                }
+                                ChatCompletionRequest screenedRequest = (toolScreening instanceof ToolResultScreening.Stripped stripped
+                                        ? stripped.request()
+                                        : domainRequest).withToolResultFlags(toolResultFlags);
                                 return Mono
-                                    .fromCallable(() -> screenForPii(quotaOutcome, domainRequest))
+                                    .fromCallable(() -> screenForPii(quotaOutcome, screenedRequest))
                                     .subscribeOn(virtualThreadScheduler)
                                     .flatMap(screening -> switch (screening) {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
@@ -526,6 +536,7 @@ public class ChatCompletionController {
                 .map(response -> attachAbArmHeader(response, resolvedSelection.get()))
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
+                .map(response -> attachHeader(response, TOOL_RESULT_STRIPPED_HEADER, strippedToolRules.get()))
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
                 .map(response -> attachHeader(response, POLICY_FORCED_HEADER, policyForcedRules.get()))
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
@@ -646,18 +657,31 @@ public class ChatCompletionController {
      * skips the call, so the strong tier serves) and logged under their key and attribution, on the classifier's route.
      */
     private String askTierClassifier(ChatCompletionRequest question, ApiKeyContext key) {
+        return chargedClassifierCall(question, key, "tier classifier").response().choices().stream()
+                .findFirst()
+                .map(choice -> choice.message().content())
+                .orElseThrow(() -> new IllegalStateException("tier classifier route returned no choices"));
+    }
+
+    /**
+     * Issues #28 and #31: a classifier's own model call is the caller's. It is reserved against and reconciled to
+     * their key's quota and admitted against their customer budget (a refusal skips the call and throws, so the
+     * classifier's fallback applies), then logged under their key and attribution on the classifier's route, charged
+     * to the customer budget and counted in the key's spend-anomaly window.
+     */
+    private ProviderResponse.Completion chargedClassifierCall(ChatCompletionRequest question, ApiKeyContext key, String classifier) {
         QuotaDecision.Allowed allowed = null;
         if (key != null) {
             String requestId = UUID.randomUUID().toString();
             long estimatedTokens = tokenEstimator.estimatePessimisticTotal(question);
             QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
             if (!(decision instanceof QuotaDecision.Allowed reserved)) {
-                throw new IllegalStateException("the key's quota rejected the tier classifier call");
+                throw new IllegalStateException("the key's quota rejected the " + classifier + " call");
             }
             if (!customerBudgets.admit(key.keyId(), question.attribution(), requestId, estimatedCostUsd(question, estimatedTokens))) {
                 quotaPort.reconcile(key.keyId(), requestId, 0);
                 quotaPort.releaseConcurrencySlot(key.keyId(), requestId);
-                throw new IllegalStateException("the customer's budget rejected the tier classifier call");
+                throw new IllegalStateException("the customer's budget rejected the " + classifier + " call");
             }
             allowed = reserved;
         }
@@ -665,14 +689,11 @@ public class ChatCompletionController {
         try {
             ProviderResponse.Completion completion = switch (chatCompletionUseCase.complete(question)) {
                 case ProviderResponse.Completion done -> done;
-                default -> throw new IllegalStateException("tier classifier route did not complete");
+                default -> throw new IllegalStateException(classifier + " route did not complete");
             };
             reconcileAndRelease(key, allowed, completion);
             logClassifierCall(question, key, completion, elapsedMillis(start));
-            return completion.response().choices().stream()
-                    .findFirst()
-                    .map(choice -> choice.message().content())
-                    .orElseThrow(() -> new IllegalStateException("tier classifier route returned no choices"));
+            return completion;
         } catch (RuntimeException e) {
             reconcileAndReleaseOnFailure(key, allowed);
             throw e;
@@ -1126,11 +1147,19 @@ public class ChatCompletionController {
             return new ToolResultScreening.Passed(Map.of());
         }
         InjectionMode mode = toolResultPolicy.modeFor(proceed.key().keyId());
-        ToolResultScreening screening = ToolResultScreener.screen(domainRequest, mode, injectionDetector);
+        PromptInjectionDetectorPort detector = mode == InjectionMode.OFF
+                ? injectionDetector
+                : injectionDetector.chargedTo(question -> askInjectionClassifier(question.withAttribution(domainRequest.attribution()), proceed.key()));
+        ToolResultScreening screening = ToolResultScreener.screen(domainRequest, mode, detector);
         if (!screening.detections().isEmpty()) {
             metricsPort.recordToolResultInjection(screening.detections(), mode);
         }
         return screening;
+    }
+
+    /** Issue #31: the injection classifier's call is charged like the tier classifier's; a refusal applies the fail mode. */
+    private ProviderResponse askInjectionClassifier(ChatCompletionRequest question, ApiKeyContext key) {
+        return chargedClassifierCall(question, key, "tool-result classifier");
     }
 
     private ResponseEntity<Object> toolResultRejectedResponse(
@@ -1866,7 +1895,8 @@ public class ChatCompletionController {
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.classified().label()).orElse(null),
                 tier.map(RouteSelection::abArm).orElse(null))
                 .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId())
-                .withTierSavings(tierSavingsUsd.orElse(null));
+                .withTierSavings(tierSavingsUsd.orElse(null))
+                .withToolResultFlags(domainRequest.toolResultFlags());
         requestLogPort.log(entry);
         if (key != null && spendAnomalyMonitor != null) {
             spendAnomalyMonitor.record(key.keyId(), costUsd);
