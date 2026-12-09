@@ -49,28 +49,29 @@ class OpenAiCompatiblePresetTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"mistral", "deepseek", "cohere"})
-    void presetsWithoutJsonSchemaStructuredOutputRefuseItWith400(String type) throws IOException {
-        assertRefused(type, chat(GenerationOptions.NONE, null,
+    @Test
+    void deepSeekRefusesJsonSchemaStructuredOutputWith400() throws IOException {
+        assertRefused("deepseek", chat(GenerationOptions.NONE, null,
                 new ResponseFormat.JsonSchema("answer", "{\"type\":\"object\"}", true)));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"mistral", "deepseek", "xai"})
-    void presetsWithoutAnOpenAiSeedRefuseItWith400(String type) throws IOException {
-        assertRefused(type, chat(new GenerationOptions(null, List.of(), null, null, 42L), null, null));
+    @ValueSource(strings = {"openrouter", "mistral", "xai", "together", "groq", "cohere"})
+    void presetsWhoseDocsDoNotRuleOutJsonSchemaPassItThrough(String type) throws IOException {
+        assertSent(type, chat(GenerationOptions.NONE, null, new ResponseFormat.JsonSchema("answer", "{\"type\":\"object\"}", true)));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"mistral", "deepseek", "xai", "together", "groq", "cohere"})
-    void presetsWithoutPdfInputRefuseDocumentsWith400(String type) throws IOException {
-        assertRefused(type, attached(Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "JVBERi0xLjQK")));
+    @ValueSource(strings = {"openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere"})
+    void seedIsPassedThroughForTheProviderToDecide(String type) throws IOException {
+        assertSent(type, chat(new GenerationOptions(null, List.of(), null, null, 42L), null, null));
     }
 
-    @Test
-    void cohereRefusesImagesByUrlWith400() throws IOException {
-        assertRefused("cohere", attached(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png")));
+    @ParameterizedTest
+    @ValueSource(strings = {"openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere"})
+    void inlineDocumentsAndImageUrlsArePassedThroughForTheProviderToDecide(String type) throws IOException {
+        assertSent(type, attached(Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", "JVBERi0xLjQK")));
+        assertSent(type, attached(Attachment.fromUrl(Attachment.Kind.IMAGE, "https://example.com/cat.png")));
     }
 
     @Test
@@ -101,6 +102,16 @@ class OpenAiCompatiblePresetTest {
     @Test
     void anUnknownPresetNameIsRejected() {
         assertThatThrownBy(() -> OpenAiCompatiblePreset.forType("nope")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static void assertSent(String type, ChatCompletionRequest request) throws IOException {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody(REPLY));
+
+            adapter(type, server).invoke(request);
+
+            assertThat(server.getRequestCount()).isEqualTo(1);
+        }
     }
 
     private static void assertRefused(String type, ChatCompletionRequest request) throws IOException {

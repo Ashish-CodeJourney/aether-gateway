@@ -103,7 +103,7 @@ class ProviderAdaptersTest {
     void aPresetCarriesItsProvidersRefusals() throws IOException {
         try (MockWebServer server = new MockWebServer()) {
             var request = new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false, null, List.of(), null, null,
-                    new com.aether.gateway.core.domain.GenerationOptions(null, List.of(), null, null, 7L));
+                    null, new com.aether.gateway.core.domain.ResponseFormat.JsonSchema("answer", "{\"type\":\"object\"}", true));
 
             ProviderResponse response = adapters(Map.of()).apply(new ProviderConfig("ds", baseUrl(server), "deepseek", null)).invoke(request);
 
