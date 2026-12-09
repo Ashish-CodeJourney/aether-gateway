@@ -167,17 +167,23 @@ class VertexBatchClient implements BatchCapability {
         return instance;
     }
 
+    /** A failed row carries {@code "response": {}} and its error in {@code status}; a succeeded row has an empty status. */
+    private static boolean failed(JsonNode line) {
+        JsonNode response = line.path("response");
+        return !line.path("status").asString("").isBlank() || !response.isObject() || response.isEmpty();
+    }
+
     private BatchOutcome outcome(JsonNode line) {
         JsonNode response = line.path("response");
         if (settings.publisher() == VertexPublisher.GOOGLE) {
             String key = line.path("key").asString("");
             String model = line.path("request").path("model").asString("");
-            return response.isObject()
+            return !failed(line)
                     ? GeminiBatchTranslation.outcome(settings.providerName(), model, key, response)
                     : BatchOutcome.failed(key, 500, "provider_error", line.path("status").asString("The provider failed this request"));
         }
         String customId = line.path("custom_id").asString("");
-        if (response.isObject() && !"error".equals(response.path("type").asString(""))) {
+        if (!failed(line) && !"error".equals(response.path("type").asString(""))) {
             WireAnthropicResponse wire = AnthropicMessages.mapper().treeToValue(response, WireAnthropicResponse.class);
             return BatchOutcome.succeeded(customId, AnthropicMessages.toDomainResponse(wire));
         }
