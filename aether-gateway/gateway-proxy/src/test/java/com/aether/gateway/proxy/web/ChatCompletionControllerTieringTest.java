@@ -1,6 +1,8 @@
 package com.aether.gateway.proxy.web;
 
+import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.CacheDecision;
+import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -35,6 +37,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
@@ -45,6 +49,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -60,6 +67,12 @@ class ChatCompletionControllerTieringTest {
     private final MetricsPort metricsPort = mock(MetricsPort.class);
     private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
     private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
+    private final QuotaPort quotaPort = mock(QuotaPort.class);
+
+    private static final String RAW_KEY = "sk-test";
+    private static final String KEY_ID = "6a2f4c1e-0000-4000-8000-000000000001";
 
     private final TierSavingsLedger ledger = new TierSavingsLedger();
 
@@ -76,26 +89,33 @@ class ChatCompletionControllerTieringTest {
                 new RouteConfig("smart-cheap", List.of(new ChainMember("small", "small-model", null)))));
         when(routingSource.routeFor("smart-strong")).thenReturn(Optional.of(
                 new RouteConfig("smart-strong", List.of(new ChainMember("frontier", "frontier-model", null)))));
+        when(routingSource.routeFor("tiny")).thenReturn(Optional.of(
+                new RouteConfig("tiny", List.of(new ChainMember("small", "tiny-model", null)))));
+        when(apiKeyLookupPort.findByRawKey(RAW_KEY)).thenReturn(Optional.of(new ApiKeyContext(KEY_ID, null, null, null)));
+        when(quotaPort.checkAndReserve(any(), anyString(), anyLong()))
+                .thenAnswer(call -> new QuotaDecision.Allowed(call.getArgument(1), Long.MAX_VALUE, false));
         when(routingSource.routeFor("plain")).thenReturn(Optional.of(
                 new RouteConfig("plain", List.of(new ChainMember("small", "small-model", null)))));
         when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.Miss());
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
         when(costModelPort.pricingFor("small", "small-model")).thenReturn(Optional.of(pricing("small", "small-model", "1", "2")));
+        when(costModelPort.pricingFor("small", "tiny-model")).thenReturn(Optional.of(pricing("small", "tiny-model", "1", "1")));
         when(costModelPort.pricingFor("frontier", "frontier-model")).thenReturn(Optional.of(pricing("frontier", "frontier-model", "10", "30")));
         when(chatCompletionUseCase.complete(any())).thenAnswer(invocation -> {
             ChatCompletionRequest request = invocation.getArgument(0);
             if (request.model().equals("tiny")) {
                 return new ProviderResponse.Completion(new ChatCompletionResponse("c1", "chat.completion", 1L, "tiny",
-                        List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "cheap"), "stop")), Usage.of(1, 1)));
+                        List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "cheap"), "stop")), Usage.of(1, 1)),
+                        "small", 1, List.of("small"));
             }
             String provider = request.model().equals("smart-cheap") ? "small" : "frontier";
             return new ProviderResponse.Completion(response(request.model()), provider, 1, List.of(provider));
         });
         var controller = new ChatCompletionController(
                 chatCompletionUseCase,
-                mock(ChatStreamUseCase.class),
-                mock(ApiKeyLookupPort.class),
-                mock(QuotaPort.class),
+                chatStreamUseCase,
+                apiKeyLookupPort,
+                quotaPort,
                 ipRateLimitPort,
                 mock(TokenEstimator.class),
                 cachePort,
@@ -283,5 +303,86 @@ class ChatCompletionControllerTieringTest {
         RequestLogEntry entry = loggedEntry();
         assertThat(entry.customerId()).isEqualTo("acme");
         assertThat(entry.featureId()).isEqualTo("search");
+    }
+
+    @Test
+    void theRequestLogRecordsWhatACheapTierRequestSaved() {
+        post(client(TierMode.ACTIVE), ask("smart", "What is the capital of France?"), null).expectStatus().isOk();
+
+        assertThat(loggedEntry().tierSavingsUsd()).isEqualByComparingTo("0.000073");
+    }
+
+    @Test
+    void anUntieredRequestLogsNoTierSavings() {
+        post(client(TierMode.ACTIVE), ask("plain", "hi"), null).expectStatus().isOk();
+
+        assertThat(loggedEntry().tierSavingsUsd()).isNull();
+    }
+
+    @Test
+    void aStreamedCheapTierResponseEndsWithWhatItSaved() {
+        WebTestClient client = client(TierMode.ACTIVE);
+        when(chatStreamUseCase.stream(any())).thenReturn(JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
+                new ProviderResponse.StreamChunk("s", 0, "Paris", false, List.of(), null),
+                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", Usage.of(5, 1)))));
+
+        String body = String.join("\n", post(client, new ChatCompletionRequestDto("smart",
+                        List.of(new ChatMessageDto("user", "What is the capital of France?")), true, null, null, null), null)
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseBody().collectList().block(Duration.ofSeconds(5)));
+
+        assertThat(body).contains("\"tier_savings_usd\":0.000073");
+    }
+
+    @Test
+    void aStreamedUntieredResponseCarriesNoTierSavings() {
+        WebTestClient client = client(TierMode.ACTIVE);
+        when(chatStreamUseCase.stream(any())).thenReturn(JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
+                new ProviderResponse.StreamChunk("s", 0, "", true, List.of(), "stop", Usage.of(5, 1)))));
+
+        String body = String.join("\n", post(client, new ChatCompletionRequestDto("plain",
+                        List.of(new ChatMessageDto("user", "hi")), true, null, null, null), null)
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseBody().collectList().block(Duration.ofSeconds(5)));
+
+        assertThat(body).contains("\"aether\"").doesNotContain("tier_savings_usd");
+    }
+
+    @Test
+    void theModelClassifiersOwnCallIsLoggedAndChargedToTheCallersKey() {
+        client(TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofSeconds(2)))
+                .post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectStatus().isOk();
+
+        var logged = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLogPort, times(2)).log(logged.capture());
+        RequestLogEntry classifierCall = logged.getAllValues().stream()
+                .filter(entry -> entry.routeAlias().equals("tiny")).findFirst().orElseThrow();
+        assertThat(classifierCall.apiKeyId()).hasToString(KEY_ID);
+        assertThat(classifierCall.provider()).isEqualTo("small");
+        assertThat(classifierCall.model()).isEqualTo("tiny-model");
+        assertThat(classifierCall.costUsd()).isEqualByComparingTo("0.000002");
+        assertThat(classifierCall.status()).isEqualTo("OK");
+        verify(quotaPort, times(2)).checkAndReserve(any(), anyString(), anyLong());
+        verify(quotaPort).reconcile(eq(KEY_ID), anyString(), eq(2L));
+        verify(quotaPort, times(2)).releaseConcurrencySlot(eq(KEY_ID), anyString());
+    }
+
+    @Test
+    void aClassifierCallTheKeysQuotaRejectsIsNotMadeAndTheStrongTierServes() {
+        WebTestClient client = client(TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofSeconds(2)));
+        when(quotaPort.checkAndReserve(any(), anyString(), anyLong()))
+                .thenReturn(new QuotaDecision.Rejected("budget_exceeded", 0));
+
+        client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectHeader().valueEquals("X-Aether-Tier", "strong");
+
+        verify(chatCompletionUseCase, never()).complete(org.mockito.ArgumentMatchers.argThat(r -> r.model().equals("tiny")));
     }
 }
