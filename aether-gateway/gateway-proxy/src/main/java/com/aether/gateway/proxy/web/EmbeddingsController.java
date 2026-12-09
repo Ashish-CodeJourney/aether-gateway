@@ -148,6 +148,7 @@ public class EmbeddingsController {
             if (screening instanceof PiiScreening.Passed<EmbeddingRequest> passed) {
                 request = passed.request();
             }
+            request = request.forApiKey(admitted.key().keyId());
         }
 
         EmbeddingOutcome outcome;
