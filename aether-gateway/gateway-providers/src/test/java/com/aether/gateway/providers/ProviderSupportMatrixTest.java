@@ -18,6 +18,7 @@ import com.aether.gateway.providers.bedrock.BedrockSettings;
 import com.aether.gateway.providers.gemini.GeminiAdapter;
 import com.aether.gateway.providers.ollama.OllamaAdapter;
 import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
+import com.aether.gateway.providers.openai.OpenAiCompatiblePreset;
 import com.aether.gateway.providers.vertex.VertexAdapter;
 import com.aether.gateway.providers.vertex.VertexPublisher;
 import com.aether.gateway.providers.vertex.VertexSettings;
@@ -85,6 +86,10 @@ class ProviderSupportMatrixTest {
         var credentials = AwsCredentialsProvider.fixed(new AwsCredentials("AKIDEXAMPLE", "secret", null));
         var map = new LinkedHashMap<String, Function<String, ProviderAdapter>>();
         map.put("openai-compatible", url -> new OpenAiCompatibleAdapter("p", url, "key", RestClient.builder(), WebClient.builder()));
+        for (String preset : List.of("openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere")) {
+            map.put(preset, url -> new OpenAiCompatibleAdapter("p", url, "key", OpenAiCompatiblePreset.forType(preset),
+                    RestClient.builder(), WebClient.builder()));
+        }
         map.put("gemini", url -> new GeminiAdapter("p", url, "key", RestClient.builder(), WebClient.builder()));
         map.put("vertex (google)", url -> new VertexAdapter(
                 new VertexSettings("p", url, "proj", "us-east5", 1024, VertexPublisher.GOOGLE), () -> "token", RestClient.builder(), WebClient.builder()));
