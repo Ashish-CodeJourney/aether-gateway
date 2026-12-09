@@ -228,6 +228,18 @@ public final class LiteSchema {
                         entry      TEXT NOT NULL,
                         PRIMARY KEY (api_key_id, position)
                     );
+                    """),
+            new SqliteMigration(21, """
+                    CREATE TABLE api_key_spend_anomaly (
+                        api_key_id     TEXT PRIMARY KEY REFERENCES api_key (id) ON DELETE CASCADE,
+                        anomaly_action TEXT NOT NULL,
+                        multiplier     TEXT NOT NULL,
+                        min_spend_usd  TEXT NOT NULL,
+                        paused_at      TEXT,
+                        resumed_at     TEXT,
+                        alert_count    INTEGER NOT NULL,
+                        last_alert_at  TEXT
+                    );
                     """));
 
     private LiteSchema() {
