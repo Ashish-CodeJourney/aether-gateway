@@ -59,6 +59,7 @@ public class GeminiAdapter implements ProviderAdapter {
     private final String apiKey;
     private final RestClient restClient;
     private final WebClient webClient;
+    private final GeminiBatchClient batches;
 
     public GeminiAdapter(
             String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
@@ -72,6 +73,13 @@ public class GeminiAdapter implements ProviderAdapter {
                 })
                 .build();
         this.webClient = webBuilder.baseUrl(baseUrl).build();
+        this.batches = new GeminiBatchClient(providerName, baseUrl, apiKey, RestClient.builder());
+    }
+
+    /** Issue #26: the Gemini API's batch mode. */
+    @Override
+    public java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+        return java.util.Optional.of(batches);
     }
 
     @Override

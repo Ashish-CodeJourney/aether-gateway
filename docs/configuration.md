@@ -110,6 +110,17 @@ Encrypted provider credentials managed through the admin API, off until a master
 | `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS` | `aether.providers.anthropic.auto-cache-system-min-chars` | `0` | System prompts at least this long get a prompt-cache breakpoint; `0` is off |
 | `AETHER_VERTEX_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Google token endpoints in credential files, comma-separated |
 
+## Batch API
+
+See [Batch API](/docs/usage/#batch-api). Provider-side batch settings (`batchBucket` for Vertex, `batchStorageUri` and `batchRoleArn` for Bedrock) go on the provider in `routing.yaml`.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_BATCHES_POLLER_ENABLED` | `aether.batches.poller-enabled` | `true` | Set `false` to stop the background poller; batches then settle only when retrieved or downloaded |
+| `AETHER_BATCHES_POLL_INTERVAL` | `aether.batches.poll-interval` | `PT1M` | Delay between poller passes |
+| `AETHER_BATCHES_POLL_INITIAL_DELAY` | `aether.batches.poll-initial-delay` | `PT30S` | Delay after startup before the first pass |
+| `AETHER_BATCHES_POLL_BATCH_SIZE` | `aether.batches.poll-batch-size` | `100` | Most unsettled batches refreshed per pass, oldest first |
+
 ## Prompt evaluation
 
 | Variable | Property | Default | Meaning |

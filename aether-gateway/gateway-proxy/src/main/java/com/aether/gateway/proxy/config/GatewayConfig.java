@@ -240,16 +240,18 @@ public class GatewayConfig {
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
                             providerConfig.cloud().region(), anthropicDefaultMaxTokens,
-                            VertexPublisher.fromName(providerConfig.cloud().publisher())),
+                            VertexPublisher.fromName(providerConfig.cloud().publisher()), providerConfig.cloud().batchBucket(), null),
                     vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
             // "openai" is spelled out alongside the generic type so a
             // routing.yaml can name it directly; OpenAI itself speaks

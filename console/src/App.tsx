@@ -17,6 +17,7 @@ import { RequestsScreen } from '@/screens/RequestsScreen'
 import { CacheScreen } from '@/screens/CacheScreen'
 import { PromptsScreen } from '@/screens/PromptsScreen'
 import { SessionsScreen } from '@/screens/SessionsScreen'
+import { BatchesScreen } from '@/screens/BatchesScreen'
 import { Toaster } from '@/components/ui/sonner'
 
 function SettingsDialog() {
@@ -85,6 +86,7 @@ export function App() {
           <TabsTrigger value="metrics">Metrics</TabsTrigger>
           <TabsTrigger value="requests">Requests</TabsTrigger>
           <TabsTrigger value="sessions">Sessions</TabsTrigger>
+          <TabsTrigger value="batches">Batches</TabsTrigger>
           <TabsTrigger value="cache">Cache</TabsTrigger>
           <TabsTrigger value="prompts">Prompts</TabsTrigger>
         </TabsList>
@@ -99,6 +101,9 @@ export function App() {
         </TabsContent>
         <TabsContent value="sessions">
           <SessionsScreen />
+        </TabsContent>
+        <TabsContent value="batches">
+          <BatchesScreen />
         </TabsContent>
         <TabsContent value="cache">
           <CacheScreen />

@@ -77,4 +77,12 @@ public interface MetricsPort {
     /** Issue #32: a policy rule matched a request; outcome is deny, would_deny or force. */
     default void recordPolicyMatch(String ruleId, String outcome) {
     }
+
+    /** Issue #26: a batch was submitted to {@code provider}. */
+    default void recordBatchCreated(String provider) {
+    }
+
+    /** Issue #26: a batch ended with {@code status} and was settled against the key's budget with its usage and batch-priced cost. */
+    default void recordBatchSettled(String provider, String status, long inputTokens, long outputTokens, double costUsd) {
+    }
 }
