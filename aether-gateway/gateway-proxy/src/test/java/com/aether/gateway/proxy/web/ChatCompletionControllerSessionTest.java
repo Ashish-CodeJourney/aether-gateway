@@ -303,4 +303,61 @@ class ChatCompletionControllerSessionTest {
 
         assertThat(body).doesNotContain("\"aether\"");
     }
+
+    @Test
+    void aRunReportsItsRemainingBudgetAndSteps() {
+        Map<String, String> run = Map.of(
+                "X-Aether-Session-Id", "run-1", "X-Aether-Run-Budget-USD", "2.00", "X-Aether-Run-Max-Steps", "5");
+
+        send(client(), userTurn(), run)
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Run-Budget-Remaining-USD", "1.40")
+                .expectHeader().valueEquals("X-Aether-Run-Steps-Remaining", "4");
+    }
+
+    @Test
+    void aRunThatHasSpentItsBudgetIsStoppedOnTheNextTurnBeforeTheProviderCall() {
+        WebTestClient client = client();
+        send(client, userTurn(), Map.of("X-Aether-Session-Id", "run-1", "X-Aether-Run-Budget-USD", "0.50")).expectStatus().isOk();
+
+        send(client, userTurn(), Map.of("X-Aether-Session-Id", "run-1"))
+                .expectStatus().isEqualTo(429)
+                .expectBody().jsonPath("$.title").isEqualTo("run_budget_exceeded");
+
+        verify(chatCompletionUseCase, times(1)).complete(any());
+    }
+
+    @Test
+    void aRunAtItsStepCeilingIsRefusedAndAHigherCeilingLaterIsIgnored() {
+        WebTestClient client = client();
+        send(client, userTurn(), Map.of("X-Aether-Session-Id", "run-1", "X-Aether-Run-Max-Steps", "1")).expectStatus().isOk();
+
+        send(client, userTurn(), Map.of("X-Aether-Session-Id", "run-1", "X-Aether-Run-Max-Steps", "10"))
+                .expectStatus().isEqualTo(429)
+                .expectBody().jsonPath("$.title").isEqualTo("run_step_limit");
+    }
+
+    @Test
+    void runHeadersWithoutASessionAreABadRequest() {
+        send(client(), userTurn(), Map.of("X-Aether-Run-Max-Steps", "3"))
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("invalid_run_limits");
+
+        verify(chatCompletionUseCase, never()).complete(any());
+    }
+
+    @Test
+    void aMalformedRunBudgetIsABadRequest() {
+        send(client(), userTurn(), Map.of("X-Aether-Session-Id", "run-1", "X-Aether-Run-Budget-USD", "lots"))
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("invalid_run_limits");
+    }
+
+    @Test
+    void aSessionWithoutRunHeadersCarriesNoRunHeaders() {
+        send(client(), userTurn(), Map.of("X-Aether-Session-Id", "run-1"))
+                .expectStatus().isOk()
+                .expectHeader().doesNotExist("X-Aether-Run-Budget-Remaining-USD")
+                .expectHeader().doesNotExist("X-Aether-Run-Steps-Remaining");
+    }
 }

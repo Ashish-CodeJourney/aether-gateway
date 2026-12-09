@@ -404,6 +404,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
 | `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages` |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
+| `X-Aether-Run-Budget-Remaining-USD` · `X-Aether-Run-Steps-Remaining` | Present only when the run set `X-Aether-Run-Budget-USD` / `X-Aether-Run-Max-Steps` (see [per-run budget](#per-run-budget-and-step-ceiling)) - what the run has left after this turn |
 
 ### Cost and cache usage of a streamed response
 
@@ -511,6 +512,25 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 | `session_store_unavailable` | The session store (Redis) cannot be reached. Like quotas, session guards fail closed (ADR-005) |
 
 The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
+
+### Per-run budget and step ceiling
+
+A caller starting one agent run can limit that run itself, without an admin change, by sending these headers together with `X-Aether-Session-Id` and an API key:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $AETHER_KEY" \
+  -H "X-Aether-Session-Id: support-ticket-4711" \
+  -H "X-Aether-Run-Budget-USD: 0.50" \
+  -H "X-Aether-Run-Max-Steps: 40" \
+  ...
+```
+
+- The first request of a session fixes the run's limits. Later requests may omit the headers (the fixed limits still apply) or send lower values, which tighten them; a higher value is ignored. The limits are stored atomically with the session's totals and expire with them.
+- Run limits only tighten the key's own session caps: the effective spend cap is the lower of `max_spend_usd` and the run budget, and the effective turn cap the lower of `max_turns` and the run's steps. A step is a turn.
+- A turn is refused with `429` before any provider call once the run has spent its budget (`run_budget_exceeded`) or made its steps (`run_step_limit`). When a key cap is what was reached, the session error code is used instead. Like the session caps, the turn that crosses the budget completes and the next is refused; turns are counted atomically, so concurrent turns cannot overshoot the step ceiling.
+- Admitted responses carry `X-Aether-Run-Budget-Remaining-USD` and `X-Aether-Run-Steps-Remaining` (never below zero; each only when that limit is set). On a streamed turn the budget figure is the remainder before the turn, because headers are sent before the provider reports usage.
+- A malformed or non-positive value, or run headers without `X-Aether-Session-Id`, is `400 invalid_run_limits`. Requests without an API key carry no run limits, as they carry no session caps. Without the headers nothing changes. This applies identically to every provider and to `/v1/messages` and `/v1/responses`.
 
 ## Cost attribution per customer and feature
 
@@ -875,7 +895,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
 | `aether_gateway_optimisations_applied_total` | counter | `step` (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) | Requests a cost-optimisation step changed |
 | `aether_gateway_optimisation_tokens_saved_total` | counter | `step` | Estimated prompt tokens the step removed (characters / 4, before minus after; always 0 for `output_cap`, which bounds output instead) |
-| `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
+| `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
