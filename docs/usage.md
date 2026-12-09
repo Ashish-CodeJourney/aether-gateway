@@ -637,20 +637,21 @@ Not yet available (issue #29): shadow traffic to a candidate chain, A/B between 
 
 ## Payload limits for long agent conversations
 
-Agent conversations grow with every tool result they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions` (`PUT /admin/api-keys/{id}/payload-limits`):
+Agent conversations grow with every tool result and screenshot they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions` (`PUT /admin/api-keys/{id}/payload-limits`):
 
 ```json
-{"max_tool_result_bytes": 65536, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
+{"max_tool_result_bytes": 65536, "max_image_bytes": 2000000, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
 ```
 
 | Field | Meaning |
 |---|---|
 | `max_tool_result_bytes` | Largest single tool result (`role: "tool"` message content, in UTF-8 bytes). Omit or `null` for no limit |
+| `max_image_bytes` | Most decoded bytes of inline images (base64 `image_url` data URLs) across the whole request. Images given by URL and PDF documents do not count. Omit or `null` for no limit |
 | `max_messages` | Most messages one request may carry, at most the gateway-wide ceiling of 100. Omit or `null` for no per-key limit |
 | `action` | `reject` (default) or `trim` |
-| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results intact (default `0`: trim them all) |
+| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results and images intact (default `0`: trim them all) |
 
-In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original), the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
+In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large`, `images_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original) and, when the key sets `max_image_bytes`, every inline image in those older messages is removed and `[image trimmed by gateway: N bytes]` is appended to the message text, the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, recent images over `max_image_bytes`, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
 
 Limits a key has no stored value for come from the gateway-wide default, which also applies to anonymous traffic:
 
@@ -659,12 +660,13 @@ aether:
   payload-limits:
     default:
       max-tool-result-bytes: 262144
+      max-image-bytes: 5000000
       max-messages: 100
       action: reject       # or trim
       keep-recent-turns: 0
 ```
 
-(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
+(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. `max_messages` can only lower the fixed gateway-wide ceiling of 100 messages, which every request is held to before any key is looked up. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
 
 ## Per-key IP allowlists
 

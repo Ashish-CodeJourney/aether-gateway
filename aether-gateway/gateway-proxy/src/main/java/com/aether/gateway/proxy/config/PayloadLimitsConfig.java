@@ -19,13 +19,13 @@ import java.util.Locale;
 @Configuration(proxyBeanMethods = false)
 public class PayloadLimitsConfig {
 
-    record Entry(Integer maxToolResultBytes, Integer maxMessages, String action, Integer keepRecentTurns) {
+    record Entry(Integer maxToolResultBytes, Integer maxMessages, String action, Integer keepRecentTurns, Long maxImageBytes) {
 
         PayloadLimits toLimits() {
             PayloadLimits.OverLimitAction parsed = action == null
                     ? PayloadLimits.OverLimitAction.REJECT
                     : PayloadLimits.OverLimitAction.valueOf(action.trim().toUpperCase(Locale.ROOT));
-            return new PayloadLimits(maxToolResultBytes, maxMessages, parsed, keepRecentTurns == null ? 0 : keepRecentTurns);
+            return new PayloadLimits(maxToolResultBytes, maxMessages, parsed, keepRecentTurns == null ? 0 : keepRecentTurns, maxImageBytes);
         }
     }
 
