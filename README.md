@@ -133,6 +133,7 @@ alias aether="$PWD/gateway-cli/bin/aether"
 KEY=$(aether keys create --name ci)
 aether cost report --since 7d --group-by provider
 aether tail --model gpt
+aether receipt verify "$RECEIPT"   # check an X-Aether-Receipt header against the gateway's published keys
 aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (or openai-sdk, codex, aider) traffic through the gateway
 ```
 

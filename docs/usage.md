@@ -402,7 +402,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
 | `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
-| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful completions only |
+| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages` |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
 ### Cost and cache usage of a streamed response
@@ -432,7 +432,7 @@ On `/v1/responses` the same object is set on the `response` of the final `respon
 
 A receipt is one signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default; turn it on for every key with `aether.receipts.enabled=true`, or for single keys with `aether.receipts.keys.<key-id>=true` (a key can also opt out with `false`). See [configuration](/docs/configuration/#receipts). Building a receipt adds no provider call: it uses the cost and usage the gateway already computed.
 
-A successful non-streamed `/v1/chat/completions` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
+A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
 
 ```json
 {"ab_arm":null,"cache":"miss","cost_saved_usd":"0.018","cost_usd":"0.002","cost_without_gateway_usd":"0.020",
@@ -444,7 +444,7 @@ A successful non-streamed `/v1/chat/completions` response carries it in `X-Aethe
 | Field | Meaning |
 |---|---|
 | `cost_usd` | What the request cost: `X-Aether-Cost-USD`, so `0` for a cache hit |
-| `cost_without_gateway_usd` | The same prompt and completion tokens priced at the primary model of the route the client asked for, with no cache, no tiering and no provider prompt-cache discount. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
+| `cost_without_gateway_usd` | The same usage priced at the primary model of the route the client asked for, with no gateway cache and no tiering. Provider prompt-cache reads and writes are priced at that model's cache rates, exactly as `cost_usd` prices them: the provider's prompt cache is not a gateway saving. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
 | `cost_saved_usd` | `cost_without_gateway_usd - cost_usd` |
 | `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, else `0` |
 | `requested_model` / `route_alias` / `served_model` | The `model` the client sent, the route that handled it, and the model named in the response |
@@ -470,13 +470,22 @@ The public keys are at `GET /.well-known/aether-receipt-keys` (no authentication
 
 `public_key` is a base64 X.509 SubjectPublicKeyInfo, which `java.security.KeyFactory`, OpenSSL and most Ed25519 libraries read directly. To rotate, add a new key under `aether.receipts.signing-keys`, point `aether.receipts.active-key-id` at it and keep the old one configured: it stops signing but stays published, so receipts it signed still verify.
 
+With the `aether` CLI, pass the header value (or the decoded JSON); it fetches the published keys from `--url` / `AETHER_URL` and needs no admin key:
+
+```bash
+aether receipt verify "$RECEIPT"            # exit 0: valid
+aether receipt verify --json "$RECEIPT"     # {"ok":true,"data":{"valid":true,...}}
+```
+
+Exit codes: `0` the signature is valid; `1` the receipt was altered (`INVALID_SIGNATURE`) or the gateway does not publish its signing key (`UNKNOWN_SIGNING_KEY`); `2` the input is not a signed receipt (`MALFORMED_RECEIPT`); `75` the gateway is unreachable.
+
 ### Adding an optimisation to `optimizations_applied`
 
 Inside `ChatCompletionController.complete`, each request has one `OptimizationsApplied` ledger (`com.aether.gateway.core.domain.receipt`). A step that changes what the request costs calls `optimizations.record("<snake_case_name>")` before the response is built; names are deduplicated and sorted, so recording order does not affect the signature. Document a new name in the table above.
 
 ### Not yet covered
 
-Streamed responses, `/v1/responses` and `/v1/messages` carry no receipt yet, there is no `aether receipt verify` CLI command, and `GET /admin/costs` does not yet total savings per key (issue #108).
+Streamed responses carry no receipt yet, and `GET /admin/costs` does not yet total savings per key (issue #108).
 
 ## Agent sessions and runaway guards
 
