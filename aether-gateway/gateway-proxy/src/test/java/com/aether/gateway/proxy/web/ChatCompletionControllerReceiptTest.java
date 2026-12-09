@@ -61,6 +61,10 @@ class ChatCompletionControllerReceiptTest {
     private final AtomicReference<Usage> providerUsage = new AtomicReference<>(USAGE);
 
     private WebTestClient client(CacheDecision cacheDecision, ReceiptIssuer issuer) {
+        return WebTestClient.bindToController(controller(cacheDecision, issuer)).build();
+    }
+
+    private ChatCompletionController controller(CacheDecision cacheDecision, ReceiptIssuer issuer) {
         IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
         when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
         when(routingSource.routeFor(anyString())).thenReturn(Optional.empty());
@@ -111,7 +115,7 @@ class ChatCompletionControllerReceiptTest {
         if (issuer != null) {
             controller.setReceipts(issuer);
         }
-        return WebTestClient.bindToController(controller).build();
+        return controller;
     }
 
     private static ChatCompletionResponse response(String model) {
@@ -250,5 +254,50 @@ class ChatCompletionControllerReceiptTest {
         JsonNode receipt = receipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "lean");
 
         assertThat(receipt.get("optimizations_applied").toString()).isEqualTo("[\"output_cap\",\"whitespace\"]");
+    }
+
+    @Test
+    void aNonStreamedResponsesApiCallCarriesAVerifiableReceipt() {
+        var controller = controller(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true));
+        String header = WebTestClient.bindToController(new com.aether.gateway.proxy.web.responses.ResponsesController(controller)).build()
+                .post().uri("/v1/responses").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"smart\",\"input\":\"What is the capital of France?\"}").exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseHeaders().getFirst("X-Aether-Receipt");
+
+        assertVerifies(header);
+        assertThat(decode(header).get("tier").asString()).isEqualTo("cheap");
+    }
+
+    @Test
+    void aNonStreamedAnthropicMessagesCallCarriesAVerifiableReceipt() {
+        var controller = controller(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true));
+        String header = WebTestClient.bindToController(new com.aether.gateway.proxy.web.anthropic.AnthropicMessagesController(
+                        controller, mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
+                        mock(com.aether.gateway.core.port.TokenCountUseCase.class), new ChatCompletionDtoMapper(), true)).build()
+                .post().uri("/v1/messages").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"plain\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"What is the capital of France?\"}]}")
+                .exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseHeaders().getFirst("X-Aether-Receipt");
+
+        assertVerifies(header);
+        assertThat(decode(header).get("route_alias").asString()).isEqualTo("plain");
+    }
+
+    private void assertVerifies(String header) {
+        JsonNode json = decode(header);
+        var receipt = new com.aether.gateway.core.domain.receipt.Receipt(
+                json.get("receipt_id").asString(), money(json, "cost_usd"), money(json, "cost_without_gateway_usd"),
+                json.get("tokens_saved").asLong(), money(json, "cost_saved_usd"), text(json, "requested_model"),
+                text(json, "served_model"), text(json, "route_alias"), text(json, "tier"), text(json, "ab_arm"),
+                json.get("cache").asString(), json.get("fallback_used").asBoolean(),
+                java.util.stream.StreamSupport.stream(json.get("optimizations_applied").spliterator(), false).map(JsonNode::asString).toList());
+        assertThat(ring.verify(new com.aether.gateway.core.domain.receipt.SignedReceipt(
+                receipt, json.get("signing_key_id").asString(), json.get("signature").asString()))).isTrue();
+    }
+
+    private static String text(JsonNode json, String field) {
+        return json.get(field).isNull() ? null : json.get(field).asString();
     }
 }
