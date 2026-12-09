@@ -820,7 +820,7 @@ curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/provider-credentials -H "X-Aet
 ```
 
 - Requests authenticated with that key go to `openai-main` with `team-a-openai`; every other provider in the route's chain, and every other key, keep the provider's own credential. Anonymous requests never use a mapping.
-- It applies to chat completions (`/v1/chat/completions`, `/v1/responses` and `/v1/messages`, streaming or not), embeddings and Anthropic `count_tokens` calls the key makes. Batch jobs are submitted with the provider's own credential.
+- It applies to chat completions (`/v1/chat/completions`, `/v1/responses` and `/v1/messages`, streaming or not), embeddings, Anthropic `count_tokens` and batches (`/v1/files`, `/v1/batches` and result downloads) the key makes. A batch whose mapped credential is missing is refused with 400 rather than submitted on the provider's own key.
 - Every provider that authenticates with one API key honours a mapping: `openai`, `openai-compatible`, the OpenAI-compatible presets, `anthropic`, `gemini` and `ollama`. `bedrock`, `bedrock-converse` and `vertex` use cloud credentials and ignore mappings.
 - A mapping to a credential that was later deleted fails that provider's attempt (it fails over like any provider error) rather than quietly falling back to the gateway's own key.
 - Mapping changes apply at once on the instance that took them and within `AETHER_CREDENTIALS_CACHE_TTL` elsewhere.

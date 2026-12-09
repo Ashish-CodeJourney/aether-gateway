@@ -20,7 +20,8 @@ import java.util.function.Function;
  * mapped to a stored credential for this provider, the call goes upstream
  * with that credential; otherwise with the provider's own. A mapping to a
  * credential that no longer exists fails the call rather than quietly
- * billing the gateway's key. Batches always use the provider's own key.
+ * billing the gateway's key. {@link #batches(String)} applies the same
+ * mapping to batch jobs; {@link #batches()} is the provider's own key.
  */
 public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
 
@@ -66,6 +67,11 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
     @Override
     public Optional<BatchCapability> batches() {
         return providerDefault.batches();
+    }
+
+    @Override
+    public Optional<BatchCapability> batches(String apiKeyId) {
+        return delegateFor(apiKeyId).batches();
     }
 
     private ProviderAdapter delegateFor(String apiKeyId) {

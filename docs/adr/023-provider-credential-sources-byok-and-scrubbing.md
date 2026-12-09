@@ -39,8 +39,8 @@ every request's latency.
    uses the mapped credential when one exists. A mapping to a credential
    that no longer exists fails the attempt (and fails over), never falls
    back silently to the gateway's own key, so a team is not billed to the
-   operator by accident. Batches keep the provider's own key: a batch is
-   submitted outside the per-request path. Cloud-credential providers
+   operator by accident. Batch upload, creation, polling and result download
+   use the same mapping, and a missing mapped credential refuses the batch. Cloud-credential providers
    (Bedrock, Vertex) are not wrapped.
 3. **Short-TTL in-memory cache.** `ProviderCredentialVault.reveal` and the
    mapping lookup are cached per name/key for `aether.credentials.cache-ttl`
