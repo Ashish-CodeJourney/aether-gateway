@@ -113,6 +113,7 @@ Encrypted provider credentials managed through the admin API, off until a master
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
 | `AETHER_EVALUATION_API_KEY` | `aether.evaluation.api-key` | *(none)* | API key that evaluation cases are sent with and billed to |
+| `AETHER_EVALUATION_JUDGE_MODEL` | `aether.evaluation.judge-model` | *(none)* | Route alias that grades `judge` evaluation cases when a run names no `judge_model` |
 | `AETHER_EVALUATION_BASE_URL` | `aether.evaluation.base-url` | `http://127.0.0.1:<server port>` | Where the gateway reaches its own chat endpoint to run cases |
 
 ## Telemetry
