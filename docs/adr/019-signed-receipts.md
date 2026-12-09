@@ -87,6 +87,9 @@ if receipts issued before a key change still check out afterwards.
   streaming body itself is untouched. A streamed cache-hit replay now sends
   the same summary chunk (cost `0`), so it gets a receipt too. A stream that
   fails or is cancelled never reaches the summary and gets no receipt.
+  `/v1/responses` and `/v1/messages` streams already copy the summary's
+  `aether` object onto `response.completed` and `message_delta`, so they
+  carry the receipt with no extra code.
 - **Optional body field.** `aether.receipts.in-body` adds the same signed
   JSON as `aether.receipt` to a non-streamed chat completion body. It is a
   gateway setting, not a request header, so clients that parse bodies
