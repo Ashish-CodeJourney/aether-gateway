@@ -61,4 +61,8 @@ public interface MetricsPort {
     /** Issue #31: prompt-injection signals found in tool results, counted per rule, with the action the key's policy took. */
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
+
+    /** Issue #116: a recognised key refused before any quota or provider call; {@code reason} is ip_not_allowed or key_paused_anomaly. */
+    default void recordKeyRefusal(String reason) {
+    }
 }

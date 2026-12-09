@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.IpAllowlistStorePort;
 import com.aether.gateway.core.port.IpRateLimitPort;
+import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.QuotaPort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +43,7 @@ public class RequestAdmission {
     private final IpRateLimitPort ipRateLimitPort;
     private final boolean allowAnonymous;
     private IpAllowlistStorePort ipAllowlist = IpAllowlistStorePort.EMPTY;
+    private MetricsPort metrics;
 
     public RequestAdmission(
             ApiKeyLookupPort apiKeyLookupPort,
@@ -52,6 +54,11 @@ public class RequestAdmission {
         this.quotaPort = quotaPort;
         this.ipRateLimitPort = ipRateLimitPort;
         this.allowAnonymous = allowAnonymous;
+    }
+
+    @Autowired(required = false)
+    public void setMetrics(MetricsPort metrics) {
+        this.metrics = metrics;
     }
 
     @Autowired(required = false)
@@ -67,7 +74,7 @@ public class RequestAdmission {
         return apiKeyLookupPort.findByRawKey(rawKey)
                 .map(key -> ipAllowlist.find(key.keyId()).permits(clientIp)
                         ? reserve(key, estimatedTokens)
-                        : new Admission.Refused(403, "ip_not_allowed", "This API key may not be used from address " + clientIp, null))
+                        : refuseKey(403, "ip_not_allowed", "This API key may not be used from address " + clientIp))
                 .orElseGet(() -> anonymous(clientIp));
     }
 
@@ -77,6 +84,13 @@ public class RequestAdmission {
             quotaPort.reconcile(admitted.key().keyId(), admitted.allowed().requestId(), actualTokens);
             quotaPort.releaseConcurrencySlot(admitted.key().keyId(), admitted.allowed().requestId());
         }
+    }
+
+    private Admission refuseKey(int status, String code, String detail) {
+        if (metrics != null) {
+            metrics.recordKeyRefusal(code);
+        }
+        return new Admission.Refused(status, code, detail, null);
     }
 
     private Admission reserve(ApiKeyContext key, long estimatedTokens) {

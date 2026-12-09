@@ -412,7 +412,7 @@ public class ChatCompletionController {
                     RunLimits runLimits = parseRunLimits(httpRequest, sessionId);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
                     if (resolvedKey.isPresent() && !ipAllowlist.find(resolvedKey.get().keyId()).permits(clientIp)) {
-                        return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp));
+                        return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp, requested, requestStartNanos));
                     }
                     requestedModel.set(requested.model());
                     resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
@@ -738,12 +738,23 @@ public class ChatCompletionController {
         return decision;
     }
 
-    private static ResponseEntity<Object> ipNotAllowedResponse(ApiKeyContext key, String clientIp) {
+    private ResponseEntity<Object> ipNotAllowedResponse(
+            ApiKeyContext key, String clientIp, ChatCompletionRequest domainRequest, long requestStartNanos) {
         log.info("key {} refused: client address {} is not in its IP allowlist", key.keyId(), clientIp);
-        var body = new ErrorEnvelopeDto(
-                "https://aether.dev/problems/ip_not_allowed", "ip_not_allowed", HttpStatus.FORBIDDEN.value(),
-                "This API key may not be used from address " + clientIp, "/v1/chat/completions");
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body((Object) body);
+        return keyRefusedResponse(key, domainRequest, requestStartNanos, HttpStatus.FORBIDDEN, "ip_not_allowed",
+                "This API key may not be used from address " + clientIp);
+    }
+
+    /** Issue #116: a recognised key refused before quota (IP allowlist, anomaly pause), counted and request-logged against the key. */
+    private ResponseEntity<Object> keyRefusedResponse(
+            ApiKeyContext key, ChatCompletionRequest domainRequest, long requestStartNanos,
+            HttpStatus status, String code, String detail) {
+        metricsPort.recordKeyRefusal(code);
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, key, null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), code.toUpperCase(java.util.Locale.ROOT), code);
+        var body = new ErrorEnvelopeDto("https://aether.dev/problems/" + code, code, status.value(), detail, "/v1/chat/completions");
+        return ResponseEntity.status(status).body((Object) body);
     }
 
     private ResponseEntity<Object> policyDeniedResponse(PolicyDecision.Denied denied) {
