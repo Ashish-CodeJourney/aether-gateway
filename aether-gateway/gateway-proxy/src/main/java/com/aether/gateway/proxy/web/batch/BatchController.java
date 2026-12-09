@@ -388,7 +388,14 @@ public class BatchController {
         ObjectNode result = line.putObject("result");
         JsonNode response = openAiLine.path("response");
         if (response.isObject() && response.path("status_code").asInt(0) == 200 && response.path("body").isObject()) {
-            var completion = dtoMapper.responseFromJson(JSON.writeValueAsString(response.get("body")));
+            ObjectNode body = ((ObjectNode) response.get("body")).deepCopy();
+            if (!body.path("created").isNumber()) {
+                body.put("created", 0L);
+            }
+            if (!body.path("id").isString()) {
+                body.put("id", response.path("request_id").asString(openAiLine.path("custom_id").asString("")));
+            }
+            var completion = dtoMapper.responseFromJson(JSON.writeValueAsString(body));
             result.put("type", "succeeded");
             result.set("message", DTO_WRITER.valueToTree(
                     com.aether.gateway.proxy.web.anthropic.AnthropicResponseTranslation.toMessage(completion)));

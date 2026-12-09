@@ -206,6 +206,12 @@ class BatchControllerTest {
         STORE.set(new InMemoryBatchStore());
     }
 
+    /** Each reading is a second after the last, so batches created in turn have distinct, ordered creation times. */
+    private static InstantSource ticking() {
+        var ticks = new java.util.concurrent.atomic.AtomicLong();
+        return () -> NOW.plusSeconds(ticks.getAndIncrement());
+    }
+
     private static Fixture fixture() {
         return fixture(com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY);
     }
@@ -278,7 +284,7 @@ class BatchControllerTest {
         var controller = new BatchController(
                 raw -> Optional.ofNullable(keys.get(raw)), routing, STORE.get(),
                 (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
-                quotaPort, requestLog::add, InstantSource.fixed(NOW), Schedulers.immediate());
+                quotaPort, requestLog::add, ticking(), Schedulers.immediate());
         controller.setIpAllowlist(ipAllowlist);
         controller.setCustomerBudgetStore(budgets);
         controller.setCustomerSpend(spend);

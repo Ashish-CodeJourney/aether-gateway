@@ -27,9 +27,10 @@ Feature: Batch API
     Then the batch request is refused with status 401
 
   @m15 @batch
+  # The acceptance gateway assumes 12 output tokens per request, so 2 short requests estimate 28 tokens.
   Scenario: A batch whose estimate does not fit the key's remaining budget is refused before it reaches the provider
     Given both mock providers are healthy
-    And an API key for batch work with a budget of 100 tokens
+    And an API key for batch work with a budget of 20 tokens
     When that key uploads a batch input file of 2 chat requests for model "mock"
     And that key tries to create a batch from the uploaded file
     Then the batch request is refused with status 429
