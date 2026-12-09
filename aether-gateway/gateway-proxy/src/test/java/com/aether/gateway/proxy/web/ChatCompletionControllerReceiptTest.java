@@ -11,7 +11,11 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.PayloadLimits;
 import com.aether.gateway.core.domain.receipt.ReceiptKeyRing;
+import com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger;
+import com.aether.gateway.core.port.AuditExportPort;
+import com.aether.gateway.core.port.GenAiTelemetryPort;
 import com.aether.gateway.core.domain.tiering.HeuristicTierClassifier;
 import com.aether.gateway.core.domain.tiering.TierMode;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
@@ -29,6 +33,8 @@ import com.aether.gateway.router.routing.RoutingSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -59,6 +65,9 @@ class ChatCompletionControllerReceiptTest {
     private final CostModelPort costModelPort = mock(CostModelPort.class);
     private final ReceiptKeyRing ring = ReceiptKeyRing.generate("k1");
     private final AtomicReference<Usage> providerUsage = new AtomicReference<>(USAGE);
+    private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class);
+    private final AtomicReference<PayloadLimits> payloadLimits = new AtomicReference<>(PayloadLimits.NONE);
+    private final ReceiptSavingsLedger ledger = new ReceiptSavingsLedger();
 
     private WebTestClient client(CacheDecision cacheDecision, ReceiptIssuer issuer) {
         return WebTestClient.bindToController(controller(cacheDecision, issuer)).build();
@@ -93,25 +102,16 @@ class ChatCompletionControllerReceiptTest {
                     List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "Paris"), "stop")), providerUsage.get()),
                     provider, 1, List.of(provider));
         });
+        when(chatStreamUseCase.stream(any())).thenAnswer(invocation -> JdkFlowAdapter.publisherToFlowPublisher(Flux.just(
+                new ProviderResponse.StreamChunk("s", 0, "Paris", false),
+                new ProviderResponse.StreamChunk("s", 1, "", true, List.of(), "stop", providerUsage.get()))));
         var controller = new ChatCompletionController(
-                chatCompletionUseCase,
-                mock(ChatStreamUseCase.class),
-                mock(ApiKeyLookupPort.class),
-                mock(QuotaPort.class),
-                ipRateLimitPort,
-                mock(TokenEstimator.class),
-                cachePort,
-                routingSource,
-                mock(MetricsPort.class),
-                mock(RequestLogPort.class),
-                costModelPort,
-                mock(PromptRegistryPort.class),
-                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF,
-                new ChatCompletionDtoMapper(),
-                Schedulers.immediate(),
-                true,
-                0.94,
-                TestSessionGates.unguarded());
+                chatCompletionUseCase, chatStreamUseCase, mock(ApiKeyLookupPort.class), mock(QuotaPort.class),
+                ipRateLimitPort, new TokenEstimator(12), cachePort, routingSource, mock(MetricsPort.class),
+                mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class),
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF, new ChatCompletionDtoMapper(), Schedulers.immediate(),
+                true, 0.94, TestSessionGates.unguarded(), GenAiTelemetryPort.NOOP, AuditExportPort.NOOP, keyId -> payloadLimits.get());
+        controller.setReceiptSavingsLedger(ledger);
         if (issuer != null) {
             controller.setReceipts(issuer);
         }
@@ -130,6 +130,125 @@ class ChatCompletionControllerReceiptTest {
 
     private static ChatCompletionRequestDto ask(String model) {
         return new ChatCompletionRequestDto(model, List.of(new ChatMessageDto("user", "What is  the capital of France?")), false, null, null, null);
+    }
+
+    private static ChatCompletionRequestDto askStreamed(String model) {
+        return new ChatCompletionRequestDto(model, List.of(new ChatMessageDto("user", "What is  the capital of France?")), true, null, null, null);
+    }
+
+    private static JsonNode streamedReceipt(WebTestClient client, String model) {
+        String body = client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(askStreamed(model)).exchange()
+                .expectStatus().isOk()
+                .expectHeader().doesNotExist("X-Aether-Receipt")
+                .returnResult(String.class).getResponseBody().collectList().block().stream()
+                .collect(java.util.stream.Collectors.joining("\n"));
+        var json = JsonMapper.builder().build();
+        return java.util.Arrays.stream(body.split("\n"))
+                .map(line -> line.startsWith("data:") ? line.substring(5) : line)
+                .filter(line -> line.contains("\"aether\""))
+                .map(json::readTree)
+                .map(chunk -> chunk.get("aether").get("receipt"))
+                .reduce((first, second) -> second)
+                .orElseThrow();
+    }
+
+    @Test
+    void aStreamedResponseCarriesItsVerifiableReceiptOnTheFinalAetherChunk() {
+        JsonNode receipt = streamedReceipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "smart");
+
+        assertVerifies(receipt);
+        assertThat(money(receipt, "cost_usd")).isEqualByComparingTo("0.002");
+        assertThat(money(receipt, "cost_without_gateway_usd")).isEqualByComparingTo("0.02");
+        assertThat(receipt.get("tier").asString()).isEqualTo("cheap");
+        assertThat(receipt.get("served_model").asString()).isEqualTo("small-model");
+        assertThat(receipt.get("cache").asString()).isEqualTo("miss");
+    }
+
+    @Test
+    void aStreamedCacheHitsReceiptCostsNothingAndSavesTheWholeCounterfactual() {
+        JsonNode receipt = streamedReceipt(client(new CacheDecision.ExactHit("e1", cachedBody()), new ReceiptIssuer(ring, keyId -> true)), "plain");
+
+        assertVerifies(receipt);
+        assertThat(money(receipt, "cost_usd")).isZero();
+        assertThat(money(receipt, "cost_saved_usd")).isEqualByComparingTo("0.02");
+        assertThat(receipt.get("tokens_saved").asLong()).isEqualTo(1500);
+        assertThat(receipt.get("cache").asString()).isEqualTo("exact");
+    }
+
+    @Test
+    void aStreamWithoutReceiptsHasNoReceiptOnItsAetherChunk() {
+        String body = client(new CacheDecision.Miss(), null).post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(askStreamed("plain")).exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseBody().collectList().block().toString();
+
+        assertThat(body).contains("\"aether\"").doesNotContain("receipt");
+    }
+
+    @Test
+    void theReceiptIsAlsoInTheBodyWhenConfigured() {
+        var result = client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true, true)).post().uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(ask("plain")).exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class);
+        JsonNode body = JsonMapper.builder().build().readTree(result.getResponseBody().collectList().block().stream()
+                .collect(java.util.stream.Collectors.joining()));
+
+        assertThat(body.get("aether").get("receipt")).isEqualTo(decode(result.getResponseHeaders().getFirst("X-Aether-Receipt")));
+        assertThat(body.get("choices").get(0).get("message").get("content").asString()).isEqualTo("Paris");
+    }
+
+    @Test
+    void theBodyCarriesNoReceiptByDefault() {
+        client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)).post().uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(ask("plain")).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.aether").doesNotExist();
+    }
+
+    @Test
+    void payloadTrimmingCountsTheTrimmedTokensAsSavedAndPricesThemOnTheRequestedModel() {
+        payloadLimits.set(new PayloadLimits(null, null, PayloadLimits.OverLimitAction.TRIM, 1));
+        String oldResult = "x".repeat(4000);
+        var request = new ChatCompletionRequestDto("plain", List.of(
+                new ChatMessageDto("user", "read the log"),
+                new ChatMessageDto("assistant", "", List.of(new ToolCallDto(null, "c1", "function", new FunctionCallDto("read", "{}"))), null),
+                new ChatMessageDto("tool", oldResult, null, "c1"),
+                new ChatMessageDto("user", "now summarise it")), false, null, null, null);
+
+        var headers = client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)).post().uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(request).exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class).getResponseHeaders();
+        JsonNode receipt = decode(headers.getFirst("X-Aether-Receipt"));
+        long tokensTrimmed = Long.parseLong(headers.getFirst("X-Aether-Trimmed-Bytes")) / 4;
+
+        assertThat(receipt.get("tokens_saved").asLong()).isEqualTo(tokensTrimmed);
+        assertThat(money(receipt, "cost_saved_usd")).isEqualByComparingTo(
+                new BigDecimal(tokensTrimmed).multiply(new BigDecimal("10")).divide(new BigDecimal("1000000")));
+        assertThat(receipt.get("optimizations_applied").toString()).contains("payload_trim");
+    }
+
+    @Test
+    void everyIssuedReceiptIsTotalledForItsKey() {
+        var client = client(new CacheDecision.ExactHit("e1", cachedBody()), new ReceiptIssuer(ring, keyId -> true));
+
+        exchange(client, "plain", null);
+        exchange(client, "plain", null);
+
+        assertThat(ledger.snapshot()).singleElement().satisfies(key -> {
+            assertThat(key.receipts()).isEqualTo(2);
+            assertThat(key.costSavedUsd()).isEqualByComparingTo("0.04");
+            assertThat(key.tokensSaved()).isEqualTo(3000);
+        });
+    }
+
+    @Test
+    void noReceiptMeansNothingIsTotalled() {
+        exchange(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> false)), "plain", null);
+
+        assertThat(ledger.snapshot()).isEmpty();
     }
 
     private JsonNode receipt(WebTestClient client, String model) {
@@ -286,7 +405,10 @@ class ChatCompletionControllerReceiptTest {
     }
 
     private void assertVerifies(String header) {
-        JsonNode json = decode(header);
+        assertVerifies(decode(header));
+    }
+
+    private void assertVerifies(JsonNode json) {
         var receipt = new com.aether.gateway.core.domain.receipt.Receipt(
                 json.get("receipt_id").asString(), money(json, "cost_usd"), money(json, "cost_without_gateway_usd"),
                 json.get("tokens_saved").asLong(), money(json, "cost_saved_usd"), text(json, "requested_model"),
