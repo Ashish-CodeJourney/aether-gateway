@@ -104,4 +104,17 @@ class LiteSchemaTest {
             upgraded.close();
         }
     }
+
+    @Test
+    void aDatabaseAtVersion21GainsTheToolResultFlagsColumnOnUpgrade(@TempDir Path dataDir) {
+        SqliteDatabase.open(dataDir, LiteSchema.MIGRATIONS.stream().filter(m -> m.version() <= 21).toList()).close();
+
+        SqliteDatabase upgraded = LiteSchema.open(dataDir);
+        try {
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(*) FROM pragma_table_info('request_log') WHERE name = 'tool_result_flags'").getInt(1))).isEqualTo(1);
+        } finally {
+            upgraded.close();
+        }
+    }
 }

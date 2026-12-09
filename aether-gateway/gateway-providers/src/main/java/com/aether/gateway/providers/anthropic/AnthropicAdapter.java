@@ -77,6 +77,7 @@ public class AnthropicAdapter implements ProviderAdapter {
     private final RestClient restClient;
     private final WebClient webClient;
     private final JsonMapper streamMapper;
+    private final AnthropicBatchClient batchClient;
 
     /**
      * @param defaultMaxTokens sent as {@code max_tokens} on every
@@ -132,6 +133,13 @@ public class AnthropicAdapter implements ProviderAdapter {
         }
         this.restClient = rest.build();
         this.webClient = web.build();
+        this.batchClient = new AnthropicBatchClient(providerName, defaultMaxTokens, autoCacheSystemMinChars, this.restClient);
+    }
+
+    /** Issue #26: Anthropic's Message Batches API. */
+    @Override
+    public Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+        return Optional.of(batchClient);
     }
 
     @Override

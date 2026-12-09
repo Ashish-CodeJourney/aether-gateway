@@ -29,6 +29,7 @@ routes:
     cache:                # optional; absent means caching is off for this route
       enabled: true
       semantic: false     # optional, default true; false = exact-match only
+      template: true      # optional, default false; key on system prompt + other turns
       threshold: 0.94     # optional; defaults to aether.cache.default-threshold
       ttl: 6h             # optional, default 6h; s/m/h/d suffixes or ISO-8601
 ```
@@ -83,6 +84,14 @@ routes:
     correctness](./cache-correctness.md)). Prefer `semantic: false` unless
     a route's answers can tolerate the semantic cache's measured
     false-hit rate.
+  - **`template`** (issue #112) treats the route's system prompt as a
+    template. The cache keys on a hash of the normalised system prompt
+    plus the other turns, and semantic matching embeds only the other
+    turns, so a long shared system prompt no longer dominates the
+    similarity. Any edit to the system prompt is a miss. Requests that use
+    a registered prompt (`X-Aether-Prompt`) are always keyed this way, on
+    the prompt's id, version and variables, whatever this setting says.
+    See [Semantic cache correctness](./cache-correctness.md#template-aware-keys-issue-112).
   - **`threshold`** is the cosine-similarity floor for a semantic hit.
     The threshold actually applied is, in order of precedence: a valid
     `X-Aether-Cache-Threshold` request header, then this route's

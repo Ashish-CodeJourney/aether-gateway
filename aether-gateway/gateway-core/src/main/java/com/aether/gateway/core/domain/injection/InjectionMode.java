@@ -5,13 +5,14 @@ import java.util.Locale;
 public enum InjectionMode {
     OFF,
     FLAG,
+    STRIP,
     BLOCK;
 
     public static InjectionMode parse(String raw) {
         try {
             return valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("tool-result screening mode must be one of: off, flag, block (got '" + raw + "')", e);
+            throw new IllegalArgumentException("tool-result screening mode must be one of: off, flag, strip, block (got '" + raw + "')", e);
         }
     }
 

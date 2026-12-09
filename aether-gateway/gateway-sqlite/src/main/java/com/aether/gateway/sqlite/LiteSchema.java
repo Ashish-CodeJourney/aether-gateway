@@ -262,6 +262,20 @@ public final class LiteSchema {
                         last_alert_at  TEXT
                     );
                     """),
+            new SqliteMigration(22, """
+                    ALTER TABLE request_log ADD COLUMN tool_result_flags TEXT NOT NULL DEFAULT '';
+                    """),
+            new SqliteMigration(23, """
+                    ALTER TABLE batch_file ADD COLUMN input_content BLOB;
+                    ALTER TABLE batch_file ADD COLUMN estimated_tokens INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE batch_job ADD COLUMN error_file_id TEXT;
+                    ALTER TABLE batch_job ADD COLUMN reserved_tokens INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE batch_job ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE batch_job ADD COLUMN input_tokens INTEGER;
+                    ALTER TABLE batch_job ADD COLUMN output_tokens INTEGER;
+                    ALTER TABLE batch_job ADD COLUMN cost_usd TEXT;
+                    CREATE INDEX batch_job_unsettled ON batch_job (settled, created_at);
+                    """),
             new SqliteMigration(24, """
                     ALTER TABLE api_key ADD COLUMN mcp_tool_calls_per_minute INTEGER;
                     """));

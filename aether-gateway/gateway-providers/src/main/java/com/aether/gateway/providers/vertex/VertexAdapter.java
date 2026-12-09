@@ -50,6 +50,14 @@ public class VertexAdapter implements ProviderAdapter {
         this.webClient = webBuilder.build();
     }
 
+    /** Issue #26: Vertex AI batch prediction, offered only when a Cloud Storage batch bucket is configured. */
+    @Override
+    public Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+        return settings.batchBucket() == null
+                ? Optional.empty()
+                : Optional.of(new VertexBatchClient(settings, this::accessToken, restClient));
+    }
+
     @Override
     public String providerName() {
         return settings.providerName();

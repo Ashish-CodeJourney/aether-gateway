@@ -36,7 +36,7 @@ public class SessionAdminController {
     public record SessionTurnDto(
             String requestId, Instant createdAt, String routeAlias, String model, String provider, String status,
             String errorCode, Integer inputTokens, Integer outputTokens, BigDecimal costUsd, Integer totalMs,
-            List<String> toolCalls) {
+            List<String> toolCalls, List<String> toolResultFlags) {
     }
 
     public record SessionTimelineDto(String sessionId, List<SessionTurnDto> turns) {
@@ -134,7 +134,8 @@ public class SessionAdminController {
     private static SessionTurnDto toDto(RequestLogEntry e) {
         return new SessionTurnDto(
                 e.id().toString(), e.createdAt(), e.routeAlias(), e.model(), e.provider(), e.status(),
-                e.errorCode(), e.inputTokens(), e.outputTokens(), e.costUsd(), e.totalMs(), e.toolCalls());
+                e.errorCode(), e.inputTokens(), e.outputTokens(), e.costUsd(), e.totalMs(), e.toolCalls(),
+                e.toolResultFlags());
     }
 
     private static SessionLimitsDto toDto(SessionLimits limits) {

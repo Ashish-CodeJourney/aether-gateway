@@ -56,7 +56,6 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import com.aether.gateway.core.port.EvaluationTargetPort;
 import com.aether.gateway.proxy.eval.LoopbackEvaluationTarget;
 import org.springframework.boot.actuate.info.InfoContributor;
 import org.springframework.context.annotation.Bean;
@@ -241,16 +240,18 @@ public class GatewayConfig {
                     RestClient.builder(), WebClient.builder());
             case "bedrock" -> new BedrockAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "bedrock-converse" -> new BedrockConverseAdapter(
                     new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens),
+                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
+                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
                             providerConfig.cloud().region(), anthropicDefaultMaxTokens,
-                            VertexPublisher.fromName(providerConfig.cloud().publisher())),
+                            VertexPublisher.fromName(providerConfig.cloud().publisher()), providerConfig.cloud().batchBucket(), null),
                     vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
             // "openai" is spelled out alongside the generic type so a
             // routing.yaml can name it directly; OpenAI itself speaks
@@ -390,9 +391,10 @@ public class GatewayConfig {
     }
 
     // Issue #30 (ADR-018): evaluation cases loop back through this gateway's
-    // own chat endpoint; the port is only known once the server is up.
+    // own chat endpoint; the port is only known once the server is up. The
+    // same adapter is the JudgePort: judge calls take the same loopback path.
     @Bean
-    public EvaluationTargetPort evaluationTargetPort(
+    public LoopbackEvaluationTarget evaluationTargetPort(
             Environment environment,
             @Value("${aether.evaluation.api-key:}") String evaluationApiKey) {
         return new LoopbackEvaluationTarget(

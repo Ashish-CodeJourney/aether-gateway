@@ -41,7 +41,8 @@ public record Canary(String token) {
                 ? Stream.concat(Stream.of(first, new ChatMessage("system", marker())), messages.stream().skip(1)).toList()
                 : Stream.concat(Stream.of(withContent(first, first.content() + "\n" + marker())), messages.stream().skip(1)).toList();
         return new ChatCompletionRequest(request.model(), injected, request.stream(), request.temperature(), request.tools(),
-                request.toolChoice(), request.thinking(), request.options(), request.responseFormat(), request.attribution());
+                request.toolChoice(), request.thinking(), request.options(), request.responseFormat(), request.attribution(),
+                request.toolResultFlags(), request.cacheTemplate());
     }
 
     private static ChatMessage withContent(ChatMessage message, String content) {

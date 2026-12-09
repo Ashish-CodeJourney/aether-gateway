@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
                 CredentialsCommands.class,
                 RoutesCommands.class,
                 CostCommands.class,
+                EvalCommands.class,
                 TailCommand.class,
                 ReceiptCommands.class,
                 ClaudeCodeCommands.class,
