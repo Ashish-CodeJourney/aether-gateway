@@ -37,12 +37,12 @@ What each provider type (the `type:` of a provider in `routing.yaml`) does with 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
 | `openrouter` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `mistral` | yes | yes | yes | yes | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | 400 | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | 400 | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | 400 | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | 400 | 400 | yes (dedicated endpoints) | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | 400 | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
-| `cohere` | yes | yes | yes | yes | 400[^preset-quirks] | 400 unless `high`[^preset-quirks] | yes | 400 | 400 | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `mistral` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
+| `cohere` | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
 | `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
 | `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
 | `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
@@ -54,7 +54,7 @@ What each provider type (the `type:` of a provider in `routing.yaml`) does with 
 | `azure` | planned | | | | | | | | | | | | | | | |
 
 [^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
-[^preset-quirks]: Mistral and Cohere take structured output in their own shapes, and DeepSeek has `json_object` only, so `response_format: json_schema` is refused (use `json_object`). Mistral, DeepSeek and xAI document no OpenAI `seed`, so `seed` is refused. Cohere accepts only `reasoning_effort: high` (or none). DeepSeek itself refuses a forced tool choice in thinking mode.
+[^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Everything else (for example `seed`, documents, image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
 [^per-route-pricing]: OpenRouter, Together and Cohere publish no per-model price list the catalogue can cite (OpenRouter prices vary by upstream). Add your models to `cost-model.yaml`.
 [^vertex-default]: `anthropic` is the default publisher when `cloud.publisher` is not set.
 [^bedrock-models]: `bedrock` speaks Anthropic's Messages format through InvokeModel, so it serves Anthropic models; `bedrock-converse` serves any model through the Converse API.
@@ -78,7 +78,7 @@ Notes:
 
 ## OpenAI-compatible presets
 
-Seven providers that speak (close to) the OpenAI chat-completions format have a named `type`. A preset fills in the provider's base URL and the conventional API key variable, and refuses with a `400` before calling the provider anything its API documents it cannot honour. `baseUrl` and `apiKeyEnvVar` can still be set to override the defaults.
+Seven providers that speak (close to) the OpenAI chat-completions format have a named `type`. A preset fills in the provider's base URL and the conventional API key variable, and refuses with a `400` before calling the provider only what its API docs explicitly say it does not support. Anything the docs are silent on is sent, and the provider's own answer is returned. (Document URLs are refused on every OpenAI-compatible type, presets included, because the OpenAI wire format has no way to send them.) `baseUrl` and `apiKeyEnvVar` can still be set to override the defaults.
 
 ```yaml
 providers:
@@ -93,12 +93,19 @@ routes:
 | `type` | Default base URL | Default API key variable | Refused with 400 | Embeddings | Batch API |
 |---|---|---|---|---|---|
 | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | document URLs | yes | no |
-| `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | documents, `json_schema`, `seed` | yes | no |
-| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | documents, `json_schema`, `seed` | no | no |
-| `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | documents, `seed` | no | no |
-| `together` | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | documents | yes (dedicated endpoints only) | no |
-| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | documents | no | yes |
-| `cohere` | `https://api.cohere.ai/compatibility/v1` | `COHERE_API_KEY` | documents, image URLs, `json_schema`, `reasoning_effort` other than `high` | yes | no |
+| `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | document URLs | yes | no |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | document URLs, `json_schema` | no | no |
+| `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | document URLs | no | no |
+| `together` | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | document URLs | yes (dedicated endpoints only) | no |
+| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | document URLs | no | yes |
+| `cohere` | `https://api.cohere.ai/compatibility/v1` | `COHERE_API_KEY` | document URLs, `reasoning_effort` other than `high` | yes | no |
+
+**Upgrade note for existing `groq` providers.** `groq` used to be a plain alias of `openai-compatible`. It is now a preset, which changes two things:
+
+- A `groq` provider with no `apiKeyEnvVar` now reads `GROQ_API_KEY`; before, it sent no key. A provider with no `baseUrl` now calls `https://api.groq.com/openai/v1`.
+- Embeddings are no longer sent to Groq, which has no embeddings endpoint. A route that embeds through Groq now skips it in the chain, or answers `400 embeddings_not_supported` if Groq is its only provider.
+
+Documents, image URLs, the batch API and every other parameter behave as before.
 
 Where a provider takes `json_object` but not `json_schema`, send `response_format: {"type": "json_object"}`. Reasoning text comes back in each provider's own field (`reasoning` on OpenRouter and Groq, `reasoning_content` on DeepSeek) and is not translated yet. Limits that depend on the model (for example, xAI reasoning models refuse `stop`, and DeepSeek refuses a forced tool choice in thinking mode) are left to the provider, whose error is returned as is.
 
