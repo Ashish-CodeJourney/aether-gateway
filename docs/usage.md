@@ -779,6 +779,17 @@ An unknown key in the block fails routing.yaml validation, so a typo is not sile
 
 Whether a route caches at all, and whether it matches semantically or only exactly, is per-route configuration: `cache.semantic: false` in `routing.yaml` makes a route exact-only (identical requests only, no embeddings). See [Routing policy](./design/routing-policy.md).
 
+### Caching a stable template with variable slots
+
+When many requests share one long template and differ only in a few values, the cache keys on the template and the values instead of the full rendered text:
+
+- A request with `X-Aether-Prompt` is cached on the prompt's id, its exact version and its `variables`. The same version with the same values (whitespace-normalised) is an exact hit. Publishing a new version is always a miss, so answers cached under the old version are never served.
+- A route with `cache.template: true` in `routing.yaml` treats its system prompt as the template: the key is a hash of the normalised system prompt plus the other turns, and any edit to the system prompt is a miss.
+- Semantic matching for these requests embeds only the variable part (the values, or the non-system turns). The template and version, and which value went into which variable, must match exactly for a semantic hit.
+- If PII screening finds anything in the request, it is cached on its full redacted text instead.
+
+This works the same for every provider. See [Semantic cache correctness](./design/cache-correctness.md#template-aware-keys-issue-112).
+
 ## The prompt registry
 
 Create and version a named prompt via the [admin API](#admin-api), then reference it from a request instead of inlining the prompt text:
