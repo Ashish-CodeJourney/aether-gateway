@@ -184,6 +184,11 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.McpToolCallRateLimitPort mcpToolCallRateLimitPort(StringRedisTemplate redisTemplate) {
+        return new com.aether.gateway.quota.RedisMcpToolCallRateLimiter(redisTemplate);
+    }
+
+    @Bean
     public IpRateLimitPort ipRateLimitPort(
             StringRedisTemplate redisTemplate,
             @Value("${aether.security.anonymous-ip-rps-limit:5}") int anonymousIpRpsLimit) {

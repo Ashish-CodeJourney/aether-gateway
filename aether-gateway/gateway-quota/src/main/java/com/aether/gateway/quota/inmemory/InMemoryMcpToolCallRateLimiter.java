@@ -1,20 +1,20 @@
-package com.aether.gateway.core.domain.mcp;
+package com.aether.gateway.quota.inmemory;
+
+import com.aether.gateway.core.port.McpToolCallRateLimitPort;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-public final class McpToolCallRateLimiter {
-
-    public record Decision(boolean allowed, Duration retryAfter) {
-    }
+public final class InMemoryMcpToolCallRateLimiter implements McpToolCallRateLimitPort {
 
     private record Window(long minute, int count) {
     }
 
     private final ConcurrentMap<String, Window> windows = new ConcurrentHashMap<>();
 
+    @Override
     public Decision tryAcquire(String keyId, int limitPerMinute, Instant now) {
         long minute = now.getEpochSecond() / 60;
         Window window = windows.compute(keyId, (k, current) -> current == null || current.minute() != minute

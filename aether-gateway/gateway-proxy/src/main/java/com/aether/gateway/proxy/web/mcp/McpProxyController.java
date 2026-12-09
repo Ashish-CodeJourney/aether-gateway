@@ -73,7 +73,12 @@ public class McpProxyController {
 
     private McpProxySettings settings = McpProxySettings.DEFAULTS;
     private com.aether.gateway.core.port.PiiPolicyLookupPort piiPolicies = keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF;
-    private final com.aether.gateway.core.domain.mcp.McpToolCallRateLimiter rateLimiter = new com.aether.gateway.core.domain.mcp.McpToolCallRateLimiter();
+    private com.aether.gateway.core.port.McpToolCallRateLimitPort rateLimiter = new com.aether.gateway.quota.inmemory.InMemoryMcpToolCallRateLimiter();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRateLimiter(com.aether.gateway.core.port.McpToolCallRateLimitPort rateLimiter) {
+        this.rateLimiter = rateLimiter;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setSettings(McpProxySettings settings) {
