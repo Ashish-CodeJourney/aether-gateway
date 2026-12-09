@@ -197,10 +197,15 @@ public class GatewayConfig {
                     vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
             // "openai" is spelled out alongside the generic type so a
             // routing.yaml can name it directly; OpenAI itself speaks
-            // exactly this wire format, as do Groq, LiteLLM, vLLM and
-            // anything else fronting an OpenAI-compatible endpoint.
-            case "groq", "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
+            // exactly this wire format, as do LiteLLM, vLLM and anything
+            // else fronting an OpenAI-compatible endpoint. Named presets
+            // (issue #117) add each provider's documented limits.
+            case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
+            case "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere" -> new OpenAiCompatibleAdapter(
+                    providerConfig.name(), providerConfig.baseUrl(), apiKey,
+                    com.aether.gateway.providers.openai.OpenAiCompatiblePreset.forType(providerConfig.type()),
+                    RestClient.builder(), WebClient.builder());
             default -> new MockProviderAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), RestClient.builder(), WebClient.builder());
         };
