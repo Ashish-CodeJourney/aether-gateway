@@ -86,6 +86,24 @@ class ChatCompletionControllerToolResultScreeningTest {
         return WebTestClient.bindToController(controller).build();
     }
 
+    private WebTestClient clientWithClassifier(com.aether.gateway.core.domain.injection.ClassifierFailMode failMode) {
+        client(InjectionMode.BLOCK);
+        when(chatCompletionUseCase.complete(org.mockito.ArgumentMatchers.argThat(r -> r != null && "judge".equals(r.model()))))
+                .thenReturn(new ProviderResponse.Completion(new ChatCompletionResponse("j1", "chat.completion", 1, "judge",
+                        List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "CLEAN"), "stop")), Usage.of(30, 1))));
+        var controller = new ChatCompletionController(
+                chatCompletionUseCase, mock(ChatStreamUseCase.class), apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class), tokenEstimator,
+                cachePort, routingSource, metricsPort, requestLogPort, costModelPort, mock(PromptRegistryPort.class),
+                keyId -> PiiPolicy.OFF, new ChatCompletionDtoMapper(), Schedulers.immediate(), false, 0.94, TestSessionGates.unguarded());
+        ChatCompletionUseCase uncharged = request -> {
+            throw new AssertionError("the classifier must be called through the caller's charged path");
+        };
+        controller.setToolResultScreening(keyId -> InjectionMode.BLOCK, new com.aether.gateway.core.domain.injection.ClassifierInjectionDetector(
+                new HeuristicInjectionDetector(), new com.aether.gateway.proxy.config.ModelInjectionClassifier(uncharged, "judge"),
+                Duration.ofSeconds(2), failMode, outcome -> { }));
+        return WebTestClient.bindToController(controller).build();
+    }
+
     private static WebTestClient.ResponseSpec send(WebTestClient client, String toolOutput) {
         var assistant = new ChatMessageDto("assistant", "", List.of(new ToolCallDto(null, "call_1", "function", new FunctionCallDto("fetch", "{}"))), null);
         var tool = new ChatMessageDto("tool", toolOutput, null, "call_1");
@@ -176,5 +194,35 @@ class ChatCompletionControllerToolResultScreeningTest {
         var entry = ArgumentCaptor.forClass(RequestLogEntry.class);
         verify(requestLogPort, timeout(1000)).log(entry.capture());
         assertThat(entry.getValue().toolResultFlags()).isEmpty();
+    }
+
+    @Test
+    void theInjectionClassifierCallIsChargedToTheCallersKeyAndLoggedOnItsOwnRoute() {
+        send(clientWithClassifier(com.aether.gateway.core.domain.injection.ClassifierFailMode.OPEN), "{\"temperature\": 21}")
+                .expectStatus().isOk();
+
+        verify(quotaPort, org.mockito.Mockito.times(2)).checkAndReserve(any(), anyString(), anyLong());
+        verify(quotaPort, org.mockito.Mockito.times(2)).reconcile(eq(KEY_ID), anyString(), anyLong());
+        var entries = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLogPort, timeout(1000).times(2)).log(entries.capture());
+        RequestLogEntry classifierRow = entries.getAllValues().stream()
+                .filter(e -> "judge".equals(e.routeAlias())).findFirst().orElseThrow();
+        assertThat(classifierRow.apiKeyId()).hasToString(KEY_ID);
+        assertThat(classifierRow.inputTokens()).isEqualTo(30);
+        assertThat(classifierRow.status()).isEqualTo("OK");
+    }
+
+    @Test
+    void whenTheQuotaRejectsTheClassifierCallTheFailModeApplies() {
+        var client = clientWithClassifier(com.aether.gateway.core.domain.injection.ClassifierFailMode.CLOSED);
+        when(quotaPort.checkAndReserve(any(), anyString(), anyLong()))
+                .thenReturn(new QuotaDecision.Allowed("req-1", 9_000_000, false))
+                .thenReturn(new QuotaDecision.Rejected("monthly_budget_exceeded", 0));
+
+        send(client, "{\"temperature\": 21}")
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("tool_result_rejected");
+
+        verify(chatCompletionUseCase, never()).complete(any());
     }
 }
