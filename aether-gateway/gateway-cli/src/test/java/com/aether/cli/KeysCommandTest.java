@@ -179,4 +179,50 @@ class KeysCommandTest {
             assertThat(result.stdout()).isEqualTo("10.0.0.0/8\n");
         }
     }
+
+    private static final String WATCHED = "{\"anomaly_action\":\"block\",\"multiplier\":4,\"min_spend_usd\":2.5,\"paused\":true,\"alert_count\":1}";
+
+    @Test
+    void anomalyWithActionWatchesTheKey() {
+        try (StubAdminServer server = StubAdminServer.start().on("PUT", "/admin/api-keys/k-1/spend-anomaly", 200, WATCHED)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--action", "block", "--multiplier", "4",
+                    "--min-spend-usd", "2.5", "--plain");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(server.requests().getFirst().body())
+                    .isEqualTo("{\"anomaly_action\":\"block\",\"multiplier\":4,\"min_spend_usd\":2.5}");
+            assertThat(result.stdout()).isEqualTo("block\t4\t2.5\tpaused\t1\n");
+        }
+    }
+
+    @Test
+    void anomalyWithoutOptionsShowsTheKeysState() {
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys/k-1/spend-anomaly", 200, WATCHED)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--plain");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stdout()).isEqualTo("block\t4\t2.5\tpaused\t1\n");
+        }
+    }
+
+    @Test
+    void anomalyUnpauseLetsAPausedKeyServeAgain() {
+        String unpaused = "{\"anomaly_action\":\"block\",\"multiplier\":4,\"min_spend_usd\":2.5,\"paused\":false,\"alert_count\":1}";
+        try (StubAdminServer server = StubAdminServer.start().on("POST", "/admin/api-keys/k-1/spend-anomaly/unpause", 200, unpaused)) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--unpause");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stderr()).contains("unpaused");
+        }
+    }
+
+    @Test
+    void anomalyOffStopsWatchingTheKey() {
+        try (StubAdminServer server = StubAdminServer.start().on("DELETE", "/admin/api-keys/k-1/spend-anomaly", 204, "")) {
+            CliRunner.Result result = CliRunner.run(env(server), "keys", "anomaly", "k-1", "--off");
+
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stderr()).contains("no longer watched");
+        }
+    }
 }
