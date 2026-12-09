@@ -159,7 +159,7 @@ public class EmbeddingsController {
             var decision = PolicyRequests.evaluateAndRecord(policies.current(), policyRequest, Optional.of(admitted.key()), metricsPort);
             if (decision instanceof com.aether.gateway.core.domain.policy.PolicyDecision.Denied denied) {
                 requestAdmission.settle(admission, 0);
-                record(received, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                record(received, attribution, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
                         "POLICY_DENIED", "policy_denied"), startNanos);
                 return ResponseEntity.status(403).header("X-Aether-Policy-Rule", denied.ruleId())
                         .body(EmbeddingsErrorDto.of(403, "policy_denied",
