@@ -131,6 +131,11 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.SpendAnomalyStorePort spendAnomalyStorePort(JdbcClient jdbcClient) {
+        return new com.aether.gateway.quota.JdbcSpendAnomalyStore(jdbcClient);
+    }
+
+    @Bean
     public com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlistStorePort(
             JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
         return new com.aether.gateway.quota.JdbcIpAllowlistStore(

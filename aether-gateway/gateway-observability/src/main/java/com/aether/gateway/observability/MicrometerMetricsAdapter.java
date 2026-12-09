@@ -155,6 +155,11 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordSpendAnomaly(com.aether.gateway.core.domain.anomaly.AnomalyAction action) {
+        Counter.builder("aether_gateway_spend_anomalies_total").tag("action", action.wireName()).register(registry).increment();
+    }
+
+    @Override
     public void recordKeyRefusal(String reason) {
         Counter.builder("aether_gateway_key_refusals_total").tag("reason", reason).register(registry).increment();
     }
