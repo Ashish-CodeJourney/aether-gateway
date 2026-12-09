@@ -27,4 +27,12 @@ public class ProviderCredentialsConfig {
         return new ProviderCredentialVault(providerCredentialStorePort,
                 MasterKeyring.cipher(masterKey, masterKeyId, retiredMasterKeys), InstantSource.system(), cacheTtl);
     }
+
+    @Bean
+    public com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings(
+            com.aether.gateway.core.port.ProviderKeyMappingStorePort providerKeyMappingStorePort,
+            @Value("${aether.credentials.cache-ttl:PT30S}") java.time.Duration cacheTtl) {
+        return new com.aether.gateway.core.domain.credentials.ProviderKeyMappings(
+                providerKeyMappingStorePort, InstantSource.system(), cacheTtl);
+    }
 }

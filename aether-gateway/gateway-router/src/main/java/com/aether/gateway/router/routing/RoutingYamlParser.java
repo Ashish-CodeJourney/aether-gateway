@@ -39,6 +39,10 @@ public class RoutingYamlParser {
     private static final Set<String> API_KEY_TYPES = Set.of("openai", "openai-compatible", "anthropic", "gemini", "ollama",
             "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere");
 
+    public static boolean authenticatesWithApiKey(String type) {
+        return API_KEY_TYPES.contains(type);
+    }
+
     private static String credentialsRef(String providerName, String type, Map<String, Object> providerMap) {
         String credentialsRef = (String) providerMap.get("credentialsRef");
         if (credentialsRef == null) {
