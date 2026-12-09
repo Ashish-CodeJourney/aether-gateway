@@ -37,6 +37,27 @@ public class TieredRoutingSteps {
         send(alias, prompt, Map.of("X-Aether-Tier", tier));
     }
 
+    @When("a client streams the easy prompt {string} to the {string} route")
+    public void aClientStreamsTheEasyPromptToTheRoute(String prompt, String alias) throws Exception {
+        String body = """
+                {"model": "%s", "messages": [{"role": "user", "content": "%s"}], "stream": true}
+                """.formatted(alias, prompt);
+        sentAt = Instant.now();
+        lastResponse = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", body, null, Map.of());
+    }
+
+    @Then("the stream's cost summary reports its estimated tier savings")
+    public void theStreamsCostSummaryReportsItsEstimatedTierSavings() {
+        assertThat(lastResponse.statusCode()).isEqualTo(200);
+        JsonNode summary = lastResponse.body().lines()
+                .filter(line -> line.startsWith("data:") && line.contains("\"aether\""))
+                .map(line -> JSON.readTree(line.substring("data:".length()).trim()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no cost summary chunk in " + lastResponse.body()));
+        assertThat(summary.path("aether").path("tier_savings_usd").isNumber()).as(summary.toString()).isTrue();
+        assertThat(summary.path("aether").path("tier_savings_usd").decimalValue()).isNotNegative();
+    }
+
     private void send(String alias, String prompt, Map<String, String> headers) throws Exception {
         String body = """
                 {"model": "%s", "messages": [{"role": "user", "content": "%s"}]}

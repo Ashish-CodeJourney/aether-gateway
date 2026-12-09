@@ -102,6 +102,9 @@ aether keys revoke <id>
 aether keys allowlist <id>                        # show the key's IP allowlist
 aether keys allowlist <id> --ip 10.0.0.0/8 --ip 203.0.113.9   # replace it
 aether keys allowlist <id> --clear                # allow every address again
+aether keys customer-budgets <id>                 # show the key's per-customer monthly budgets (* = default)
+aether keys customer-budgets <id> --default 25 --customer acme-corp=500   # replace them
+aether keys customer-budgets <id> --clear         # remove every customer budget
 aether keys provider-credentials <id>             # which stored credential the key brings, per provider
 aether keys provider-credentials <id> --set openai-main=team-a-openai   # replace the mapping
 aether keys provider-credentials <id> --clear     # use every provider's own credential again

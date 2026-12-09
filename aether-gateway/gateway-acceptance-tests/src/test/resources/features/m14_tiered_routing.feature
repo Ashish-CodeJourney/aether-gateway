@@ -34,3 +34,8 @@ Feature: Cost-aware tiered routing: easy prompts go to a cheaper model
     Then the response is served by the "cheap" tier
     And the response reports its estimated tier savings
     And the admin costs report the "tiered" route with at least 1 cheap-tier request
+
+  @issue-28
+  Scenario: A streamed response on a tiered route ends with its estimated tier savings
+    When a client streams the easy prompt "Name a primary colour." to the "tiered" route
+    Then the stream's cost summary reports its estimated tier savings

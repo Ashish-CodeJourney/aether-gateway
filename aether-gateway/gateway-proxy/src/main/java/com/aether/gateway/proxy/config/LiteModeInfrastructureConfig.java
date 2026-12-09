@@ -91,6 +91,16 @@ public class LiteModeInfrastructureConfig {
     public static class InMemoryStores {
 
         @Bean
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend inMemoryCustomerSpend() {
+            return new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        }
+
+        @Bean
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore inMemoryCustomerBudgetStore() {
+            return new com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore();
+        }
+
+        @Bean
         public com.aether.gateway.quota.inmemory.InMemoryProviderKeyMappingStore inMemoryProviderKeyMappingStore() {
             return new com.aether.gateway.quota.inmemory.InMemoryProviderKeyMappingStore();
         }
@@ -185,6 +195,18 @@ public class LiteModeInfrastructureConfig {
                 store.registerBootstrapKey(BOOTSTRAP_KEY_NAME, bootstrapApiKey);
             }
             return store;
+        }
+
+        @Bean
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend restoredCustomerSpend(SqliteDatabase liteDatabase) {
+            var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+            com.aether.gateway.quota.sqlite.SqliteCustomerSpendHistory.restoreInto(liteDatabase, spend, java.time.Clock.systemUTC());
+            return spend;
+        }
+
+        @Bean
+        public com.aether.gateway.quota.sqlite.SqliteCustomerBudgetStore sqliteCustomerBudgetStore(SqliteDatabase liteDatabase) {
+            return new com.aether.gateway.quota.sqlite.SqliteCustomerBudgetStore(liteDatabase);
         }
 
         @Bean

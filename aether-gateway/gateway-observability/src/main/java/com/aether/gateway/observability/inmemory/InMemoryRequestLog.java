@@ -7,6 +7,8 @@ import com.aether.gateway.core.domain.UsageAggregate;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.SessionQueryPort;
+import com.aether.gateway.core.port.TierSavingsQueryPort;
+import com.aether.gateway.core.domain.tiering.TierSavingsLedger;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.UsageAggregator;
 
@@ -31,7 +33,7 @@ import java.util.stream.Stream;
  * a constant-time append under a short lock, so it never holds up the
  * request it describes (F6.2).
  */
-public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort {
+public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort {
 
     private static final Comparator<RequestLogCursor> NEWEST_FIRST = Comparator
             .comparing(RequestLogCursor::createdAt)
@@ -79,6 +81,11 @@ public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, 
     @Override
     public List<UsageAggregate> query(Instant from, Instant to, String groupBy, Optional<UUID> apiKeyId) {
         return UsageAggregator.aggregate(snapshot(), from, to, groupBy, apiKeyId);
+    }
+
+    @Override
+    public List<TierSavingsLedger.RouteSavings> tierSavingsByRoute() {
+        return TierSavingsLedger.totalsOf(snapshot());
     }
 
     @Override

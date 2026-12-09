@@ -145,6 +145,18 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.CustomerBudgetStorePort customerBudgetStorePort(
+            JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
+        return new com.aether.gateway.quota.JdbcCustomerBudgetStore(
+                jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate) {
+        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate);
+    }
+
+    @Bean
     public SessionLimitsPort sessionLimitsPort(JdbcClient jdbcClient) {
         return new JdbcSessionLimits(jdbcClient);
     }

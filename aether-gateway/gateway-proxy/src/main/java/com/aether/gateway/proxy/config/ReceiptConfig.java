@@ -19,7 +19,9 @@ import java.util.stream.Collectors;
  * for one key. {@code aether.receipts.signing-keys.<id>} holds Ed25519 key
  * pairs ({@code <pkcs8-base64>.<x509-base64>}) and
  * {@code aether.receipts.active-key-id} names the one that signs; the others
- * stay published so receipts they signed remain verifiable. With receipts on
+ * stay published so receipts they signed remain verifiable.
+ * {@code aether.receipts.in-body} also puts a non-streamed response's receipt in
+ * its body as {@code aether.receipt}. With receipts on
  * and no keys configured, an ephemeral key is generated at startup.
  */
 @Configuration(proxyBeanMethods = false)
@@ -44,7 +46,8 @@ public class ReceiptConfig {
                 new java.util.TreeMap<>(signingKeys),
                 binder.bind("aether.receipts.active-key-id", String.class)
                         .orElseThrow(() -> new IllegalStateException("aether.receipts.active-key-id is required when signing keys are configured")));
-        return new ReceiptIssuer(ring, keyId -> perKey.getOrDefault(keyId, enabledByDefault));
+        boolean inBody = binder.bind("aether.receipts.in-body", Boolean.class).orElse(false);
+        return new ReceiptIssuer(ring, keyId -> perKey.getOrDefault(keyId, enabledByDefault), inBody);
     }
 
     private static ReceiptKeyRing ephemeralRing() {

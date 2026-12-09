@@ -40,6 +40,51 @@ public class PolicyRulesSteps {
                 """.formatted(tag, route));
     }
 
+    @Given("the policy file keeps keys tagged {string} on providers in region {string} where only {string} is in {string}")
+    public void thePolicyFileKeepsKeysInARegion(String tag, String region, String provider, String providerRegion) throws Exception {
+        policiesChanged = true;
+        Files.writeString(AcceptanceEnvironment.policiesConfigPath(), """
+                providerRegions:
+                  %s: %s
+                rules:
+                  - id: eu-residency
+                    match:
+                      keyTags: ["%s"]
+                      regionNotIn: ["%s"]
+                    action: deny
+                    reason: keys tagged for the region must stay on its providers
+                """.formatted(provider, providerRegion, tag, region));
+    }
+
+    @Given("the policy file forces max_tokens to {int} for keys tagged {string}")
+    public void thePolicyFileForcesMaxTokens(int maxTokens, String tag) throws Exception {
+        policiesChanged = true;
+        Files.writeString(AcceptanceEnvironment.policiesConfigPath(), """
+                rules:
+                  - id: cap-tokens
+                    match:
+                      keyTags: ["%s"]
+                    action: force
+                    set:
+                      max_tokens: %d
+                """.formatted(tag, maxTokens));
+    }
+
+    @Then("the response names forced rule {string}")
+    public void theResponseNamesForcedRule(String ruleId) {
+        assertThat(response.headers().firstValue("X-Aether-Policy-Forced")).contains(ruleId);
+    }
+
+    @Then("the admin policy listing shows rule {string} with action {string}")
+    public void theAdminPolicyListingShowsRule(String ruleId, String action) throws Exception {
+        HttpResponse<String> listing = client.get(AcceptanceEnvironment.gatewayBaseUrl() + "/admin/policies",
+                Map.of("X-Aether-Admin-Key", AcceptanceEnvironment.adminApiKey()));
+        assertThat(listing.statusCode()).as(listing.body()).isEqualTo(200);
+        var rule = JSON.readTree(listing.body()).get("rules").get(0);
+        assertThat(rule.get("id").asText()).isEqualTo(ruleId);
+        assertThat(rule.get("action").asText()).isEqualTo(action);
+    }
+
     @Given("the policies are reloaded")
     public void thePoliciesAreReloaded() throws Exception {
         reloadResponse = reload();

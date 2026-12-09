@@ -6,6 +6,8 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.GenAiOperation;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.InvalidAttributionException;
+import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
@@ -33,6 +35,7 @@ import reactor.core.scheduler.Scheduler;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -102,6 +105,15 @@ public class EmbeddingsController {
     }
 
     private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
+    private com.aether.gateway.core.port.PolicyPort policies = com.aether.gateway.core.port.PolicyPort.NONE;
+    private com.aether.gateway.router.routing.RoutingSource routingSource;
+
+    /** Issue #32: the same policies.yaml rules chat completions obey; providers and models come from the embedding route's chain. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicies(com.aether.gateway.core.port.PolicyPort policies, com.aether.gateway.router.routing.RoutingSource routingSource) {
+        this.policies = policies;
+        this.routingSource = routingSource;
+    }
 
     private record Outcome(String provider, String model, long inputTokens, BigDecimal costUsd, int attempts,
                            List<String> failoverChain, String status, String errorCode) {
@@ -114,24 +126,48 @@ public class EmbeddingsController {
             ServerHttpRequest httpRequest) {
         long startNanos = System.nanoTime();
         String clientIp = clientIp(httpRequest);
-        return Mono.fromCallable(() -> handle(authorization, clientIp, requestDto, startNanos))
+        return Mono.fromCallable(() -> handle(authorization, clientIp, requestDto, attributionOf(httpRequest), startNanos))
                 .subscribeOn(virtualThreadScheduler)
+                .onErrorResume(InvalidAttributionException.class,
+                        e -> Mono.just(error(400, InvalidAttributionException.ERROR_CODE, e.getMessage(), null)))
                 .onErrorResume(InvalidEmbeddingRequestException.class,
                         e -> Mono.just(error(400, "invalid_request", e.getMessage(), e.param)))
                 .onErrorResume(IllegalArgumentException.class,
                         e -> Mono.just(error(400, "invalid_request", e.getMessage(), null)));
     }
 
-    private ResponseEntity<Object> handle(String authorization, String clientIp, EmbeddingsRequestDto dto, long startNanos) {
+    private static RequestAttribution attributionOf(ServerHttpRequest httpRequest) {
+        return RequestAttribution.fromHeaders(
+                httpRequest.getHeaders().getFirst(RequestAttribution.CUSTOMER_HEADER),
+                httpRequest.getHeaders().getFirst(RequestAttribution.FEATURE_HEADER));
+    }
+
+    private ResponseEntity<Object> handle(
+            String authorization, String clientIp, EmbeddingsRequestDto dto, RequestAttribution attribution, long startNanos) {
         EmbeddingRequest received = EmbeddingsDtoMapper.toDomain(dto);
-        Admission admission = requestAdmission.admit(authorization, clientIp, received.estimatedPromptTokens());
+        Admission admission = requestAdmission.admit(authorization, clientIp, received.estimatedPromptTokens(), attribution, BigDecimal.ZERO);
         EmbeddingRequest request = received;
         if (admission instanceof Admission.Refused refused) {
-            record(request, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
+            record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
                     refusalStatus(refused), refused.code()), startNanos);
             return refusal(refused);
         }
+        String policyDryRunRule = null;
         if (admission instanceof Admission.Admitted admitted) {
+            var policyRequest = PolicyRequests.forRoute(Optional.of(admitted.key()), received.model(),
+                    routingSource == null ? Optional.empty() : routingSource.routeFor(received.model()), null, null, null);
+            var decision = PolicyRequests.evaluateAndRecord(policies.current(), policyRequest, Optional.of(admitted.key()), metricsPort);
+            if (decision instanceof com.aether.gateway.core.domain.policy.PolicyDecision.Denied denied) {
+                requestAdmission.settle(admission, 0);
+                record(received, attribution, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                        "POLICY_DENIED", "policy_denied"), startNanos);
+                return ResponseEntity.status(403).header("X-Aether-Policy-Rule", denied.ruleId())
+                        .body(EmbeddingsErrorDto.of(403, "policy_denied",
+                                "Denied by policy rule '" + denied.ruleId() + "': " + denied.reason(), "model"));
+            }
+            if (decision instanceof com.aether.gateway.core.domain.policy.PolicyDecision.WouldDeny wouldDeny) {
+                policyDryRunRule = wouldDeny.ruleId();
+            }
             PiiPolicy policy = piiPolicyLookupPort.policyFor(admitted.key().keyId());
             PiiScreening<EmbeddingRequest> screening = PiiShield.screen(received, policy);
             if (!screening.detections().isEmpty()) {
@@ -139,7 +175,7 @@ public class EmbeddingsController {
             }
             if (screening instanceof PiiScreening.Blocked<EmbeddingRequest> blocked) {
                 requestAdmission.settle(admission, 0);
-                record(received, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                record(received, attribution, admission, new Outcome(null, received.model(), 0, BigDecimal.ZERO, 0, List.of(),
                         "PII_BLOCKED", "pii_detected"), startNanos);
                 var builder = ResponseEntity.status(400);
                 quotaHeader(builder, admission);
@@ -162,7 +198,7 @@ public class EmbeddingsController {
             case EmbeddingOutcome.Success success -> {
                 requestAdmission.settle(admission, success.response().promptTokens());
                 BigDecimal cost = costOf(success, request.model());
-                record(request, admission, new Outcome(success.servedByProvider(), success.servedModel(),
+                record(request, attribution, admission, new Outcome(success.servedByProvider(), success.servedModel(),
                         success.response().promptTokens(), cost, success.attemptCount(), success.failoverChain(), "OK", null), startNanos);
                 var builder = ResponseEntity.ok()
                         .header(ATTEMPTS_HEADER, String.valueOf(success.attemptCount()))
@@ -170,13 +206,16 @@ public class EmbeddingsController {
                 if (success.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, success.servedByProvider());
                 }
+                if (policyDryRunRule != null) {
+                    builder.header("X-Aether-Policy-Dry-Run", policyDryRunRule);
+                }
                 quotaHeader(builder, admission);
                 yield builder.body((Object) EmbeddingsDtoMapper.toDto(success.response(), EmbeddingsDtoMapper.wantsBase64(dto)));
             }
             case EmbeddingOutcome.Failure failure -> {
                 requestAdmission.settle(admission, 0);
                 ProviderResponse.ProviderError error = failure.error();
-                record(request, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, error.attemptCount(),
+                record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, error.attemptCount(),
                         error.failoverChain(), "FAILED", error.errorCode()), startNanos);
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()));
@@ -208,6 +247,7 @@ public class EmbeddingsController {
             case "unauthenticated" -> "UNAUTHENTICATED";
             case "ip_rate_limited" -> "IP_RATE_LIMITED";
             case "ip_not_allowed" -> "IP_NOT_ALLOWED";
+            case CustomerBudgetGate.ERROR_CODE -> "CUSTOMER_BUDGET_EXCEEDED";
             default -> "QUOTA_EXCEEDED";
         };
     }
@@ -233,15 +273,20 @@ public class EmbeddingsController {
         }
     }
 
-    private void record(EmbeddingRequest request, Admission admission, Outcome outcome, long startNanos) {
+    private void record(EmbeddingRequest request, RequestAttribution attribution, Admission admission, Outcome outcome, long startNanos) {
         ApiKeyContext key = admission instanceof Admission.Admitted admitted ? admitted.key() : null;
         int totalMs = (int) ((System.nanoTime() - startNanos) / 1_000_000);
         RequestLogEntry entry = new RequestLogEntry(
                 UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null,
                 request.model(), outcome.provider(), outcome.model(), null, null, false, NO_CACHE, null,
                 (int) outcome.inputTokens(), 0, outcome.costUsd(), BigDecimal.ZERO, totalMs, totalMs,
-                outcome.attempts(), outcome.failoverChain(), outcome.status(), outcome.errorCode(), Instant.now());
+                outcome.attempts(), outcome.failoverChain(), outcome.status(), outcome.errorCode(), Instant.now())
+                .withAttribution(attribution.customerId(), attribution.featureId());
         requestLogPort.log(entry);
+        requestAdmission.charge(admission, attribution, outcome.costUsd());
+        if (attribution.featureId() != null) {
+            metricsPort.recordFeatureRequest(attribution.featureId(), outcome.costUsd().doubleValue());
+        }
         auditExport.export(entry, RequestContent.NONE);
         metricsPort.recordRequest(new RequestMetrics(
                 outcome.provider(), outcome.model(), request.model(), key != null ? key.keyId() : ANONYMOUS_TAG,

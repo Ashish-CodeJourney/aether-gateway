@@ -229,6 +229,19 @@ public final class LiteSchema {
                         PRIMARY KEY (api_key_id, position)
                     );
                     """),
+            new SqliteMigration(18, """
+                    CREATE TABLE api_key_customer_budget (
+                        api_key_id  TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
+                        customer_id TEXT NOT NULL,
+                        monthly_usd TEXT NOT NULL,
+                        PRIMARY KEY (api_key_id, customer_id)
+                    );
+                    ALTER TABLE batch_job ADD COLUMN customer_id TEXT;
+                    ALTER TABLE batch_job ADD COLUMN feature_id TEXT;
+                    """),
+            new SqliteMigration(19, """
+                    ALTER TABLE request_log ADD COLUMN tier_savings_usd TEXT;
+                    """),
             new SqliteMigration(20, """
                     CREATE TABLE api_key_provider_credential (
                         api_key_id      TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,
