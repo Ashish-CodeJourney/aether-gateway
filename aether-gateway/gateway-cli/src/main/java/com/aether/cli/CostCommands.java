@@ -21,7 +21,7 @@ import java.util.stream.StreamSupport;
 @Command(name = "cost", description = "Token and cost usage.", subcommands = CostCommands.Report.class)
 final class CostCommands {
 
-    enum GroupBy { model, provider, key }
+    enum GroupBy { model, provider, key, customer, feature }
 
     private static final List<String> COUNTS = List.of("request_count", "input_tokens", "output_tokens");
     private static final List<String> MONEY = List.of("cost_usd", "saved_usd");
