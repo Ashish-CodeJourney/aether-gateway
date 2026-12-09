@@ -54,6 +54,10 @@ public interface MetricsPort {
     default void recordOptimisation(String step, long tokensSaved) {
     }
 
+    /** Issue #114: a response revealed the route's per-request canary marker; {@code action} is flag or block. */
+    default void recordCanaryLeak(String route, com.aether.gateway.core.domain.canary.CanaryMode action) {
+    }
+
     /** Issue #31: prompt-injection signals found in tool results, counted per rule, with the action the key's policy took. */
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }

@@ -401,9 +401,11 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Tier-Savings-USD` | Present only on a tiered route's non-streamed provider response: the estimated USD saved against always using the strong tier (`0` when the strong tier served it) |
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
+| `X-Aether-Canary-Leak` | `true` when a non-streamed response revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
-| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful completions only |
+| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages` |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
+| `X-Aether-Run-Budget-Remaining-USD` · `X-Aether-Run-Steps-Remaining` | Present only when the run set `X-Aether-Run-Budget-USD` / `X-Aether-Run-Max-Steps` (see [per-run budget](#per-run-budget-and-step-ceiling)) - what the run has left after this turn |
 
 ### Cost and cache usage of a streamed response
 
@@ -432,7 +434,7 @@ On `/v1/responses` the same object is set on the `response` of the final `respon
 
 A receipt is one signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default; turn it on for every key with `aether.receipts.enabled=true`, or for single keys with `aether.receipts.keys.<key-id>=true` (a key can also opt out with `false`). See [configuration](/docs/configuration/#receipts). Building a receipt adds no provider call: it uses the cost and usage the gateway already computed.
 
-A successful non-streamed `/v1/chat/completions` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
+A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
 
 ```json
 {"ab_arm":null,"cache":"miss","cost_saved_usd":"0.018","cost_usd":"0.002","cost_without_gateway_usd":"0.020",
@@ -444,7 +446,7 @@ A successful non-streamed `/v1/chat/completions` response carries it in `X-Aethe
 | Field | Meaning |
 |---|---|
 | `cost_usd` | What the request cost: `X-Aether-Cost-USD`, so `0` for a cache hit |
-| `cost_without_gateway_usd` | The same prompt and completion tokens priced at the primary model of the route the client asked for, with no cache, no tiering and no provider prompt-cache discount. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
+| `cost_without_gateway_usd` | The same usage priced at the primary model of the route the client asked for, with no gateway cache and no tiering. Provider prompt-cache reads and writes are priced at that model's cache rates, exactly as `cost_usd` prices them: the provider's prompt cache is not a gateway saving. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
 | `cost_saved_usd` | `cost_without_gateway_usd - cost_usd` |
 | `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, else `0` |
 | `requested_model` / `route_alias` / `served_model` | The `model` the client sent, the route that handled it, and the model named in the response |
@@ -470,13 +472,22 @@ The public keys are at `GET /.well-known/aether-receipt-keys` (no authentication
 
 `public_key` is a base64 X.509 SubjectPublicKeyInfo, which `java.security.KeyFactory`, OpenSSL and most Ed25519 libraries read directly. To rotate, add a new key under `aether.receipts.signing-keys`, point `aether.receipts.active-key-id` at it and keep the old one configured: it stops signing but stays published, so receipts it signed still verify.
 
+With the `aether` CLI, pass the header value (or the decoded JSON); it fetches the published keys from `--url` / `AETHER_URL` and needs no admin key:
+
+```bash
+aether receipt verify "$RECEIPT"            # exit 0: valid
+aether receipt verify --json "$RECEIPT"     # {"ok":true,"data":{"valid":true,...}}
+```
+
+Exit codes: `0` the signature is valid; `1` the receipt was altered (`INVALID_SIGNATURE`) or the gateway does not publish its signing key (`UNKNOWN_SIGNING_KEY`); `2` the input is not a signed receipt (`MALFORMED_RECEIPT`); `75` the gateway is unreachable.
+
 ### Adding an optimisation to `optimizations_applied`
 
 Inside `ChatCompletionController.complete`, each request has one `OptimizationsApplied` ledger (`com.aether.gateway.core.domain.receipt`). A step that changes what the request costs calls `optimizations.record("<snake_case_name>")` before the response is built; names are deduplicated and sorted, so recording order does not affect the signature. Document a new name in the table above.
 
 ### Not yet covered
 
-Streamed responses, `/v1/responses` and `/v1/messages` carry no receipt yet, there is no `aether receipt verify` CLI command, and `GET /admin/costs` does not yet total savings per key (issue #108).
+Streamed responses carry no receipt yet, and `GET /admin/costs` does not yet total savings per key (issue #108).
 
 ## Agent sessions and runaway guards
 
@@ -502,6 +513,25 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 | `session_store_unavailable` | The session store (Redis) cannot be reached. Like quotas, session guards fail closed (ADR-005) |
 
 The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
+
+### Per-run budget and step ceiling
+
+A caller starting one agent run can limit that run itself, without an admin change, by sending these headers together with `X-Aether-Session-Id` and an API key:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $AETHER_KEY" \
+  -H "X-Aether-Session-Id: support-ticket-4711" \
+  -H "X-Aether-Run-Budget-USD: 0.50" \
+  -H "X-Aether-Run-Max-Steps: 40" \
+  ...
+```
+
+- The first request of a session fixes the run's limits. Later requests may omit the headers (the fixed limits still apply) or send lower values, which tighten them; a higher value is ignored. The limits are stored atomically with the session's totals and expire with them.
+- Run limits only tighten the key's own session caps: the effective spend cap is the lower of `max_spend_usd` and the run budget, and the effective turn cap the lower of `max_turns` and the run's steps. A step is a turn.
+- A turn is refused with `429` before any provider call once the run has spent its budget (`run_budget_exceeded`) or made its steps (`run_step_limit`). When a key cap is what was reached, the session error code is used instead. Like the session caps, the turn that crosses the budget completes and the next is refused; turns are counted atomically, so concurrent turns cannot overshoot the step ceiling.
+- Admitted responses carry `X-Aether-Run-Budget-Remaining-USD` and `X-Aether-Run-Steps-Remaining` (never below zero; each only when that limit is set). On a streamed turn the budget figure is the remainder before the turn, because headers are sent before the provider reports usage.
+- A malformed or non-positive value, or run headers without `X-Aether-Session-Id`, is `400 invalid_run_limits`. Requests without an API key carry no run limits, as they carry no session caps. Without the headers nothing changes. This applies identically to every provider and to `/v1/messages` and `/v1/responses`.
 
 ## Cost attribution per customer and feature
 
@@ -749,6 +779,31 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
 | `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
+| `POST /admin/provider-credentials` · `GET /admin/provider-credentials` · `PUT /admin/provider-credentials/{name}` · `DELETE /admin/provider-credentials/{name}` · `POST /admin/provider-credentials/re-encrypt` | Create (`{"name", "secret"}`, 201, 409 if the name exists), list, rotate (`{"secret"}`) and delete encrypted provider credentials, and re-encrypt every row under the current master key. Responses carry `name`, `keyId`, `createdAt` and `updatedAt` only; the secret is never returned. 503 when no master key is configured. See [stored provider credentials](#stored-provider-credentials) |
+
+## Stored provider credentials
+
+Provider API keys can live in the gateway's database instead of environment variables, so adding or rotating one needs no redeploy. Set `AETHER_CREDENTIALS_MASTER_KEY` (see [configuration](/docs/configuration/#provider-credentials)), store a key, and reference it from `routing.yaml` with `credentialsRef` in place of `apiKeyEnvVar`:
+
+```bash
+curl -X POST localhost:8080/admin/provider-credentials -H "X-Aether-Admin-Key: $ADMIN_KEY" \
+  -H 'Content-Type: application/json' -d '{"name": "team-a-openai", "secret": "sk-..."}'
+```
+
+```yaml
+providers:
+  openai-team-a:
+    type: openai
+    credentialsRef: team-a-openai
+```
+
+- **Encryption**: AES-256-GCM with a random 96-bit nonce per write. The row stores the master key id, nonce and ciphertext only, and the credential name is bound in as associated data, so a ciphertext copied onto another row does not decrypt. Postgres (full mode) and SQLite (lite mode with `AETHER_LITE_DATA_DIR`) hold no plaintext; lite mode without a data directory keeps the ciphertext in memory.
+- **Rotation**: `PUT /admin/provider-credentials/{name}` takes effect on the next request with no restart. The key is decrypted in memory when the upstream call is built and is never logged or returned.
+- **Providers**: every provider that authenticates with one API key can use `credentialsRef`: `openai`, `openai-compatible`, the OpenAI-compatible presets, `anthropic`, `gemini` and `ollama`. `bedrock`, `bedrock-converse` and `vertex` use [cloud credentials](#cloud-credentials-for-bedrock-and-vertex) and refuse `credentialsRef` at load, as does a provider that sets both `credentialsRef` and `apiKeyEnvVar`. A call through a provider whose referenced credential does not exist fails over like any other provider error.
+- **Master-key rotation**: set the new key as `AETHER_CREDENTIALS_MASTER_KEY` with a new `AETHER_CREDENTIALS_MASTER_KEY_ID`, list the old one in `AETHER_CREDENTIALS_RETIRED_MASTER_KEYS` as `id:base64`, restart, then call `POST /admin/provider-credentials/re-encrypt`. Once it reports the rows moved, drop the retired key.
+- **Not yet**: per-API-key "bring your own provider key" mapping, KMS-backed master keys, and scrubbing key-shaped strings from logs are planned follow-ups to issue #115.
+
+See ADR-020 for the design.
 
 
 ## MCP gateway
@@ -802,6 +857,33 @@ The default detector is rule-based. Rules: `ignore_instructions` (an imperative 
 Where it runs: after prompt resolution, tier routing, [payload limits](#payload-limits-for-long-agent-conversations) (so a trimmed tool result is screened in its trimmed form), the attachment size cap and the quota reservation, and before [PII redaction](#pii-redaction), so the detector sees the text the client sent rather than PII placeholders. A blocked request never reaches the cache or a provider.
 
 Not yet available: a `strip` mode, a model-based classifier (the detector sits behind `PromptInjectionDetectorPort`, so one can be added) with a latency budget, per-key policy through the admin API, and detections in the session timeline.
+
+## Canary tokens (system prompt leakage)
+
+A leaked system prompt is a common injection outcome (OWASP LLM07). A route can set `canary:` so the gateway notices when a response reveals the system prompt:
+
+```yaml
+routes:
+  - alias: support-bot
+    chain:
+      - { provider: openai, model: gpt-4o-mini }
+    canary: block        # off (default), flag or block; a bare `on` means flag
+```
+
+With `canary: flag` or `block`, every request the gateway sends to a provider on that route carries a fresh random marker, an HTML comment such as `<!-- aether-canary-3f9c... -->`, at the end of the system prompt, so the original system text stays an unchanged prefix. A system message carrying a `cache_control` breakpoint is left byte-identical and the marker goes in its own system message right after it; a request with no system prompt gets a system message holding only the marker. The marker lives only in memory for that request. It is added after the cache key is computed and only to the copy of the request sent to the provider, so it is never part of a cache key, and it is stripped from a response before that response is cached. With `canary: off` (or no `canary:` key) the system prompt is forwarded unchanged.
+
+Provider prompt caching (Anthropic `cache_control`, OpenAI automatic prefix caching, Gemini context caching) still hits on the system prompt. But the marker differs on every call, so everything after it, mainly the conversation messages, can no longer be reused from the provider's cache. Expect fewer provider prompt-cache hits on the message portion of requests on a route with canaries on.
+
+The response text is scanned for the marker's random token, so a leak is caught even when the model drops the comment syntax. Streams are scanned incrementally with a small carry-over window, so a token split across chunks is still found.
+
+| Mode | Non-streamed response that reveals the marker | Streamed response that reveals the marker |
+|---|---|---|
+| `flag` | Returned with the token stripped; `X-Aether-Canary-Leak: true` | Streamed on (headers are already sent, so there is no header) |
+| `block` | Replaced by `502 canary_leak`, with `X-Aether-Canary-Leak: true`; nothing is cached | The chunk that completes the token is not sent; the stream ends with an `error` data event (`code: canary_leak`) and no `[DONE]`; nothing is cached |
+
+Either way the leak is counted in `aether_gateway_canary_leaks_total{route,action}` and the request log records error code `canary_leak` (status `BLOCKED` in block mode). Provider tokens spent on a blocked response are still charged and logged. It is provider-neutral: the marker is added before the request reaches any adapter, so every provider sees the same system prompt.
+
+Not yet available: a per-key setting (canaries are per route), scanning tool-call arguments and reasoning output (only response text is scanned), and stripping the token from a flagged stream as it is sent (pieces of it reach the client; the cached copy is stripped).
 
 ## Policy rules
 
@@ -878,12 +960,13 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
 | `aether_gateway_optimisations_applied_total` | counter | `step` (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) | Requests a cost-optimisation step changed |
 | `aether_gateway_optimisation_tokens_saved_total` | counter | `step` | Estimated prompt tokens the step removed (characters / 4, before minus after; always 0 for `output_cap`, which bounds output instead) |
-| `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
+| `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |

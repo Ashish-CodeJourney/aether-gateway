@@ -140,6 +140,11 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
+        public com.aether.gateway.registry.inmemory.InMemoryProviderCredentialStore inMemoryProviderCredentialStore() {
+            return new com.aether.gateway.registry.inmemory.InMemoryProviderCredentialStore();
+        }
+
+        @Bean
         public InMemoryMcpServerRegistry inMemoryMcpServerRegistry() {
             return new InMemoryMcpServerRegistry();
         }
@@ -216,6 +221,11 @@ public class LiteModeInfrastructureConfig {
                 SqliteDatabase liteDatabase,
                 @Value("${aether.lite.request-log.capacity:10000}") int capacity) {
             return new SqliteRequestLog(liteDatabase, capacity);
+        }
+
+        @Bean
+        public com.aether.gateway.registry.sqlite.SqliteProviderCredentialStore sqliteProviderCredentialStore(SqliteDatabase liteDatabase) {
+            return new com.aether.gateway.registry.sqlite.SqliteProviderCredentialStore(liteDatabase);
         }
 
         @Bean

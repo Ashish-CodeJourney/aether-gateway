@@ -65,6 +65,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 public class FullModeInfrastructureConfig {
 
     @Bean
+    public com.aether.gateway.core.port.ProviderCredentialStorePort providerCredentialStorePort(JdbcClient jdbcClient) {
+        return new com.aether.gateway.registry.JdbcProviderCredentialStore(jdbcClient);
+    }
+
+    @Bean
     public McpServerRegistryPort mcpServerRegistryPort(JdbcClient jdbcClient) {
         return new JdbcMcpServerRegistry(jdbcClient);
     }

@@ -150,6 +150,11 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordCanaryLeak(String route, com.aether.gateway.core.domain.canary.CanaryMode action) {
+        Counter.builder("aether_gateway_canary_leaks_total").tags("route", route, "action", action.wireName()).register(registry).increment();
+    }
+
+    @Override
     public void recordOptimisation(String step, long tokensSaved) {
         Counter.builder("aether_gateway_optimisations_applied_total").tag("step", step).register(registry).increment();
         Counter.builder("aether_gateway_optimisation_tokens_saved_total").tag("step", step).register(registry).increment(tokensSaved);

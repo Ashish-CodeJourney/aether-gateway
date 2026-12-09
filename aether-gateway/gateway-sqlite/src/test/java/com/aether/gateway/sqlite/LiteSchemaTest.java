@@ -32,4 +32,20 @@ class LiteSchemaTest {
             assertThat(db.schemaVersion()).isEqualTo(latestVersion());
         }
     }
+
+    @Test
+    void aDatabaseAtVersion16GainsTheIpAllowlistTableOnUpgrade(@TempDir Path dataDir) {
+        SqliteDatabase.open(dataDir, LiteSchema.MIGRATIONS.stream().filter(m -> m.version() <= 16).toList()).close();
+
+        SqliteDatabase upgraded = LiteSchema.open(dataDir);
+        try {
+            assertThat(upgraded.schemaVersion()).isEqualTo(17);
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(*) FROM api_key_ip_allowlist").getInt(1))).isZero();
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(*) FROM provider_credential").getInt(1))).isZero();
+        } finally {
+            upgraded.close();
+        }
+    }
 }

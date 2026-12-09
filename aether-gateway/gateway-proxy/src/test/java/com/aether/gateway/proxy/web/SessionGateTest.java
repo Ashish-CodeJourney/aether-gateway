@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionAdmission;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.SessionLimits;
@@ -173,5 +174,59 @@ class SessionGateTest {
                 new ChatMessage("assistant", "", List.of(new ToolCall("3", "function", "search", "{}")), null));
 
         assertThat(SessionGate.toolCallNames(messages)).containsExactly("search", "fetch", "search");
+    }
+
+    @Test
+    void aRunsStepCeilingStopsTheRunWithARunCode() {
+        SessionGate gate = gate();
+        RunLimits run = new RunLimits(null, 2L);
+        gate.check(KEY, SESSION, userTurn(), run);
+        gate.check(KEY, SESSION, userTurn(), RunLimits.NONE);
+
+        SessionGate.Check check = gate.check(KEY, SESSION, userTurn(), RunLimits.NONE);
+
+        assertThat(check).isEqualTo(new SessionGate.Check.Rejected(SESSION.get(), SessionRejection.RUN_STEP_LIMIT));
+        verify(metrics).sessionRejected("run_step_limit");
+    }
+
+    @Test
+    void aRunsBudgetStopsTheNextTurnOnceSpent() {
+        SessionGate gate = gate();
+        var first = gate.check(KEY, SESSION, userTurn(), new RunLimits(new BigDecimal("0.05"), null));
+        gate.record(first, 10, new BigDecimal("0.05"));
+
+        assertThat(gate.check(KEY, SESSION, userTurn(), RunLimits.NONE))
+                .isEqualTo(new SessionGate.Check.Rejected(SESSION.get(), SessionRejection.RUN_BUDGET_EXCEEDED));
+    }
+
+    @Test
+    void aLaterRequestCannotRaiseTheRunsLimits() {
+        SessionGate gate = gate();
+        gate.check(KEY, SESSION, userTurn(), new RunLimits(null, 1L));
+
+        assertThat(gate.check(KEY, SESSION, userTurn(), new RunLimits(null, 50L)))
+                .isEqualTo(new SessionGate.Check.Rejected(SESSION.get(), SessionRejection.RUN_STEP_LIMIT));
+    }
+
+    @Test
+    void aRunCannotLoosenTheKeysOwnCaps() {
+        limits.update(KEY, new SessionLimits(null, 1L, null, null));
+        SessionGate gate = gate();
+        gate.check(KEY, SESSION, userTurn(), new RunLimits(null, 10L));
+
+        assertThat(gate.check(KEY, SESSION, userTurn(), RunLimits.NONE))
+                .isEqualTo(new SessionGate.Check.Rejected(SESSION.get(), SessionRejection.TURN_LIMIT));
+    }
+
+    @Test
+    void anAdmittedTurnCarriesTheRunsEffectiveLimits() {
+        limits.update(KEY, new SessionLimits(new BigDecimal("0.20"), null, null, null));
+
+        SessionGate.Check check = gate().check(KEY, SESSION, userTurn(), new RunLimits(new BigDecimal("0.50"), 5L));
+
+        assertThat(check).isInstanceOfSatisfying(SessionGate.Check.Tracked.class, tracked -> {
+            assertThat(tracked.run().budgetUsd()).isEqualByComparingTo("0.20");
+            assertThat(tracked.run().maxSteps()).isEqualTo(5L);
+        });
     }
 }

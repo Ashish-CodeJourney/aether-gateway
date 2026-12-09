@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
                 RoutesCommands.class,
                 CostCommands.class,
                 TailCommand.class,
+                ReceiptCommands.class,
                 ClaudeCodeCommands.class,
                 SetupCommands.class
 },
@@ -40,6 +41,7 @@ import java.nio.charset.StandardCharsets;
                 "Examples:",
                 "  aether keys create --name ci --json | jq -r .data.rawKey",
                 "  aether cost report --since 7d --group-by model",
+                "  aether receipt verify \"$RECEIPT_HEADER\"",
                 "  aether setup claude-code --key \"$AETHER_API_KEY\" --dry-run"})
 public final class Aether implements Runnable {
 

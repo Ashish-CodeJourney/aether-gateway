@@ -48,9 +48,27 @@ if receipts issued before a key change still check out afterwards.
 
 - Other features add to `optimizations_applied` by calling
   `OptimizationsApplied.record(name)` on the request's ledger.
-- Streamed responses, the CLI verifier and per-key savings totals in
-  `GET /admin/costs` are follow-ups; the canonical form defined here is
-  what they will sign and check.
+- Streamed responses and per-key savings totals in `GET /admin/costs` are
+  follow-ups; the canonical form defined here is what they will sign.
+
+## Update (issue #108, second increment)
+
+- **One usage source for the counterfactual.** The non-tiered
+  `cost_without_gateway_usd` now prices the full usage carried in the
+  response body, prompt-cache write and read tokens included, the same
+  usage `cost_usd` is priced from. It previously rebuilt usage from prompt
+  and completion counts only, so a prompt-cache-heavy request was priced
+  as if every input token were uncached. The provider's prompt cache is
+  not a gateway saving, so both sides of the subtraction price it the same.
+- **`/v1/responses` and `/v1/messages`.** Both delegate to the chat
+  pipeline and copy its headers, so their non-streamed responses carry the
+  same receipt with no extra code.
+- **`aether receipt verify`.** The CLI re-canonicalises independently of
+  the gateway's code (sorted keys, the same escaping, `signature` and
+  `signing_key_id` dropped) and checks the Ed25519 signature against
+  `/.well-known/aether-receipt-keys`. Re-canonicalising, rather than
+  stripping the trailing fields, accepts the decoded JSON however a client
+  re-formatted it.
 - With receipts on and no keys configured, an ephemeral key is generated at
   startup; its receipts stop verifying after a restart. Production
   deployments must configure keys.

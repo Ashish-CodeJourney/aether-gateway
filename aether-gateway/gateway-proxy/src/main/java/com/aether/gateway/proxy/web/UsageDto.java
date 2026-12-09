@@ -14,6 +14,13 @@ public record UsageDto(
         this(promptTokens, completionTokens, totalTokens, null, null, null);
     }
 
+    /** The domain usage this DTO was mapped from, prompt-cache write and read tokens included. */
+    public com.aether.gateway.core.domain.Usage toDomain() {
+        return new com.aether.gateway.core.domain.Usage(promptTokens, completionTokens, totalTokens,
+                cacheCreationInputTokens == null ? 0 : cacheCreationInputTokens,
+                cacheReadInputTokens == null ? 0 : cacheReadInputTokens);
+    }
+
     public record PromptTokensDetailsDto(int cachedTokens) {
     }
 }

@@ -211,6 +211,16 @@ public final class LiteSchema {
                     ALTER TABLE request_log ADD COLUMN feature_id TEXT;
                     CREATE INDEX request_log_key_customer_created ON request_log (api_key_id, customer_id, created_at);
                     """),
+            new SqliteMigration(16, """
+                    CREATE TABLE provider_credential (
+                        name        TEXT PRIMARY KEY,
+                        key_id      TEXT NOT NULL,
+                        nonce       TEXT NOT NULL,
+                        ciphertext  TEXT NOT NULL,
+                        created_at  TEXT NOT NULL,
+                        updated_at  TEXT NOT NULL
+                    );
+                    """),
             new SqliteMigration(17, """
                     CREATE TABLE api_key_ip_allowlist (
                         api_key_id TEXT NOT NULL REFERENCES api_key (id) ON DELETE CASCADE,

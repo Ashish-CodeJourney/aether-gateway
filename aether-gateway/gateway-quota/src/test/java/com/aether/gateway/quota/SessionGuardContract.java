@@ -1,5 +1,6 @@
 package com.aether.gateway.quota;
 
+import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionAdmission;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.SessionLimits;
@@ -181,5 +182,56 @@ public abstract class SessionGuardContract {
         pool.shutdown();
 
         assertThat(admitted).isEqualTo(10);
+    }
+
+    @Test
+    void theFirstRequestOfARunFixesItsLimits() {
+        String keyId = freshKeyId();
+        SessionId sessionId = session();
+        RunLimits requested = new RunLimits(new BigDecimal("0.50"), 40L);
+
+        guard().fixRunLimits(keyId, sessionId, requested);
+
+        RunLimits fixed = guard().fixRunLimits(keyId, sessionId, RunLimits.NONE);
+
+        assertThat(fixed.budgetUsd()).isEqualByComparingTo("0.50");
+        assertThat(fixed.maxSteps()).isEqualTo(40L);
+    }
+
+    @Test
+    void laterRequestsCanOnlyLowerARunsLimits() {
+        String keyId = freshKeyId();
+        SessionId sessionId = session();
+        guard().fixRunLimits(keyId, sessionId, new RunLimits(new BigDecimal("0.50"), 40L));
+
+        RunLimits after = guard().fixRunLimits(keyId, sessionId, new RunLimits(new BigDecimal("2.00"), 10L));
+
+        assertThat(after.budgetUsd()).isEqualByComparingTo("0.50");
+        assertThat(after.maxSteps()).isEqualTo(10L);
+        assertThat(guard().fixRunLimits(keyId, sessionId, new RunLimits(null, 99L)).maxSteps()).isEqualTo(10L);
+    }
+
+    @Test
+    void aSessionWithoutRunHeadersHasNoRunLimits() {
+        String keyId = freshKeyId();
+        SessionId sessionId = session();
+        guard().admit(keyId, sessionId, SessionLimits.NONE);
+
+        assertThat(guard().fixRunLimits(keyId, sessionId, RunLimits.NONE)).isEqualTo(RunLimits.NONE);
+    }
+
+    @Test
+    void runLimitsSurviveUsageRecording() {
+        String keyId = freshKeyId();
+        SessionId sessionId = session();
+        guard().fixRunLimits(keyId, sessionId, new RunLimits(new BigDecimal("0.25"), 3L));
+        guard().admit(keyId, sessionId, SessionLimits.NONE);
+        guard().recordUsage(keyId, sessionId, 10, new BigDecimal("0.01"));
+        guard().releaseTurn(keyId, sessionId);
+
+        RunLimits kept = guard().fixRunLimits(keyId, sessionId, RunLimits.NONE);
+
+        assertThat(kept.budgetUsd()).isEqualByComparingTo("0.25");
+        assertThat(kept.maxSteps()).isEqualTo(3L);
     }
 }

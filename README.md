@@ -133,6 +133,7 @@ alias aether="$PWD/gateway-cli/bin/aether"
 KEY=$(aether keys create --name ci)
 aether cost report --since 7d --group-by provider
 aether tail --model gpt
+aether receipt verify "$RECEIPT"   # check an X-Aether-Receipt header against the gateway's published keys
 aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (or openai-sdk, codex, aider) traffic through the gateway
 ```
 
@@ -172,6 +173,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **Per-key IP allowlists.** Limit a key to the addresses or CIDR blocks it was issued for; anything else gets `403 ip_not_allowed` before quota or a provider is touched, with `X-Forwarded-For` honoured only from trusted proxies. See [per-key IP allowlists](docs/usage.md#per-key-ip-allowlists).
 - **Opt-in cost optimisations.** Per route, cap output when the client sets no `max_tokens`, collapse whitespace outside code, drop duplicate system messages and compact large tool schemas; applied steps are reported in `X-Aether-Optimisations`. See [cost optimisations](docs/usage.md#cost-optimisations-output-caps-and-prompt-cleanup).
 - **Tool-result prompt-injection screening.** Rule-based screening of tool output before it reaches a provider, to flag or block. See [tool-result screening](docs/usage.md#tool-result-screening-prompt-injection).
+- **Canary tokens for system prompt leakage.** A per-request marker in the system prompt; a response (streamed or not) that reveals it is flagged or blocked, per route. See [canary tokens](docs/usage.md#canary-tokens-system-prompt-leakage).
 - **Prompt evaluation runs and promotion gate.** Store a test set per prompt, run it against a version, and block alias promotion until the version passes. See [evaluating a prompt version](docs/usage.md#evaluating-a-prompt-version-before-promoting-it).
 - **Audit export to S3.** A tamper-evident, hash-chained JSON Lines copy of the request log in any S3-compatible bucket. See [audit export](docs/usage.md#audit-export-to-object-storage).
 - **Default cloud credentials.** `credentials: default` uses the AWS default chain (environment, profile, EKS IRSA, ECS/EKS container credentials, EC2 role) or Google ADC (key files, gcloud, workload identity federation, metadata server) for Bedrock and Vertex. See [cloud credentials](docs/usage.md#cloud-credentials-for-bedrock-and-vertex).
