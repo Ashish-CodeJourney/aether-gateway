@@ -43,7 +43,7 @@ public record OpenAiCompatiblePreset(
         return PRESETS.containsKey(type);
     }
 
-    Optional<String> refusal(ChatCompletionRequest request) {
+    public Optional<String> refusal(ChatCompletionRequest request) {
         Optional<String> attachment = attachments.refusal(request);
         if (attachment.isPresent()) {
             return attachment;

@@ -93,7 +93,7 @@ class AzureOpenAiEntraAuthTest {
                 return json("{\"token_type\":\"Bearer\",\"expires_in\":\"3600\",\"access_token\":\"entra-token-" + issued + "\"}");
             }
             modelRequests.add(request);
-            String body = request.getBody().readUtf8();
+            String body = request.getBody().clone().readUtf8();
             if (path.contains("/embeddings")) {
                 return json(EMBEDDING_REPLY);
             }
@@ -189,7 +189,7 @@ class AzureOpenAiEntraAuthTest {
             assertThat(stub.tokenRequests).hasSize(1);
             assertThat(tokenRequest.getMethod()).isEqualTo("GET");
             assertThat(tokenRequest.getHeader("Metadata")).isEqualTo("true");
-            assertThat(tokenRequest.getPath()).contains("api-version=2018-02-01", "resource=https%3A%2F%2Fcognitiveservices.azure.com");
+            assertThat(tokenRequest.getPath()).contains("api-version=2018-02-01", "resource=https://cognitiveservices.azure.com");
         }
     }
 

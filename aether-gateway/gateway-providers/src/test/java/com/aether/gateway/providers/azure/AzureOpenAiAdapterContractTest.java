@@ -224,7 +224,7 @@ class AzureOpenAiAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(outcome).isInstanceOf(EmbeddingOutcome.Success.class);
         var response = ((EmbeddingOutcome.Success) outcome).response();
-        assertThat(response.data().get(0).embedding()).hasSize(2);
+        assertThat(response.data().get(0).vector()).hasSize(2);
         assertThat(response.promptTokens()).isEqualTo(2);
         RecordedRequest request = recorded();
         assertThat(request.getPath()).isEqualTo("/openai/deployments/text-embedding-3-small/embeddings?api-version=" + API_VERSION);
