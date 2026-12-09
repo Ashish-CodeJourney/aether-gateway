@@ -108,4 +108,52 @@ public class PromptEvaluationSteps {
     private HttpResponse<String> promote(int version, String alias) throws Exception {
         return client.putJson(admin("/prompts/" + promptName + "/aliases/" + alias), "{\"version\": " + version + "}", ADMIN_HEADERS);
     }
+
+    @Given("an evaluation suite for {string} with a judge case and a JSON-schema case")
+    public void aSuiteWithJudgeAndSchemaCases(String ignored) throws Exception {
+        HttpResponse<String> response = client.putJson(admin("/prompts/" + promptName + "/evaluation"), """
+                {"cases": [
+                  {"name": "polite", "variables": {"word": "cat"}, "expect": {"type": "judge", "value": "Mentions a cat politely"}},
+                  {"name": "json", "variables": {"word": "dog"}, "expect": {"type": "json_schema", "value": "{\\"type\\": \\"object\\"}"}}
+                ]}
+                """, ADMIN_HEADERS);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+
+    @When("version {int} of {string} is evaluated through the {string} route without a judge model")
+    public void versionIsEvaluatedWithoutAJudge(int version, String ignored, String route) throws Exception {
+        lastResponse = client.postJson(admin("/prompts/" + promptName + "/versions/" + version + "/evaluate"),
+                "{\"model\": \"" + route + "\"}", null, ADMIN_HEADERS);
+    }
+
+    @Then("the run is rejected because no judge model is configured")
+    public void theRunIsRejectedWithoutAJudge() {
+        assertThat(lastResponse.statusCode()).as(lastResponse.body()).isEqualTo(400);
+        assertThat(JSON.readTree(lastResponse.body()).path("detail").asString()).contains("judge model");
+    }
+
+    @When("version {int} of {string} is evaluated through the {string} route with the {string} route as judge")
+    public void versionIsEvaluatedWithAJudge(int version, String ignored, String route, String judge) throws Exception {
+        lastResponse = client.postJson(admin("/prompts/" + promptName + "/versions/" + version + "/evaluate"),
+                "{\"model\": \"" + route + "\", \"judge_model\": \"" + judge + "\"}", null, ADMIN_HEADERS);
+        assertThat(lastResponse.statusCode()).as(lastResponse.body()).isEqualTo(201);
+    }
+
+    @Then("the judge case shows the judge route was asked with the rubric and the output")
+    public void theJudgeWasAsked() {
+        JsonNode judged = JSON.readTree(lastResponse.body()).path("cases").path(0);
+        assertThat(judged.path("name").asString()).isEqualTo("polite");
+        assertThat(judged.path("passed").asBoolean()).isFalse();
+        assertThat(judged.path("failure").asString())
+                .startsWith("judge: the judge did not answer PASS or FAIL: Echo: Rubric:")
+                .contains("Mentions a cat politely")
+                .contains("Echo: Translate cat");
+    }
+
+    @And("the JSON-schema case fails because the reply is not JSON")
+    public void theSchemaCaseFails() {
+        JsonNode schemaCase = JSON.readTree(lastResponse.body()).path("cases").path(1);
+        assertThat(schemaCase.path("passed").asBoolean()).isFalse();
+        assertThat(schemaCase.path("failure").asString()).startsWith("output is not JSON");
+    }
 }
