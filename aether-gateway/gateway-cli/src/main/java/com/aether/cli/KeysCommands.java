@@ -10,7 +10,8 @@ import java.util.List;
 import java.util.stream.StreamSupport;
 
 @Command(name = "keys", description = "Manage gateway API keys.",
-        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class})
+        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class,
+                KeysCommands.ProviderCredentials.class})
 final class KeysCommands {
 
     static Table table(JsonNode keys) {
@@ -119,6 +120,51 @@ final class KeysCommands {
         private static Table entries(JsonNode allowlist) {
             return Table.of(List.of("ALLOWED IP"), StreamSupport.stream(allowlist.path("allowed_ips").spliterator(), false)
                     .map(entry -> List.of(entry.asString())).toList());
+        }
+    }
+
+    @Command(name = "provider-credentials",
+            description = "Show which stored provider credential a key brings per provider, replace it with --set "
+                    + "provider=credential (repeatable), or remove it with --clear.")
+    static final class ProviderCredentials extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Option(names = "--set", description = "provider=credential: this key calls that provider with that stored credential (repeatable).")
+        List<String> mappings = List.of();
+
+        @Option(names = "--clear", description = "Remove every mapping: the key uses each provider's own credential.")
+        boolean clear;
+
+        @Override
+        protected int execute(Context context) {
+            String path = "/admin/api-keys/" + id + "/provider-credentials";
+            if (mappings.isEmpty() && !clear) {
+                JsonNode current = context.admin().get(path);
+                context.output().result(Output.Result.of(current, rows(current)));
+                return 0;
+            }
+            ObjectNode body = Json.object();
+            ObjectNode providers = body.putObject("providers");
+            mappings.forEach(mapping -> {
+                int equals = mapping.indexOf('=');
+                if (equals <= 0 || equals == mapping.length() - 1) {
+                    throw new CliException("BAD_MAPPING", "Expected provider=credential, got '" + mapping + "'",
+                            "Write it as e.g. --set openai-main=team-a-openai", CliException.USAGE);
+                }
+                providers.put(mapping.substring(0, equals), mapping.substring(equals + 1));
+            });
+            JsonNode stored = context.admin().put(path, body);
+            String note = mappings.isEmpty()
+                    ? "API key " + id + " now uses every provider's own credential"
+                    : "API key " + id + " now brings its own credential for " + String.join(", ", providers.propertyNames());
+            context.output().result(Output.Result.of(stored, rows(stored)).withNote(note));
+            return 0;
+        }
+
+        private static Table rows(JsonNode mapping) {
+            return Table.of(List.of("PROVIDER", "CREDENTIAL"), mapping.path("providers").properties().stream()
+                    .map(entry -> List.of(entry.getKey(), entry.getValue().asString())).toList());
         }
     }
 }
