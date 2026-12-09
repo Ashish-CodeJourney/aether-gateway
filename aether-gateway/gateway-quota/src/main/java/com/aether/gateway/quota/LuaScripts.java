@@ -17,6 +17,8 @@ final class LuaScripts {
     static final RedisScript<List> SESSION_USAGE = load("lua/session_usage.lua", List.class);
     static final RedisScript<List> SESSION_RUN_LIMITS = load("lua/session_run_limits.lua", List.class);
     static final RedisScript<Long> SESSION_RELEASE = load("lua/session_release.lua", Long.class);
+    static final RedisScript<Long> CUSTOMER_BUDGET_RESERVE = load("lua/customer_budget_reserve.lua", Long.class);
+    static final RedisScript<Long> CUSTOMER_BUDGET_RELEASE = load("lua/customer_budget_release.lua", Long.class);
 
     private LuaScripts() {
     }
