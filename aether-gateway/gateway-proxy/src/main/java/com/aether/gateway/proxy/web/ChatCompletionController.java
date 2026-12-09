@@ -595,14 +595,13 @@ public class ChatCompletionController {
         if (tierDecision.map(decision -> decision.effective() == Tier.CHEAP).orElse(false)) {
             optimizations.record("tier");
         }
-        long promptTokens = dto.usage() != null ? dto.usage().promptTokens() : 0;
-        long completionTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
+        Usage usage = dto.usage() != null ? dto.usage().toDomain() : Usage.of(0, 0);
         String costHeader = response.getHeaders().getFirst(COST_HEADER);
         BigDecimal cost = costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO;
         String tierSavings = response.getHeaders().getFirst(TIER_SAVINGS_HEADER);
         BigDecimal withoutGateway = tierSavings != null
                 ? cost.add(new BigDecimal(tierSavings))
-                : counterfactualCost(requestedModel, selection, Usage.of((int) promptTokens, (int) completionTokens))
+                : counterfactualCost(requestedModel, selection, usage)
                         .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
                         .orElse(cost);
         String failoverChain = response.getHeaders().getFirst(FAILOVER_CHAIN_HEADER);
@@ -610,7 +609,7 @@ public class ChatCompletionController {
                 "rcpt_" + UUID.randomUUID(),
                 cost,
                 withoutGateway,
-                cacheHit ? promptTokens + completionTokens : 0,
+                cacheHit ? (long) usage.promptTokens() + usage.completionTokens() : 0,
                 withoutGateway.subtract(cost),
                 requestedModel,
                 dto.model(),

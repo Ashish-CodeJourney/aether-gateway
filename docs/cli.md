@@ -132,6 +132,15 @@ aether cost report --since 7d --group-by feature     # spend per product feature
 
 `--key` asks the gateway for that key's usage only (`/admin/usage?apiKeyId=`), so it combines with any `--group-by`. Without `--group-by` it groups by key.
 
+### receipt verify
+
+```bash
+RECEIPT=$(curl -si "$AETHER_URL/v1/chat/completions" ... | awk -F': ' 'tolower($1)=="x-aether-receipt"{print $2}' | tr -d '\r')
+aether receipt verify "$RECEIPT"           # the header value, or the decoded receipt JSON
+```
+
+Checks a [signed receipt](usage.md#signed-cost-and-savings-receipts) against the public keys the gateway publishes at `/.well-known/aether-receipt-keys`. No admin key is needed. Exit `0` when the signature is valid; `1` when any field was altered (`INVALID_SIGNATURE`) or the gateway does not publish the signing key (`UNKNOWN_SIGNING_KEY`); `2` when the input is not a signed receipt (`MALFORMED_RECEIPT`); `75` when the gateway is unreachable. `--json` prints `{"valid":true,"receipt_id":...,"signing_key_id":...}` under `data`.
+
 ### tail
 
 ```bash
