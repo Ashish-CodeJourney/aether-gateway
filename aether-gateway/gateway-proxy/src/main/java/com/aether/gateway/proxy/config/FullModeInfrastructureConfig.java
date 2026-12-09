@@ -80,6 +80,11 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.ShadowRecordPort shadowRecordPort(JdbcClient jdbcClient) {
+        return new com.aether.gateway.observability.JdbcShadowRecordStore(jdbcClient);
+    }
+
+    @Bean
     public BatchStorePort batchStorePort(JdbcClient jdbcClient) {
         return new JdbcBatchStore(jdbcClient);
     }
