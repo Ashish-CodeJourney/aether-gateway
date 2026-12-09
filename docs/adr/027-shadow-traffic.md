@@ -67,6 +67,7 @@ accounting.
   an index on `(route_alias, created_at)` keeps it cheap.
 - Streamed primary requests are mirrored but not judged, because the
   gateway does not keep a streamed answer.
-- Records grow without a retention job in full mode; operators can
-  delete old rows. Lite mode keeps them in the same data file as the
-  rest of the lite state.
+- Records are kept for `aether.shadow.retention-days` (default 30, at
+  least 2 so the current budget day is complete) and purged at startup
+  and daily by a scheduled job, in full and lite mode alike, following
+  the request log partition scheduler's pattern.

@@ -73,6 +73,13 @@ public class JdbcShadowRecordStore implements ShadowRecordPort {
     }
 
     @Override
+    public int deleteOlderThan(Instant cutoff) {
+        return jdbcClient.sql("DELETE FROM shadow_record WHERE created_at < :cutoff")
+                .param("cutoff", Timestamp.from(cutoff))
+                .update();
+    }
+
+    @Override
     public List<ShadowStats> shadowStats() {
         return jdbcClient.sql("""
                         SELECT route_alias, candidate_route,

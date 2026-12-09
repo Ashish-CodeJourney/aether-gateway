@@ -48,6 +48,13 @@ public class InMemoryShadowRecordStore implements ShadowRecordPort {
     }
 
     @Override
+    public synchronized int deleteOlderThan(Instant cutoff) {
+        int before = records.size();
+        records.removeIf(r -> r.createdAt().isBefore(cutoff));
+        return before - records.size();
+    }
+
+    @Override
     public List<ShadowStats> shadowStats() {
         return ShadowStats.totalsOf(snapshot());
     }

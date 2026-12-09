@@ -90,6 +90,16 @@ public class SqliteShadowRecordStore implements ShadowRecordPort {
     }
 
     @Override
+    public int deleteOlderThan(Instant cutoff) {
+        return database.write(c -> {
+            try (PreparedStatement delete = c.prepareStatement("DELETE FROM shadow_record WHERE created_at_millis < ?")) {
+                delete.setLong(1, cutoff.toEpochMilli());
+                return delete.executeUpdate();
+            }
+        });
+    }
+
+    @Override
     public List<ShadowStats> shadowStats() {
         return ShadowStats.totalsOf(database.read(c -> {
             try (PreparedStatement select = c.prepareStatement("SELECT " + COLUMNS + " FROM shadow_record")) {

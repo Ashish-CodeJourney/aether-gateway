@@ -66,6 +66,11 @@ class ShadowMirrorTest {
             }
 
             @Override
+            public int deleteOlderThan(Instant cutoff) {
+                return 0;
+            }
+
+            @Override
             public List<ShadowStats> shadowStats() {
                 return List.of();
             }

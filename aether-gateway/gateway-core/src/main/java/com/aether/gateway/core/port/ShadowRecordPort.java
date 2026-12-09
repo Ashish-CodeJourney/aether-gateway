@@ -18,6 +18,9 @@ public interface ShadowRecordPort {
     /** A route's records, newest first. */
     List<ShadowRecord> recent(String route, int limit);
 
+    /** Deletes records created before {@code cutoff}; returns how many were deleted. */
+    int deleteOlderThan(Instant cutoff);
+
     /** Totals per shadowed route and candidate, ordered by route then candidate. */
     List<ShadowStats> shadowStats();
 }

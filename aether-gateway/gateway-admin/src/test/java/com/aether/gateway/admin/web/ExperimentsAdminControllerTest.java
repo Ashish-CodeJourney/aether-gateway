@@ -37,6 +37,11 @@ class ExperimentsAdminControllerTest {
         }
 
         @Override
+        public int deleteOlderThan(Instant cutoff) {
+            return 0;
+        }
+
+        @Override
         public List<ShadowStats> shadowStats() {
             return List.of(new ShadowStats("chat", "chat-v2", 4, 1, 400, 800, new BigDecimal("0.0040"), 2, 15));
         }
