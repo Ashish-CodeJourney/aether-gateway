@@ -345,30 +345,66 @@ Errors keep the gateway's RFC 9457 fields and add OpenAI's `error` object (`mess
 
 ## Batch API
 
-Offline work (evaluations, backfills, classification) can go through a provider's batch API at about half the normal price, with the same keys, budgets and request log. The gateway speaks OpenAI's batch API, so `client.files.create(purpose="batch")` and `client.batches.create(...)` in any OpenAI SDK work against it:
+Offline work (evaluations, backfills, classification) can go through a provider's batch API at about half the normal price, with the same keys, budgets and request log. The gateway speaks OpenAI's batch API, so `client.files.create(purpose="batch")` and `client.batches.create(...)` in any OpenAI SDK work against it, and Anthropic's Message Batches API, so `client.messages.batches.create(...)` in an Anthropic SDK works too. Both run through the same pipeline, whichever provider the batch lands on.
 
 ```bash
-# 1. Upload JSONL input. Every line's body.model is a route alias, and all lines must name the same one.
-curl http://localhost:8080/v1/files \
-  -H "Authorization: Bearer $AETHER_API_KEY" \
+# 1. Upload OpenAI batch input: one request per line, each body.model naming a route alias.
+curl http://localhost:8080/v1/files -H "Authorization: Bearer $AETHER_API_KEY" \
   -F purpose=batch -F file=@input.jsonl
 # 2. Start the batch.
 curl http://localhost:8080/v1/batches \
   -H "Authorization: Bearer $AETHER_API_KEY" -H "Content-Type: application/json" \
-  -d '{"input_file_id": "file-...", "endpoint": "/v1/chat/completions", "completion_window": "24h"}'
-# 3. Poll it; once it is completed it has an output_file_id.
+  -d '{"input_file_id":"file-...","endpoint":"/v1/chat/completions","completion_window":"24h"}'
+# 3. Check on it (or list them all with GET /v1/batches).
 curl http://localhost:8080/v1/batches/batch_... -H "Authorization: Bearer $AETHER_API_KEY"
 # 4. Download the results (OpenAI's batch output format, one JSON object per line).
-curl http://localhost:8080/v1/files/file-.../content -H "Authorization: Bearer $AETHER_API_KEY"
+curl http://localhost:8080/v1/files/file-batch_.../content -H "Authorization: Bearer $AETHER_API_KEY"
 ```
 
-`POST /v1/batches/{id}/cancel` cancels a batch.
+`POST /v1/batches/{id}/cancel` cancels a batch, and `GET /v1/batches?limit=&after=` lists the key's batches, newest first, in OpenAI's list shape.
 
-- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API, rewrites each line's `model` to that provider's model, and uploads the file there. The batch stays on that provider; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. Providers with a batch API today: the OpenAI-compatible types (`openai`, `openai-compatible`, `groq`) and the mock provider. Other providers are skipped, and if no provider in the route has one the upload is refused with `400`.
-- **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`.
-- **Billing.** Usage is counted when the results file is first downloaded: the tokens are added to the key's monthly token budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the summed tokens and the cost at batch prices. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading again does not charge again.
+The Anthropic-compatible endpoints take the key as `x-api-key` (or `Authorization: Bearer`):
 
-Not there yet: the Anthropic Message Batches API (`/v1/messages/batches`) and batch adapters for Anthropic, Gemini, Vertex and Bedrock; reserving the estimated tokens when a batch is submitted (a batch is not checked against the remaining budget up front); a background poller (a batch's status is refreshed when you retrieve it); listing batches (`GET /v1/batches`) and an admin and console view; batch metrics.
+```bash
+curl http://localhost:8080/v1/messages/batches -H "x-api-key: $AETHER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"requests":[{"custom_id":"a","params":{"model":"chat","max_tokens":256,"messages":[{"role":"user","content":"hi"}]}}]}'
+curl http://localhost:8080/v1/messages/batches/batch_... -H "x-api-key: $AETHER_API_KEY"          # processing_status, request_counts
+curl http://localhost:8080/v1/messages/batches/batch_.../results -H "x-api-key: $AETHER_API_KEY"  # Anthropic results JSONL
+```
+
+`POST /v1/messages/batches/{id}/cancel` and `GET /v1/messages/batches` work as in Anthropic's API. Each request's `params` is translated as `/v1/messages` translates a request, so a Message Batch can run on any provider, not only Anthropic, and an OpenAI batch can run on Anthropic.
+
+- **One provider per batch.** On upload the gateway picks the first provider in the route's chain that has a batch API and whose circuit breaker is not open, rewrites each line's `model` to that provider's model, and pins the batch there; there is no failover mid-batch. Batch objects report the route and provider in `metadata.aether_route` and `metadata.aether_provider`. If no provider in the route qualifies, the upload is refused with `400`. Which provider types have a batch API is in the *Batch API* column of the [provider support matrix](#provider-support-matrix):
+
+  | Provider type | Provider batch API | Input | Needs |
+  |---|---|---|---|
+  | `openai`, `openai-compatible`, `groq` | OpenAI `/v1/files` and `/v1/batches` | the uploaded JSONL, passed through | nothing |
+  | `anthropic` | Message Batches (`/v1/messages/batches`) | requests translated at creation | nothing |
+  | `gemini` | Gemini API batch mode (`models/{model}:batchGenerateContent`, inline requests) | requests translated at creation | nothing |
+  | `vertex` (both publishers) | Vertex AI batch prediction (`batchPredictionJobs`) | translated JSONL written to Cloud Storage | `batchBucket`, a bucket the service account can read and write |
+  | `bedrock`, `bedrock-converse` | Bedrock batch inference (`CreateModelInvocationJob`) | translated JSONL written to S3 (`InvokeModel` bodies for `bedrock`, Converse for `bedrock-converse`) | `batchStorageUri` (`s3://bucket/prefix`) and `batchRoleArn`, an IAM service role Bedrock assumes to read and write it |
+
+  Ollama and the other presets have no batch API. For providers without a file API of their own, the gateway keeps the uploaded input itself (in Postgres, or SQLite in durable lite mode, otherwise in memory) until the batch is created, and writes their results back out in OpenAI's batch output format (or Anthropic's, through `/v1/messages/batches/{id}/results`). Each provider's own limits still apply: Bedrock requires a minimum number of records per job (100 for most models) and refuses smaller batches with `400`; the gateway does not delete Vertex and Bedrock input and output objects, so set a lifecycle rule on the bucket.
+
+  ```yaml
+  providers:
+    vertex-main:
+      type: vertex
+      project: my-project
+      region: us-central1
+      publisher: google
+      batchBucket: my-batch-bucket
+    bedrock-main:
+      type: bedrock
+      region: us-east-1
+      batchStorageUri: s3://my-batch-bucket/aether
+      batchRoleArn: arn:aws:iam::123456789012:role/BedrockBatchRole
+  ```
+- **Ownership.** File and batch ids are the gateway's own (`file-...`, `batch_...`), never the provider's. Only the API key that made a file or batch can use it; to every other key it is a `404`. A provider's error file is relayed as `error_file_id`, under a gateway id, for the providers that keep one (OpenAI-compatible).
+- **Budget.** When a batch is created, its estimated tokens (the same pessimistic estimate as chat, summed over its lines) are reserved against the key's monthly token budget. A batch that does not fit is refused with `429` and title `budget_exceeded`, before anything is sent to the provider. Customer budgets (`X-Aether-Customer-Id`) refuse a batch once the customer is at its budget.
+- **Settlement and billing.** When a batch ends, its reservation is settled once against its real usage: the summed tokens replace the estimate in the key's budget, and one request-log entry is written for the batch (its `trace_id` is the batch id) with the tokens and the cost at batch prices. A batch that ends with no results (failed, expired, cancelled before any finished) gives its reservation back. Batch prices are the model's prices in `cost-model.yaml` less its `batchDiscount` (default `0.5`). Downloading results, now or later, never charges again.
+- **Background poller.** Every minute (`aether.batches.poll-interval`) the gateway refreshes up to `aether.batches.poll-batch-size` unsettled batches, oldest first, so a batch is settled and billed even if nobody retrieves it or downloads its results. Retrieving a batch refreshes it too.
+- **Operators.** `GET /admin/api-keys/{id}/batches?limit=` lists a key's batches with status, request counts, reserved tokens and, once settled, real tokens and cost. The console's **Batches** tab shows the same. Batch metrics are in the [metrics reference](#metrics-reference).
 
 ## Authentication
 
@@ -561,7 +597,7 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model": "chat", "messages": [{"role": "user", "content": "Summarise this"}]}'
 ```
 
-- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `POST /v1/batches` (the batch's billed results carry the attribution it was created with) and MCP tool calls through `/mcp/{server}`, whichever provider serves the request.
+- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `POST /v1/batches` and `POST /v1/messages/batches` (the batch's billed results carry the attribution it was created with) and MCP tool calls through `/mcp/{server}`, whichever provider serves the request.
 - **Request log.** Each request records `customer_id` and `feature_id` (`customerId`/`featureId` in `GET /admin/requests`), or null when the header was not sent.
 - **Reports.** `GET /admin/usage?groupBy=customer` or `groupBy=feature` (and `aether cost report --group-by customer|feature`) reports cost and tokens per customer or feature. Combine with `apiKeyId` (`--key`) to split one key's spend. Requests sent without the header are reported together as `unattributed`.
 - **Metrics.** Feature ids are a bounded set you choose, so each feature-attributed request increments `aether_gateway_feature_requests_total{feature}` and `aether_gateway_feature_cost_usd_total{feature}`. Customer ids can number in the thousands, so they are kept out of metrics: use the request log and the admin API for them.
@@ -581,7 +617,7 @@ curl -X PUT http://localhost:8080/admin/api-keys/$KEY_ID/customer-budgets \
 ```
 
 - **Enforcement.** A request whose `X-Aether-Customer-Id` is at or over its budget is refused with `429 customer_budget_exceeded` before any provider is called (and before the cache), after the key's own quota; the key's quota reservation is released. Other customers on the same key are unaffected.
-- **Atomic reservation.** Like the key's token budget, a chat request reserves its estimated cost (the pessimistic token estimate priced at the route's primary model) while it is in flight, so concurrent requests cannot jointly overrun a budget; the reservation is replaced by the actual cost when the request finishes. Unpriced models reserve $0 and still stop at the budget. Embeddings reserve nothing up front and are admitted while the customer is under budget; a batch is refused at `POST /v1/batches` once the customer is at its budget, and its cost is counted when its results are downloaded and billed.
+- **Atomic reservation.** Like the key's token budget, a chat request reserves its estimated cost (the pessimistic token estimate priced at the route's primary model) while it is in flight, so concurrent requests cannot jointly overrun a budget; the reservation is replaced by the actual cost when the request finishes. Unpriced models reserve $0 and still stop at the budget. Embeddings reserve nothing up front and are admitted while the customer is under budget; a batch is refused at `POST /v1/batches` once the customer is at its budget, and its cost is counted when the batch ends and is settled.
 - **Who is limited.** Only requests that send `X-Aether-Customer-Id` on a key with customer budgets. Customers without an override use the default; with no default they are unlimited. Requests without the header are never limited by customer budgets.
 - **Where spend lives.** Full mode keeps each customer's monthly spend in Redis (shared by every replica); lite mode keeps it in process memory and, with a data directory (`AETHER_LITE_DATA_DIR`), rebuilds each customer's month-to-date spend from the request log at startup; without one it starts at $0 after a restart. Budgets themselves are stored in Postgres or SQLite.
 - `GET /admin/api-keys/{id}/customer-budgets` returns the stored budgets; `PUT` replaces them (`{"overrides": {}}` removes every budget). Use `GET /admin/usage?groupBy=customer&apiKeyId=...` to see what each customer has spent.
@@ -1115,6 +1151,10 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
 | `aether_gateway_feature_requests_total` | counter | `feature` | Requests sent with `X-Aether-Feature-Id` |
 | `aether_gateway_feature_cost_usd_total` | counter | `feature` | Cost in USD of requests sent with `X-Aether-Feature-Id` |
+| `aether_gateway_batches_created_total` | counter | `provider` | Batches submitted to a provider's batch API |
+| `aether_gateway_batches_settled_total` | counter | `provider`, `status` | Batches that ended and were settled against their key's budget, by final status |
+| `aether_gateway_batch_tokens_total` | counter | `provider`, `direction` (`input`, `output`) | Tokens used by settled batches |
+| `aether_gateway_batch_cost_usd_total` | counter | `provider` | Cost in USD of settled batches at batch prices |
 | `aether_audit_records_exported_total` | counter | none | Records written to the audit bucket |
 | `aether_audit_records_failed_total` | counter | `reason` (`upload`, `buffer_full`) | Audit records dropped |
 | `gen_ai_client_operation_duration_seconds` | timer (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `error_type` | OpenTelemetry GenAI operation duration |
