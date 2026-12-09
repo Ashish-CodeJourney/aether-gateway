@@ -52,9 +52,9 @@ class MasterKeyringTest {
         com.aether.gateway.core.port.MasterKeySource kms = () -> java.util.Optional.of(material);
         com.aether.gateway.core.port.MasterKeySource unset = java.util.Optional::empty;
 
-        CredentialCipher cipher = MasterKeyring.cipher(kms, "kms-1", "").orElseThrow();
+        CredentialCipher cipher = MasterKeyring.fromSource(kms, "kms-1", "").orElseThrow();
 
         org.assertj.core.api.Assertions.assertThat(cipher.encrypt("n", "s").keyId()).isEqualTo("kms-1");
-        org.assertj.core.api.Assertions.assertThat(MasterKeyring.cipher(unset, "kms-1", "")).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(MasterKeyring.fromSource(unset, "kms-1", "")).isEmpty();
     }
 }
