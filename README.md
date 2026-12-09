@@ -23,7 +23,7 @@ Free and open source (MIT). Java 25 / Spring Boot 4.1.
   <a href="https://ashish-codejourney.github.io/aether-gateway/#watch"><b>▶ Watch the 70-second demo</b></a>
 </p>
 
-**[Documentation](https://ashish-codejourney.github.io/aether-gateway/)**: setup guide, usage guide, architecture decision records and design docs.
+**[Documentation](https://ashish-codejourney.github.io/aether-gateway/)**: setup guide, usage guide, [integration guides](https://ashish-codejourney.github.io/aether-gateway/docs/integrations/) for frameworks and agents, architecture decision records and design docs.
 
 ## Who it's for
 

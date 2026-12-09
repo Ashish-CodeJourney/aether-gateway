@@ -332,6 +332,24 @@ jobs:
           grep -qi '^x-aether-cache: EXACT_HIT' /tmp/second.headers
           curl -sf http://localhost:8080/actuator/info | grep -q '"mode":"lite"'
 
+      # The snippets in docs/integrations, run as written against the echo route.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Integration examples (Vercel AI SDK, LangChain, LlamaIndex, Anthropic SDK)
+        env:
+          AETHER_BASE_URL: http://localhost:8080
+          AETHER_API_KEY: aeth_ci_smoke_key
+        run: |
+          (cd examples/integrations/node && npm ci && npm test)
+          pip install -r examples/integrations/python/requirements.txt
+          examples/integrations/python/run.sh
+
       - name: Durable lite mode survives a container restart
         run: .github/scripts/durable-lite-smoke.sh aether-gateway-proxy:lite-smoke 18080
 
