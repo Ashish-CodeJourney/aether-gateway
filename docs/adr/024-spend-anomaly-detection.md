@@ -1,5 +1,5 @@
 ---
-title: "ADR-024: Spend anomaly detection in process, pause state in the store"
+title: "ADR-024: Spend anomaly detection on the request path, history in Redis"
 slug: docs/adr/spend-anomaly-detection
 sidebar:
   order: 24
@@ -17,23 +17,28 @@ leaked key being drained.
 
 ## Decision
 
-1. **Detect on the request path, in memory.** Each priced request's cost is
-   added to the key's spend history, kept in ten-second buckets for the
-   detection window plus the baseline period. The check runs right after the
+1. **Detect on the request path.** Each priced request's cost is added to
+   the key's spend history (`SpendHistoryPort`), kept in ten-second buckets
+   for the detection window plus the baseline period. The check runs right after the
    cost is known, so the very next request can be refused. No query against
    the request log is needed per request.
 2. **Baseline scaled to one window.** Anomalous means window spend at least
    the key's floor (`min_spend_usd`) and more than `multiplier` times the
    baseline period's spend scaled to the window's length. The floor stops a
    quiet key, whose baseline is zero, from alerting on its first requests.
-3. **Settings and pause state are persisted; history is not.** A table
-   (`api_key_spend_anomaly`: Flyway V24, LiteSchema 21) holds the action,
-   multiplier, floor, `paused_at`, `resumed_at`, `alert_count` and
-   `last_alert_at`. A pause therefore holds on every replica and survives a
-   restart. The spend history is per instance and starts empty: with N
-   replicas behind a balancer each sees roughly 1/N of a key's spend, which
-   scales window and baseline alike, so the ratio test is unaffected; only
-   the absolute floor is effectively per replica.
+3. **Shared history in full mode, local in lite mode.** In full mode the
+   history is a Redis hash per key (`spend:<keyId>`, field = bucket),
+   updated with `HINCRBYFLOAT` and summed server-side by a Lua script, so a
+   check is one round trip. The hash expires after window plus baseline
+   with no spend, and buckets older than that are pruned whenever a new
+   bucket opens. Every replica therefore sees the whole of a key's spend,
+   one baseline and one floor, and the baseline survives gateway restarts.
+   Lite mode has no Redis and keeps the history in memory behind the same
+   port; both pass one contract test (Testcontainers for Redis).
+   Settings and pause state live in a table (`api_key_spend_anomaly`:
+   Flyway V24, LiteSchema 21) with the action, multiplier, floor,
+   `paused_at`, `resumed_at`, `alert_count` and `last_alert_at`, so a pause
+   holds on every replica.
 4. **One alert per window.** After an alert, the key does not alert again
    until a full window has passed. Unpausing records `resumed_at`; spend
    before it is not counted again, so an unpaused key is not re-paused by
@@ -49,11 +54,13 @@ leaked key being drained.
 
 ## Consequences
 
-- No new infrastructure, and no extra read on the hot path beyond one row
-  lookup per keyed request (as for IP allowlists).
-- A gateway restart forgets the baseline; until it rebuilds, the floor is the
-  effective threshold. Operators should set the floor to an amount they
-  would want to hear about regardless of history.
+- No new infrastructure: full mode already depends on Redis for quotas.
+  The hot path gains one settings row lookup per keyed request (as for IP
+  allowlists) and, for priced requests, two Redis script calls.
+- Summing scans the key's hash, at most (window + baseline) / 10 s fields
+  (about 8,700 with the defaults), inside Redis.
+- In lite mode a restart forgets the baseline; until it rebuilds, the floor
+  is the effective threshold.
 - Provider-neutral: detection uses the gateway's own cost figures, so every
   provider is treated alike; unpriced models contribute nothing.
 
@@ -62,6 +69,6 @@ leaked key being drained.
 - **Query the request log per request or on a schedule.** Accurate across
   replicas and restarts, but an aggregate query per request is too costly,
   and a schedule reintroduces the delay budget alerts already have.
-- **Redis-backed shared history.** Would give a cluster-wide view in full
-  mode, but lite mode has no Redis and the ratio test already tolerates
-  per-replica history.
+- **In-memory history in every mode.** Simpler, but each replica saw only
+  its share of a key's spend (so the floor was effectively per replica) and
+  a restart forgot the baseline.
