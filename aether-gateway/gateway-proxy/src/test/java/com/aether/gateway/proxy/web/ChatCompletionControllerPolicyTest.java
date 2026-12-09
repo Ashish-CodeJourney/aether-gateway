@@ -2,6 +2,11 @@ package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.CacheDecision;
+import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.policy.ForcedParameters;
+import org.mockito.ArgumentCaptor;
+import java.util.Map;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
@@ -62,6 +67,7 @@ class ChatCompletionControllerPolicyTest {
     private final CachePort cachePort = mock(CachePort.class);
     private final RoutingSource routingSource = mock(RoutingSource.class);
     private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final MetricsPort metricsPort = mock(MetricsPort.class);
 
     private WebTestClient client(List<String> keyTags, PolicySet policies) {
         var key = new ApiKeyContext(KEY_ID, 10, 5, 10_000_000L, null, keyTags);
@@ -69,7 +75,8 @@ class ChatCompletionControllerPolicyTest {
         when(tokenEstimator.estimatePessimisticTotal(any())).thenReturn(50L);
         when(quotaPort.checkAndReserve(eq(key), anyString(), anyLong())).thenReturn(new QuotaDecision.Allowed("req-1", 9_000_000, false));
         when(routingSource.routeFor("mock")).thenReturn(Optional.of(new RouteConfig(
-                "mock", List.of(), new RouteCacheConfig(false, OptionalDouble.empty(), Duration.ofMinutes(5), false))));
+                "mock", List.of(new ChainMember("openai", "gpt-4o", null), new ChainMember("bedrock-eu", "claude", null)),
+                new RouteCacheConfig(false, OptionalDouble.empty(), Duration.ofMinutes(5), false))));
         when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.Miss());
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
         when(chatCompletionUseCase.complete(any())).thenReturn(new ProviderResponse.Completion(new ChatCompletionResponse(
@@ -77,7 +84,7 @@ class ChatCompletionControllerPolicyTest {
                 List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "Hi."), "stop")), Usage.of(5, 5))));
         var controller = new ChatCompletionController(
                 chatCompletionUseCase, mock(ChatStreamUseCase.class), apiKeyLookupPort, quotaPort, mock(IpRateLimitPort.class), tokenEstimator,
-                cachePort, routingSource, mock(MetricsPort.class), mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class),
+                cachePort, routingSource, metricsPort, mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class),
                 keyId -> PiiPolicy.OFF, new ChatCompletionDtoMapper(), Schedulers.immediate(), false, 0.94, TestSessionGates.unguarded());
         controller.setPolicies(() -> policies);
         return WebTestClient.bindToController(controller).build();
@@ -127,5 +134,44 @@ class ChatCompletionControllerPolicyTest {
         send(client(List.of("team:research"), PolicySet.EMPTY), 1.9)
                 .expectStatus().isOk()
                 .expectHeader().doesNotExist("X-Aether-Policy-Dry-Run");
+    }
+
+    @Test
+    void aRouteThatCanReachAProviderOutsideTheKeysRegionIsDeniedAndCounted() {
+        var residency = new PolicyRule("eu-residency",
+                PolicyMatch.builder().keyTags(Set.of("data:eu")).regionsNotIn(Set.of("eu")).build(),
+                PolicyEffect.DENY, "EU keys must stay on EU providers");
+        var policies = new PolicySet(List.of(residency), false, Map.of("bedrock-eu", "eu", "openai", "us"));
+
+        send(client(List.of("data:eu"), policies), 0.5)
+                .expectStatus().isForbidden()
+                .expectHeader().valueEquals("X-Aether-Policy-Rule", "eu-residency");
+
+        verify(metricsPort).recordPolicyMatch("eu-residency", "deny");
+        verify(chatCompletionUseCase, never()).complete(any());
+    }
+
+    @Test
+    void forceRulesOverrideRequestParametersBeforeDispatch() {
+        var cap = new PolicyRule("cap", PolicyMatch.builder().providers(Set.of("openai")).build(), PolicyEffect.FORCE, null,
+                new ForcedParameters(0.3, 256, 0.8));
+
+        send(client(List.of(), new PolicySet(List.of(cap), false)), 1.5)
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Policy-Forced", "cap");
+
+        var dispatched = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(chatCompletionUseCase).complete(dispatched.capture());
+        assertThat(dispatched.getValue().temperature()).isEqualTo(0.3);
+        assertThat(dispatched.getValue().options().maxTokens()).isEqualTo(256);
+        assertThat(dispatched.getValue().options().topP()).isEqualTo(0.8);
+        verify(metricsPort).recordPolicyMatch("cap", "force");
+    }
+
+    @Test
+    void dryRunMatchesAreCounted() {
+        send(client(List.of("team:research"), new PolicySet(List.of(TEMPERATURE_CAP), true)), 1.5).expectStatus().isOk();
+
+        verify(metricsPort).recordPolicyMatch("temperature-cap", "would_deny");
     }
 }
