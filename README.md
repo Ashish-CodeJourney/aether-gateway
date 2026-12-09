@@ -183,7 +183,14 @@ What each provider type supports today. `400` means the gateway refuses the requ
 <!-- provider-support-matrix -->
 | Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `openai-compatible` (also `openai`, `groq`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `openai-compatible` (also `openai`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `openrouter` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `mistral` | yes | yes | yes | yes | yes | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `deepseek` | yes | yes | yes | yes | no | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `xai` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `together` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `groq` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `cohere` | yes | yes | yes | yes | yes | 400 | 400 unless `high` | reads cached tokens | inline only | no | stub only |
 | `gemini` | yes | yes | yes | yes | yes | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
 | `vertex` (publisher `google`) | yes | yes | yes | yes | no | yes | yes | reads cached tokens | inline only | no | stub only |
 | `anthropic` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |
