@@ -220,6 +220,23 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordShadow(String routeAlias, String outcome) {
+        Counter.builder("aether_gateway_shadow_requests_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .tag("outcome", nullToUnknown(outcome))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void recordShadowCost(String routeAlias, double costUsd) {
+        Counter.builder("aether_gateway_shadow_cost_usd_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .register(registry)
+                .increment(costUsd);
+    }
+
+    @Override
     public void recordAbAssignment(String routeAlias, String arm) {
         Counter.builder("aether_gateway_ab_assignments_total")
                 .tag("route", nullToUnknown(routeAlias))
