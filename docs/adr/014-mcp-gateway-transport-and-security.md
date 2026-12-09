@@ -61,10 +61,33 @@ grow a parallel stack.
 - MCP clients point at the gateway with no code change beyond the URL and
   the Aether key.
 - Because the SSRF check rejects private addresses, MCP servers on the
-  operator's own network cannot be registered yet; an explicit
-  operator allow-list for internal hosts is follow-up work.
+  operator's own network are registered by naming their hosts in
+  `aether.mcp.allowed-internal-hosts`; the allow-list matches host names
+  exactly, so it cannot be widened by a URL that merely resolves somewhere
+  private.
 - Server-initiated messages on a standalone GET stream are not relayed;
   servers that need them must deliver them on the POST response stream.
-- Rate limits on tool calls, a response size cap, PII redaction of tool
-  arguments and results, and console screens are left to later
-  increments of issue #27.
+- The GET stream remains unsupported by design (decision 1).
+
+## Addendum: limits, PII screening and internal hosts
+
+8. **Per-key tool-call rate limit.** A key's MCP access may carry
+   `tool_calls_per_minute`, stored with the key (`api_key.mcp_tool_calls_per_minute`).
+   Only `tools/call` requests count, in a fixed calendar-minute window
+   held in each gateway instance; with several replicas the limit applies
+   per replica. A call over the limit gets HTTP 429, `Retry-After` and
+   JSON-RPC error `-32029`, and is audited as `rate_limited`.
+9. **Response size cap.** `tools/call` and `tools/list` responses are
+   buffered up to `aether.mcp.max-response-bytes` (default 10 MiB) so they
+   can be filtered, screened and classified as a whole. A larger response
+   becomes a 502 with JSON-RPC error `-32603` (`response_too_large`). The
+   cost is that SSE progress events of a tool call arrive with its result
+   instead of as they happen; other methods still stream.
+10. **Optional PII screening.** With `aether.mcp.pii-screening=true` the
+    key's existing PII policy (ADR-012) applies to string values in tool
+    arguments and results. `redact` and `mask` replace matches with
+    placeholders in both directions, without restoring them, because the
+    MCP server and the client are different trust domains. `block` refuses
+    the call or withholds the result (`pii_blocked`). It is off by default
+    so enabling PII redaction for chat does not silently change tool
+    traffic.

@@ -68,6 +68,16 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_TOOL_SCREENING_DEFAULT_MODE` | `aether.tool-screening.default-mode` | `off` | `off`, `flag` or `block` for every key |
 | — | `aether.tool-screening.keys` | *(none)* | Map of API key id to mode, overriding the default for that key |
 
+## MCP gateway
+
+See [MCP gateway](/docs/usage/#mcp-gateway).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_MCP_ALLOWED_INTERNAL_HOSTS` | `aether.mcp.allowed-internal-hosts` | *(none)* | Comma-separated host names that may be registered as MCP servers even though they resolve to private addresses |
+| `AETHER_MCP_MAX_RESPONSE_BYTES` | `aether.mcp.max-response-bytes` | `10485760` | Largest `tools/call` or `tools/list` response relayed; larger ones become a JSON-RPC error |
+| `AETHER_MCP_PII_SCREENING` | `aether.mcp.pii-screening` | `false` | Apply each key's PII policy to MCP tool arguments and results |
+
 ## Receipts
 
 Signed cost and savings receipts, off by default. See [signed receipts](/docs/usage/#signed-cost-and-savings-receipts).
