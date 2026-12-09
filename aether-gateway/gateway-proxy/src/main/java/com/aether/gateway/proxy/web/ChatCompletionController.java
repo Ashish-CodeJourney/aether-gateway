@@ -21,6 +21,8 @@ import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.core.domain.InvalidAttributionException;
+import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.RouteCacheConfig;
@@ -354,7 +356,7 @@ public class ChatCompletionController {
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
-                    ChatCompletionRequest requested = mapper.toDomain(effectiveDto);
+                    ChatCompletionRequest requested = mapper.toDomain(effectiveDto).withAttribution(attributionOf(httpRequest));
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
                     Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
@@ -418,6 +420,8 @@ public class ChatCompletionController {
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
+                .onErrorResume(InvalidAttributionException.class,
+                        e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, InvalidAttributionException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_session_id", e.getMessage())))
                 .onErrorResume(PromptNotFoundException.class,
@@ -439,6 +443,12 @@ public class ChatCompletionController {
         InvalidSessionIdException(String message) {
             super(message);
         }
+    }
+
+    private static RequestAttribution attributionOf(ServerHttpRequest httpRequest) {
+        return RequestAttribution.fromHeaders(
+                httpRequest.getHeaders().getFirst(RequestAttribution.CUSTOMER_HEADER),
+                httpRequest.getHeaders().getFirst(RequestAttribution.FEATURE_HEADER));
     }
 
     private static Optional<SessionId> parseSessionId(String header) {
@@ -1368,8 +1378,12 @@ public class ChatCompletionController {
                 SessionGate.toolCallNames(domainRequest.messages()),
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.effective().label()).orElse(null),
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.classified().label()).orElse(null),
-                tier.map(RouteSelection::abArm).orElse(null));
+                tier.map(RouteSelection::abArm).orElse(null))
+                .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId());
         requestLogPort.log(entry);
+        if (domainRequest.attribution().featureId() != null) {
+            metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());
+        }
         auditExport.export(entry, new RequestContent(inputContent(domainRequest), outputContent(response)));
 
         metricsPort.recordRequest(new RequestMetrics(

@@ -13,7 +13,7 @@ import java.util.List;
  */
 public record ChatCompletionRequest(
         String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
-        ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat) {
+        ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat, RequestAttribution attribution) {
 
     /** F9.4: bounds a conversation's length so an unbounded message array can't be used to exhaust memory/CPU per request. */
     public static final int MAX_MESSAGES = 100;
@@ -32,6 +32,13 @@ public record ChatCompletionRequest(
         tools = tools == null ? List.of() : List.copyOf(tools);
         options = options == null ? GenerationOptions.NONE : options;
         responseFormat = responseFormat == null ? ResponseFormat.TEXT : responseFormat;
+        attribution = attribution == null ? RequestAttribution.NONE : attribution;
+    }
+
+    public ChatCompletionRequest(
+            String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
+            ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat) {
+        this(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, RequestAttribution.NONE);
     }
 
     public ChatCompletionRequest(
@@ -60,7 +67,12 @@ public record ChatCompletionRequest(
     }
 
     public ChatCompletionRequest withModel(String upstreamModel) {
-        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat);
+        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution);
+    }
+
+    /** Issue #109: the same request, attributed to an end customer and product feature for cost reporting. */
+    public ChatCompletionRequest withAttribution(RequestAttribution requestAttribution) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, requestAttribution);
     }
 
     public boolean usesTools() {

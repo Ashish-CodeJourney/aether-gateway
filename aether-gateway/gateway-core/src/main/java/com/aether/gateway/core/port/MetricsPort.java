@@ -38,6 +38,10 @@ public interface MetricsPort {
     default void recordAbAssignment(String routeAlias, String arm) {
     }
 
+    /** Issue #109: one request attributed to a product feature and what it cost; customer ids stay off metrics (cardinality). */
+    default void recordFeatureRequest(String featureId, double costUsd) {
+    }
+
     /** Issue #35: bytes of older bulky content a key's trim-mode payload limits replaced with placeholders. */
     default void recordPayloadTrimmed(long bytes) {
     }
