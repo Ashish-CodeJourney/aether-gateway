@@ -48,4 +48,14 @@ class RequestAttributionTest {
         assertThatThrownBy(() -> RequestAttribution.fromHeaders(atLimit + "a", null))
                 .isInstanceOf(InvalidAttributionException.class);
     }
+
+    @Test
+    void theCallingKeyTravelsWithTheAttributionSoProvidersCanPickItsOwnCredential() {
+        RequestAttribution attributed = RequestAttribution.fromHeaders("acme", "search").forApiKey("key-1");
+
+        assertThat(attributed.apiKeyId()).isEqualTo("key-1");
+        assertThat(attributed.customerId()).isEqualTo("acme");
+        assertThat(attributed.featureId()).isEqualTo("search");
+        assertThat(RequestAttribution.NONE.apiKeyId()).isNull();
+    }
 }
