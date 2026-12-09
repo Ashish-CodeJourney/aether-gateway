@@ -83,6 +83,42 @@ class ProviderAdaptersTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere"})
+    void openAiCompatiblePresetsCallChatCompletionsWithTheirKey(String type) throws IOException, InterruptedException {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(json(OPENAI_REPLY));
+
+            ProviderResponse response = adapters(Map.of("PRESET_KEY", "secret"))
+                    .apply(new ProviderConfig(type, baseUrl(server), type, "PRESET_KEY")).invoke(chat("m1"));
+
+            assertThat(contentOf(response)).isEqualTo("Hello from a preset");
+            RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
+            assertThat(request.getPath()).isEqualTo("/chat/completions");
+            assertThat(request.getHeader("Authorization")).isEqualTo("Bearer secret");
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void aPresetCarriesItsProvidersRefusals() throws IOException {
+        try (MockWebServer server = new MockWebServer()) {
+            var request = new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false, null, List.of(), null, null,
+                    new com.aether.gateway.core.domain.GenerationOptions(null, List.of(), null, null, 7L));
+
+            ProviderResponse response = adapters(Map.of()).apply(new ProviderConfig("ds", baseUrl(server), "deepseek", null)).invoke(request);
+
+            assertThat(response).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                    error -> assertThat(error.httpStatus()).isEqualTo(400));
+            assertThat(server.getRequestCount()).isZero();
+        }
+    }
+
+    private static final String OPENAI_REPLY = """
+            {"id":"c1","object":"chat.completion","created":1,"model":"m1",
+             "choices":[{"index":0,"message":{"role":"assistant","content":"Hello from a preset"},"finish_reason":"stop"}],
+             "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+            """;
+
     private ProviderAdapters adapters(Map<String, String> env) {
         return new ProviderAdapters(new AetherProperties.Anthropic(4096, 0), env, home);
     }
