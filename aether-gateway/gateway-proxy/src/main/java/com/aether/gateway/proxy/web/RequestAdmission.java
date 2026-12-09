@@ -2,6 +2,9 @@ package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.core.domain.RequestAttribution;
+import com.aether.gateway.core.port.CustomerBudgetStorePort;
+import com.aether.gateway.core.port.CustomerSpendPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.IpAllowlistStorePort;
 import com.aether.gateway.core.port.IpRateLimitPort;
@@ -11,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
@@ -70,6 +74,22 @@ public class RequestAdmission {
         this.metrics = metrics;
     }
 
+    private CustomerBudgetStorePort customerBudgetStore = CustomerBudgetStorePort.EMPTY;
+    private CustomerSpendPort customerSpend = CustomerSpendPort.UNLIMITED;
+    private CustomerBudgetGate customerBudgets = CustomerBudgetGate.NONE;
+
+    @Autowired(required = false)
+    public void setCustomerBudgetStore(CustomerBudgetStorePort store) {
+        this.customerBudgetStore = store;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
+    @Autowired(required = false)
+    public void setCustomerSpend(CustomerSpendPort spend) {
+        this.customerSpend = spend;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
     @Autowired(required = false)
     public void setIpAllowlist(IpAllowlistStorePort ipAllowlist) {
         this.ipAllowlist = ipAllowlist;
@@ -85,11 +105,35 @@ public class RequestAdmission {
                 .orElseGet(() -> anonymous(clientIp));
     }
 
+    /**
+     * Issue #109: as {@link #admit(String, String, long)}, then holds an admitted
+     * request against its end customer's monthly budget on the key, refusing
+     * with 429 customer_budget_exceeded (and releasing the key's quota) when over.
+     */
+    public Admission admit(String authorization, String clientIp, long estimatedTokens,
+                           RequestAttribution attribution, BigDecimal estimateUsd) {
+        Admission admission = admit(authorization, clientIp, estimatedTokens);
+        if (admission instanceof Admission.Admitted admitted
+                && !customerBudgets.admit(admitted.key().keyId(), attribution, admitted.allowed().requestId(), estimateUsd)) {
+            settle(admission, 0);
+            return new Admission.Refused(429, CustomerBudgetGate.ERROR_CODE, customerBudgets.exceededMessage(attribution), null);
+        }
+        return admission;
+    }
+
+    /** Issue #109: counts a finished request's cost against its end customer's budget, when one applies. */
+    public void charge(Admission admission, RequestAttribution attribution, BigDecimal costUsd) {
+        if (admission instanceof Admission.Admitted admitted) {
+            customerBudgets.charge(admitted.key().keyId(), attribution, costUsd);
+        }
+    }
+
     /** Replaces the reservation with actual usage and frees the concurrency slot; a no-op for unmetered or refused requests. */
     public void settle(Admission admission, long actualTokens) {
         if (admission instanceof Admission.Admitted admitted) {
             quotaPort.reconcile(admitted.key().keyId(), admitted.allowed().requestId(), actualTokens);
             quotaPort.releaseConcurrencySlot(admitted.key().keyId(), admitted.allowed().requestId());
+            customerBudgets.release(admitted.allowed().requestId());
         }
     }
 

@@ -34,6 +34,7 @@ experiments-corpus:
 	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*EmbeddingModelComparisonExperimentTest*"
 	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*HnswParameterTuningExperimentTest*"
 	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*CostSimulationExperimentTest*"
+	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-bench:integrationTest --tests "*TieredRoutingSimulationExperimentTest*"
 	cd $(GATEWAY_DIR) && AETHER_BENCH_RESULTS_DIR=$(CURDIR)/$(RESULTS_DIR) $(GRADLE) :gateway-cache:integrationTest --tests "*ThresholdSweepTest*"
 
 # k6 is not vendored (a load generator binary has no place in a Java

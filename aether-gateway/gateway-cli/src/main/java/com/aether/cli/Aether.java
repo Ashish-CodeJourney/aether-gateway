@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
         subcommands = {
                 CommandLine.HelpCommand.class,
                 KeysCommands.class,
+                CredentialsCommands.class,
                 RoutesCommands.class,
                 CostCommands.class,
                 TailCommand.class,

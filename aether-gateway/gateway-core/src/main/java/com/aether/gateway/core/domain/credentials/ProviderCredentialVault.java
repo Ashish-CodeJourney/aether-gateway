@@ -2,10 +2,13 @@ package com.aether.gateway.core.domain.credentials;
 
 import com.aether.gateway.core.port.ProviderCredentialStorePort;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 /**
@@ -14,6 +17,10 @@ import java.util.regex.Pattern;
  * through {@link #reveal}, which the provider wiring calls when it builds
  * an upstream call. With no master key configured the vault is disabled:
  * writes and reveals refuse, env-var credentials are unaffected.
+ * Revealed secrets are cached in memory for {@code cacheTtl} so the store
+ * is not read on every upstream call; a rotate, delete or re-encrypt
+ * through this vault drops the entry at once, while a change made by
+ * another gateway instance shows up here once the entry expires.
  */
 public final class ProviderCredentialVault {
 
@@ -21,12 +28,27 @@ public final class ProviderCredentialVault {
 
     private final ProviderCredentialStorePort store;
     private final Optional<CredentialCipher> cipher;
+    private record Cached(String secret, Instant expiresAt) {
+        @Override
+        public String toString() {
+            return "Cached[expiresAt=" + expiresAt + "]";
+        }
+    }
+
     private final InstantSource clock;
+    private final Duration cacheTtl;
+    private final ConcurrentMap<String, Cached> cache = new ConcurrentHashMap<>();
 
     public ProviderCredentialVault(ProviderCredentialStorePort store, Optional<CredentialCipher> cipher, InstantSource clock) {
+        this(store, cipher, clock, Duration.ZERO);
+    }
+
+    public ProviderCredentialVault(ProviderCredentialStorePort store, Optional<CredentialCipher> cipher, InstantSource clock,
+                                   Duration cacheTtl) {
         this.store = store;
         this.cipher = cipher;
         this.clock = clock;
+        this.cacheTtl = cacheTtl;
     }
 
     public boolean enabled() {
@@ -47,13 +69,27 @@ public final class ProviderCredentialVault {
         return store.find(name).flatMap(existing -> {
             StoredProviderCredential next = new StoredProviderCredential(
                     name, c.encrypt(name, secret), existing.createdAt(), clock.instant());
-            return store.replace(next) ? Optional.of(ProviderCredentialSummary.of(next)) : Optional.empty();
+            cache.remove(name);
+            boolean replaced = store.replace(next);
+            cache.remove(name);
+            return replaced ? Optional.of(ProviderCredentialSummary.of(next)) : Optional.empty();
         });
     }
 
     public Optional<String> reveal(String name) {
         CredentialCipher c = requireCipher();
-        return store.find(name).map(stored -> c.decrypt(name, stored.secret()));
+        Instant now = clock.instant();
+        Cached cached = cache.get(name);
+        if (cached != null && now.isBefore(cached.expiresAt())) {
+            return Optional.of(cached.secret());
+        }
+        Optional<String> secret = store.find(name).map(stored -> c.decrypt(name, stored.secret()));
+        if (secret.isPresent() && cacheTtl.isPositive()) {
+            cache.put(name, new Cached(secret.get(), now.plus(cacheTtl)));
+        } else {
+            cache.remove(name);
+        }
+        return secret;
     }
 
     public List<ProviderCredentialSummary> list() {
@@ -61,11 +97,15 @@ public final class ProviderCredentialVault {
     }
 
     public boolean delete(String name) {
-        return store.delete(name);
+        cache.remove(name);
+        boolean deleted = store.delete(name);
+        cache.remove(name);
+        return deleted;
     }
 
     public int reEncryptAll() {
         CredentialCipher c = requireCipher();
+        cache.clear();
         return (int) store.list().stream()
                 .filter(stored -> !c.isCurrent(stored.secret()))
                 .filter(stored -> store.replace(new StoredProviderCredential(stored.name(),

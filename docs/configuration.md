@@ -77,6 +77,7 @@ Signed cost and savings receipts, off by default. See [signed receipts](/docs/us
 | `AETHER_RECEIPTS_ENABLED` | `aether.receipts.enabled` | `false` | Attach a receipt to every key's responses |
 | — | `aether.receipts.keys` | *(none)* | Map of API key id to `true`/`false`, overriding `aether.receipts.enabled` for that key (`anonymous` for unauthenticated traffic) |
 | — | `aether.receipts.signing-keys` | *(none)* | Map of key id to an Ed25519 key pair, `<pkcs8-base64>.<x509-base64>`. Every key listed is published at `/.well-known/aether-receipt-keys`. With receipts on and none set, an ephemeral key is generated at startup and its receipts cannot be verified after a restart |
+| `AETHER_RECEIPTS_IN_BODY` | `aether.receipts.in-body` | `false` | Also put a non-streamed `/v1/chat/completions` response's receipt in its body as `aether.receipt` (it is always in `X-Aether-Receipt`) |
 | `AETHER_RECEIPTS_ACTIVE_KEY_ID` | `aether.receipts.active-key-id` | *(none)* | The signing key that signs new receipts; required when `aether.receipts.signing-keys` is set |
 
 ## Provider credentials
@@ -85,6 +86,13 @@ Encrypted provider credentials managed through the admin API, off until a master
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
+| `AETHER_CREDENTIALS_MASTER_KEY_SOURCE` | `aether.credentials.master-key-source` | `env` | Where the current master key comes from: `env` (`AETHER_CREDENTIALS_MASTER_KEY`), `file` (`AETHER_CREDENTIALS_MASTER_KEY_FILE`) or `aws-kms` (a KMS-wrapped key unwrapped once at startup). An unknown value fails startup |
+| `AETHER_CREDENTIALS_MASTER_KEY_FILE` | `aether.credentials.master-key-file` | *(none)* | With source `file`: path of a file holding the Base64 key, e.g. a mounted Kubernetes or Docker secret. Missing or empty fails startup |
+| `AETHER_CREDENTIALS_KMS_WRAPPED_MASTER_KEY` | `aether.credentials.kms.wrapped-master-key` | *(none)* | With source `aws-kms`: Base64 `CiphertextBlob` of the 32-byte master key, from `aws kms encrypt` or `aws kms generate-data-key` |
+| `AETHER_CREDENTIALS_KMS_REGION` | `aether.credentials.kms.region` | *(none)* | With source `aws-kms`: the KMS region. Credentials come from the standard AWS chain (env, profile, web identity, container or instance role) and need `kms:Decrypt` |
+| `AETHER_CREDENTIALS_KMS_KEY_ID` | `aether.credentials.kms.key-id` | *(none)* | With source `aws-kms`: optional key id, ARN or alias the blob must have been encrypted under |
+| `AETHER_CREDENTIALS_KMS_ENDPOINT` | `aether.credentials.kms.endpoint` | *(none)* | With source `aws-kms`: optional endpoint override (VPC endpoint, LocalStack); default `https://kms.<region>.amazonaws.com/` |
+| `AETHER_CREDENTIALS_CACHE_TTL` | `aether.credentials.cache-ttl` | `PT30S` | How long a decrypted credential and a key's provider-key mapping are kept in memory before the database is read again. A rotate, delete or mapping change on the same instance applies at once; other instances see it within this TTL. `PT0S` reads on every call |
 | `AETHER_CREDENTIALS_MASTER_KEY` | `aether.credentials.master-key` | *(none)* | Base64 of a 32-byte AES-256 key (`openssl rand -base64 32`). Unset: `/admin/provider-credentials` answers 503 and `credentialsRef` providers fail their calls; env-var credentials are unaffected |
 | `AETHER_CREDENTIALS_MASTER_KEY_ID` | `aether.credentials.master-key-id` | `primary` | Id stored next to every ciphertext written with the current master key |
 | `AETHER_CREDENTIALS_RETIRED_MASTER_KEYS` | `aether.credentials.retired-master-keys` | *(none)* | Comma-separated `id:base64` keys that only decrypt, kept during a master-key rotation until `POST /admin/provider-credentials/re-encrypt` has moved every row to the current key |

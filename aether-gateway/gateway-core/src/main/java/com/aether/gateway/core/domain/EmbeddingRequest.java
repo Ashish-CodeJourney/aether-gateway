@@ -8,12 +8,18 @@ import java.util.List;
  * list at the HTTP boundary. Token-id inputs are not modelled - the gateway
  * routes across providers with different tokenizers, so pre-tokenised input
  * would only ever be meaningful to one of them. {@code dimensions} is null
- * when the caller wants the model's native size.
+ * when the caller wants the model's native size. {@code apiKeyId} (issue
+ * #115) is the calling key's id, null when unauthenticated, so a provider
+ * can use that key's own provider credential.
  */
-public record EmbeddingRequest(String model, List<String> inputs, Integer dimensions) {
+public record EmbeddingRequest(String model, List<String> inputs, Integer dimensions, String apiKeyId) {
 
     /** Matches OpenAI's own per-request input limit, so anything an OpenAI SDK sends is accepted while still bounding memory per request (F9.4). */
     public static final int MAX_INPUTS = 2048;
+
+    public EmbeddingRequest(String model, List<String> inputs, Integer dimensions) {
+        this(model, inputs, dimensions, null);
+    }
 
     public EmbeddingRequest {
         if (model == null || model.isBlank()) {
@@ -40,6 +46,10 @@ public record EmbeddingRequest(String model, List<String> inputs, Integer dimens
     }
 
     public EmbeddingRequest withModel(String upstreamModel) {
-        return new EmbeddingRequest(upstreamModel, inputs, dimensions);
+        return new EmbeddingRequest(upstreamModel, inputs, dimensions, apiKeyId);
+    }
+
+    public EmbeddingRequest forApiKey(String keyId) {
+        return new EmbeddingRequest(model, inputs, dimensions, keyId);
     }
 }

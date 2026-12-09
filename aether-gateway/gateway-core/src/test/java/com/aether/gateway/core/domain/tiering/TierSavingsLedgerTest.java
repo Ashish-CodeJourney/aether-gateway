@@ -25,4 +25,15 @@ class TierSavingsLedgerTest {
     void isEmptyBeforeAnyTieredRequest() {
         assertThat(new TierSavingsLedger().snapshot()).isEmpty();
     }
+
+    @Test
+    void startsFromTotalsRecordedBeforeARestartAndKeepsAddingToThem() {
+        var ledger = TierSavingsLedger.startingFrom(java.util.List.of(
+                new TierSavingsLedger.RouteSavings("smart", 10, 7, new BigDecimal("0.100"), new BigDecimal("0.500"))));
+
+        ledger.record("smart", Tier.CHEAP, new BigDecimal("0.002"), new BigDecimal("0.028"));
+
+        assertThat(ledger.snapshot()).containsExactly(
+                new TierSavingsLedger.RouteSavings("smart", 11, 8, new BigDecimal("0.102"), new BigDecimal("0.528")));
+    }
 }

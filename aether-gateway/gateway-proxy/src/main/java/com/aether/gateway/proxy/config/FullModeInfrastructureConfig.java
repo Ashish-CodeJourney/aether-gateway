@@ -148,10 +148,29 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.ProviderKeyMappingStorePort providerKeyMappingStorePort(
+            JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
+        return new com.aether.gateway.quota.JdbcProviderKeyMappingStore(
+                jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
     public com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlistStorePort(
             JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
         return new com.aether.gateway.quota.JdbcIpAllowlistStore(
                 jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.CustomerBudgetStorePort customerBudgetStorePort(
+            JdbcClient jdbcClient, javax.sql.DataSource dataSource) {
+        return new com.aether.gateway.quota.JdbcCustomerBudgetStore(
+                jdbcClient, new org.springframework.jdbc.support.JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate) {
+        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate);
     }
 
     @Bean

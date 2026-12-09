@@ -155,4 +155,13 @@ class ChatCompletionControllerIpAllowlistTest {
         assertThat(entry.getValue().errorCode()).isEqualTo("ip_not_allowed");
         assertThat(entry.getValue().apiKeyId()).hasToString(KEY_ID);
     }
+
+    @Test
+    void theCallingKeyIdReachesTheProviderSoABringYourOwnKeyMappingCanApply() {
+        post(client(List.of(), "203.0.113.9"), null).expectStatus().isOk();
+
+        var dispatched = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(chatCompletionUseCase).complete(dispatched.capture());
+        assertThat(dispatched.getValue().attribution().apiKeyId()).isEqualTo(KEY_ID);
+    }
 }

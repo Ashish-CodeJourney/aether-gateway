@@ -6,11 +6,17 @@ import picocli.CommandLine.Parameters;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.StreamSupport;
 
 @Command(name = "keys", description = "Manage gateway API keys.",
-        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class, KeysCommands.Anomaly.class})
+        subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class,
+                KeysCommands.CustomerBudgets.class,
+                KeysCommands.ProviderCredentials.class, KeysCommands.Anomaly.class})
 final class KeysCommands {
 
     static Table table(JsonNode keys) {
@@ -176,6 +182,101 @@ final class KeysCommands {
                     state.path("min_spend_usd").asString(),
                     state.path("paused").asBoolean(false) ? "paused" : "active",
                     state.path("alert_count").asString())));
+        }
+    }
+
+    @Command(name = "customer-budgets",
+            description = "Show a key's monthly dollar budgets per end customer, or replace them with --default and --customer, "
+                    + "or remove them with --clear.")
+    static final class CustomerBudgets extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Option(names = "--default", paramLabel = "USD", description = "Monthly budget for every customer without an override.")
+        BigDecimal defaultUsd;
+
+        @Option(names = "--customer", paramLabel = "CUSTOMER=USD", description = "Monthly budget for one customer (repeatable).")
+        Map<String, BigDecimal> customers = new LinkedHashMap<>();
+
+        @Option(names = "--clear", description = "Remove every customer budget on the key.")
+        boolean clear;
+
+        @Override
+        protected int execute(Context context) {
+            String path = "/admin/api-keys/" + id + "/customer-budgets";
+            if (defaultUsd == null && customers.isEmpty() && !clear) {
+                JsonNode current = context.admin().get(path);
+                context.output().result(Output.Result.of(current, rows(current)));
+                return 0;
+            }
+            ObjectNode body = Json.object();
+            if (defaultUsd != null) {
+                body.put("default_monthly_usd", defaultUsd);
+            }
+            ObjectNode overrides = body.putObject("overrides");
+            customers.forEach(overrides::put);
+            JsonNode stored = context.admin().put(path, body);
+            String note = defaultUsd == null && customers.isEmpty()
+                    ? "API key " + id + " now has no customer budgets"
+                    : "Replaced the customer budgets of API key " + id;
+            context.output().result(Output.Result.of(stored, rows(stored)).withNote(note));
+            return 0;
+        }
+
+        private static Table rows(JsonNode budgets) {
+            List<List<String>> rows = new ArrayList<>();
+            JsonNode defaultUsd = budgets.path("default_monthly_usd");
+            if (defaultUsd.isNumber()) {
+                rows.add(List.of("*", defaultUsd.decimalValue().toPlainString()));
+            }
+            budgets.path("overrides").properties()
+                    .forEach(entry -> rows.add(List.of(entry.getKey(), entry.getValue().decimalValue().toPlainString())));
+            return Table.of(List.of("CUSTOMER", "MONTHLY USD"), rows);
+        }
+    }
+
+    @Command(name = "provider-credentials",
+            description = "Show which stored provider credential a key brings per provider, replace it with --set "
+                    + "provider=credential (repeatable), or remove it with --clear.")
+    static final class ProviderCredentials extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Option(names = "--set", description = "provider=credential: this key calls that provider with that stored credential (repeatable).")
+        List<String> mappings = List.of();
+
+        @Option(names = "--clear", description = "Remove every mapping: the key uses each provider's own credential.")
+        boolean clear;
+
+        @Override
+        protected int execute(Context context) {
+            String path = "/admin/api-keys/" + id + "/provider-credentials";
+            if (mappings.isEmpty() && !clear) {
+                JsonNode current = context.admin().get(path);
+                context.output().result(Output.Result.of(current, rows(current)));
+                return 0;
+            }
+            ObjectNode body = Json.object();
+            ObjectNode providers = body.putObject("providers");
+            mappings.forEach(mapping -> {
+                int equals = mapping.indexOf('=');
+                if (equals <= 0 || equals == mapping.length() - 1) {
+                    throw new CliException("BAD_MAPPING", "Expected provider=credential, got '" + mapping + "'",
+                            "Write it as e.g. --set openai-main=team-a-openai", CliException.USAGE);
+                }
+                providers.put(mapping.substring(0, equals), mapping.substring(equals + 1));
+            });
+            JsonNode stored = context.admin().put(path, body);
+            String note = mappings.isEmpty()
+                    ? "API key " + id + " now uses every provider's own credential"
+                    : "API key " + id + " now brings its own credential for " + String.join(", ", providers.propertyNames());
+            context.output().result(Output.Result.of(stored, rows(stored)).withNote(note));
+            return 0;
+        }
+
+        private static Table rows(JsonNode mapping) {
+            return Table.of(List.of("PROVIDER", "CREDENTIAL"), mapping.path("providers").properties().stream()
+                    .map(entry -> List.of(entry.getKey(), entry.getValue().asString())).toList());
         }
     }
 }
