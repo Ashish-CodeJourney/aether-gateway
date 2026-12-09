@@ -456,4 +456,20 @@ class AnthropicMessagesControllerTest {
 
         org.mockito.Mockito.verifyNoInteractions(tokenCountUseCase);
     }
+
+    @Test
+    void countingTokensCarriesTheCallingKeySoItsOwnProviderCredentialIsUsed() {
+        when(tokenCountUseCase.countInputTokens(any())).thenReturn(Optional.empty());
+
+        client().post().uri("/v1/messages/count_tokens")
+                .header("x-api-key", KNOWN_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\":\"claude-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+                .exchange()
+                .expectStatus().isOk();
+
+        var counted = org.mockito.ArgumentCaptor.forClass(com.aether.gateway.core.domain.ChatCompletionRequest.class);
+        org.mockito.Mockito.verify(tokenCountUseCase).countInputTokens(counted.capture());
+        assertThat(counted.getValue().attribution().apiKeyId()).isEqualTo(KEY.keyId());
+    }
 }
