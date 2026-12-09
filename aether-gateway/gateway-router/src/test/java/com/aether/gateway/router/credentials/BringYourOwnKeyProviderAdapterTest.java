@@ -43,6 +43,12 @@ class BringYourOwnKeyProviderAdapterTest {
             keysUsed.add(apiKey);
             return null;
         }
+
+        @Override
+        public Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+            keysUsed.add(apiKey);
+            return Optional.empty();
+        }
     }
 
     private final List<String> keysUsed = new ArrayList<>();
@@ -95,6 +101,23 @@ class BringYourOwnKeyProviderAdapterTest {
         assertThatThrownBy(() -> adapter().invoke(requestFrom("key-gone")))
                 .isInstanceOf(ProviderCredentialUnavailableException.class)
                 .hasMessageNotContaining("sk-");
+        assertThat(keysUsed).isEmpty();
+    }
+
+    @Test
+    void batchesForAMappedKeyAreSubmittedWithItsOwnProviderKey() {
+        BringYourOwnKeyProviderAdapter adapter = adapter();
+
+        adapter.batches("key-a");
+        adapter.batches("key-b");
+        adapter.batches(null);
+
+        assertThat(keysUsed).containsExactly("sk-team-a", "sk-gateway", "sk-gateway");
+    }
+
+    @Test
+    void batchesForAKeyMappedToAMissingCredentialAreRefused() {
+        assertThatThrownBy(() -> adapter().batches("key-gone")).isInstanceOf(ProviderCredentialUnavailableException.class);
         assertThat(keysUsed).isEmpty();
     }
 }
