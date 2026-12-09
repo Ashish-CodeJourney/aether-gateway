@@ -33,7 +33,8 @@ final class CloudProviderDefaults {
                     null,
                     (String) providerMap.get("serviceAccountEnvVar"),
                     vertexPublisher(providerName, providerMap),
-                    credentialsMode(providerName, providerMap));
+                    credentialsMode(providerName, providerMap),
+                    (String) providerMap.get("batchBucket"));
             default -> CloudSettings.NONE;
         };
     }

@@ -252,7 +252,7 @@ public class GatewayConfig {
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
                             providerConfig.cloud().region(), anthropicDefaultMaxTokens,
-                            VertexPublisher.fromName(providerConfig.cloud().publisher())),
+                            VertexPublisher.fromName(providerConfig.cloud().publisher()), providerConfig.cloud().batchBucket(), null),
                     vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
             // "openai" is spelled out alongside the generic type so a
             // routing.yaml can name it directly; OpenAI itself speaks

@@ -70,7 +70,8 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String
                     Clock.systemUTC(), RestClient.builder(), WebClient.builder());
             case "vertex" -> new VertexAdapter(
                     new VertexSettings(config.name(), config.baseUrl(), config.cloud().project(), config.cloud().region(),
-                            anthropic.defaultMaxTokens(), VertexPublisher.fromName(config.cloud().publisher())),
+                            anthropic.defaultMaxTokens(), VertexPublisher.fromName(config.cloud().publisher()),
+                            config.cloud().batchBucket(), null),
                     vertexTokens(config.cloud()), RestClient.builder(), WebClient.builder());
             case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
                     config.name(), config.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
