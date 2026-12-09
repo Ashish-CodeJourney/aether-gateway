@@ -1,0 +1,15 @@
+{
+  "name": "aether-integration-examples",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node vercel-ai-sdk.mjs && node langchain.mjs && node anthropic-sdk.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.102",
+    "@anthropic-ai/sdk": "1.18.0",
+    "@langchain/core": "1.5.3",
+    "@langchain/openai": "1.8.7",
+    "ai": "7.1.3"
+  }
+}
