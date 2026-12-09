@@ -149,30 +149,30 @@ class KeysCommandTest {
 
     @Test
     void allowlistWithIpsReplacesTheKeysAllowlist() {
-        String stored = "{\"allowedIps\":[\"10.0.0.0/8\",\"203.0.113.9\"]}";
+        String stored = "{\"allowed_ips\":[\"10.0.0.0/8\",\"203.0.113.9\"]}";
         try (StubAdminServer server = StubAdminServer.start().on("PUT", "/admin/api-keys/k-1/ip-allowlist", 200, stored)) {
             CliRunner.Result result = CliRunner.run(env(server), "keys", "allowlist", "k-1", "--ip", "10.0.0.0/8", "--ip", "203.0.113.9", "--plain");
 
             assertThat(result.exitCode()).isZero();
             assertThat(result.stdout()).isEqualTo("10.0.0.0/8\n203.0.113.9\n");
-            assertThat(server.requests().getFirst().body()).isEqualTo("{\"allowedIps\":[\"10.0.0.0/8\",\"203.0.113.9\"]}");
+            assertThat(server.requests().getFirst().body()).isEqualTo("{\"allowed_ips\":[\"10.0.0.0/8\",\"203.0.113.9\"]}");
         }
     }
 
     @Test
     void allowlistWithClearRemovesTheRestriction() {
-        try (StubAdminServer server = StubAdminServer.start().on("PUT", "/admin/api-keys/k-1/ip-allowlist", 200, "{\"allowedIps\":[]}")) {
+        try (StubAdminServer server = StubAdminServer.start().on("PUT", "/admin/api-keys/k-1/ip-allowlist", 200, "{\"allowed_ips\":[]}")) {
             CliRunner.Result result = CliRunner.run(env(server), "keys", "allowlist", "k-1", "--clear");
 
             assertThat(result.exitCode()).isZero();
-            assertThat(server.requests().getFirst().body()).isEqualTo("{\"allowedIps\":[]}");
+            assertThat(server.requests().getFirst().body()).isEqualTo("{\"allowed_ips\":[]}");
             assertThat(result.stderr()).contains("any address");
         }
     }
 
     @Test
     void allowlistWithoutOptionsShowsTheCurrentAllowlist() {
-        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys/k-1/ip-allowlist", 200, "{\"allowedIps\":[\"10.0.0.0/8\"]}")) {
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/api-keys/k-1/ip-allowlist", 200, "{\"allowed_ips\":[\"10.0.0.0/8\"]}")) {
             CliRunner.Result result = CliRunner.run(env(server), "keys", "allowlist", "k-1", "--plain");
 
             assertThat(result.exitCode()).isZero();

@@ -106,7 +106,7 @@ final class KeysCommands {
                 return 0;
             }
             ObjectNode body = Json.object();
-            var array = body.putArray("allowedIps");
+            var array = body.putArray("allowed_ips");
             ips.forEach(array::add);
             JsonNode stored = context.admin().put(path, body);
             String note = ips.isEmpty()
@@ -117,7 +117,7 @@ final class KeysCommands {
         }
 
         private static Table entries(JsonNode allowlist) {
-            return Table.of(List.of("ALLOWED IP"), StreamSupport.stream(allowlist.path("allowedIps").spliterator(), false)
+            return Table.of(List.of("ALLOWED IP"), StreamSupport.stream(allowlist.path("allowed_ips").spliterator(), false)
                     .map(entry -> List.of(entry.asString())).toList());
         }
     }
