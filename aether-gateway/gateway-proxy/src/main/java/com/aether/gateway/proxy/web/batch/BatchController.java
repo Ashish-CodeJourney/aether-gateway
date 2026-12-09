@@ -138,7 +138,7 @@ public class BatchController {
     }
 
     private ResponseEntity<Object> upload(ApiKeyContext key, byte[] content) {
-        Upload upload = prepare(content);
+        Upload upload = prepare(content, key.keyId());
         String providerFileId = upload.batches().uploadInput(upload.jsonl());
         var file = new BatchFile(newId("file-"), key.keyId(), upload.member().provider(), providerFileId, BatchFilePurpose.INPUT,
                 upload.alias(), upload.member().model(), clock.instant());
@@ -176,7 +176,7 @@ public class BatchController {
                 .filter(file -> file.purpose() == BatchFilePurpose.INPUT)
                 .orElseThrow(() -> notFound("No batch input file '" + inputFileId + "'"));
         requireCustomerWithinBudget(key, attribution);
-        ProviderBatch created = capability(input.provider()).create(input.providerFileId(), endpoint, window);
+        ProviderBatch created = capability(input.provider(), key.keyId()).create(input.providerFileId(), endpoint, window);
         var job = new BatchJob(newId("batch_"), key.keyId(), input.provider(), created.id(), input.routeAlias(), input.model(),
                 endpoint, input.id(), null, created.status(), created.counts(), clock.instant(), attribution);
         store.saveJob(job);
@@ -191,7 +191,7 @@ public class BatchController {
         BatchJob job = store.findJob(id)
                 .filter(found -> found.apiKeyId().equals(key.keyId()))
                 .orElseThrow(() -> notFound("No batch '" + id + "'"));
-        ProviderBatch latest = call.apply(capability(job.provider()), job.providerBatchId());
+        ProviderBatch latest = call.apply(capability(job.provider(), job.apiKeyId()), job.providerBatchId());
         String outputFileId = Optional.ofNullable(job.outputFileId())
                 .or(() -> Optional.ofNullable(latest.outputFileId()).map(providerFileId -> registerOutput(job, providerFileId)))
                 .orElse(null);
@@ -211,7 +211,7 @@ public class BatchController {
         BatchFile file = ownedFile(key, id)
                 .filter(found -> found.purpose() == BatchFilePurpose.OUTPUT)
                 .orElseThrow(() -> notFound("No batch output file '" + id + "'"));
-        BatchResults results = capability(file.provider()).results(file.providerFileId());
+        BatchResults results = capability(file.provider(), file.apiKeyId()).results(file.providerFileId());
         if (store.claimUsage(file.id())) {
             bill(file, results);
         }
@@ -239,7 +239,7 @@ public class BatchController {
                 .withAttribution(attribution.customerId(), attribution.featureId()));
     }
 
-    private Upload prepare(byte[] content) {
+    private Upload prepare(byte[] content, String keyId) {
         List<JsonNode> lines = new String(content, StandardCharsets.UTF_8).lines()
                 .filter(line -> !line.isBlank())
                 .map(BatchController::parseLine)
@@ -263,7 +263,7 @@ public class BatchController {
                 })
                 .reduce(new StringBuilder(), (text, line) -> text.append(line).append('\n'), StringBuilder::append)
                 .toString();
-        return new Upload(alias, member, capability(member.provider()), rewritten.getBytes(StandardCharsets.UTF_8));
+        return new Upload(alias, member, capability(member.provider(), keyId), rewritten.getBytes(StandardCharsets.UTF_8));
     }
 
     private static JsonNode parseLine(String line) {
@@ -278,10 +278,14 @@ public class BatchController {
         throw badRequest("Every batch line must be a JSON object with a body object");
     }
 
-    private BatchCapability capability(String provider) {
-        return routing.adapterFor(provider)
-                .flatMap(adapter -> adapter.batches())
-                .orElseThrow(() -> new Refusal(HttpStatus.BAD_GATEWAY, "Provider '" + provider + "' no longer offers a batch API"));
+    private BatchCapability capability(String provider, String keyId) {
+        try {
+            return routing.adapterFor(provider)
+                    .flatMap(adapter -> adapter.batches(keyId))
+                    .orElseThrow(() -> new Refusal(HttpStatus.BAD_GATEWAY, "Provider '" + provider + "' no longer offers a batch API"));
+        } catch (com.aether.gateway.router.credentials.ProviderCredentialUnavailableException e) {
+            throw badRequest(e.getMessage() + "; the batch is not submitted with any other credential");
+        }
     }
 
     private Optional<BatchFile> ownedFile(ApiKeyContext key, String id) {

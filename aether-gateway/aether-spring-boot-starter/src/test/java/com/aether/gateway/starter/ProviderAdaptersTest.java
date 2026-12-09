@@ -113,6 +113,26 @@ class ProviderAdaptersTest {
         }
     }
 
+    @Test
+    void aProviderWithCredentialsRefCallsUpstreamWithTheStoredKeyAndPicksUpARotation() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(json(OPENAI_REPLY));
+            server.enqueue(json(OPENAI_REPLY));
+            var stored = new java.util.concurrent.atomic.AtomicReference<>("sk-stored-one");
+            var adapters = new ProviderAdapters(new AetherProperties.Anthropic(4096, 0), Map.of(), home,
+                    name -> "team-a-key".equals(name) ? java.util.Optional.of(stored.get()) : java.util.Optional.empty());
+            var adapter = adapters.apply(new ProviderConfig("team-a", baseUrl(server), "openai-compatible", null,
+                    CloudSettings.NONE, "team-a-key"));
+
+            adapter.invoke(chat("m1"));
+            stored.set("sk-stored-two");
+            adapter.invoke(chat("m1"));
+
+            assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).isEqualTo("Bearer sk-stored-one");
+            assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).isEqualTo("Bearer sk-stored-two");
+        }
+    }
+
     private static final String OPENAI_REPLY = """
             {"id":"c1","object":"chat.completion","created":1,"model":"m1",
              "choices":[{"index":0,"message":{"role":"assistant","content":"Hello from a preset"},"finish_reason":"stop"}],

@@ -432,10 +432,12 @@ public class ChatCompletionController {
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
-                    ChatCompletionRequest requested = mapper.toDomain(effectiveDto).withAttribution(attributionOf(httpRequest));
+                    RequestAttribution attribution = attributionOf(httpRequest);
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     RunLimits runLimits = parseRunLimits(httpRequest, sessionId);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
+                    ChatCompletionRequest requested = mapper.toDomain(effectiveDto)
+                            .withAttribution(attribution.forApiKey(resolvedKey.map(ApiKeyContext::keyId).orElse(null)));
                     if (resolvedKey.isPresent() && !ipAllowlist.find(resolvedKey.get().keyId()).permits(clientIp)) {
                         return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp));
                     }

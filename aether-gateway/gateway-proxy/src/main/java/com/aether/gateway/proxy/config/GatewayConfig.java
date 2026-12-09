@@ -186,9 +186,24 @@ public class GatewayConfig {
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath,
-            com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault) {
+            com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
+            com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings) {
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
-                providerConfig -> buildProviderAdapter(providerConfig, providerCredentialVault));
+                providerConfig -> bringYourOwnKey(providerConfig, buildProviderAdapter(providerConfig, providerCredentialVault),
+                        providerCredentialVault, providerKeyMappings));
+    }
+
+    // Issue #115: an API key mapped to a stored credential for this
+    // provider calls upstream with that credential instead of the
+    // provider's own; only providers that authenticate with one API key.
+    private ProviderAdapter bringYourOwnKey(com.aether.gateway.router.routing.ProviderConfig providerConfig, ProviderAdapter providerDefault,
+                                            com.aether.gateway.core.domain.credentials.ProviderCredentialVault vault,
+                                            com.aether.gateway.core.domain.credentials.ProviderKeyMappings mappings) {
+        if (!com.aether.gateway.router.routing.RoutingYamlParser.authenticatesWithApiKey(providerConfig.type())) {
+            return providerDefault;
+        }
+        return new com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter(providerDefault, mappings::credentialFor,
+                vault::reveal, apiKey -> buildProviderAdapter(providerConfig, apiKey));
     }
 
     // Issue #115: a provider naming credentialsRef reads its key from the

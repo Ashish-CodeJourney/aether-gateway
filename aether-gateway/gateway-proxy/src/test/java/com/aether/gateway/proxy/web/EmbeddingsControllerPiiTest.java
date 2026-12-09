@@ -105,4 +105,16 @@ class EmbeddingsControllerPiiTest {
         verify(embeddingUseCase).embed(captor.capture());
         assertThat(captor.getValue().inputs()).containsExactly("profile of jane@corp.io", "plain");
     }
+
+    @Test
+    void theCallingKeyIdReachesTheProviderSoABringYourOwnKeyMappingCanApply() {
+        List.of(PiiPolicy.OFF, PiiPolicy.of(PiiMode.REDACT)).forEach(policy -> {
+            org.mockito.Mockito.clearInvocations(embeddingUseCase);
+            post(client(policy)).expectStatus().isOk();
+
+            var captor = ArgumentCaptor.forClass(EmbeddingRequest.class);
+            verify(embeddingUseCase).embed(captor.capture());
+            assertThat(captor.getValue().apiKeyId()).isEqualTo(KEY_ID);
+        });
+    }
 }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Issue #115: Spring Boot's default console logging, with the message
+  (%m) and stack-trace (%wEx) converters replaced by ones that redact
+  key-shaped strings (SecretScrubber) before anything is written.
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <conversionRule conversionWord="m" class="com.aether.gateway.proxy.logging.ScrubbedMessageConverter"/>
+    <conversionRule conversionWord="msg" class="com.aether.gateway.proxy.logging.ScrubbedMessageConverter"/>
+    <conversionRule conversionWord="message" class="com.aether.gateway.proxy.logging.ScrubbedMessageConverter"/>
+    <conversionRule conversionWord="wEx" class="com.aether.gateway.proxy.logging.ScrubbedThrowableConverter"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

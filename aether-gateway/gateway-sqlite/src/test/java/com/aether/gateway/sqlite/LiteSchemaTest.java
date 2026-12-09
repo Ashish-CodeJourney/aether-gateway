@@ -69,9 +69,23 @@ class LiteSchemaTest {
 
         SqliteDatabase upgraded = LiteSchema.open(dataDir);
         try {
-            assertThat(upgraded.schemaVersion()).isEqualTo(19);
+            assertThat(upgraded.schemaVersion()).isEqualTo(latestVersion());
             assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
                     "SELECT count(tier_savings_usd) FROM request_log").getInt(1))).isZero();
+        } finally {
+            upgraded.close();
+        }
+    }
+
+    @Test
+    void aDatabaseAtVersion19GainsTheProviderKeyMappingTableOnUpgrade(@TempDir Path dataDir) {
+        SqliteDatabase.open(dataDir, LiteSchema.MIGRATIONS.stream().filter(m -> m.version() <= 19).toList()).close();
+
+        SqliteDatabase upgraded = LiteSchema.open(dataDir);
+        try {
+            assertThat(upgraded.schemaVersion()).isEqualTo(20);
+            assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
+                    "SELECT count(*) FROM api_key_provider_credential").getInt(1))).isZero();
         } finally {
             upgraded.close();
         }

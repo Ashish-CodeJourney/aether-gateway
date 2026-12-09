@@ -141,4 +141,13 @@ class ChatCompletionControllerIpAllowlistTest {
     void aForwardedHeaderFromAnUntrustedPeerIsNotBelieved() {
         post(client(List.of("203.0.113.0/24"), "198.51.100.7"), "203.0.113.9").expectStatus().isForbidden();
     }
+
+    @Test
+    void theCallingKeyIdReachesTheProviderSoABringYourOwnKeyMappingCanApply() {
+        post(client(List.of(), "203.0.113.9"), null).expectStatus().isOk();
+
+        var dispatched = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(chatCompletionUseCase).complete(dispatched.capture());
+        assertThat(dispatched.getValue().attribution().apiKeyId()).isEqualTo(KEY_ID);
+    }
 }

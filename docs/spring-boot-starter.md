@@ -57,6 +57,23 @@ aether:
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 
+A provider can instead name a stored, encrypted credential with `credentialsRef` (see [stored provider credentials](/docs/usage/#stored-provider-credentials)). Set a master key and store the secret through the `ProviderCredentialVault` bean; the key is read on each call, so `vault.rotate(...)` applies to the next request:
+
+```yaml
+aether:
+  credentials:
+    master-key: ${AETHER_CREDENTIALS_MASTER_KEY}   # Base64 of 32 bytes; unset disables credentialsRef
+    master-key-id: primary                          # default
+    retired-master-keys: ""                         # id:base64,... kept only to decrypt during a master-key rotation
+    cache-ttl: PT30S                                # how long a revealed secret is kept in memory
+```
+
+```java
+vault.create("team-a-openai", secretFromYourSecretManager);
+```
+
+The starter keeps the ciphertext in memory by default; define your own `ProviderCredentialStorePort` bean to persist it. There is no admin HTTP API, per-key "bring your own key" mapping or file/KMS master-key source in the starter: those live in the gateway's HTTP and admin layers.
+
 ### Supported provider types
 
 The starter builds the same adapters as the gateway for every provider `type` in `routing.yaml`:
@@ -84,6 +101,7 @@ Any other type falls back to the mock adapter. See [Routing policy](/docs/design
 | `QuotaPort` | in-memory quota adapter |
 | `RequestLogPort` | in-memory request log (last 10,000 entries) |
 | `CostModelPort` | `CostModelRepository`, only when `aether.cost-model.location` is set |
+| `ProviderCredentialStorePort`, `ProviderCredentialVault` | in-memory encrypted credential store and the vault `credentialsRef` providers read from, sealed with `aether.credentials.master-key` |
 | `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff`, `RoutingPolicyRepository` | the same defaults as the gateway |
 
 Every bean is `@ConditionalOnMissingBean`: define your own to replace it.

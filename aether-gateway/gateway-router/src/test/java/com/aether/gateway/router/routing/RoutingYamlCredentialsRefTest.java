@@ -60,4 +60,12 @@ class RoutingYamlCredentialsRefTest {
                 .hasMessageContaining("'p'")
                 .hasMessageContaining("credentialsRef");
     }
+
+    @Test
+    void onlyProvidersThatAuthenticateWithOneApiKeyCanTakeABroughtKey() {
+        org.assertj.core.api.Assertions.assertThat(java.util.List.of("openai", "anthropic", "gemini", "ollama", "groq"))
+                .allMatch(RoutingYamlParser::authenticatesWithApiKey);
+        org.assertj.core.api.Assertions.assertThat(java.util.List.of("bedrock", "bedrock-converse", "vertex", "echo", "mock"))
+                .noneMatch(RoutingYamlParser::authenticatesWithApiKey);
+    }
 }

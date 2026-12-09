@@ -122,6 +122,14 @@ class BatchControllerTest {
         public Optional<BatchCapability> batches() {
             return batches;
         }
+
+        @Override
+        public Optional<BatchCapability> batches(String apiKeyId) {
+            if (OTHER_KEY_ID.equals(apiKeyId) && "openai".equals(name)) {
+                throw new com.aether.gateway.router.credentials.ProviderCredentialUnavailableException(name, "team-b-openai");
+            }
+            return batches;
+        }
     }
 
     private record Reconciled(String keyId, String requestId, long tokens) {
@@ -377,6 +385,17 @@ class BatchControllerTest {
         var fixture = fixture();
 
         createBatch(fixture, RAW_KEY, "file-unknown").expectStatus().isNotFound();
+    }
+
+    @Test
+    void aKeyWhoseBroughtProviderCredentialIsMissingCannotStartABatchOnTheGatewaysKey() {
+        Fixture fixture = fixture();
+
+        upload(fixture, OTHER_RAW_KEY, INPUT)
+                .expectStatus().isBadRequest()
+                .expectBody(String.class).value(body -> assertThat(body).contains("team-b-openai"));
+
+        assertThat(fixture.batches().uploads).isEmpty();
     }
 
     private static WebTestClient.ResponseSpec createAttributedBatch(Fixture fixture, String inputFileId, String customer) {
