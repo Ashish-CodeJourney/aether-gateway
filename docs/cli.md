@@ -156,6 +156,16 @@ aether cost report --since 7d --group-by feature     # spend per product feature
 
 `--key` asks the gateway for that key's usage only (`/admin/usage?apiKeyId=`), so it combines with any `--group-by`. Without `--group-by` it groups by key.
 
+### eval
+
+```bash
+aether eval run support-reply 3 --model fast                      # run version 3's golden cases through route "fast"
+aether eval run support-reply 3 --model fast --min-score 0.9 --judge-model grader
+aether eval show 6f1c...                                          # a stored run
+```
+
+Prints one line per case: name, `pass`/`fail`, latency in ms, cost in USD and the failure reason. The summary line (`support-reply@3 failed: score 0.5 (min 1.0), run <id>`) goes to stderr. Exits `1` when the run fails, so `aether eval run ... && deploy` only promotes a passing version. `--json` returns the stored run. See [evaluating a prompt version](usage.md#evaluating-a-prompt-version-before-promoting-it).
+
 ### receipt verify
 
 ```bash

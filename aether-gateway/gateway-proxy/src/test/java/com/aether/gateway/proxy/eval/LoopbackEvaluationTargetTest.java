@@ -124,4 +124,70 @@ class LoopbackEvaluationTargetTest {
 
         assertThat(response).isInstanceOfSatisfying(CaseResponse.Failed.class, failed -> assertThat(failed.status()).isZero());
     }
+
+    private static String judgeReply(String content) {
+        return """
+                {"id":"j","object":"chat.completion","model":"grader",
+                 "choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":50,"completion_tokens":4,"total_tokens":54}}
+                """.formatted(tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(content));
+    }
+
+    @Test
+    void theJudgeIsAskedThroughTheGatewayWithTheJudgeModelRubricAndOutput() {
+        String base = gatewayAnswering(200, judgeReply("PASS\nIt greets the user."), Map.of());
+
+        new LoopbackEvaluationTarget(() -> base, "sk-eval").judge("grader", "Greets the user", "Echo: hello");
+
+        Seen request = seen.getFirst();
+        assertThat(request.path()).isEqualTo("/v1/chat/completions");
+        assertThat(request.headers()).doesNotContainKey("X-aether-prompt");
+        assertThat(request.headers().getFirst("X-aether-no-cache")).isEqualTo("true");
+        assertThat(request.headers().getFirst("Authorization")).isEqualTo("Bearer sk-eval");
+        assertThat(request.body()).contains("\"model\":\"grader\"").contains("Greets the user").contains("Echo: hello")
+                .contains("\"temperature\":0");
+    }
+
+    @Test
+    void aPassingJudgeReplyPassesWithItsReasonAndCost() {
+        String base = gatewayAnswering(200, judgeReply("PASS\nIt greets the user."), Map.of("X-Aether-Cost-USD", "0.0005"));
+
+        var verdict = new LoopbackEvaluationTarget(() -> base, "").judge("grader", "Greets", "hi");
+
+        assertThat(verdict.passed()).isTrue();
+        assertThat(verdict.reason()).isEqualTo("It greets the user.");
+        assertThat(verdict.costUsd()).isEqualByComparingTo("0.0005");
+    }
+
+    @Test
+    void aFailingJudgeReplyFailsWithItsReason() {
+        String base = gatewayAnswering(200, judgeReply("fail: the reply never greets"), Map.of());
+
+        var verdict = new LoopbackEvaluationTarget(() -> base, "").judge("grader", "Greets", "hi");
+
+        assertThat(verdict.passed()).isFalse();
+        assertThat(verdict.reason()).isEqualTo("the reply never greets");
+    }
+
+    @Test
+    void anUnclearJudgeReplyFails() {
+        String base = gatewayAnswering(200, judgeReply("Maybe?"), Map.of());
+
+        var verdict = new LoopbackEvaluationTarget(() -> base, "").judge("grader", "Greets", "hi");
+
+        assertThat(verdict.passed()).isFalse();
+        assertThat(verdict.reason()).contains("did not answer PASS or FAIL").contains("Maybe?");
+    }
+
+    @Test
+    void aJudgeCallErrorFailsTheVerdict() {
+        String base = gatewayAnswering(404, """
+                {"error":{"code":"model_not_found","message":"no route grader"}}
+                """, Map.of());
+
+        var verdict = new LoopbackEvaluationTarget(() -> base, "").judge("grader", "Greets", "hi");
+
+        assertThat(verdict.passed()).isFalse();
+        assertThat(verdict.reason()).isEqualTo("judge call returned 404: model_not_found: no route grader");
+    }
 }

@@ -156,6 +156,39 @@ export interface PromptVersionResponse {
   version: number
 }
 
+export interface EvaluationExpectation {
+  type: 'exact' | 'contains' | 'regex' | 'json_schema' | 'judge'
+  value: string
+}
+
+export interface EvaluationSuite {
+  gate_required: boolean
+  cases: { name: string; variables: Record<string, string>; expect: EvaluationExpectation }[]
+}
+
+export interface EvaluationCaseResult {
+  name: string
+  passed: boolean
+  output: string | null
+  failure: string | null
+  latency_ms: number
+  cost_usd?: string | null
+  input_tokens?: number | null
+  output_tokens?: number | null
+}
+
+export interface EvaluationRun {
+  id: string
+  prompt: string
+  version: number
+  model: string
+  min_score: number
+  score: number
+  passed: boolean
+  created_at: string
+  cases: EvaluationCaseResult[]
+}
+
 export type AnomalyAction = 'alert' | 'block'
 
 export interface SpendAnomalyState {
@@ -232,6 +265,15 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
         method: 'PUT',
         body: JSON.stringify({ version }),
       }),
+    evaluationSuite: (name: string) =>
+      request<EvaluationSuite>(gatewayUrl, adminKey, `/admin/prompts/${encodeURIComponent(name)}/evaluation`),
+    evaluatePromptVersion: (name: string, version: number, body: { model: string; min_score?: number; judge_model?: string }) =>
+      request<EvaluationRun>(gatewayUrl, adminKey, `/admin/prompts/${encodeURIComponent(name)}/versions/${version}/evaluate`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    evaluationRuns: (name: string, version: number) =>
+      request<EvaluationRun[]>(gatewayUrl, adminKey, `/admin/prompts/${encodeURIComponent(name)}/versions/${version}/evaluations`),
   }
 }
 

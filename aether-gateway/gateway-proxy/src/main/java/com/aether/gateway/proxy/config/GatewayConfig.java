@@ -56,7 +56,6 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import com.aether.gateway.core.port.EvaluationTargetPort;
 import com.aether.gateway.proxy.eval.LoopbackEvaluationTarget;
 import org.springframework.boot.actuate.info.InfoContributor;
 import org.springframework.context.annotation.Bean;
@@ -392,9 +391,10 @@ public class GatewayConfig {
     }
 
     // Issue #30 (ADR-018): evaluation cases loop back through this gateway's
-    // own chat endpoint; the port is only known once the server is up.
+    // own chat endpoint; the port is only known once the server is up. The
+    // same adapter is the JudgePort: judge calls take the same loopback path.
     @Bean
-    public EvaluationTargetPort evaluationTargetPort(
+    public LoopbackEvaluationTarget evaluationTargetPort(
             Environment environment,
             @Value("${aether.evaluation.api-key:}") String evaluationApiKey) {
         return new LoopbackEvaluationTarget(

@@ -705,20 +705,21 @@ Not yet available (issue #29): shadow traffic to a candidate chain, A/B between 
 
 ## Payload limits for long agent conversations
 
-Agent conversations grow with every tool result they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions` (`PUT /admin/api-keys/{id}/payload-limits`):
+Agent conversations grow with every tool result and screenshot they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, which share one pipeline (`PUT /admin/api-keys/{id}/payload-limits`). `POST /v1/embeddings` carries no conversation and is not covered:
 
 ```json
-{"max_tool_result_bytes": 65536, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
+{"max_tool_result_bytes": 65536, "max_image_bytes": 2000000, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
 ```
 
 | Field | Meaning |
 |---|---|
 | `max_tool_result_bytes` | Largest single tool result (`role: "tool"` message content, in UTF-8 bytes). Omit or `null` for no limit |
-| `max_messages` | Most messages one request may carry, at most the gateway-wide ceiling of 100. Omit or `null` for no per-key limit |
+| `max_image_bytes` | Most decoded bytes of inline images (base64 `image_url` data URLs) across the whole request. Images given by URL and PDF documents do not count. Omit or `null` for no limit |
+| `max_messages` | Most messages one request may carry. May be above 100, up to the gateway-wide hard ceiling `aether.payload-limits.hard-max-messages` (default 1000). Omit or `null` for the standard ceiling of 100 |
 | `action` | `reject` (default) or `trim` |
-| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results intact (default `0`: trim them all) |
+| `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results and images intact (default `0`: trim them all) |
 
-In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original), the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
+In `reject` mode a request over any limit is refused with `413` before any quota is reserved: `title` is `tool_result_too_large`, `images_too_large` or `too_many_messages`. In `trim` mode every tool result older than the last `keep_recent_turns` user turns is replaced with `[trimmed by gateway: N bytes]` (only when that is shorter than the original) and, when the key sets `max_image_bytes`, every inline image in those older messages is removed and `[image trimmed by gateway: N bytes]` is appended to the message text, the request goes on, and the response carries `X-Aether-Trimmed-Bytes`; the total is also counted in `aether_gateway_payload_trimmed_bytes_total`. A limit still broken after trimming (a recent tool result that is too large, recent images over `max_image_bytes`, or too many messages) is refused with `413` as in reject mode. Trimming happens before the cache is consulted, so the cache key is computed on the trimmed request (see [cache correctness](design/cache-correctness.md#payload-trimming-and-the-cache-key)).
 
 Limits a key has no stored value for come from the gateway-wide default, which also applies to anonymous traffic:
 
@@ -727,12 +728,13 @@ aether:
   payload-limits:
     default:
       max-tool-result-bytes: 262144
+      max-image-bytes: 5000000
       max-messages: 100
       action: reject       # or trim
       keep-recent-turns: 0
 ```
 
-(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
+(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. A key or default with no `max_messages` (and anonymous traffic) is held to 100 messages. No key goes above `aether.payload-limits.hard-max-messages` (default `1000`), whatever is stored for it. A request over its message ceiling gets `413` `too_many_messages`. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
 
 ## Per-key IP allowlists
 
@@ -844,12 +846,21 @@ curl -X PUT http://localhost:8080/admin/prompts/support-reply/evaluation \
 # 2. Run it against version 3 through a route of your choice.
 curl -X POST http://localhost:8080/admin/prompts/support-reply/versions/3/evaluate \
   -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
-  -d '{"model": "fast", "min_score": 1.0}'
+  -d '{"model": "fast", "min_score": 1.0, "judge_model": "grader"}'
+
+# or from the CLI; exits 1 when the run fails, so it can gate a deploy script
+aether eval run support-reply 3 --model fast --judge-model grader
 ```
 
-- **Expectation types:** `exact` (the whole reply equals `value`), `contains` (the reply includes `value`) and `regex` (`value` is found anywhere in the reply, Java regex syntax). An invalid regex or an unknown type is rejected with 400 when the set is saved.
+- **Expectation types:**
+  - `exact` (the whole reply equals `value`), `contains` (the reply includes `value`) and `regex` (`value` is found anywhere in the reply, Java regex syntax).
+  - `json_schema`: `value` is a JSON Schema (as a string); the reply must be JSON, optionally inside a Markdown code fence, that satisfies it. The keywords checked are `type` (one or a list), `properties`, `required`, `additionalProperties: false`, `items` and `enum`; other keywords are ignored. A failure names the first violation with its path, for example `$.status: not one of the allowed values`.
+  - `judge`: `value` is a rubric in plain language ("Apologises and offers a refund"). A judge model reads the rubric and the reply and answers PASS or FAIL with a one-sentence reason; a FAIL fails the case with `judge: <reason>`. The judge is any route alias, so any provider can grade: set `AETHER_EVALUATION_JUDGE_MODEL` for a default, or pass `judge_model` on a run. The judge call goes through the gateway like the case itself (same evaluation key, cache bypassed, `temperature` 0), and its cost and latency are added to the case's. A run over a set with judge cases and no judge model is rejected with 400.
+
+  An invalid regex, an invalid schema, an empty rubric or an unknown type is rejected with 400 when the set is saved.
 - **How cases run:** each case is sent to the gateway's own `/v1/chat/completions` with `X-Aether-Prompt: <name>@<version>` and the case's `variables`, so it goes through normal routing, failover, quotas, PII screening, cost accounting and the request log, with the cache bypassed. Set `AETHER_EVALUATION_API_KEY` to bill evaluation traffic to a dedicated API key (recommended); without it, cases are sent with no API key. Cases run one after another and the call returns when the last one finishes. The gateway reaches itself at `http://127.0.0.1:<server port>`; override that with `AETHER_EVALUATION_BASE_URL` if needed.
 - **Result:** `201` with the stored run: `id`, `score` (the share of cases that passed), `min_score` (default `1.0`), `passed` (`score >= min_score`) and, per case, `passed`, `output`, `failure` (why it failed, including gateway errors such as `gateway returned 400: prompt_variable_validation_failed: ...`), `latency_ms`, `cost_usd` (left out when the model is not priced in `cost-model.yaml`), `input_tokens` and `output_tokens`. `404` for an unknown prompt version, `409 evaluation_cases_missing` when the prompt has no cases, `400` without a `model`.
+- **Reviewing results:** the operator console's **Prompts** screen lists each version's runs and shows a run's failing cases side by side (case, expectation, actual output, reason, cost, latency); `aether eval show <run-id>` prints the same in a terminal.
 - **Promotion gate:** with `"gate_required": true`, `PUT /admin/prompts/{name}/aliases/{alias}` only accepts a version whose *latest* run passed; otherwise it answers `409 evaluation_gate_failed` and the alias stays where it was. This applies to every alias and to rollbacks too: re-run the evaluation for the old version, or save the set with `"gate_required": false`, to roll back to a version that has no passing run.
 
 ## Admin API
@@ -1210,13 +1221,13 @@ Alerts fire when usage crosses a threshold percentage of either budget, and when
 
 Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
 
-### Audit export to object storage
+### Audit export to object storage or OTLP
 
-The gateway can copy every logged chat and embeddings request to an S3-compatible bucket (AWS S3, MinIO, Ceph, R2 and similar) as a tamper-evident audit trail. It works the same in full and lite mode and is off by default. See ADR-013 for the design.
+The gateway can copy every logged chat and embeddings request to object storage as a tamper-evident audit trail, or send it as OTLP log records. `AETHER_AUDIT_SINK` picks one destination: `s3` (any S3-compatible store: AWS S3, MinIO, Ceph, R2 and similar; the default), `gcs` (Google Cloud Storage), `azure-blob` (Azure Blob Storage) or `otlp` (an OpenTelemetry Collector or any OTLP/HTTP logs endpoint). It works the same in full and lite mode and is off by default. See ADR-013 and ADR-029 for the design.
 
 Each record carries request metadata only: API key id, route, provider, upstream model, input and output tokens, cost and savings, latency, attempt count, failover chain, status and error code (including quota, session and PII-block refusals), session id and cache status. Raw API keys and provider credentials are never exported.
 
-Records are written as JSON Lines, one file per hour (or sooner once a file reaches the record limit), under `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`. The first line of a file is a header naming the previous file's SHA-256; the last line is a trailer with the record count and the SHA-256 of every byte above it. The same two hashes are set as `x-amz-meta-sha256` and `x-amz-meta-previous-sha256`. The first file of a chain links to 64 zeros. To verify a chain, list one process-start prefix in key order, recompute each file's hash, compare it with the trailer, and check that each header names the previous file's hash. A missing, edited or reordered file breaks the chain.
+Records are written as JSON Lines, one file per hour (or sooner once a file reaches the record limit), under `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`. The first line of a file is a header naming the previous file's SHA-256; the last line is a trailer with the record count and the SHA-256 of every byte above it. The same two hashes are set as object metadata: `x-amz-meta-sha256` and `x-amz-meta-previous-sha256` on S3, `sha256` and `previous-sha256` on GCS, `sha256` and `previous_sha256` on Azure Blob. The first file of a chain links to 64 zeros. To verify a chain, list one process-start prefix in key order, recompute each file's hash, compare it with the trailer, and check that each header names the previous file's hash. A missing, edited or reordered file breaks the chain.
 
 Prompt and response bodies are left out unless a key is listed in `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS`. For those keys the bodies are always passed through PII redaction with every category enabled before they are written, whatever the key's own PII policy is, so the export holds placeholders such as `[EMAIL_1]` and never the original values. Streamed responses and embeddings inputs are not captured.
 
@@ -1230,6 +1241,14 @@ Export runs on a background thread with a bounded buffer and never delays or fai
 | `AETHER_AUDIT_S3_BUCKET` | *(required)* | Destination bucket. It must already exist |
 | `AETHER_AUDIT_S3_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | *(required)* | Credentials with `s3:PutObject` on the bucket |
 | `AETHER_AUDIT_S3_SESSION_TOKEN` | *(none)* | For temporary credentials |
+| `AETHER_AUDIT_SINK` | `s3` | `s3`, `gcs`, `azure-blob` or `otlp` |
+| `AETHER_AUDIT_GCS_BUCKET` | *(required for gcs)* | Destination bucket. It must already exist. Needs `storage.objects.create` |
+| `AETHER_AUDIT_GCS_AUTH` / `_ENDPOINT` | `adc` / `https://storage.googleapis.com` | `adc` uses the Google credential chain below; `none` sends no token, for emulators such as fake-gcs-server |
+| `AETHER_AUDIT_AZURE_ACCOUNT` / `_CONTAINER` / `_ACCOUNT_KEY` | *(required for azure-blob)* | Storage account, existing container and base64 account key (Shared Key) |
+| `AETHER_AUDIT_AZURE_ENDPOINT` | `https://<account>.blob.core.windows.net` | Override for Azurite or sovereign clouds |
+| `AETHER_AUDIT_OTLP_ENDPOINT` | *(required for otlp)* | Full logs URL, for example `http://otel-collector:4318/v1/logs` |
+| `AETHER_AUDIT_OTLP_HEADERS` | *(none)* | Comma-separated `name=value` request headers, for example `authorization=Bearer ...`. Values are never logged |
+| `AETHER_AUDIT_OTLP_MAX_BATCH` | `512` | Records per OTLP request |
 | `AETHER_AUDIT_PREFIX` | `audit` | Key prefix |
 | `AETHER_AUDIT_INSTANCE_ID` | host name | Separates the chains of different replicas |
 | `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `10000` | Seals a file early once it holds this many records |
@@ -1237,7 +1256,9 @@ Export runs on a background thread with a bounded buffer and never delays or fai
 | `AETHER_AUDIT_MAX_ATTEMPTS` / `_BACKOFF` | `4` / `PT1S` | Upload retries per file. The backoff doubles each retry |
 | `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | *(none)* | Comma-separated API key ids whose redacted prompt and response bodies are exported |
 
-The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost. Export over OTLP logs is not available yet.
+The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock, GCS bucket retention policies or Azure immutable storage if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost.
+
+With `AETHER_AUDIT_SINK=otlp`, records are batched (up to `AETHER_AUDIT_OTLP_MAX_BATCH`, or whatever has arrived after a second) and posted as OTLP/HTTP JSON. Each record is one log record with resource attributes `service.name=aether-gateway` and `service.instance.id`, attributes `event.name=aether.audit.request`, `aether.audit.id`, `aether.audit.route`, `aether.audit.provider`, `aether.audit.model` and `aether.audit.status`, and the same JSON line as the object-storage files as its body. OTLP has no files, so there is no checksum chain; retention and tamper evidence are the job of the log store behind the collector. Retries, dropping and the metrics above work the same as for object storage.
 
 ## Cloud credentials for Bedrock and Vertex
 

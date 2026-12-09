@@ -326,7 +326,8 @@ values the detectors miss are hashed and stored as before.
 
 When a key's payload limits are in `trim` mode (issue #35), older tool
 results are replaced with a placeholder of the form
-`[trimmed by gateway: N bytes]` *before* the cache is consulted, in the
+`[trimmed by gateway: N bytes]` (and older inline images, when the key
+sets `max_image_bytes`, with `[image trimmed by gateway: N bytes]`) *before* the cache is consulted, in the
 same place PII redaction runs. The cache key, the semantic embedding,
 the entity/numeric guard and the stored prompt are all computed on the
 trimmed request, because:
