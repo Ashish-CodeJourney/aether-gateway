@@ -78,6 +78,8 @@ class ChatCompletionControllerTieringTest {
     private static final String KEY_ID = "6a2f4c1e-0000-4000-8000-000000000001";
 
     private final TierSavingsLedger ledger = new TierSavingsLedger();
+    private final com.aether.gateway.core.domain.anomaly.InMemorySpendHistory spendHistory =
+            new com.aether.gateway.core.domain.anomaly.InMemorySpendHistory(100, 100);
     private final InMemoryCustomerBudgetStore customerBudgets = new InMemoryCustomerBudgetStore();
     private final InMemoryCustomerSpend customerSpend = new InMemoryCustomerSpend();
 
@@ -136,6 +138,9 @@ class ChatCompletionControllerTieringTest {
                 0.94,
                 TestSessionGates.unguarded());
         controller.setTierSavingsLedger(ledger);
+        controller.setSpendAnomalyMonitor(new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(
+                new com.aether.gateway.quota.inmemory.InMemorySpendAnomalyStore(), com.aether.gateway.core.port.SpendAnomalyNotifierPort.NONE,
+                java.time.Clock.systemUTC(), Duration.ofMinutes(5), Duration.ofHours(24), spendHistory));
         controller.setCustomerBudgetStore(customerBudgets);
         controller.setCustomerSpend(customerSpend);
         return WebTestClient.bindToController(controller).build();
@@ -376,6 +381,22 @@ class ChatCompletionControllerTieringTest {
         verify(quotaPort, times(2)).checkAndReserve(any(), anyString(), anyLong());
         verify(quotaPort).reconcile(eq(KEY_ID), anyString(), eq(2L));
         verify(quotaPort, times(2)).releaseConcurrencySlot(eq(KEY_ID), anyString());
+    }
+
+    @Test
+    void theModelClassifiersOwnCallCountsTowardsTheKeysSpendAnomalyWindow() {
+        client(TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofSeconds(2)))
+                .post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectStatus().isOk();
+
+        var logged = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLogPort, times(2)).log(logged.capture());
+        BigDecimal charged = logged.getAllValues().stream().map(RequestLogEntry::costUsd).reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(spendHistory.sum(KEY_ID, Long.MIN_VALUE / 2, Long.MAX_VALUE / 2)).isEqualByComparingTo(charged);
+        assertThat(charged).isGreaterThan(new BigDecimal("0.000002"));
     }
 
     @Test
