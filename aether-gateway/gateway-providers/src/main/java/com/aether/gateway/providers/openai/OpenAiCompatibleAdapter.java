@@ -1,6 +1,5 @@
 package com.aether.gateway.providers.openai;
 
-import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.Embedding;
@@ -44,17 +43,23 @@ import java.util.concurrent.Flow;
  */
 public class OpenAiCompatibleAdapter implements ProviderAdapter {
 
-    private static final AttachmentSupport ATTACHMENTS = new AttachmentSupport(true, true, false);
-
     private final String providerName;
     private final String apiKey;
     private final RestClient restClient;
     private final WebClient webClient;
     private final OpenAiBatchClient batchClient;
+    private final OpenAiCompatiblePreset preset;
 
     public OpenAiCompatibleAdapter(
             String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
+        this(providerName, baseUrl, apiKey, OpenAiCompatiblePreset.GENERIC, restBuilder, webBuilder);
+    }
+
+    public OpenAiCompatibleAdapter(
+            String providerName, String baseUrl, String apiKey, OpenAiCompatiblePreset preset,
+            RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         this.providerName = providerName;
+        this.preset = preset;
         this.apiKey = apiKey;
         this.batchClient = new OpenAiBatchClient(providerName, baseUrl, apiKey, restBuilder.clone());
         var snakeCaseMapper = JsonMapper.builder()
@@ -86,12 +91,13 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
 
     @Override
     public java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches() {
-        return java.util.Optional.of(batchClient);
+        return preset.batches() ? java.util.Optional.of(batchClient) : java.util.Optional.empty();
     }
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        java.util.Optional<ProviderResponse.ProviderError> refusedContent = ATTACHMENTS.refusalError(providerName(), request);
+        java.util.Optional<ProviderResponse.ProviderError> refusedContent = preset.refusal(request)
+                .map(content -> com.aether.gateway.core.domain.ContentNotSupported.asProviderError(providerName(), content));
         if (refusedContent.isPresent()) {
             return refusedContent.get();
         }
@@ -122,7 +128,8 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
         java.util.Optional<com.aether.gateway.core.domain.ProviderStreamException> refusedStream =
-                ATTACHMENTS.refusalStreamError(providerName(), request);
+                preset.refusal(request)
+                        .map(content -> com.aether.gateway.core.domain.ContentNotSupported.asStreamError(providerName(), content));
         if (refusedStream.isPresent()) {
             return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
         }
@@ -147,6 +154,9 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
 
     @Override
     public EmbeddingOutcome embed(EmbeddingRequest request) {
+        if (!preset.embeddings()) {
+            return EmbeddingOutcome.unsupportedBy(providerName);
+        }
         var wireRequest = new WireEmbeddingRequest(request.model(), request.inputs(), "float", request.dimensions());
         try {
             WireEmbeddingResponse wireResponse = restClient.post()
