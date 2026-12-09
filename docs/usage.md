@@ -764,7 +764,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/prompts/{name}/versions/{v}/evaluate` · `GET /admin/prompts/{name}/versions/{v}/evaluations` · `GET /admin/evaluations/{id}` | Run the cases against a version; list that version's runs, newest first; fetch one run with every case's output, verdict, cost and latency |
 | `GET /admin/routes` · `POST /admin/routes/reload` | Inspect the live routing policy; hot-reload `routing.yaml` |
 | `POST /admin/cost-model/reload` | Hot-reload `cost-model.yaml` (an invalid file is rejected with 400 and the old prices stay in force) |
-| `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=` | Hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
+| `GET /admin/policies` · `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=&maxTokens=&topP=&providers=&models=` | List the rules in force; hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
 | `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier since the gateway started: totals and a per-route breakdown under `tiering` |
@@ -887,10 +887,14 @@ Not yet available: a per-key setting (canaries are per route), scanning tool-cal
 
 ## Policy rules
 
-Organisation-wide rules live in one file, `policies.yaml` (path from `POLICIES_CONFIG_PATH`, default `policies.yaml` in the working directory; a missing file means no rules). Edit it and `POST /admin/policies/reload`; no restart is needed. A file with an unknown field, action or mode, a duplicate rule `id`, or a `deny` rule without a `reason` is rejected with 400 and the previous rules stay in force.
+Organisation-wide rules live in one file, `policies.yaml` (path from `POLICIES_CONFIG_PATH`, default `policies.yaml` in the working directory; a missing file means no rules). Edit it and `POST /admin/policies/reload`; no restart is needed. A file with an unknown field, action, mode or forced parameter, a duplicate rule `id`, a `deny` rule without a `reason`, or a `force` rule without a `set` is rejected with 400 and the previous rules stay in force.
 
 ```yaml
 mode: enforce            # or dry-run
+providerRegions:         # provider ID (as in routing.yaml) -> region; used by region / regionNotIn
+  bedrock-eu: eu
+  vertex-eu: eu
+  openai: us
 rules:
   - id: ops-exempt       # first matching rule wins, so exemptions go first
     match:
@@ -907,6 +911,19 @@ rules:
       temperatureAbove: 1.2                    # strictly above
     action: deny
     reason: temperature above 1.2 is not allowed
+  - id: eu-residency
+    match:
+      keyTags: [data:eu]
+      regionNotIn: [eu]                        # the route can reach a provider outside the EU
+    action: deny
+    reason: EU keys must stay on EU providers
+  - id: batch-defaults
+    match:
+      keyTags: [team:batch]
+    action: force                              # overrides the request, then evaluation continues
+    set:
+      max_tokens: 1024
+      temperature: 0.2
 ```
 
 | Condition | Matches when |
@@ -915,20 +932,34 @@ rules:
 | `routeAlias` | the `model` the client asked for is one of these |
 | `routeAliasNotIn` | the `model` the client asked for is none of these |
 | `temperatureAbove` | the request sets `temperature` above this value |
+| `maxTokensAbove` | the request sets `max_tokens` (or `max_completion_tokens`) above this value |
+| `topPAbove` | the request sets `top_p` above this value |
+| `model` | the route can send the request to one of these upstream models |
+| `provider` | the route can send the request to one of these providers |
+| `providerNotIn` | the route can send the request to a provider outside this list |
+| `region` | the route can send the request to a provider in one of these regions |
+| `regionNotIn` | the route can send the request to a provider outside these regions; a provider missing from `providerRegions` counts as outside every region |
 
-Every condition a rule sets must hold; a rule with an empty `match` matches every request. A request no rule matches is allowed. A denied request gets `403 policy_denied` with the rule ID and reason in `detail` and an `X-Aether-Policy-Rule: <id>` header, and the gateway logs the rule ID, key ID and route. With `mode: dry-run` no rule is enforced: the request goes ahead, the response carries `X-Aether-Policy-Dry-Run: <id>` naming the rule that would have denied it, and the match is logged.
+Provider, model and region conditions look at the whole chain of the route the request will use (after a [tiered](#cost-aware-tiered-routing) or [A/B](#ab-traffic-split-between-routes) route has picked its target), fallbacks included, because any of them may serve the request. So a residency rule denies a route that could fail over to a provider outside the region, before anything is sent. Every provider type is treated the same: regions are whatever you declare in `providerRegions`.
 
-Check a rule before relying on it:
+Actions: `allow` and `deny` end evaluation (the first one that matches decides). `force` sets `temperature`, `max_tokens` and/or `top_p` (in `set`) and evaluation carries on, so a later `deny` can still refuse the request; when two force rules set the same parameter the earlier one wins. Conditions are always checked against the request as the client sent it. A forced request carries `X-Aether-Policy-Forced: <id>[,<id>...]`.
+
+Every condition a rule sets must hold; a rule with an empty `match` matches every request. A request no rule matches is allowed. A denied request gets `403 policy_denied` with the rule ID and reason in `detail` and an `X-Aether-Policy-Rule: <id>` header, and the gateway logs the rule ID, key ID and route. With `mode: dry-run` no rule is enforced: the request goes ahead, the response carries `X-Aether-Policy-Dry-Run: <id>` naming the rule that would have denied it, and the match is logged; force rules change nothing in dry-run. Every match is counted in `aether_gateway_policy_matches_total{rule,outcome}` (`outcome` is `deny`, `would_deny` or `force`).
+
+`GET /admin/policies` shows the mode, provider regions and rules in force, so you can confirm what a reload picked up. Check a rule before relying on it:
 
 ```bash
 curl "localhost:8080/admin/policies/test?keyTags=team:research&routeAlias=frontier&temperature=0.7" \
   -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY"
 # {"decision":"deny","ruleId":"research-routes","reason":"research keys may only use the research routes"}
+curl "localhost:8080/admin/policies/test?keyTags=data:eu&routeAlias=chat&providers=bedrock-eu,openai&models=claude&maxTokens=4000&topP=0.9" \
+  -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY"
+# {"decision":"deny","ruleId":"eu-residency","reason":"EU keys must stay on EU providers"}
 ```
 
-Where it runs: on `POST /v1/chat/completions` (and `/v1/messages` and `/v1/responses`, which share that pipeline), right after the API key is resolved and before payload limits, the quota reservation, tool-result screening, PII redaction, the cache and routing. A denied request reserves no quota and reaches no provider. Rules see the alias the client asked for, before a [tiered route](#cost-aware-tiered-routing) picks a tier. Policies decide whether a request may run; the per-key controls (PII redaction, payload limits, tool-result screening, reasoning budget, session caps) still apply to every request a policy allows. See [ADR-016](adr/016-policy-rules-as-configuration.md).
+The test endpoint does not look up routes: pass the providers and models of the route you want to check in `providers` and `models`. An allowed request that force rules changed reports `forced` and `forcedBy`.
 
-Not yet available: matching on the resolved provider or region, other request parameters, a "force parameter" action, rules on `/v1/embeddings`, denials in the request log, and a per-rule metric.
+Where it runs: on `POST /v1/chat/completions` (and `/v1/messages` and `/v1/responses`, which share that pipeline), right after the API key is resolved and before payload limits, the quota reservation, tool-result screening, PII redaction, the cache and routing. A denied request reserves no quota and reaches no provider. Rules see the alias the client asked for, before a [tiered route](#cost-aware-tiered-routing) picks a tier. Policies decide whether a request may run; the per-key controls (PII redaction, payload limits, tool-result screening, reasoning budget, session caps) still apply to every request a policy allows. On `POST /v1/embeddings` the same rules run once the key is admitted (parameter conditions never match there and force rules have nothing to set); a denied embeddings request releases its quota reservation, is refused with `403 policy_denied` and is recorded in the request log with status `POLICY_DENIED`. See [ADR-016](adr/016-policy-rules-as-configuration.md).
 
 ## Observability
 
@@ -960,6 +991,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |
 | `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
