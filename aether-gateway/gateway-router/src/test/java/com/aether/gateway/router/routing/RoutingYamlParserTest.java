@@ -641,6 +641,38 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void aCacheBlockCanOptInToTemplateAwareCaching() {
+        String yaml = """
+                providers:
+                  mock-primary:
+                    baseUrl: http://localhost:8082
+                routes:
+                  - alias: fast-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                        weight: 100
+                    cache:
+                      enabled: true
+                      template: true
+                      ttl: 6h
+                  - alias: plain
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                        weight: 100
+                    cache:
+                      enabled: true
+                      ttl: 6h
+                """;
+
+        LoadedRoutingConfig config = parser.parse(yaml);
+
+        assertThat(config.routes().get("fast-chat").cache().template()).isTrue();
+        assertThat(config.routes().get("plain").cache().template()).isFalse();
+    }
+
+    @Test
     void semanticMatchingStaysOnWhenTheCacheBlockDoesNotMentionIt() {
         String yaml = """
                 providers:
