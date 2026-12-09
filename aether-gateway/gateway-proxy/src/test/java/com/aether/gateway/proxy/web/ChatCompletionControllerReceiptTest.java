@@ -207,6 +207,20 @@ class ChatCompletionControllerReceiptTest {
     }
 
     @Test
+    void aCacheHitsCounterfactualPricesThePromptCacheReadTokensAtTheCacheReadRate() {
+        var mapper = new ChatCompletionDtoMapper();
+        String body = mapper.toJson(mapper.toDto(new ChatCompletionResponse("r1", "chat.completion", 1L, "frontier-model",
+                List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "Paris"), "stop")), Usage.withCache(200, 500, 0, 800))));
+        var client = client(new CacheDecision.ExactHit("e1", body), new ReceiptIssuer(ring, keyId -> true));
+        when(costModelPort.pricingFor("frontier", "frontier-model")).thenReturn(Optional.of(new ModelPricing(
+                "frontier", "frontier-model", new BigDecimal("10"), new BigDecimal("20"), BigDecimal.ZERO, new BigDecimal("1"), null)));
+
+        JsonNode receipt = receipt(client, "plain");
+
+        assertThat(money(receipt, "cost_without_gateway_usd")).isEqualByComparingTo("0.0128");
+    }
+
+    @Test
     void aTieredRequestShowsItsSavingAgainstTheStrongTier() {
         JsonNode receipt = receipt(client(new CacheDecision.Miss(), new ReceiptIssuer(ring, keyId -> true)), "smart");
 
