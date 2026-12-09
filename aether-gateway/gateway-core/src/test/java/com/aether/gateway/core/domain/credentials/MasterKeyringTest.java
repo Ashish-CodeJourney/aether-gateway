@@ -45,4 +45,16 @@ class MasterKeyringTest {
                 .hasMessageContaining("id:base64")
                 .hasMessageNotContaining("no-colon-here");
     }
+
+    @Test
+    void theCurrentKeyCanComeFromAPluggableMasterKeySource() {
+        String material = java.util.Base64.getEncoder().encodeToString(new byte[32]);
+        com.aether.gateway.core.port.MasterKeySource kms = () -> java.util.Optional.of(material);
+        com.aether.gateway.core.port.MasterKeySource unset = java.util.Optional::empty;
+
+        CredentialCipher cipher = MasterKeyring.cipher(kms, "kms-1", "").orElseThrow();
+
+        org.assertj.core.api.Assertions.assertThat(cipher.encrypt("n", "s").keyId()).isEqualTo("kms-1");
+        org.assertj.core.api.Assertions.assertThat(MasterKeyring.cipher(unset, "kms-1", "")).isEmpty();
+    }
 }
