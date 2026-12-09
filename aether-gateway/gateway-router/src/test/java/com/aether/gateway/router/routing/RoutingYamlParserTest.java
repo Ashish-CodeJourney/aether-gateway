@@ -760,4 +760,71 @@ class RoutingYamlParserTest {
                 .hasMessageContaining("credentials")
                 .hasMessageContaining("magic");
     }
+
+    private static String verifiedCacheYaml(String verify) {
+        return """
+                providers:
+                  mock-primary:
+                    baseUrl: http://localhost:8082
+                routes:
+                  - alias: judge
+                    chain:
+                      - provider: mock-primary
+                        model: tiny
+                  - alias: fast-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                    cache:
+                      enabled: true
+                """ + verify;
+    }
+
+    @Test
+    void aCacheBlockCanAskAJudgeRouteToVerifySemanticMatches() {
+        LoadedRoutingConfig config = parser.parse(verifiedCacheYaml("""
+                      verify:
+                        route: judge
+                        timeoutMs: 1500
+                """));
+
+        var verify = config.routes().get("fast-chat").cache().verify().orElseThrow();
+        assertThat(verify.route()).isEqualTo("judge");
+        assertThat(verify.timeout()).isEqualTo(Duration.ofMillis(1500));
+    }
+
+    @Test
+    void semanticMatchesAreServedUnverifiedWhenTheCacheBlockNamesNoJudge() {
+        assertThat(parser.parse(verifiedCacheYaml("")).routes().get("fast-chat").cache().verify()).isEmpty();
+    }
+
+    @Test
+    void aJudgeWithoutATimeoutGetsTheDefault() {
+        var verify = parser.parse(verifiedCacheYaml("""
+                      verify:
+                        route: judge
+                """)).routes().get("fast-chat").cache().verify().orElseThrow();
+
+        assertThat(verify.timeout()).isEqualTo(Duration.ofMillis(2000));
+    }
+
+    @Test
+    void aJudgeRouteMustBeAChainRouteDefinedInTheFile() {
+        assertThatThrownBy(() -> parser.parse(verifiedCacheYaml("""
+                      verify:
+                        route: nowhere
+                """))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("nowhere");
+        assertThatThrownBy(() -> parser.parse(verifiedCacheYaml("""
+                      verify: {}
+                """))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("verify.route");
+    }
+
+    @Test
+    void verifyingNeedsSemanticMatching() {
+        assertThatThrownBy(() -> parser.parse(verifiedCacheYaml("""
+                      semantic: false
+                      verify:
+                        route: judge
+                """))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("semantic");
+    }
 }
