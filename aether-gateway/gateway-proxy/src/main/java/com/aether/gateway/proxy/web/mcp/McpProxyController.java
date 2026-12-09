@@ -53,6 +53,20 @@ public class McpProxyController {
     private static final String SESSION_HEADER = "X-Aether-Session-Id";
     private static final int UNAUTHENTICATED = -32001;
     private static final int HEADER_MISMATCH = -32020;
+    private static final int IP_NOT_ALLOWED = -32003;
+
+    private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
+    private com.aether.gateway.proxy.web.ClientIpResolver clientIpResolver = new com.aether.gateway.proxy.web.ClientIpResolver(java.util.List.of());
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
+        this.ipAllowlist = ipAllowlist;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClientIpResolver(com.aether.gateway.proxy.web.ClientIpResolver clientIpResolver) {
+        this.clientIpResolver = clientIpResolver;
+    }
 
     private record Target(ApiKeyContext key, McpServer server, McpAccessPolicy policy, Optional<SessionId> session) {
     }
@@ -135,6 +149,11 @@ public class McpProxyController {
         if (key.isEmpty()) {
             return Mono.just(Either.left(new Refusal(HttpStatus.UNAUTHORIZED, "null", UNAUTHENTICATED,
                     "A valid API key is required. Send it as 'Authorization: Bearer <key>'.")));
+        }
+        String clientIp = clientIpResolver.resolve(request);
+        if (!ipAllowlist.find(key.get().keyId()).permits(clientIp)) {
+            return Mono.just(Either.left(new Refusal(HttpStatus.FORBIDDEN, "null", IP_NOT_ALLOWED,
+                    "This API key may not be used from address " + clientIp)));
         }
         Optional<SessionId> session;
         try {
