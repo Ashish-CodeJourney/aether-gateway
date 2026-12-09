@@ -43,6 +43,11 @@ public record ModelTierClassifier(String route, Duration budget, TierModelClient
     }
 
     @Override
+    public boolean callsModel() {
+        return true;
+    }
+
+    @Override
     public TierClassifier bind(TierModelClient modelClient) {
         return new ModelTierClassifier(route, budget, modelClient);
     }
