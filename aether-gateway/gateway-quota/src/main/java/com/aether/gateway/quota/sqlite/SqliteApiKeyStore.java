@@ -112,6 +112,15 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
                 }
                 insert.executeBatch();
             }
+            try (PreparedStatement limit = c.prepareStatement("UPDATE api_key SET mcp_tool_calls_per_minute = ? WHERE id = ?")) {
+                if (policy.toolCallsPerMinute().isPresent()) {
+                    limit.setInt(1, policy.toolCallsPerMinute().getAsInt());
+                } else {
+                    limit.setNull(1, java.sql.Types.INTEGER);
+                }
+                limit.setString(2, keyId);
+                limit.executeUpdate();
+            }
             return true;
         });
     }
@@ -136,7 +145,20 @@ public class SqliteApiKeyStore implements ApiKeyLookupPort, ApiKeyAdminPort, Pii
                             .collect(Collectors.toUnmodifiableSet()));
                 }
             }
-            return new McpAccessPolicy(grants);
+            return new McpAccessPolicy(grants, readToolCallLimit(c, keyId));
+        }
+    }
+
+    private static java.util.OptionalInt readToolCallLimit(Connection c, String keyId) throws SQLException {
+        try (PreparedStatement select = c.prepareStatement("SELECT mcp_tool_calls_per_minute FROM api_key WHERE id = ?")) {
+            select.setString(1, keyId);
+            try (ResultSet rs = select.executeQuery()) {
+                if (!rs.next()) {
+                    return java.util.OptionalInt.empty();
+                }
+                int limit = rs.getInt(1);
+                return rs.wasNull() ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(limit);
+            }
         }
     }
 

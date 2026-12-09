@@ -261,6 +261,9 @@ public final class LiteSchema {
                         alert_count    INTEGER NOT NULL,
                         last_alert_at  TEXT
                     );
+                    """),
+            new SqliteMigration(24, """
+                    ALTER TABLE api_key ADD COLUMN mcp_tool_calls_per_minute INTEGER;
                     """));
 
     private LiteSchema() {
