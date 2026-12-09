@@ -151,17 +151,28 @@ See [spend anomaly alerts](/docs/usage/#spend-anomaly-alerts). Alerts use the bu
 
 ## Audit export
 
-See [audit export to object storage](/docs/usage/#audit-export-to-object-storage).
+See [audit export to object storage or OTLP](/docs/usage/#audit-export-to-object-storage-or-otlp).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
 | `AETHER_AUDIT_ENABLED` | `aether.audit.enabled` | `false` | Turns audit export on |
+| `AETHER_AUDIT_SINK` | `aether.audit.sink` | `s3` | `s3`, `gcs`, `azure-blob` or `otlp` |
 | `AETHER_AUDIT_S3_ENDPOINT` | `aether.audit.s3.endpoint` | *(required)* | `http`/`https` S3-compatible endpoint, path-style |
 | `AETHER_AUDIT_S3_REGION` | `aether.audit.s3.region` | `us-east-1` | SigV4 signing region |
 | `AETHER_AUDIT_S3_BUCKET` | `aether.audit.s3.bucket` | *(required)* | Destination bucket |
 | `AETHER_AUDIT_S3_ACCESS_KEY_ID` | `aether.audit.s3.access-key-id` | *(required)* | Access key id |
 | `AETHER_AUDIT_S3_SECRET_ACCESS_KEY` | `aether.audit.s3.secret-access-key` | *(required)* | Secret access key |
 | `AETHER_AUDIT_S3_SESSION_TOKEN` | `aether.audit.s3.session-token` | *(none)* | Session token for temporary credentials |
+| `AETHER_AUDIT_GCS_ENDPOINT` | `aether.audit.gcs.endpoint` | `https://storage.googleapis.com` | GCS JSON API endpoint |
+| `AETHER_AUDIT_GCS_BUCKET` | `aether.audit.gcs.bucket` | *(required for gcs)* | Destination bucket |
+| `AETHER_AUDIT_GCS_AUTH` | `aether.audit.gcs.auth` | `adc` | `adc` (Application Default Credentials) or `none` for emulators |
+| `AETHER_AUDIT_AZURE_ENDPOINT` | `aether.audit.azure.endpoint` | `https://<account>.blob.core.windows.net` | Blob service endpoint |
+| `AETHER_AUDIT_AZURE_ACCOUNT` | `aether.audit.azure.account` | *(required for azure-blob)* | Storage account name |
+| `AETHER_AUDIT_AZURE_CONTAINER` | `aether.audit.azure.container` | *(required for azure-blob)* | Destination container |
+| `AETHER_AUDIT_AZURE_ACCOUNT_KEY` | `aether.audit.azure.account-key` | *(required for azure-blob)* | Base64 account key for Shared Key signing |
+| `AETHER_AUDIT_OTLP_ENDPOINT` | `aether.audit.otlp.endpoint` | *(required for otlp)* | Full OTLP/HTTP logs URL, for example `http://collector:4318/v1/logs` |
+| `AETHER_AUDIT_OTLP_HEADERS` | `aether.audit.otlp.headers` | *(none)* | Comma-separated `name=value` headers, for example an auth token |
+| `AETHER_AUDIT_OTLP_MAX_BATCH` | `aether.audit.otlp.max-batch` | `512` | Records per OTLP request |
 | `AETHER_AUDIT_PREFIX` | `aether.audit.prefix` | `audit` | Object key prefix |
 | `AETHER_AUDIT_INSTANCE_ID` | `aether.audit.instance-id` | host name | Separates the chains of different replicas |
 | `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `aether.audit.max-records-per-file` | `10000` | Seals a file early at this many records |

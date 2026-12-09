@@ -101,9 +101,8 @@ must not slow down or fail a request when the destination is down.
 
 ## Deferred
 
-- **OTLP logs adapter.** It needs the OpenTelemetry logs SDK and exporter
-  wiring the gateway does not have yet (traces go through Micrometer
-  Tracing). The port is ready for a second adapter.
+- **OTLP logs adapter.** Done in ADR-029, along with GCS and Azure Blob
+  object stores.
 - **Chain continuity across restarts.** Each process start begins a new
   chain at the genesis hash under its own process-start prefix. Reading
   the previous run's last checksum at startup would join them.
