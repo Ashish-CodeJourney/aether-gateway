@@ -113,6 +113,7 @@ class ChatCompletionControllerToolResultScreeningTest {
         verify(requestLogPort, timeout(1000)).log(entry.capture());
         assertThat(entry.getValue().status()).isEqualTo("TOOL_RESULT_BLOCKED");
         assertThat(entry.getValue().errorCode()).isEqualTo("tool_result_rejected");
+        assertThat(entry.getValue().toolResultFlags()).containsExactly("ignore_instructions");
     }
 
     @Test
@@ -156,5 +157,24 @@ class ChatCompletionControllerToolResultScreeningTest {
                 .contains("<untrusted_tool_output>")
                 .contains(INJECTED);
         verify(metricsPort).recordToolResultInjection(Map.of("ignore_instructions", 1L), InjectionMode.STRIP);
+    }
+
+    @Test
+    void flaggedAndStrippedDetectionsAreRecordedInTheRequestLogByRuleNameOnly() {
+        send(client(InjectionMode.STRIP), INJECTED).expectStatus().isOk();
+
+        var entry = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLogPort, timeout(1000)).log(entry.capture());
+        assertThat(entry.getValue().status()).isEqualTo("OK");
+        assertThat(entry.getValue().toolResultFlags()).containsExactly("ignore_instructions");
+    }
+
+    @Test
+    void aCleanRequestRecordsNoToolResultFlags() {
+        send(client(InjectionMode.FLAG), "{\"temperature\": 21}").expectStatus().isOk();
+
+        var entry = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLogPort, timeout(1000)).log(entry.capture());
+        assertThat(entry.getValue().toolResultFlags()).isEmpty();
     }
 }
