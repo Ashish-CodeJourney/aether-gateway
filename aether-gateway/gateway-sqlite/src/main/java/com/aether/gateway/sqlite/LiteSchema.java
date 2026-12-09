@@ -236,6 +236,8 @@ public final class LiteSchema {
                         monthly_usd TEXT NOT NULL,
                         PRIMARY KEY (api_key_id, customer_id)
                     );
+                    ALTER TABLE batch_job ADD COLUMN customer_id TEXT;
+                    ALTER TABLE batch_job ADD COLUMN feature_id TEXT;
                     """));
 
     private LiteSchema() {
