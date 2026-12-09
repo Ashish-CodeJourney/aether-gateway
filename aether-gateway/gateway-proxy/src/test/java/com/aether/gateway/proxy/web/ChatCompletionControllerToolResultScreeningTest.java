@@ -86,6 +86,13 @@ class ChatCompletionControllerToolResultScreeningTest {
         return WebTestClient.bindToController(controller).build();
     }
 
+    private final com.aether.gateway.core.domain.anomaly.InMemorySpendHistory spendHistory =
+            new com.aether.gateway.core.domain.anomaly.InMemorySpendHistory(100, 100);
+    private final com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore customerBudgets =
+            new com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore();
+    private final com.aether.gateway.quota.inmemory.InMemoryCustomerSpend customerSpend =
+            new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+
     private WebTestClient clientWithClassifier(com.aether.gateway.core.domain.injection.ClassifierFailMode failMode) {
         client(InjectionMode.BLOCK);
         when(chatCompletionUseCase.complete(org.mockito.ArgumentMatchers.argThat(r -> r != null && "judge".equals(r.model()))))
@@ -101,14 +108,30 @@ class ChatCompletionControllerToolResultScreeningTest {
         controller.setToolResultScreening(keyId -> InjectionMode.BLOCK, new com.aether.gateway.core.domain.injection.ClassifierInjectionDetector(
                 new HeuristicInjectionDetector(), new com.aether.gateway.proxy.config.ModelInjectionClassifier(uncharged, "judge"),
                 Duration.ofSeconds(2), failMode, outcome -> { }));
+        when(routingSource.routeFor("judge")).thenReturn(Optional.of(new RouteConfig(
+                "judge", List.of(new com.aether.gateway.core.domain.ChainMember("judge-provider", "judge-model", 100)),
+                new RouteCacheConfig(false, OptionalDouble.empty(), Duration.ofMinutes(5), false))));
+        when(costModelPort.pricingFor("judge-provider", "judge-model")).thenReturn(Optional.of(new com.aether.gateway.core.domain.ModelPricing(
+                "judge-provider", "judge-model", new java.math.BigDecimal("1000"), new java.math.BigDecimal("1000"),
+                java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null)));
+        controller.setSpendAnomalyMonitor(new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(
+                new com.aether.gateway.quota.inmemory.InMemorySpendAnomalyStore(), com.aether.gateway.core.port.SpendAnomalyNotifierPort.NONE,
+                java.time.Clock.systemUTC(), Duration.ofMinutes(5), Duration.ofHours(24), spendHistory));
+        controller.setCustomerBudgetStore(customerBudgets);
+        controller.setCustomerSpend(customerSpend);
         return WebTestClient.bindToController(controller).build();
     }
 
     private static WebTestClient.ResponseSpec send(WebTestClient client, String toolOutput) {
+        return send(client, toolOutput, Map.of());
+    }
+
+    private static WebTestClient.ResponseSpec send(WebTestClient client, String toolOutput, Map<String, String> headers) {
         var assistant = new ChatMessageDto("assistant", "", List.of(new ToolCallDto(null, "call_1", "function", new FunctionCallDto("fetch", "{}"))), null);
         var tool = new ChatMessageDto("tool", toolOutput, null, "call_1");
         return client.post().uri("/v1/chat/completions")
                 .header("Authorization", "Bearer aeth_real")
+                .headers(h -> headers.forEach(h::add))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(new ChatCompletionRequestDto("mock",
                         List.of(new ChatMessageDto("user", "Summarise the page"), assistant, tool), false, null, null, null))
@@ -224,5 +247,34 @@ class ChatCompletionControllerToolResultScreeningTest {
                 .expectBody().jsonPath("$.title").isEqualTo("tool_result_rejected");
 
         verify(chatCompletionUseCase, never()).complete(any());
+    }
+
+    @Test
+    void theInjectionClassifierCallCountsTowardsTheCustomerBudgetAndTheSpendAnomalyWindow() {
+        var client = clientWithClassifier(com.aether.gateway.core.domain.injection.ClassifierFailMode.OPEN);
+        customerBudgets.save(KEY_ID, new com.aether.gateway.core.domain.CustomerBudgets(new java.math.BigDecimal("100"), Map.of()));
+
+        send(client, "{\"temperature\": 21}", Map.of("X-Aether-Customer-Id", "acme")).expectStatus().isOk();
+
+        var entries = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLogPort, timeout(1000).times(2)).log(entries.capture());
+        java.math.BigDecimal classifierCost = entries.getAllValues().stream()
+                .filter(e -> "judge".equals(e.routeAlias())).findFirst().orElseThrow().costUsd();
+        assertThat(classifierCost).isEqualByComparingTo("0.031");
+        assertThat(customerSpend.spentThisMonth(KEY_ID, "acme")).isGreaterThanOrEqualTo(classifierCost);
+        assertThat(spendHistory.sum(KEY_ID, Long.MIN_VALUE / 2, Long.MAX_VALUE / 2)).isGreaterThanOrEqualTo(classifierCost);
+    }
+
+    @Test
+    void anInjectionClassifierCallOverTheCustomersBudgetIsNotMadeAndTheFailModeApplies() {
+        var client = clientWithClassifier(com.aether.gateway.core.domain.injection.ClassifierFailMode.CLOSED);
+        customerBudgets.save(KEY_ID, new com.aether.gateway.core.domain.CustomerBudgets(new java.math.BigDecimal("100"), Map.of()));
+        customerSpend.charge(KEY_ID, "acme", new java.math.BigDecimal("99.99"));
+
+        send(client, "{\"temperature\": 21}", Map.of("X-Aether-Customer-Id", "acme"))
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("tool_result_rejected");
+
+        verify(chatCompletionUseCase, never()).complete(org.mockito.ArgumentMatchers.argThat(r -> r != null && "judge".equals(r.model())));
     }
 }
