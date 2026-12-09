@@ -6,6 +6,8 @@ sidebar:
 
 To point Claude Code, the OpenAI SDKs, Codex CLI or Aider at the gateway without editing their configuration by hand, use [`aether setup <client>`](cli.md#setup).
 
+For frameworks and other agents (Vercel AI SDK, LangChain, LlamaIndex, the Anthropic SDKs, n8n, Cursor, Windsurf), see [Integrations](/docs/integrations/), which also has a setup prompt to paste into a coding agent.
+
 ## Making a request
 
 `POST /v1/chat/completions` - the standard OpenAI chat completions shape, non-streaming or streaming:
