@@ -151,5 +151,7 @@ class TemplateCacheKeyTest {
 
         assertThat(request.withModel("x").cacheTemplate()).isEqualTo(request.cacheTemplate());
         assertThat(request.withAttribution(new RequestAttribution("c", "f")).cacheTemplate()).isEqualTo(request.cacheTemplate());
+        assertThat(request.withToolResultFlags(List.of("rule")).cacheTemplate()).isEqualTo(request.cacheTemplate());
+        assertThat(request.withToolResultFlags(List.of("rule")).withCacheTemplate(null).toolResultFlags()).containsExactly("rule");
     }
 }

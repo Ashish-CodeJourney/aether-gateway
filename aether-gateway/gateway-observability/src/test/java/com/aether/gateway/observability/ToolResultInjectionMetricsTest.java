@@ -23,6 +23,19 @@ class ToolResultInjectionMetricsTest {
         assertThat(count(registry, "ignore_instructions", "block")).isEqualTo(1.0);
     }
 
+    @Test
+    void countsClassifierOutcomes() {
+        var registry = new SimpleMeterRegistry();
+        var metrics = new MicrometerMetricsAdapter(registry);
+
+        metrics.recordToolResultClassifier("fail_open");
+        metrics.recordToolResultClassifier("fail_open");
+        metrics.recordToolResultClassifier("injection");
+
+        assertThat(registry.get("aether_gateway_tool_result_classifier_total").tag("outcome", "fail_open").counter().count()).isEqualTo(2.0);
+        assertThat(registry.get("aether_gateway_tool_result_classifier_total").tag("outcome", "injection").counter().count()).isEqualTo(1.0);
+    }
+
     private static double count(SimpleMeterRegistry registry, String rule, String action) {
         return registry.get("aether_gateway_tool_result_injection_total").tag("rule", rule).tag("action", action).counter().count();
     }

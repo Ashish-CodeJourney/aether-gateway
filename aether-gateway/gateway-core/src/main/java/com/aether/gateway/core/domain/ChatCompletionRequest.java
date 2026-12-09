@@ -14,7 +14,7 @@ import java.util.List;
 public record ChatCompletionRequest(
         String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
         ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat, RequestAttribution attribution,
-        CacheTemplate cacheTemplate) {
+        List<String> toolResultFlags, CacheTemplate cacheTemplate) {
 
     /** F9.4: bounds a conversation's length so an unbounded message array can't be used to exhaust memory/CPU per request. */
     public static final int MAX_MESSAGES = 100;
@@ -34,12 +34,20 @@ public record ChatCompletionRequest(
         options = options == null ? GenerationOptions.NONE : options;
         responseFormat = responseFormat == null ? ResponseFormat.TEXT : responseFormat;
         attribution = attribution == null ? RequestAttribution.NONE : attribution;
+        toolResultFlags = toolResultFlags == null ? List.of() : List.copyOf(toolResultFlags);
     }
 
     public ChatCompletionRequest(
             String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
             ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat, RequestAttribution attribution) {
-        this(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, null);
+        this(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, List.of());
+    }
+
+    public ChatCompletionRequest(
+            String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
+            ThinkingConfig thinking, GenerationOptions options, ResponseFormat responseFormat, RequestAttribution attribution,
+            List<String> toolResultFlags) {
+        this(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, toolResultFlags, null);
     }
 
     public ChatCompletionRequest(
@@ -74,12 +82,19 @@ public record ChatCompletionRequest(
     }
 
     public ChatCompletionRequest withModel(String upstreamModel) {
-        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, cacheTemplate);
+        return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
     }
 
     /** Issue #109: the same request, attributed to an end customer and product feature for cost reporting. */
     public ChatCompletionRequest withAttribution(RequestAttribution requestAttribution) {
-        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, requestAttribution, cacheTemplate);
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, requestAttribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    /** Issue #31: the same request, noting the injection rules its tool results matched so the request log can record them. */
+    public ChatCompletionRequest withToolResultFlags(List<String> rules) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, rules, cacheTemplate);
     }
 
     /** Issue #32: the same request with the parameters a policy force rule sets; unset values keep the client's. */
@@ -91,12 +106,12 @@ public record ChatCompletionRequest(
                 forced.maxTokens() != null ? forced.maxTokens() : options.maxTokens(), options.stop(),
                 forced.topP() != null ? forced.topP() : options.topP(), options.topK(), options.seed());
         return new ChatCompletionRequest(model, messages, stream, forced.temperature() != null ? forced.temperature() : temperature,
-                tools, toolChoice, thinking, forcedOptions, responseFormat, attribution, cacheTemplate);
+                tools, toolChoice, thinking, forcedOptions, responseFormat, attribution, toolResultFlags, cacheTemplate);
     }
 
     /** Issue #112: the same request, cached on (template, variable part) instead of its full rendered text; null clears it. */
     public ChatCompletionRequest withCacheTemplate(CacheTemplate template) {
-        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, template);
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, toolResultFlags, template);
     }
 
     public boolean usesTools() {

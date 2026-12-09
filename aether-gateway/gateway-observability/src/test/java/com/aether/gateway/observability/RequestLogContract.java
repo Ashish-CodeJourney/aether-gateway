@@ -401,4 +401,22 @@ public abstract class RequestLogContract {
     void anUnknownSessionHasAnEmptyTimeline() {
         assertThat(store.sessions().timeline(registeredApiKeyId(), "nope")).isEmpty();
     }
+
+    @Test
+    void aSessionTimelineShowsToolResultInjectionDetectionsByRuleName() {
+        UUID key = registeredApiKeyId();
+        var flagged = sessionTurn(key, "run", NOW, "m", "0", List.of("fetch"))
+                .withToolResultFlags(List.of("hidden_unicode", "ignore_instructions"));
+        logAndAwait(List.of(flagged));
+
+        assertThat(store.sessions().timeline(key, "run").getFirst().toolResultFlags())
+                .containsExactly("hidden_unicode", "ignore_instructions");
+    }
+
+    @Test
+    void anEntryWithoutToolResultDetectionsHasNoFlags() {
+        logAndAwait(List.of(entryAt(NOW)));
+
+        assertThat(store.query().recent(1).getFirst().toolResultFlags()).isEmpty();
+    }
 }

@@ -99,6 +99,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordToolResultClassifier(String outcome) {
+        Counter.builder("aether_gateway_tool_result_classifier_total")
+                .tag("outcome", outcome)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
     public void recordPolicyMatch(String ruleId, String outcome) {
         Counter.builder("aether_gateway_policy_matches_total")
                 .tags("rule", ruleId, "outcome", outcome)
