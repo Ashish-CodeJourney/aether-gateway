@@ -133,7 +133,7 @@ class ExpectationTest {
 
         assertThat(judge.type()).isEqualTo("judge");
         assertThat(judge.value()).isEqualTo("The reply is polite and mentions the refund");
-        assertThat(judge.mismatch("anything")).contains("no judge model configured");
+        assertThat(judge.mismatch("anything")).hasValueSatisfying(m -> assertThat(m).startsWith("no judge model configured"));
     }
 
     @Test

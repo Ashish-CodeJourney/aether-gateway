@@ -1,11 +1,12 @@
 package com.aether.gateway.core.domain.eval;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-/** Issue #30: a deterministic property an evaluation case's output must have. */
+/** Issue #30: a property an evaluation case's output must have; every kind but {@link Judge} is checked locally. */
 public sealed interface Expectation {
 
     String type();
@@ -23,8 +24,10 @@ public sealed interface Expectation {
             case "exact" -> new Exact(value);
             case "contains" -> new Contains(value);
             case "regex" -> new Regex(value);
+            case "json_schema" -> new JsonSchema(value);
+            case "judge" -> new Judge(value);
             default -> throw new IllegalArgumentException(
-                    "unknown expectation type '" + type + "'; supported: exact, contains, regex");
+                    "unknown expectation type '" + type + "'; supported: exact, contains, regex, json_schema, judge");
         };
     }
 
@@ -101,6 +104,97 @@ public sealed interface Expectation {
         @Override
         public String toString() {
             return "Regex[" + value + "]";
+        }
+    }
+
+    /** The output must be JSON (optionally inside a Markdown code fence) that satisfies the schema. */
+    final class JsonSchema implements Expectation {
+        private final String value;
+        private final Map<?, ?> schema;
+
+        public JsonSchema(String value) {
+            this.value = value;
+            this.schema = parseSchema(value);
+        }
+
+        private static Map<?, ?> parseSchema(String value) {
+            try {
+                if (MiniJson.parse(value) instanceof Map<?, ?> map) {
+                    return map;
+                }
+                throw new IllegalArgumentException("invalid JSON schema: it must be a JSON object");
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(e.getMessage().startsWith("invalid JSON schema")
+                        ? e.getMessage() : "invalid JSON schema: " + e.getMessage());
+            }
+        }
+
+        @Override
+        public String type() {
+            return "json_schema";
+        }
+
+        @Override
+        public String value() {
+            return value;
+        }
+
+        @Override
+        public Optional<String> mismatch(String output) {
+            if (output == null) {
+                return Optional.of("output is not JSON: there is no output");
+            }
+            Object parsed;
+            try {
+                parsed = MiniJson.parse(unfenced(output));
+            } catch (IllegalArgumentException e) {
+                return Optional.of("output is not JSON: " + e.getMessage());
+            }
+            return JsonSchemaCheck.violation(schema, parsed, "$");
+        }
+
+        private static String unfenced(String output) {
+            String trimmed = output.strip();
+            if (!trimmed.startsWith("```")) {
+                return trimmed;
+            }
+            int firstLineEnd = trimmed.indexOf('\n');
+            int closing = trimmed.lastIndexOf("```");
+            return firstLineEnd < 0 || closing <= firstLineEnd ? trimmed : trimmed.substring(firstLineEnd + 1, closing).strip();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof JsonSchema s && s.value.equals(value);
+        }
+
+        @Override
+        public int hashCode() {
+            return value.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "JsonSchema[" + value + "]";
+        }
+    }
+
+    /** A judge model grades the output against a rubric; scored by the {@code Evaluator} through a {@code JudgePort}. */
+    record Judge(String value) implements Expectation {
+        public Judge {
+            if (value.isBlank()) {
+                throw new IllegalArgumentException("a judge expectation needs a rubric");
+            }
+        }
+
+        @Override
+        public String type() {
+            return "judge";
+        }
+
+        @Override
+        public Optional<String> mismatch(String output) {
+            return Optional.of("no judge model configured: set aether.evaluation.judge-model or pass judge_model");
         }
     }
 }
