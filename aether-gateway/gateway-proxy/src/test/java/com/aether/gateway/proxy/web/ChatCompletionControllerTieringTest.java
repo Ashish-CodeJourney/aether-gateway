@@ -269,4 +269,19 @@ class ChatCompletionControllerTieringTest {
 
         assertThat(routedModel()).isEqualTo("smart-cheap");
     }
+
+    @Test
+    void aRequestRewrittenToATierKeepsItsCustomerAndFeatureAttribution() {
+        client(TierMode.ACTIVE).post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("X-Aether-Customer-Id", "acme")
+                .header("X-Aether-Feature-Id", "search")
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Tier", "cheap");
+
+        RequestLogEntry entry = loggedEntry();
+        assertThat(entry.customerId()).isEqualTo("acme");
+        assertThat(entry.featureId()).isEqualTo("search");
+    }
 }
