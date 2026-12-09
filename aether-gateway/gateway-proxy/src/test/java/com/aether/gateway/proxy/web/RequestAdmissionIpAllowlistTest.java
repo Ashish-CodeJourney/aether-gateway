@@ -58,4 +58,25 @@ class RequestAdmissionIpAllowlistTest {
     void aKeyUsedFromInsideItsAllowlistIsAdmitted() {
         assertThat(admission("10.0.0.0/8").admit("Bearer sk-test", "10.9.9.9", 10)).isInstanceOf(Admission.Admitted.class);
     }
+
+    @Test
+    void aKeyPausedForASpendAnomalyIsRefusedWith429BeforeAnyQuotaIsReserved() {
+        var anomalies = new com.aether.gateway.quota.inmemory.InMemorySpendAnomalyStore();
+        anomalies.configure(KEY_ID, new com.aether.gateway.core.domain.anomaly.SpendAnomalySettings(
+                com.aether.gateway.core.domain.anomaly.AnomalyAction.BLOCK, new java.math.BigDecimal("3"), java.math.BigDecimal.ONE));
+        anomalies.recordAlert(KEY_ID, java.time.Instant.now(), true);
+        RequestAdmission admission = admission();
+        admission.setSpendAnomalyMonitor(new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(
+                anomalies, com.aether.gateway.core.port.SpendAnomalyNotifierPort.NONE, java.time.Clock.systemUTC(),
+                java.time.Duration.ofMinutes(5), java.time.Duration.ofHours(24)));
+
+        Admission result = admission.admit("Bearer sk-test", "198.51.100.7", 10);
+
+        assertThat(result).isInstanceOfSatisfying(Admission.Refused.class, refused -> {
+            assertThat(refused.status()).isEqualTo(429);
+            assertThat(refused.code()).isEqualTo("key_paused_anomaly");
+        });
+        verify(quotaPort, never()).checkAndReserve(any(), anyString(), anyLong());
+        verify(metrics).recordKeyRefusal("key_paused_anomaly");
+    }
 }
