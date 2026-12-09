@@ -175,6 +175,16 @@ class BedrockBatchTest {
     }
 
     @Test
+    void aJobStoppedBeforeItWroteAnyOutputHasNoResults() {
+        server.enqueue(new MockResponse().setResponseCode(404).setBody("<Error><Code>NoSuchKey</Code></Error>"));
+
+        var results = invokeBatches().results("s3://batch-bucket/aether/f1/output/abc123def456/input.jsonl.out");
+
+        assertThat(results.outcomes()).isEmpty();
+        assertThat(results.inputTokens()).isZero();
+    }
+
+    @Test
     void everyBedrockStatusHasAnOpenAiName() {
         assertThat(BedrockBatchClient.openAiStatus("Submitted")).isEqualTo("validating");
         assertThat(BedrockBatchClient.openAiStatus("Validating")).isEqualTo("validating");
