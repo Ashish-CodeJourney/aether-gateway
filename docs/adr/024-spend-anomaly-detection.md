@@ -26,15 +26,20 @@ leaked key being drained.
    the key's floor (`min_spend_usd`) and more than `multiplier` times the
    baseline period's spend scaled to the window's length. The floor stops a
    quiet key, whose baseline is zero, from alerting on its first requests.
-3. **Shared history in full mode, local in lite mode.** In full mode the
-   history is a Redis hash per key (`spend:<keyId>`, field = bucket),
-   updated with `HINCRBYFLOAT` and summed server-side by a Lua script, so a
-   check is one round trip. The hash expires after window plus baseline
-   with no spend, and buckets older than that are pruned whenever a new
-   bucket opens. Every replica therefore sees the whole of a key's spend,
-   one baseline and one floor, and the baseline survives gateway restarts.
-   Lite mode has no Redis and keeps the history in memory behind the same
-   port; both pass one contract test (Testcontainers for Redis).
+3. **Shared history in full mode, local in lite mode.** Every cost is
+   written to a ten-second bucket (for the window) and to its five-minute
+   bucket (for the baseline) in one write. In full mode these are two Redis
+   hashes per key (`spend:<keyId>` and `spend:<keyId>:coarse`), updated by
+   one Lua script and summed server-side, so a check is one round trip.
+   Each hash expires after its retention with no spend and old buckets are
+   pruned whenever a new one opens: with the defaults the fine hash holds
+   about 32 fields and the coarse one about 290, so no check reads more
+   than a few hundred. The baseline is read from whole five-minute buckets
+   that end before the window starts, so it lags the window by up to five
+   minutes. Every replica sees the whole of a key's spend, and the baseline
+   survives gateway restarts. Lite mode has no Redis and keeps the same two
+   bucket sizes in memory behind the same port; both pass one contract test
+   (Testcontainers for Redis).
    Settings and pause state live in a table (`api_key_spend_anomaly`:
    Flyway V24, LiteSchema 21) with the action, multiplier, floor,
    `paused_at`, `resumed_at`, `alert_count` and `last_alert_at`, so a pause
@@ -57,8 +62,9 @@ leaked key being drained.
 - No new infrastructure: full mode already depends on Redis for quotas.
   The hot path gains one settings row lookup per keyed request (as for IP
   allowlists) and, for priced requests, two Redis script calls.
-- Summing scans the key's hash, at most (window + baseline) / 10 s fields
-  (about 8,700 with the defaults), inside Redis.
+- A check reads at most about 320 hash fields inside Redis with the
+  defaults, instead of the 8,700 ten-second buckets a single-resolution
+  history would need.
 - In lite mode a restart forgets the baseline; until it rebuilds, the floor
   is the effective threshold.
 - Provider-neutral: detection uses the gateway's own cost figures, so every
