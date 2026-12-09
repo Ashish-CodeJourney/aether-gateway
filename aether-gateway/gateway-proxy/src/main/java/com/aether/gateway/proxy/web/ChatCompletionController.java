@@ -425,7 +425,7 @@ public class ChatCompletionController {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
                                                 Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
                                         case PiiScreening.Passed<ChatCompletionRequest> passed -> {
-                                            ChatCompletionRequest optimised = optimise(passed.request(), optimisations);
+                                            ChatCompletionRequest optimised = optimise(passed.request(), optimisations, optimizations);
                                             yield Mono
                                                 .fromCallable(() -> recordPiiRedaction(passed.vault(), optimizations))
                                                 .map(ignored -> checkCache(quotaOutcome, optimised, noCachePresent, routeCache, cacheMatching)
@@ -889,12 +889,16 @@ public class ChatCompletionController {
     }
 
     /** Issue #113: applies the route's opt-in optimisations after PII screening and payload limits, before the cache key. */
-    private ChatCompletionRequest optimise(ChatCompletionRequest request, AtomicReference<OptimisedRequest> optimisations) {
+    private ChatCompletionRequest optimise(
+            ChatCompletionRequest request, AtomicReference<OptimisedRequest> optimisations, OptimizationsApplied receiptLedger) {
         OptimisationSettings settings = routingSource.routeFor(request.model())
                 .map(RouteConfig::optimise)
                 .orElse(OptimisationSettings.OFF);
         OptimisedRequest result = optimiser.optimise(request, settings);
-        result.applied().forEach(step -> metricsPort.recordOptimisation(step.step(), step.tokensSaved()));
+        result.applied().forEach(step -> {
+            metricsPort.recordOptimisation(step.step(), step.tokensSaved());
+            receiptLedger.record(step.step());
+        });
         optimisations.set(result);
         return result.request();
     }

@@ -406,7 +406,7 @@ A successful non-streamed `/v1/chat/completions` response carries it in `X-Aethe
 | `tier` / `ab_arm` | The tier or A/B arm that served, or `null` |
 | `cache` | `exact`, `semantic` or `miss` (a bypass counts as `miss`) |
 | `fallback_used` | `true` when more than one provider was tried |
-| `optimizations_applied` | Sorted names of what changed the cost: `cache`, `tier` (the cheap tier served), `payload_trim`, `pii_redaction` |
+| `optimizations_applied` | Sorted names of what changed the cost: `cache`, `tier` (the cheap tier served), `payload_trim`, `pii_redaction`, and each applied [cost optimisation](#cost-optimisations-output-caps-and-prompt-cleanup) step (`output_cap`, `whitespace`, `dedupe_system`, `compact_tool_schemas`) |
 | `receipt_id` | Unique id, `rcpt_<uuid>` |
 | `signature` / `signing_key_id` | Ed25519 signature (base64url, no padding) and the id of the key that made it |
 
