@@ -264,6 +264,9 @@ public final class LiteSchema {
                     """),
             new SqliteMigration(22, """
                     ALTER TABLE request_log ADD COLUMN tool_result_flags TEXT NOT NULL DEFAULT '';
+                    """),
+            new SqliteMigration(28, """
+                    ALTER TABLE request_log ADD COLUMN linked_request_id TEXT;
                     """));
 
     private LiteSchema() {

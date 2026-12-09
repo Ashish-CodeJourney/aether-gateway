@@ -24,7 +24,7 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                    prompt_id, prompt_version, streamed, cache_outcome, similarity,
                    input_tokens, output_tokens, cost_usd, saved_usd,
                    ttfb_ms, total_ms, attempt_count, failover_chain,
-                   status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd, tool_result_flags
+                   status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd, tool_result_flags, linked_request_id
             FROM request_log
             """;
 
@@ -95,7 +95,8 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                 rs.getString("customer_id"),
                 rs.getString("feature_id"),
                 rs.getBigDecimal("tier_savings_usd"),
-                List.of((String[]) rs.getArray("tool_result_flags").getArray()));
+                List.of((String[]) rs.getArray("tool_result_flags").getArray()),
+                rs.getObject("linked_request_id", UUID.class));
     }
 
     @Override
@@ -156,7 +157,7 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                                prompt_id, prompt_version, streamed, cache_outcome, similarity,
                                input_tokens, output_tokens, cost_usd, saved_usd,
                                ttfb_ms, total_ms, attempt_count, failover_chain,
-                               status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd, tool_result_flags
+                               status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd, tool_result_flags, linked_request_id
                         FROM request_log
                         WHERE api_key_id = :apiKeyId AND session_id = :sessionId
                         ORDER BY created_at

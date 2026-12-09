@@ -84,13 +84,13 @@ public class JdbcRequestLogWriter implements RequestLogPort {
                             prompt_id, prompt_version, streamed, cache_outcome, similarity,
                             input_tokens, output_tokens, cost_usd, saved_usd,
                             ttfb_ms, total_ms, attempt_count, failover_chain,
-                            status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd, tool_result_flags
+                            status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd, tool_result_flags, linked_request_id
                         ) VALUES (
                             :id, :apiKeyId, :traceId, :routeAlias, :provider, :model,
                             :promptId, :promptVersion, :streamed, :cacheOutcome, :similarity,
                             :inputTokens, :outputTokens, :costUsd, :savedUsd,
                             :ttfbMs, :totalMs, :attemptCount, :failoverChain,
-                            :status, :errorCode, :createdAt, :sessionId, :toolCalls, :tier, :tierClassified, :abArm, :customerId, :featureId, :tierSavingsUsd, :toolResultFlags
+                            :status, :errorCode, :createdAt, :sessionId, :toolCalls, :tier, :tierClassified, :abArm, :customerId, :featureId, :tierSavingsUsd, :toolResultFlags, :linkedRequestId
                         )
                         """)
                 .param("id", entry.id())
@@ -124,6 +124,7 @@ public class JdbcRequestLogWriter implements RequestLogPort {
                 .param("featureId", entry.featureId())
                 .param("tierSavingsUsd", entry.tierSavingsUsd())
                 .param("toolResultFlags", entry.toolResultFlags().toArray(new String[0]))
+                .param("linkedRequestId", entry.linkedRequestId())
                 .update();
     }
 }

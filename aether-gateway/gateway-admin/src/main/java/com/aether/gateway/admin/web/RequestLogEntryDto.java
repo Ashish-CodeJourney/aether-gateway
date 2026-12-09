@@ -25,5 +25,6 @@ public record RequestLogEntryDto(
         String tierClassified,
         String abArm,
         String customerId,
-        String featureId) {
+        String featureId,
+        String linkedRequestId) {
 }

@@ -37,7 +37,8 @@ public record RequestLogEntry(
         String customerId,
         String featureId,
         BigDecimal tierSavingsUsd,
-        List<String> toolResultFlags) {
+        List<String> toolResultFlags,
+        UUID linkedRequestId) {
     public RequestLogEntry {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
@@ -85,21 +86,43 @@ public record RequestLogEntry(
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
                 status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customer, feature, tierSavingsUsd,
-                toolResultFlags);
+                toolResultFlags, linkedRequestId);
     }
 
     /** Issue #28: what a tiered request saved against always using the strong tier; null for any other request. */
     public RequestLogEntry withTierSavings(BigDecimal saved) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
-                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, saved, toolResultFlags);
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, saved, toolResultFlags, linkedRequestId);
     }
 
     /** Issue #31: the prompt-injection rules this request's tool results matched (rule names only, never content). */
     public RequestLogEntry withToolResultFlags(List<String> rules) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
-                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, tierSavingsUsd, rules);
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, tierSavingsUsd, rules, linkedRequestId);
+    }
+
+    /** Issue #111: the request this entry's call was made for (a cache judge's call names the request it judged); null otherwise. */
+    public RequestLogEntry withLinkedRequest(UUID linked) {
+        return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
+                similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, tierSavingsUsd,
+                toolResultFlags, linked);
+    }
+
+    public RequestLogEntry(
+            UUID id, UUID apiKeyId, String traceId, String routeAlias, String provider, String model,
+            UUID promptId, Integer promptVersion, boolean streamed, String cacheOutcome, Double similarity,
+            Integer inputTokens, Integer outputTokens, BigDecimal costUsd, BigDecimal savedUsd,
+            Integer ttfbMs, Integer totalMs, Integer attemptCount, List<String> failoverChain,
+            String status, String errorCode, Instant createdAt, String sessionId, List<String> toolCalls,
+            String tier, String tierClassified, String abArm, String customerId, String featureId, BigDecimal tierSavingsUsd,
+            List<String> toolResultFlags) {
+        this(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome, similarity,
+                inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
+                status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, tierSavingsUsd,
+                toolResultFlags, null);
     }
 
     public RequestLogEntry(
