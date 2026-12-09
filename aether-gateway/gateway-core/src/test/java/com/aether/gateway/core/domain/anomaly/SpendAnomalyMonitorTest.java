@@ -177,4 +177,20 @@ class SpendAnomalyMonitorTest {
         assertThat(AnomalyAction.parse("block")).isEqualTo(AnomalyAction.BLOCK);
         assertThatIllegalArgumentException().isThrownBy(() -> AnomalyAction.parse("nope"));
     }
+
+    @Test
+    void replicasSharingOneSpendHistoryShareOneBaseline() {
+        var store = new InMemorySpendAnomalyStore();
+        store.configure(KEY, new SpendAnomalySettings(AnomalyAction.ALERT, new BigDecimal("3"), new BigDecimal("1.00")));
+        List<SpendAnomaly> alerts = new ArrayList<>();
+        var history = new InMemorySpendHistory(10_000);
+        Clock clock = Clock.fixed(START, ZoneOffset.UTC);
+        var replicaA = new SpendAnomalyMonitor(store, alerts::add, clock, Duration.ofMinutes(5), Duration.ofHours(1), history);
+        var replicaB = new SpendAnomalyMonitor(store, alerts::add, clock, Duration.ofMinutes(5), Duration.ofHours(1), history);
+
+        replicaA.record(KEY, new BigDecimal("0.60"));
+        replicaB.record(KEY, new BigDecimal("0.60"));
+
+        assertThat(alerts).singleElement().satisfies(alert -> assertThat(alert.windowSpendUsd()).isEqualByComparingTo("1.20"));
+    }
 }
