@@ -56,7 +56,8 @@ public class McpAccessAdminController {
         Map<String, Set<String>> grants = request.servers().entrySet().stream()
                 .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
                         e -> e.getValue() == null ? Set.of() : Set.copyOf(e.getValue())));
-        return new McpAccessPolicy(grants);
+        McpAccessPolicy policy = new McpAccessPolicy(grants);
+        return request.toolCallsPerMinute() == null ? policy : policy.withToolCallsPerMinute(request.toolCallsPerMinute());
     }
 
     private static ResponseEntity<Object> toResponse(Optional<McpAccessPolicy> policy) {
@@ -66,6 +67,7 @@ public class McpAccessAdminController {
 
     private static McpAccessDto toDto(McpAccessPolicy policy) {
         return new McpAccessDto(policy.toolsByServer().entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().stream().sorted().toList(), (a, b) -> a, TreeMap::new)));
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().stream().sorted().toList(), (a, b) -> a, TreeMap::new)),
+                policy.toolCallsPerMinute().isPresent() ? policy.toolCallsPerMinute().getAsInt() : null);
     }
 }
