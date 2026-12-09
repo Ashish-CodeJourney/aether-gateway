@@ -16,6 +16,7 @@ class SecretScrubbingLogTest {
     @Test
     void theGatewaysLogConfigurationRedactsKeysInMessagesAndStackTraces() throws Exception {
         LoggerContext context = new LoggerContext();
+        context.setMDCAdapter(new ch.qos.logback.classic.util.LogbackMDCAdapter());
         JoranConfigurator configurator = new JoranConfigurator();
         configurator.setContext(context);
         PrintStream original = System.out;
