@@ -27,3 +27,10 @@ Feature: Cost-aware tiered routing: easy prompts go to a cheaper model
     Given the mock provider is configured to fail every request with a 503
     When a client sends the easy prompt "What is 2 + 2?" to the "tiered" route
     Then the response is served by the "cheap" tier through "mock-fallback"
+
+  @issue-28
+  Scenario: Savings against always using the strong tier are reported per request and in the admin costs
+    When a client sends the easy prompt "What is 2 + 2?" to the "tiered" route
+    Then the response is served by the "cheap" tier through "mock-primary"
+    And the response reports its estimated tier savings
+    And the admin costs report the "tiered" route with at least 1 cheap-tier request

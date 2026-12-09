@@ -4,6 +4,8 @@ import com.aether.gateway.acceptance.support.AcceptanceEnvironment;
 import com.aether.gateway.acceptance.support.GatewayClient;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.net.http.HttpResponse;
 import java.time.Instant;
@@ -12,6 +14,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class TieredRoutingSteps {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final GatewayClient client = new GatewayClient();
 
@@ -59,5 +63,24 @@ public class TieredRoutingSteps {
         assertThat(entry.get("route_alias")).isEqualTo(alias);
         assertThat(entry.get("tier")).isEqualTo(tier);
         assertThat(entry.get("tier_classified")).isEqualTo(classified);
+    }
+
+    @Then("the response reports its estimated tier savings")
+    public void theResponseReportsItsEstimatedTierSavings() {
+        assertThat(lastResponse.headers().firstValue("X-Aether-Tier-Savings-USD"))
+                .hasValueSatisfying(saved -> assertThat(new java.math.BigDecimal(saved)).isNotNegative());
+    }
+
+    @Then("the admin costs report the {string} route with at least {int} cheap-tier request")
+    public void theAdminCostsReportTheRoute(String alias, int cheapRequests) {
+        HttpResponse<String> response = AcceptanceEnvironment.adminGet("/admin/costs");
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        JsonNode routes = JSON.readTree(response.body()).path("tiering").path("routes");
+        JsonNode route = java.util.stream.StreamSupport.stream(routes.spliterator(), false)
+                .filter(r -> alias.equals(r.path("route").asString()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no tiering entry for " + alias + " in " + response.body()));
+        assertThat(route.path("cheapRequests").asLong()).isGreaterThanOrEqualTo(cheapRequests);
+        assertThat(route.has("estimatedSavingsUsd")).isTrue();
     }
 }
