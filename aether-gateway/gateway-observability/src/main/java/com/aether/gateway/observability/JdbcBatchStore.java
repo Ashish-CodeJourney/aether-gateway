@@ -159,4 +159,23 @@ public class JdbcBatchStore implements BatchStorePort {
                 .query(JdbcBatchStore::toJob)
                 .list();
     }
+
+    @Override
+    public void recordUsage(String jobId, com.aether.gateway.core.domain.batch.BatchUsage usage) {
+        jdbcClient.sql("UPDATE batch_job SET input_tokens = :input, output_tokens = :output, cost_usd = :cost WHERE id = :id")
+                .param("input", usage.inputTokens())
+                .param("output", usage.outputTokens())
+                .param("cost", usage.costUsd())
+                .param("id", jobId)
+                .update();
+    }
+
+    @Override
+    public Optional<com.aether.gateway.core.domain.batch.BatchUsage> usage(String jobId) {
+        return jdbcClient.sql("SELECT input_tokens, output_tokens, cost_usd FROM batch_job WHERE id = :id AND input_tokens IS NOT NULL")
+                .param("id", jobId)
+                .query((rs, rowNum) -> new com.aether.gateway.core.domain.batch.BatchUsage(
+                        rs.getLong("input_tokens"), rs.getLong("output_tokens"), rs.getBigDecimal("cost_usd")))
+                .optional();
+    }
 }

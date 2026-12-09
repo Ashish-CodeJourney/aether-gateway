@@ -41,4 +41,9 @@ public interface BatchStorePort {
 
     /** Jobs not yet settled, oldest first, for the background poller. */
     List<BatchJob> unsettledJobs(int limit);
+
+    /** Records a settled batch's real usage and cost. */
+    void recordUsage(String jobId, com.aether.gateway.core.domain.batch.BatchUsage usage);
+
+    Optional<com.aether.gateway.core.domain.batch.BatchUsage> usage(String jobId);
 }

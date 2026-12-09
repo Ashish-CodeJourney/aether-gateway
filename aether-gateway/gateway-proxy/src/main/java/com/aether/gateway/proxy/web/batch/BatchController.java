@@ -522,6 +522,8 @@ public class BatchController {
         long actual = results.map(found -> found.inputTokens() + found.outputTokens()).orElse(0L);
         quota.reconcile(job.apiKeyId(), settlementRequestId(job.id()), actual - job.reservedTokens());
         BigDecimal cost = results.map(found -> bill(output.get(), job, found)).orElse(null);
+        store.recordUsage(job.id(), new com.aether.gateway.core.domain.batch.BatchUsage(
+                results.map(BatchResults::inputTokens).orElse(0L), results.map(BatchResults::outputTokens).orElse(0L), cost));
         if (metrics != null) {
             metrics.recordBatchSettled(job.provider(), job.status(),
                     results.map(BatchResults::inputTokens).orElse(0L), results.map(BatchResults::outputTokens).orElse(0L),

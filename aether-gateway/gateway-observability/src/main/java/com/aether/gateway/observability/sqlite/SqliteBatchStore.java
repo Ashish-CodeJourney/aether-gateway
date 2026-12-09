@@ -198,4 +198,34 @@ public class SqliteBatchStore implements BatchStorePort {
             }
         });
     }
+
+    @Override
+    public void recordUsage(String jobId, com.aether.gateway.core.domain.batch.BatchUsage usage) {
+        database.write(c -> {
+            try (PreparedStatement update = c.prepareStatement(
+                    "UPDATE batch_job SET input_tokens = ?, output_tokens = ?, cost_usd = ? WHERE id = ?")) {
+                update.setLong(1, usage.inputTokens());
+                update.setLong(2, usage.outputTokens());
+                update.setString(3, usage.costUsd() == null ? null : usage.costUsd().toPlainString());
+                update.setString(4, jobId);
+                return update.executeUpdate();
+            }
+        });
+    }
+
+    @Override
+    public Optional<com.aether.gateway.core.domain.batch.BatchUsage> usage(String jobId) {
+        return database.read(c -> {
+            try (PreparedStatement select = c.prepareStatement(
+                    "SELECT input_tokens, output_tokens, cost_usd FROM batch_job WHERE id = ? AND input_tokens IS NOT NULL")) {
+                select.setString(1, jobId);
+                try (ResultSet rs = select.executeQuery()) {
+                    return rs.next()
+                            ? Optional.of(new com.aether.gateway.core.domain.batch.BatchUsage(rs.getLong(1), rs.getLong(2),
+                            rs.getString(3) == null ? null : new java.math.BigDecimal(rs.getString(3))))
+                            : Optional.<com.aether.gateway.core.domain.batch.BatchUsage>empty();
+                }
+            }
+        });
+    }
 }
