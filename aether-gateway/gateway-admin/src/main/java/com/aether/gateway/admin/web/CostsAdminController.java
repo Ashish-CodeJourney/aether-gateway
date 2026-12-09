@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * Issue #28: {@code GET /admin/costs}. The {@code tiering} section totals
  * tiered routes' cost and their estimated savings against always using the
- * strong tier, since the gateway started.
+ * strong tier, over the requests the request log holds plus those since startup.
  */
 @RestController
 public class CostsAdminController {

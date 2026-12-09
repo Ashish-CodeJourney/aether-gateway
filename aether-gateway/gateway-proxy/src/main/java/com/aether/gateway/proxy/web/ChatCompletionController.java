@@ -417,7 +417,7 @@ public class ChatCompletionController {
                     requestedModel.set(requested.model());
                     resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
                     Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
-                            .or(() -> tierRoutingFor(requested, tierHeader));
+                            .or(() -> tierRoutingFor(requested, tierHeader, resolvedKey.orElse(null)));
                     tiering.ifPresent(resolvedSelection::set);
                     ChatCompletionRequest mappedRequest = tiering
                             .map(t -> requested.withModel(t.targetAlias()))
@@ -582,25 +582,66 @@ public class ChatCompletionController {
     }
 
     /** Issue #28: a tiered route picks its cheap or strong tier here; any other route is left alone and ignores X-Aether-Tier. */
-    private Optional<RouteSelection> tierRoutingFor(ChatCompletionRequest request, String tierHeader) {
+    private Optional<RouteSelection> tierRoutingFor(ChatCompletionRequest request, String tierHeader, ApiKeyContext key) {
         return routingSource.routeFor(request.model())
                 .flatMap(RouteConfig::tiering)
                 .map(policy -> {
-                    TierDecision decision = TierSelector.decide(policy, request, Tier.fromHeader(tierHeader), this::askTierClassifier);
+                    TierDecision decision = TierSelector.decide(policy, request, Tier.fromHeader(tierHeader),
+                            question -> askTierClassifier(question.withAttribution(request.attribution()), key));
                     metricsPort.recordTierDecision(request.model(), decision);
                     return new RouteSelection(request.model(), decision.targetAlias(), decision, null);
                 });
     }
 
-    /** Issue #28: the model classifier's question goes through the gateway's own routing, so its route may use any provider. */
-    private String askTierClassifier(ChatCompletionRequest question) {
-        return switch (chatCompletionUseCase.complete(question)) {
-            case ProviderResponse.Completion completion -> completion.response().choices().stream()
+    /**
+     * Issue #28: the model classifier's question goes through the gateway's own routing, so its route may use any
+     * provider. The call is the caller's: it is reserved against and reconciled to their key's quota (a rejection
+     * skips the call, so the strong tier serves) and logged under their key and attribution, on the classifier's route.
+     */
+    private String askTierClassifier(ChatCompletionRequest question, ApiKeyContext key) {
+        QuotaDecision.Allowed allowed = null;
+        if (key != null) {
+            QuotaDecision decision = quotaPort.checkAndReserve(key, UUID.randomUUID().toString(), tokenEstimator.estimatePessimisticTotal(question));
+            if (!(decision instanceof QuotaDecision.Allowed reserved)) {
+                throw new IllegalStateException("the key's quota rejected the tier classifier call");
+            }
+            allowed = reserved;
+        }
+        long start = System.nanoTime();
+        try {
+            ProviderResponse.Completion completion = switch (chatCompletionUseCase.complete(question)) {
+                case ProviderResponse.Completion done -> done;
+                default -> throw new IllegalStateException("tier classifier route did not complete");
+            };
+            reconcileAndRelease(key, allowed, completion);
+            logClassifierCall(question, key, completion, elapsedMillis(start));
+            return completion.response().choices().stream()
                     .findFirst()
                     .map(choice -> choice.message().content())
                     .orElseThrow(() -> new IllegalStateException("tier classifier route returned no choices"));
-            default -> throw new IllegalStateException("tier classifier route did not complete");
-        };
+        } catch (RuntimeException e) {
+            reconcileAndReleaseOnFailure(key, allowed);
+            throw e;
+        }
+    }
+
+    private void logClassifierCall(ChatCompletionRequest question, ApiKeyContext key, ProviderResponse.Completion completion, long totalMs) {
+        Usage usage = completion.response().usage();
+        Optional<ChainMember> member = pricedChainMember(completion.servedByProvider(), question.model());
+        String model = member.map(ChainMember::model).orElse(question.model());
+        ModelPricing pricing = resolvePricing(completion.servedByProvider(), member, question.model());
+        BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
+        String provider = completion.servedByProvider() != null ? completion.servedByProvider() : (pricing != null ? pricing.provider() : null);
+        String keyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
+        requestLogPort.log(new RequestLogEntry(
+                UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null, question.model(), provider, model,
+                null, null, false, "BYPASS", null, usage.promptTokens(), usage.completionTokens(), costUsd, BigDecimal.ZERO,
+                (int) totalMs, (int) totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, Instant.now(),
+                null, List.of(), null, null, null)
+                .withAttribution(question.attribution().customerId(), question.attribution().featureId()));
+        metricsPort.recordRequest(new RequestMetrics(
+                provider, model, question.model(), keyTag, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
+                costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
     }
 
     /** Issue #29: an A/B route assigns the caller a sticky arm, keyed on the API key (or client IP when anonymous) or the session. */
@@ -1584,7 +1625,8 @@ public class ChatCompletionController {
                 cost.costUsd(),
                 cost.sessionTotals().map(SessionTotals::costUsd).orElse(null),
                 usage.cacheReadTokens(),
-                usage.cacheWriteTokens());
+                usage.cacheWriteTokens(),
+                cost.tierSavingsUsd().orElse(null));
         var chunk = new StreamChunkResponseDto(streamId, "chat.completion.chunk", Instant.now().getEpochSecond(), model, List.of(),
                 reportedUsage != null ? ChatCompletionDtoMapper.toDto(reportedUsage) : null, aether);
         return ServerSentEvent.builder(mapper.toJson(chunk)).build();
@@ -1653,6 +1695,7 @@ public class ChatCompletionController {
         UUID apiKeyId = key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID;
         String apiKeyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
 
+        Optional<BigDecimal> tierSavingsUsd = isCacheHit ? Optional.empty() : recordTierSavings(tier, costUsd, usage);
         RequestLogEntry entry = new RequestLogEntry(
                 UUID.randomUUID(), apiKeyId, null, routeAlias, attributedProvider, upstreamModel,
                 null, null, domainRequest.stream(), cacheOutcomeLabel, similarity,
@@ -1664,7 +1707,8 @@ public class ChatCompletionController {
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.effective().label()).orElse(null),
                 tier.flatMap(RouteSelection::tierDecision).map(d -> d.classified().label()).orElse(null),
                 tier.map(RouteSelection::abArm).orElse(null))
-                .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId());
+                .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId())
+                .withTierSavings(tierSavingsUsd.orElse(null));
         requestLogPort.log(entry);
         if (domainRequest.attribution().featureId() != null) {
             metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());
@@ -1682,7 +1726,6 @@ public class ChatCompletionController {
                 costUsd, cacheOutcomeLabel, attemptCount, failoverChain, status, totalMs,
                 inputContent(domainRequest), outputContent(response)));
 
-        Optional<BigDecimal> tierSavingsUsd = isCacheHit ? Optional.empty() : recordTierSavings(tier, costUsd, usage);
         return new CostOutcome(costUsd, savedUsd, sessionGate.record(session, inputTokens + outputTokens, costUsd), unpriced, tierSavingsUsd);
     }
 
