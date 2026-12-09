@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionAdmission;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.SessionLimits;
@@ -14,6 +15,7 @@ import com.aether.gateway.core.port.SessionLimitsPort;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 
@@ -36,7 +38,11 @@ public class SessionGate {
         record Untracked(SessionId sessionId) implements Check {
         }
 
-        record Tracked(String keyId, SessionId sessionId, SessionTotals totals) implements Check {
+        record Tracked(String keyId, SessionId sessionId, SessionTotals totals, RunLimits run) implements Check {
+
+            public Tracked(String keyId, SessionId sessionId, SessionTotals totals) {
+                this(keyId, sessionId, totals, RunLimits.NONE);
+            }
         }
 
         record Rejected(SessionId sessionId, SessionRejection reason) implements Check {
@@ -60,6 +66,10 @@ public class SessionGate {
     }
 
     public Check check(String keyId, Optional<SessionId> sessionId, List<ChatMessage> messages) {
+        return check(keyId, sessionId, messages, RunLimits.NONE);
+    }
+
+    public Check check(String keyId, Optional<SessionId> sessionId, List<ChatMessage> messages, RunLimits requestedRun) {
         if (sessionId.isEmpty()) {
             return new Check.NoSession();
         }
@@ -71,9 +81,13 @@ public class SessionGate {
         if (ToolLoopDetector.detect(messages, canonicalizeArguments, loopThreshold).isPresent()) {
             return rejected(sessionId.get(), SessionRejection.TOOL_LOOP);
         }
-        return switch (guard.admit(keyId, sessionId.get(), keyLimits)) {
-            case SessionAdmission.Admitted admitted -> new Check.Tracked(keyId, sessionId.get(), admitted.totals());
-            case SessionAdmission.Rejected rejection -> rejected(sessionId.get(), rejection.reason());
+        RunLimits run = Objects.requireNonNullElse(guard.fixRunLimits(keyId, sessionId.get(), requestedRun), RunLimits.NONE);
+        SessionLimits effective = run.applyTo(keyLimits);
+        return switch (guard.admit(keyId, sessionId.get(), effective)) {
+            case SessionAdmission.Admitted admitted ->
+                    new Check.Tracked(keyId, sessionId.get(), admitted.totals(), clamped(run, effective));
+            case SessionAdmission.Rejected rejection ->
+                    rejected(sessionId.get(), run.attribute(rejection.reason(), rejection.totals()));
         };
     }
 
@@ -95,6 +109,12 @@ public class SessionGate {
                 .flatMap(message -> message.toolCalls().stream())
                 .map(ToolCall::functionName)
                 .toList();
+    }
+
+    private static RunLimits clamped(RunLimits run, SessionLimits effective) {
+        return new RunLimits(
+                run.budgetUsd() == null ? null : effective.maxSpendUsd(),
+                run.maxSteps() == null ? null : effective.maxTurns());
     }
 
     private Check rejected(SessionId sessionId, SessionRejection reason) {
