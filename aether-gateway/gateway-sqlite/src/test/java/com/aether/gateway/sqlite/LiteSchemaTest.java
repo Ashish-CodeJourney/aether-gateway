@@ -97,7 +97,7 @@ class LiteSchemaTest {
 
         SqliteDatabase upgraded = LiteSchema.open(dataDir);
         try {
-            assertThat(upgraded.schemaVersion()).isEqualTo(21);
+            assertThat(upgraded.schemaVersion()).isEqualTo(latestVersion());
             assertThat(upgraded.<Integer>read(c -> c.createStatement().executeQuery(
                     "SELECT count(*) FROM api_key_spend_anomaly").getInt(1))).isZero();
         } finally {
