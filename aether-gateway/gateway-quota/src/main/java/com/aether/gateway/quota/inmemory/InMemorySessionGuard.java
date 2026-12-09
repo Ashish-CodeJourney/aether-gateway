@@ -1,5 +1,6 @@
 package com.aether.gateway.quota.inmemory;
 
+import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionAdmission;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.SessionLimits;
@@ -20,7 +21,7 @@ public class InMemorySessionGuard implements SessionGuardPort {
     public static final Duration IDLE_TTL = Duration.ofHours(24);
     static final Duration SWEEP_INTERVAL = Duration.ofMinutes(1);
 
-    private record Tracked(SessionTotals totals, Instant expiresAt) {
+    private record Tracked(SessionTotals totals, Instant expiresAt, RunLimits run) {
     }
 
     private final InstantSource clock;
@@ -43,7 +44,7 @@ public class InMemorySessionGuard implements SessionGuardPort {
                     .orElseGet(() -> new SessionAdmission.Admitted(totals.plusTurn()));
             admission.set(decided);
             SessionTotals kept = decided instanceof SessionAdmission.Admitted admitted ? admitted.totals() : totals;
-            return new Tracked(kept, now.plus(IDLE_TTL));
+            return new Tracked(kept, now.plus(IDLE_TTL), liveRun(current, now));
         });
         return admission.get();
     }
@@ -52,7 +53,7 @@ public class InMemorySessionGuard implements SessionGuardPort {
     public Optional<SessionTotals> recordUsage(String keyId, SessionId sessionId, long tokens, BigDecimal costUsd) {
         Instant now = clock.instant();
         return Optional.of(sessions.compute(keyOf(keyId, sessionId), (ignored, current) ->
-                        new Tracked(liveTotals(current, now).plusUsage(tokens, costUsd), now.plus(IDLE_TTL)))
+                        new Tracked(liveTotals(current, now).plusUsage(tokens, costUsd), now.plus(IDLE_TTL), liveRun(current, now)))
                 .totals());
     }
 
@@ -60,7 +61,15 @@ public class InMemorySessionGuard implements SessionGuardPort {
     public void releaseTurn(String keyId, SessionId sessionId) {
         Instant now = clock.instant();
         sessions.computeIfPresent(keyOf(keyId, sessionId), (ignored, current) ->
-                new Tracked(liveTotals(current, now).minusTurn(), current.expiresAt()));
+                new Tracked(liveTotals(current, now).minusTurn(), current.expiresAt(), liveRun(current, now)));
+    }
+
+    @Override
+    public RunLimits fixRunLimits(String keyId, SessionId sessionId, RunLimits requested) {
+        Instant now = clock.instant();
+        return sessions.compute(keyOf(keyId, sessionId), (ignored, current) ->
+                        new Tracked(liveTotals(current, now), now.plus(IDLE_TTL), liveRun(current, now).tightenedBy(requested)))
+                .run();
     }
 
     int trackedSessionCount() {
@@ -77,6 +86,10 @@ public class InMemorySessionGuard implements SessionGuardPort {
 
     private static SessionTotals liveTotals(Tracked current, Instant now) {
         return current == null || !current.expiresAt().isAfter(now) ? SessionTotals.EMPTY : current.totals();
+    }
+
+    private static RunLimits liveRun(Tracked current, Instant now) {
+        return current == null || !current.expiresAt().isAfter(now) ? RunLimits.NONE : current.run();
     }
 
     private static String keyOf(String keyId, SessionId sessionId) {

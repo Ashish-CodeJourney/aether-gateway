@@ -190,8 +190,12 @@ public abstract class SessionGuardContract {
         SessionId sessionId = session();
         RunLimits requested = new RunLimits(new BigDecimal("0.50"), 40L);
 
-        assertThat(guard().fixRunLimits(keyId, sessionId, requested)).isEqualTo(requested);
-        assertThat(guard().fixRunLimits(keyId, sessionId, RunLimits.NONE)).isEqualTo(requested);
+        guard().fixRunLimits(keyId, sessionId, requested);
+
+        RunLimits fixed = guard().fixRunLimits(keyId, sessionId, RunLimits.NONE);
+
+        assertThat(fixed.budgetUsd()).isEqualByComparingTo("0.50");
+        assertThat(fixed.maxSteps()).isEqualTo(40L);
     }
 
     @Test

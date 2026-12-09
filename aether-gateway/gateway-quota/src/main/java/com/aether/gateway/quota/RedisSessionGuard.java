@@ -1,5 +1,6 @@
 package com.aether.gateway.quota;
 
+import com.aether.gateway.core.domain.RunLimits;
 import com.aether.gateway.core.domain.SessionAdmission;
 import com.aether.gateway.core.domain.SessionId;
 import com.aether.gateway.core.domain.SessionLimits;
@@ -71,6 +72,24 @@ public class RedisSessionGuard implements SessionGuardPort {
             redisTemplate.execute(LuaScripts.SESSION_RELEASE, List.of(keyOf(keyId, sessionId)));
         } catch (DataAccessException e) {
             return;
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public RunLimits fixRunLimits(String keyId, SessionId sessionId, RunLimits requested) {
+        try {
+            List<Long> result = (List<Long>) redisTemplate.execute(
+                    LuaScripts.SESSION_RUN_LIMITS,
+                    List.of(keyOf(keyId, sessionId)),
+                    requested.budgetUsd() == null ? UNCAPPED : String.valueOf(toMicros(requested.budgetUsd(), RoundingMode.FLOOR)),
+                    capOf(requested.maxSteps()),
+                    String.valueOf(IDLE_TTL.toSeconds()));
+            return new RunLimits(
+                    result.get(0) < 0 ? null : fromMicros(result.get(0)),
+                    result.get(1) < 0 ? null : result.get(1));
+        } catch (DataAccessException e) {
+            return requested;
         }
     }
 
