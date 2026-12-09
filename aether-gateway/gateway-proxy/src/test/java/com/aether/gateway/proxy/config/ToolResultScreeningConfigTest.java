@@ -41,7 +41,7 @@ class ToolResultScreeningConfigTest {
 
     @Test
     void anUnknownModeFailsStartup() {
-        runner.withPropertyValues("aether.tool-screening.default-mode=strip")
+        runner.withPropertyValues("aether.tool-screening.default-mode=quarantine")
                 .run(context -> assertThat(context).hasFailed());
     }
 }

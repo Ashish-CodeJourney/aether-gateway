@@ -159,6 +159,7 @@ public class ChatCompletionController {
     private static final String AB_ARM_HEADER = "X-Aether-AB-Arm";
     private static final String TRIMMED_BYTES_HEADER = "X-Aether-Trimmed-Bytes";
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
+    private static final String TOOL_RESULT_STRIPPED_HEADER = "X-Aether-Tool-Result-Stripped";
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
     private static final String OPTIMISATIONS_HEADER = "X-Aether-Optimisations";
@@ -397,6 +398,7 @@ public class ChatCompletionController {
         AtomicReference<RouteSelection> resolvedSelection = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
+        AtomicReference<String> strippedToolRules = new AtomicReference<>();
         AtomicReference<String> policyDryRunRule = new AtomicReference<>();
         // Issue #113: the optimisation steps applied to this request, kept for the response header (and request receipts).
         AtomicReference<OptimisedRequest> optimisations = new AtomicReference<>();
@@ -457,8 +459,14 @@ public class ChatCompletionController {
                                 if (toolScreening instanceof ToolResultScreening.Flagged flagged) {
                                     flaggedToolRules.set(String.join(",", new java.util.TreeSet<>(flagged.detections().keySet())));
                                 }
+                                if (toolScreening instanceof ToolResultScreening.Stripped stripped) {
+                                    strippedToolRules.set(String.join(",", new java.util.TreeSet<>(stripped.detections().keySet())));
+                                }
+                                ChatCompletionRequest screenedRequest = toolScreening instanceof ToolResultScreening.Stripped stripped
+                                        ? stripped.request()
+                                        : domainRequest;
                                 return Mono
-                                    .fromCallable(() -> screenForPii(quotaOutcome, domainRequest))
+                                    .fromCallable(() -> screenForPii(quotaOutcome, screenedRequest))
                                     .subscribeOn(virtualThreadScheduler)
                                     .flatMap(screening -> switch (screening) {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
@@ -480,6 +488,7 @@ public class ChatCompletionController {
                 .map(response -> attachAbArmHeader(response, resolvedSelection.get()))
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
+                .map(response -> attachHeader(response, TOOL_RESULT_STRIPPED_HEADER, strippedToolRules.get()))
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))

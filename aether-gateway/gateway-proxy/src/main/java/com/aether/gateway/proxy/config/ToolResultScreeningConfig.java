@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Issue #31: {@code aether.tool-screening.default-mode} (off | flag | block) applies to
+ * Issue #31: {@code aether.tool-screening.default-mode} (off | flag | strip | block) applies to
  * every key; {@code aether.tool-screening.keys.<key-id>} overrides it for one key.
  */
 @Configuration(proxyBeanMethods = false)
