@@ -637,7 +637,7 @@ Not yet available (issue #29): shadow traffic to a candidate chain, A/B between 
 
 ## Payload limits for long agent conversations
 
-Agent conversations grow with every tool result and screenshot they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions` (`PUT /admin/api-keys/{id}/payload-limits`):
+Agent conversations grow with every tool result and screenshot they carry back. Per API key, an operator can bound them on `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, which share one pipeline (`PUT /admin/api-keys/{id}/payload-limits`). `POST /v1/embeddings` carries no conversation and is not covered:
 
 ```json
 {"max_tool_result_bytes": 65536, "max_image_bytes": 2000000, "max_messages": 60, "action": "trim", "keep_recent_turns": 3}
@@ -647,7 +647,7 @@ Agent conversations grow with every tool result and screenshot they carry back. 
 |---|---|
 | `max_tool_result_bytes` | Largest single tool result (`role: "tool"` message content, in UTF-8 bytes). Omit or `null` for no limit |
 | `max_image_bytes` | Most decoded bytes of inline images (base64 `image_url` data URLs) across the whole request. Images given by URL and PDF documents do not count. Omit or `null` for no limit |
-| `max_messages` | Most messages one request may carry, at most the gateway-wide ceiling of 100. Omit or `null` for no per-key limit |
+| `max_messages` | Most messages one request may carry. May be above 100, up to the gateway-wide hard ceiling `aether.payload-limits.hard-max-messages` (default 1000). Omit or `null` for the standard ceiling of 100 |
 | `action` | `reject` (default) or `trim` |
 | `keep_recent_turns` | In `trim` mode, how many of the most recent user turns keep their tool results and images intact (default `0`: trim them all) |
 
@@ -666,7 +666,7 @@ aether:
       keep-recent-turns: 0
 ```
 
-(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. `max_messages` can only lower the fixed gateway-wide ceiling of 100 messages, which every request is held to before any key is looked up. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
+(or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. A key or default with no `max_messages` (and anonymous traffic) is held to 100 messages. No key goes above `aether.payload-limits.hard-max-messages` (default `1000`), whatever is stored for it. A request over its message ceiling gets `413` `too_many_messages`. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
 
 ## Per-key IP allowlists
 

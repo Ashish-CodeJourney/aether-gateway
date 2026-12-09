@@ -20,6 +20,9 @@ public record PayloadLimits(Integer maxToolResultBytes, Integer maxMessages, Ove
 
     public enum OverLimitAction { REJECT, TRIM }
 
+    /** F9.4: the message ceiling for a key that sets no {@code maxMessages} of its own. */
+    public static final int DEFAULT_MAX_MESSAGES = 100;
+
     public static final PayloadLimits NONE = new PayloadLimits(null, null, OverLimitAction.REJECT, 0);
 
     public PayloadLimits(Integer maxToolResultBytes, Integer maxMessages, OverLimitAction action, int keepRecentTurns) {
@@ -50,10 +53,19 @@ public record PayloadLimits(Integer maxToolResultBytes, Integer maxMessages, Ove
         return "[image trimmed by gateway: " + originalBytes + " bytes]";
     }
 
+    /** These limits with the message limit (or the default of 100 when unset) lowered to {@code hardMaxMessages}. */
+    public PayloadLimits cappedAt(int hardMaxMessages) {
+        return new PayloadLimits(maxToolResultBytes, Math.min(effectiveMaxMessages(), hardMaxMessages), action, keepRecentTurns, maxImageBytes);
+    }
+
+    private int effectiveMaxMessages() {
+        return maxMessages == null ? DEFAULT_MAX_MESSAGES : maxMessages;
+    }
+
     public PayloadOutcome apply(ChatCompletionRequest request) {
-        if (maxMessages != null && request.messages().size() > maxMessages) {
+        if (request.messages().size() > effectiveMaxMessages()) {
             return new PayloadOutcome.Exceeded("too_many_messages",
-                    "messages must not exceed " + maxMessages + " for this API key (got " + request.messages().size() + ")");
+                    "messages must not exceed " + effectiveMaxMessages() + " for this API key (got " + request.messages().size() + ")");
         }
         PayloadOutcome.Within trimmed = action == OverLimitAction.TRIM ? trim(request) : new PayloadOutcome.Within(request, 0);
         Optional<PayloadOutcome> overLimit = oversizedToolResult(trimmed.request())
