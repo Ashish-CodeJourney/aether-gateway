@@ -23,5 +23,7 @@ public record RequestLogEntryDto(
         Instant createdAt,
         String tier,
         String tierClassified,
-        String abArm) {
+        String abArm,
+        String customerId,
+        String featureId) {
 }
