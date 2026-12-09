@@ -265,7 +265,7 @@ class BatchControllerTest {
         Map<String, ApiKeyContext> keys = Map.of(
                 RAW_KEY, new ApiKeyContext(KEY_ID, null, null, null),
                 OTHER_RAW_KEY, new ApiKeyContext(OTHER_KEY_ID, null, null, null),
-                SMALL_RAW_KEY, new ApiKeyContext(SMALL_KEY_ID, null, 150L, null));
+                SMALL_RAW_KEY, new ApiKeyContext(SMALL_KEY_ID, null, null, 150L));
         var pricing = new ModelPricing("openai", "gpt-4o-mini", new BigDecimal("1.00"), new BigDecimal("2.00"));
         var controller = new BatchController(
                 raw -> Optional.ofNullable(keys.get(raw)), routing, new InMemoryBatchStore(),
