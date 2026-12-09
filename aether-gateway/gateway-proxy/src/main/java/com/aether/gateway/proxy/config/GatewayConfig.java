@@ -164,8 +164,24 @@ public class GatewayConfig {
 
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
-            @Value("${aether.routing.config-path}") String routingConfigPath) {
-        return new RoutingPolicyRepository(Path.of(routingConfigPath), this::buildProviderAdapter);
+            @Value("${aether.routing.config-path}") String routingConfigPath,
+            com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault) {
+        return new RoutingPolicyRepository(Path.of(routingConfigPath),
+                providerConfig -> buildProviderAdapter(providerConfig, providerCredentialVault));
+    }
+
+    // Issue #115: a provider naming credentialsRef reads its key from the
+    // encrypted vault on every call, so a rotation applies to the next
+    // request; every other provider keeps reading its env var once.
+    private ProviderAdapter buildProviderAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig,
+                                                 com.aether.gateway.core.domain.credentials.ProviderCredentialVault vault) {
+        if (providerConfig.credentialsRef() == null) {
+            String envKey = providerConfig.apiKeyEnvVar() != null ? System.getenv(providerConfig.apiKeyEnvVar()) : null;
+            return buildProviderAdapter(providerConfig, envKey);
+        }
+        return new com.aether.gateway.router.credentials.StoredCredentialProviderAdapter(
+                providerConfig.name(), providerConfig.credentialsRef(), vault::reveal,
+                apiKey -> buildProviderAdapter(providerConfig, apiKey));
     }
 
     /**
@@ -177,8 +193,7 @@ public class GatewayConfig {
      * chain allowed to read it - never logged, never passed through
      * anything that serialises config back out (F9.2).
      */
-    private ProviderAdapter buildProviderAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig) {
-        String apiKey = providerConfig.apiKeyEnvVar() != null ? System.getenv(providerConfig.apiKeyEnvVar()) : null;
+    private ProviderAdapter buildProviderAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig, String apiKey) {
         return switch (providerConfig.type()) {
             case "echo" -> new EchoProviderAdapter(providerConfig.name());
             case "ollama" -> new OllamaAdapter(

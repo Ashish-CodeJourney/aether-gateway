@@ -732,6 +732,31 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
 | `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
+| `POST /admin/provider-credentials` · `GET /admin/provider-credentials` · `PUT /admin/provider-credentials/{name}` · `DELETE /admin/provider-credentials/{name}` · `POST /admin/provider-credentials/re-encrypt` | Create (`{"name", "secret"}`, 201, 409 if the name exists), list, rotate (`{"secret"}`) and delete encrypted provider credentials, and re-encrypt every row under the current master key. Responses carry `name`, `keyId`, `createdAt` and `updatedAt` only; the secret is never returned. 503 when no master key is configured. See [stored provider credentials](#stored-provider-credentials) |
+
+## Stored provider credentials
+
+Provider API keys can live in the gateway's database instead of environment variables, so adding or rotating one needs no redeploy. Set `AETHER_CREDENTIALS_MASTER_KEY` (see [configuration](/docs/configuration/#provider-credentials)), store a key, and reference it from `routing.yaml` with `credentialsRef` in place of `apiKeyEnvVar`:
+
+```bash
+curl -X POST localhost:8080/admin/provider-credentials -H "X-Aether-Admin-Key: $ADMIN_KEY" \
+  -H 'Content-Type: application/json' -d '{"name": "team-a-openai", "secret": "sk-..."}'
+```
+
+```yaml
+providers:
+  openai-team-a:
+    type: openai
+    credentialsRef: team-a-openai
+```
+
+- **Encryption**: AES-256-GCM with a random 96-bit nonce per write. The row stores the master key id, nonce and ciphertext only, and the credential name is bound in as associated data, so a ciphertext copied onto another row does not decrypt. Postgres (full mode) and SQLite (lite mode with `AETHER_LITE_DATA_DIR`) hold no plaintext; lite mode without a data directory keeps the ciphertext in memory.
+- **Rotation**: `PUT /admin/provider-credentials/{name}` takes effect on the next request with no restart. The key is decrypted in memory when the upstream call is built and is never logged or returned.
+- **Providers**: every provider that authenticates with one API key can use `credentialsRef`: `openai`, `openai-compatible`, the OpenAI-compatible presets, `anthropic`, `gemini` and `ollama`. `bedrock`, `bedrock-converse` and `vertex` use [cloud credentials](#cloud-credentials-for-bedrock-and-vertex) and refuse `credentialsRef` at load, as does a provider that sets both `credentialsRef` and `apiKeyEnvVar`. A call through a provider whose referenced credential does not exist fails over like any other provider error.
+- **Master-key rotation**: set the new key as `AETHER_CREDENTIALS_MASTER_KEY` with a new `AETHER_CREDENTIALS_MASTER_KEY_ID`, list the old one in `AETHER_CREDENTIALS_RETIRED_MASTER_KEYS` as `id:base64`, restart, then call `POST /admin/provider-credentials/re-encrypt`. Once it reports the rows moved, drop the retired key.
+- **Not yet**: per-API-key "bring your own provider key" mapping, KMS-backed master keys, and scrubbing key-shaped strings from logs are planned follow-ups to issue #115.
+
+See ADR-020 for the design.
 
 
 ## MCP gateway
