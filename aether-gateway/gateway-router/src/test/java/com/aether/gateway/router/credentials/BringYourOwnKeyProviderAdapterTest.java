@@ -1,0 +1,100 @@
+package com.aether.gateway.router.credentials;
+
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.EmbeddingOutcome;
+import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestAttribution;
+import com.aether.gateway.core.port.ProviderAdapter;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.Flow;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class BringYourOwnKeyProviderAdapterTest {
+
+    private static ChatCompletionRequest requestFrom(String apiKeyId) {
+        return new ChatCompletionRequest("m", List.of(new ChatMessage("user", "hi")), false)
+                .withAttribution(RequestAttribution.NONE.forApiKey(apiKeyId));
+    }
+
+    private record KeyedAdapter(String providerName, String apiKey, List<String> keysUsed) implements ProviderAdapter {
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            keysUsed.add(apiKey);
+            return null;
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            keysUsed.add(apiKey);
+            return null;
+        }
+
+        @Override
+        public EmbeddingOutcome embed(EmbeddingRequest request) {
+            keysUsed.add(apiKey);
+            return null;
+        }
+    }
+
+    private final List<String> keysUsed = new ArrayList<>();
+    private final Map<String, String> secrets = new java.util.HashMap<>(Map.of("team-a-openai", "sk-team-a"));
+    private final Map<String, String> mapping = Map.of("key-a", "team-a-openai", "key-gone", "deleted-credential");
+
+    private BringYourOwnKeyProviderAdapter adapter() {
+        return new BringYourOwnKeyProviderAdapter(new KeyedAdapter("openai-main", "sk-gateway", keysUsed),
+                (apiKeyId, provider) -> "openai-main".equals(provider) ? Optional.ofNullable(mapping.get(apiKeyId)) : Optional.empty(),
+                name -> Optional.ofNullable(secrets.get(name)),
+                key -> new KeyedAdapter("openai-main", key, keysUsed));
+    }
+
+    @Test
+    void aKeyWithAMappingCallsUpstreamWithItsOwnProviderKey() {
+        BringYourOwnKeyProviderAdapter adapter = adapter();
+
+        adapter.invoke(requestFrom("key-a"));
+        adapter.invokeStreaming(requestFrom("key-a"));
+        adapter.embed(new EmbeddingRequest("m", List.of("x"), null).forApiKey("key-a"));
+
+        assertThat(adapter.providerName()).isEqualTo("openai-main");
+        assertThat(keysUsed).containsExactly("sk-team-a", "sk-team-a", "sk-team-a");
+    }
+
+    @Test
+    void aKeyWithoutAMappingAndAnAnonymousCallUseTheProvidersOwnKey() {
+        BringYourOwnKeyProviderAdapter adapter = adapter();
+
+        adapter.invoke(requestFrom("key-b"));
+        adapter.invoke(requestFrom(null));
+        adapter.embed(new EmbeddingRequest("m", List.of("x"), null));
+
+        assertThat(keysUsed).containsExactly("sk-gateway", "sk-gateway", "sk-gateway");
+    }
+
+    @Test
+    void rotatingTheMappedCredentialAppliesOnTheNextCall() {
+        BringYourOwnKeyProviderAdapter adapter = adapter();
+        adapter.invoke(requestFrom("key-a"));
+
+        secrets.put("team-a-openai", "sk-team-a-rotated");
+        adapter.invoke(requestFrom("key-a"));
+
+        assertThat(keysUsed).containsExactly("sk-team-a", "sk-team-a-rotated");
+    }
+
+    @Test
+    void aMappingToAMissingCredentialFailsTheCallRatherThanSilentlyUsingTheGatewaysKey() {
+        assertThatThrownBy(() -> adapter().invoke(requestFrom("key-gone")))
+                .isInstanceOf(ProviderCredentialUnavailableException.class)
+                .hasMessageNotContaining("sk-");
+        assertThat(keysUsed).isEmpty();
+    }
+}
