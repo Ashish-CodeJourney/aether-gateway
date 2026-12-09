@@ -43,6 +43,9 @@ import com.aether.gateway.core.domain.injection.InjectionMode;
 import com.aether.gateway.core.domain.injection.ToolResultScreener;
 import com.aether.gateway.core.domain.injection.ToolResultScreening;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
+import com.aether.gateway.core.domain.optimise.OptimisationSettings;
+import com.aether.gateway.core.domain.optimise.OptimisedRequest;
+import com.aether.gateway.core.domain.optimise.PromptOptimiser;
 import com.aether.gateway.core.port.PromptInjectionDetectorPort;
 import com.aether.gateway.core.domain.policy.PolicyDecision;
 import com.aether.gateway.core.domain.policy.PolicyRequest;
@@ -143,6 +146,7 @@ public class ChatCompletionController {
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
+    private static final String OPTIMISATIONS_HEADER = "X-Aether-Optimisations";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -173,6 +177,7 @@ public class ChatCompletionController {
     private final AuditExportPort auditExport;
     private final PayloadLimitsPort payloadLimitsPort;
     private PolicyPort policies = PolicyPort.NONE;
+    private final PromptOptimiser optimiser = new PromptOptimiser(new JsonToolSchemaCompactor());
     private AttachmentLimit attachmentLimit = new AttachmentLimit(AttachmentLimit.DEFAULT_MAX_BYTES);
     private ToolResultPolicyLookupPort toolResultPolicy = ToolResultPolicyLookupPort.OFF;
     private PromptInjectionDetectorPort injectionDetector = new HeuristicInjectionDetector();
@@ -351,6 +356,8 @@ public class ChatCompletionController {
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
         AtomicReference<String> policyDryRunRule = new AtomicReference<>();
+        // Issue #113: the optimisation steps applied to this request, kept for the response header (and request receipts).
+        AtomicReference<OptimisedRequest> optimisations = new AtomicReference<>();
         return Mono.fromCallable(() -> resolveMessages(promptReferenceHeader, requestDto, resolvedPromptVersion))
                 .subscribeOn(virtualThreadScheduler)
                 .flatMap(effectiveDto -> {
@@ -402,11 +409,14 @@ public class ChatCompletionController {
                                     .flatMap(screening -> switch (screening) {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
                                                 Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
-                                        case PiiScreening.Passed<ChatCompletionRequest> passed -> Mono
-                                                .fromCallable(() -> checkCache(quotaOutcome, passed.request(), noCachePresent, routeCache, cacheMatching)
+                                        case PiiScreening.Passed<ChatCompletionRequest> passed -> {
+                                            ChatCompletionRequest optimised = optimise(passed.request(), optimisations);
+                                            yield Mono
+                                                .fromCallable(() -> checkCache(quotaOutcome, optimised, noCachePresent, routeCache, cacheMatching)
                                                         .withTier(tiering))
                                                 .subscribeOn(virtualThreadScheduler)
-                                                .flatMap(cacheLookup -> dispatch(quotaOutcome, passed.request(), cacheLookup, requestStartNanos, passed.vault()));
+                                                .flatMap(cacheLookup -> dispatch(quotaOutcome, optimised, cacheLookup, requestStartNanos, passed.vault()));
+                                        }
                                     });
                             });
                 })
@@ -416,6 +426,8 @@ public class ChatCompletionController {
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
+                .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
+                        Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidSessionIdException.class,
@@ -792,6 +804,17 @@ public class ChatCompletionController {
         var builder = ResponseEntity.status(HttpStatus.BAD_REQUEST);
         quotaHeader(builder, proceed.allowed());
         return builder.body((Object) body);
+    }
+
+    /** Issue #113: applies the route's opt-in optimisations after PII screening and payload limits, before the cache key. */
+    private ChatCompletionRequest optimise(ChatCompletionRequest request, AtomicReference<OptimisedRequest> optimisations) {
+        OptimisationSettings settings = routingSource.routeFor(request.model())
+                .map(RouteConfig::optimise)
+                .orElse(OptimisationSettings.OFF);
+        OptimisedRequest result = optimiser.optimise(request, settings);
+        result.applied().forEach(step -> metricsPort.recordOptimisation(step.step(), step.tokensSaved()));
+        optimisations.set(result);
+        return result.request();
     }
 
     private RouteCacheConfig routeCacheFor(ChatCompletionRequest domainRequest) {

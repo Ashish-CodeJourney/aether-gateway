@@ -2,6 +2,7 @@ package com.aether.gateway.router.routing;
 
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.RouteCacheConfig;
+import com.aether.gateway.core.domain.optimise.OptimisationSettings;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbPolicy;
@@ -24,6 +25,10 @@ import java.util.OptionalDouble;
  * the actual file and calling this.
  */
 public class RoutingYamlParser {
+
+    /** Issue #113: the tool-definition size above which {@code compact_tool_schemas: true} strips schema annotations. */
+    public static final int DEFAULT_COMPACT_TOOL_SCHEMAS_ABOVE_BYTES = 2048;
+    private static final List<String> OPTIMISE_STEPS = List.of("output_cap", "whitespace", "dedupe_system", "compact_tool_schemas");
 
     @SuppressWarnings("unchecked")
     public LoadedRoutingConfig parse(String yamlText) {
@@ -77,7 +82,30 @@ public class RoutingYamlParser {
                         (Integer) m.get("weight")))
                 .toList();
         RouteCacheConfig cacheConfig = parseCacheConfig((Map<String, Object>) routeMap.get("cache"));
-        return new RouteConfig(alias, chain, cacheConfig);
+        return new RouteConfig(alias, chain, cacheConfig)
+                .withOptimise(parseOptimise(alias, (Map<String, Object>) routeMap.get("optimise")));
+    }
+
+    /** Issue #113: a route's optional {@code optimise:} block; absent, or any step left out, means off. */
+    private static OptimisationSettings parseOptimise(String alias, Map<String, Object> raw) {
+        if (raw == null) {
+            return OptimisationSettings.OFF;
+        }
+        raw.keySet().stream().filter(step -> !OPTIMISE_STEPS.contains(step)).findFirst().ifPresent(step -> {
+            throw new IllegalArgumentException("Route '" + alias + "' has unknown optimise step '" + step
+                    + "' (expected one of " + OPTIMISE_STEPS + ")");
+        });
+        Object compact = raw.get("compact_tool_schemas");
+        Integer compactAbove = switch (compact) {
+            case null -> null;
+            case Boolean enabled -> enabled ? DEFAULT_COMPACT_TOOL_SCHEMAS_ABOVE_BYTES : null;
+            case Number bytes -> bytes.intValue();
+            default -> throw new IllegalArgumentException(
+                    "Route '" + alias + "' optimise.compact_tool_schemas must be true, false or a size in bytes");
+        };
+        Number outputCap = (Number) raw.get("output_cap");
+        return new OptimisationSettings(outputCap == null ? null : outputCap.intValue(),
+                Boolean.TRUE.equals(raw.get("whitespace")), Boolean.TRUE.equals(raw.get("dedupe_system")), compactAbove);
     }
 
     /** Issue #28: {@code strategy: tiered} with {@code tiers: {cheap, strong}}, optional {@code mode} and {@code classifier}. */
