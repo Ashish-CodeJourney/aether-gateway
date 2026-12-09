@@ -2,6 +2,7 @@ package com.aether.gateway.router.routing;
 
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.RouteCacheConfig;
+import com.aether.gateway.core.domain.canary.CanaryMode;
 import com.aether.gateway.core.domain.optimise.OptimisationSettings;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.experiment.AbArm;
@@ -89,7 +90,23 @@ public class RoutingYamlParser {
                 .toList();
         RouteCacheConfig cacheConfig = parseCacheConfig((Map<String, Object>) routeMap.get("cache"));
         return new RouteConfig(alias, chain, cacheConfig)
-                .withOptimise(parseOptimise(alias, (Map<String, Object>) routeMap.get("optimise")));
+                .withOptimise(parseOptimise(alias, (Map<String, Object>) routeMap.get("optimise")))
+                .withCanary(parseCanary(alias, routeMap.get("canary")));
+    }
+
+    /** Issue #114: {@code canary: off|flag|block}; YAML reads a bare {@code on}/{@code off} as a boolean, so true means flag. */
+    private static CanaryMode parseCanary(String alias, Object raw) {
+        return switch (raw) {
+            case null -> CanaryMode.OFF;
+            case Boolean enabled -> enabled ? CanaryMode.FLAG : CanaryMode.OFF;
+            default -> {
+                try {
+                    yield CanaryMode.parse(String.valueOf(raw));
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("Route '" + alias + "': " + e.getMessage(), e);
+                }
+            }
+        };
     }
 
     /** Issue #113: a route's optional {@code optimise:} block; absent, or any step left out, means off. */
