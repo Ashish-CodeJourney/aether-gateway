@@ -136,7 +136,7 @@ class VertexBatchClientTest {
                 """));
         server.enqueue(new MockResponse().setResponseCode(200).setBody("""
                 {"key": "a", "request": {}, "status": "", "response": {"candidates": [{"content": {"role": "model", "parts": [{"text": "hello"}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2}}}
-                {"key": "b", "request": {}, "status": "Bad Request: invalid"}
+                {"key": "b", "request": {}, "status": "Bad Request: invalid", "response": {}}
                 """));
 
         BatchResults results = batches.results("gs://acme-batches/aether-batches/x/output/prediction-model-1");
@@ -151,6 +151,25 @@ class VertexBatchClientTest {
         assertThat(results.outcomes().get(1).message()).isEqualTo("Bad Request: invalid");
         assertThat(results.inputTokens()).isEqualTo(5);
         assertThat(results.outputTokens()).isEqualTo(2);
+    }
+
+    @Test
+    void aClaudeRowWhoseStatusCarriesAnErrorFailsWithThatError() {
+        var batches = batches(VertexPublisher.ANTHROPIC);
+        server.enqueue(json(200, """
+                {"items": [{"name": "aether-batches/x/output/prediction-model-1/predictions.jsonl"}]}
+                """));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("""
+                {"custom_id": "a", "request": {}, "status": "", "response": {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-haiku-4-5", "content": [{"type": "text", "text": "hi"}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 1}}}
+                {"custom_id": "b", "request": {}, "status": "Bad Request: prompt is too long", "response": {}}
+                """));
+
+        BatchResults results = batches.results("gs://acme-batches/aether-batches/x/output/prediction-model-1");
+
+        assertThat(results.outcomes()).extracting(BatchOutcome::customId).containsExactly("a", "b");
+        assertThat(results.outcomes().getFirst().succeeded()).isTrue();
+        assertThat(results.outcomes().get(1).succeeded()).isFalse();
+        assertThat(results.outcomes().get(1).message()).isEqualTo("Bad Request: prompt is too long");
     }
 
     @Test
