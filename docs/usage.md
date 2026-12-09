@@ -401,6 +401,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Tier-Savings-USD` | Present only on a tiered route's non-streamed provider response: the estimated USD saved against always using the strong tier (`0` when the strong tier served it) |
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
+| `X-Aether-Canary-Leak` | `true` when a non-streamed response revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
 | `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful completions only |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
@@ -786,6 +787,31 @@ Where it runs: after prompt resolution, tier routing, [payload limits](#payload-
 
 Not yet available: a `strip` mode, a model-based classifier (the detector sits behind `PromptInjectionDetectorPort`, so one can be added) with a latency budget, per-key policy through the admin API, and detections in the session timeline.
 
+## Canary tokens (system prompt leakage)
+
+A leaked system prompt is a common injection outcome (OWASP LLM07). A route can set `canary:` so the gateway notices when a response reveals the system prompt:
+
+```yaml
+routes:
+  - alias: support-bot
+    chain:
+      - { provider: openai, model: gpt-4o-mini }
+    canary: block        # off (default), flag or block; a bare `on` means flag
+```
+
+With `canary: flag` or `block`, every request the gateway sends to a provider on that route carries a fresh random marker, an HTML comment such as `<!-- aether-canary-3f9c... -->`, at the start of the system prompt (a system message holding only the marker is added when the request has none). The marker lives only in memory for that request. It is added after the cache key is computed and only to the copy of the request sent to the provider, so it is never part of a cache key, and it is stripped from a response before that response is cached. With `canary: off` (or no `canary:` key) the system prompt is forwarded unchanged.
+
+The response text is scanned for the marker's random token, so a leak is caught even when the model drops the comment syntax. Streams are scanned incrementally with a small carry-over window, so a token split across chunks is still found.
+
+| Mode | Non-streamed response that reveals the marker | Streamed response that reveals the marker |
+|---|---|---|
+| `flag` | Returned with the token stripped; `X-Aether-Canary-Leak: true` | Streamed on (headers are already sent, so there is no header) |
+| `block` | Replaced by `502 canary_leak`, with `X-Aether-Canary-Leak: true`; nothing is cached | The chunk that completes the token is not sent; the stream ends with an `error` data event (`code: canary_leak`) and no `[DONE]`; nothing is cached |
+
+Either way the leak is counted in `aether_gateway_canary_leaks_total{route,action}` and the request log records error code `canary_leak` (status `BLOCKED` in block mode). Provider tokens spent on a blocked response are still charged and logged. It is provider-neutral: the marker is added before the request reaches any adapter, so every provider sees the same system prompt.
+
+Not yet available: a per-key setting (canaries are per route), scanning tool-call arguments and reasoning output (only response text is scanned), and stripping the token from a flagged stream as it is sent (pieces of it reach the client; the cached copy is stripped).
+
 ## Policy rules
 
 Organisation-wide rules live in one file, `policies.yaml` (path from `POLICIES_CONFIG_PATH`, default `policies.yaml` in the working directory; a missing file means no rules). Edit it and `POST /admin/policies/reload`; no restart is needed. A file with an unknown field, action or mode, a duplicate rule `id`, or a `deny` rule without a `reason` is rejected with 400 and the previous rules stay in force.
@@ -861,6 +887,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
