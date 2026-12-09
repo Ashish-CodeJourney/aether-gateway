@@ -15,3 +15,12 @@ Feature: Encrypted provider credentials
     Then the credential response has status 200 and does not contain "sk-acceptance-secret-333"
     When an operator deletes provider credential "team-b-groq"
     Then the credential response has status 204 and does not contain "sk-acceptance-secret"
+
+  @m16 @provider-credentials
+  Scenario: An API key brings its own stored provider credential
+    Given an operator has stored provider credential "team-c-openai" with secret "sk-acceptance-secret-444"
+    And an API key for team C
+    When an operator maps team C's key to provider credential "team-c-openai" for provider "mock"
+    Then the credential response has status 200 and does not contain "sk-acceptance-secret-444"
+    When an operator maps team C's key to provider credential "no-such-credential" for provider "mock"
+    Then the credential response has status 400 and does not contain "sk-acceptance-secret"
