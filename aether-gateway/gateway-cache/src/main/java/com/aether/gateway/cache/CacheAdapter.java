@@ -95,7 +95,7 @@ public class CacheAdapter implements CachePort {
     private CacheDecision semanticLookup(String namespace, ChatCompletionRequest request, double similarityThreshold) {
         String candidateText = canonicalPromptText(request);
         float[] embedding = embeddingGenerator.embed(candidateText);
-        Set<String> candidateFingerprint = EntityNumericGuard.fingerprint(candidateText);
+        Set<String> candidateFingerprint = fingerprint(request, candidateText);
 
         List<CacheEntryRow> candidates = pgStore.findNearest(namespace, embedding, CANDIDATE_LIMIT);
         for (CacheEntryRow candidate : candidates) {
@@ -119,7 +119,7 @@ public class CacheAdapter implements CachePort {
             // Exact-only entries carry no embedding, which also keeps them
             // out of every semantic search (findNearest skips NULLs).
             float[] embedding = matching instanceof CacheMatching.Semantic ? embeddingGenerator.embed(candidateText) : null;
-            String fingerprint = String.join(",", new TreeSet<>(EntityNumericGuard.fingerprint(candidateText)));
+            String fingerprint = String.join(",", new TreeSet<>(fingerprint(request, candidateText)));
             Instant expiresAt = Instant.now().plus(ttl);
 
             pgStore.insert(namespace, exactHash, embedding, candidateText, responseBodyJson, request.model(), fingerprint, expiresAt);
@@ -163,9 +163,14 @@ public class CacheAdapter implements CachePort {
      * sentence for that same detection in multi-message conversations.
      */
     private String canonicalPromptText(ChatCompletionRequest request) {
-        return request.messages().stream()
-                .map(ChatMessage::content)
-                .collect(Collectors.joining(". "));
+        return CacheKey.semanticText(request);
+    }
+
+    /** Issue #112: a templated entry's fingerprint also names its template and version, so no semantic hit crosses them. */
+    private static Set<String> fingerprint(ChatCompletionRequest request, String candidateText) {
+        Set<String> fingerprint = new HashSet<>(EntityNumericGuard.fingerprint(candidateText));
+        CacheKey.templateToken(request).ifPresent(fingerprint::add);
+        return fingerprint;
     }
 
     private Set<String> parseFingerprint(String stored) {

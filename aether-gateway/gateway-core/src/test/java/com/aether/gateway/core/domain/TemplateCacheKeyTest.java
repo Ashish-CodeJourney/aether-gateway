@@ -89,7 +89,19 @@ class TemplateCacheKeyTest {
     void semanticTextOfARegisteredPromptIsOnlyItsVariables() {
         var request = registered("support", 3, Map.of("order", "42", "name", "Ann"));
 
-        assertThat(CacheKey.semanticText(request)).isEqualTo("name: Ann. order: 42");
+        assertThat(CacheKey.semanticText(request)).isEqualTo("name. Ann. order. 42");
+    }
+
+    @Test
+    void slotTokensBindEachVariablesFactsToItsSlot() {
+        var forward = registered("trip", 1, Map.of("from", "Paris", "to", "London"));
+        var swapped = registered("trip", 1, Map.of("from", "London", "to", "Paris"));
+        var paraphrased = registered("trip", 1, Map.of("from", "the city of Paris", "to", "London"));
+
+        assertThat(CacheKey.slotTokens(forward)).isNotEqualTo(CacheKey.slotTokens(swapped));
+        assertThat(CacheKey.slotTokens(forward)).isEqualTo(CacheKey.slotTokens(paraphrased));
+        assertThat(CacheKey.slotTokens(forward)).noneMatch(token -> token.contains(","));
+        assertThat(CacheKey.slotTokens(rendered("a", "b"))).isEmpty();
     }
 
     @Test
