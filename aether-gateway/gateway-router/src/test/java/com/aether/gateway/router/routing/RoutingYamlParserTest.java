@@ -387,6 +387,29 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void parsesABedrockProvidersBatchStorageAndRole() {
+        String yaml = """
+                providers:
+                  bedrock-batch:
+                    type: bedrock-converse
+                    region: us-east-1
+                    batchStorageUri: s3://batch-bucket/aether
+                    batchRoleArn: arn:aws:iam::123456789012:role/BatchRole
+                  bedrock-plain:
+                    type: bedrock
+                    region: us-east-1
+                routes: []
+                """;
+
+        var providers = parser.parse(yaml).providers();
+
+        assertThat(providers.get("bedrock-batch").cloud().batchStorageUri()).isEqualTo("s3://batch-bucket/aether");
+        assertThat(providers.get("bedrock-batch").cloud().batchRoleArn()).isEqualTo("arn:aws:iam::123456789012:role/BatchRole");
+        assertThat(providers.get("bedrock-plain").cloud().batchStorageUri()).isNull();
+        assertThat(providers.get("bedrock-plain").cloud().batchRoleArn()).isNull();
+    }
+
+    @Test
     void defaultsBedrockCredentialEnvVarNamesToTheStandardAwsOnes() {
         String yaml = """
                 providers:
