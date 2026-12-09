@@ -56,6 +56,15 @@ public class RequestAdmission {
         this.allowAnonymous = allowAnonymous;
     }
 
+
+    private com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor;
+
+    /** Issue #116: optional; without it no key is ever paused for a spend spike. */
+    @Autowired(required = false)
+    public void setSpendAnomalyMonitor(com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor) {
+        this.spendAnomalyMonitor = spendAnomalyMonitor;
+    }
+
     @Autowired(required = false)
     public void setMetrics(MetricsPort metrics) {
         this.metrics = metrics;
@@ -72,9 +81,7 @@ public class RequestAdmission {
         }
         String rawKey = authorization.startsWith("Bearer ") ? authorization.substring(7) : authorization;
         return apiKeyLookupPort.findByRawKey(rawKey)
-                .map(key -> ipAllowlist.find(key.keyId()).permits(clientIp)
-                        ? reserve(key, estimatedTokens)
-                        : refuseKey(403, "ip_not_allowed", "This API key may not be used from address " + clientIp))
+                .map(key -> admitKey(key, clientIp, estimatedTokens))
                 .orElseGet(() -> anonymous(clientIp));
     }
 
@@ -84,6 +91,16 @@ public class RequestAdmission {
             quotaPort.reconcile(admitted.key().keyId(), admitted.allowed().requestId(), actualTokens);
             quotaPort.releaseConcurrencySlot(admitted.key().keyId(), admitted.allowed().requestId());
         }
+    }
+
+    private Admission admitKey(ApiKeyContext key, String clientIp, long estimatedTokens) {
+        if (!ipAllowlist.find(key.keyId()).permits(clientIp)) {
+            return refuseKey(403, "ip_not_allowed", "This API key may not be used from address " + clientIp);
+        }
+        if (spendAnomalyMonitor != null && spendAnomalyMonitor.isPaused(key.keyId())) {
+            return refuseKey(429, "key_paused_anomaly", "This API key is paused after a spend anomaly; an operator must unpause it.");
+        }
+        return reserve(key, estimatedTokens);
     }
 
     private Admission refuseKey(int status, String code, String detail) {

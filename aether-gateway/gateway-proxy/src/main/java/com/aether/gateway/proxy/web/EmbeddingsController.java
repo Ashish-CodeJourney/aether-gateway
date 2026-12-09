@@ -207,6 +207,7 @@ public class EmbeddingsController {
             case "unauthenticated" -> "UNAUTHENTICATED";
             case "ip_rate_limited" -> "IP_RATE_LIMITED";
             case "ip_not_allowed" -> "IP_NOT_ALLOWED";
+            case "key_paused_anomaly" -> "KEY_PAUSED_ANOMALY";
             default -> "QUOTA_EXCEEDED";
         };
     }
@@ -241,6 +242,9 @@ public class EmbeddingsController {
                 (int) outcome.inputTokens(), 0, outcome.costUsd(), BigDecimal.ZERO, totalMs, totalMs,
                 outcome.attempts(), outcome.failoverChain(), outcome.status(), outcome.errorCode(), Instant.now());
         requestLogPort.log(entry);
+        if (key != null && spendAnomalyMonitor != null) {
+            spendAnomalyMonitor.record(key.keyId(), outcome.costUsd());
+        }
         auditExport.export(entry, RequestContent.NONE);
         metricsPort.recordRequest(new RequestMetrics(
                 outcome.provider(), outcome.model(), request.model(), key != null ? key.keyId() : ANONYMOUS_TAG,
@@ -249,6 +253,14 @@ public class EmbeddingsController {
                 "embeddings", outcome.provider(), request.model(), outcome.provider() != null ? outcome.model() : null,
                 outcome.inputTokens(), 0, List.of(), null, null, outcome.costUsd(), NO_CACHE,
                 outcome.attempts(), outcome.failoverChain(), outcome.status(), totalMs, null, null));
+    }
+
+    private com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor;
+
+    /** Issue #116: optional; without it no key is ever paused for a spend spike. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSpendAnomalyMonitor(com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor) {
+        this.spendAnomalyMonitor = spendAnomalyMonitor;
     }
 
     /** The connection's address, or the forwarded client address when it came through a trusted proxy (issue #116). */

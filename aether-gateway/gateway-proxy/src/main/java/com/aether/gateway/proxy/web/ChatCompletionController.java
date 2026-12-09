@@ -347,6 +347,15 @@ public class ChatCompletionController {
         this.injectionDetector = detector;
     }
 
+
+    private com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor;
+
+    /** Issue #116: optional; without it no key is ever paused for a spend spike. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSpendAnomalyMonitor(com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor) {
+        this.spendAnomalyMonitor = spendAnomalyMonitor;
+    }
+
     private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
     private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
 
@@ -413,6 +422,10 @@ public class ChatCompletionController {
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
                     if (resolvedKey.isPresent() && !ipAllowlist.find(resolvedKey.get().keyId()).permits(clientIp)) {
                         return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp, requested, requestStartNanos));
+                    }
+                    if (resolvedKey.isPresent() && spendAnomalyMonitor != null && spendAnomalyMonitor.isPaused(resolvedKey.get().keyId())) {
+                        return Mono.just(keyRefusedResponse(resolvedKey.get(), requested, requestStartNanos, HttpStatus.TOO_MANY_REQUESTS,
+                                "key_paused_anomaly", "This API key is paused after a spend anomaly; an operator must unpause it."));
                     }
                     requestedModel.set(requested.model());
                     resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
@@ -1677,6 +1690,9 @@ public class ChatCompletionController {
                 tier.map(RouteSelection::abArm).orElse(null))
                 .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId());
         requestLogPort.log(entry);
+        if (key != null && spendAnomalyMonitor != null) {
+            spendAnomalyMonitor.record(key.keyId(), costUsd);
+        }
         if (domainRequest.attribution().featureId() != null) {
             metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());
         }
