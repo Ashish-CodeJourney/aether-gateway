@@ -93,8 +93,8 @@ class ReceiptSigningTest {
     @Test
     void keysRoundTripThroughTheirEncodedForm() {
         ReceiptKeyRing ring = ReceiptKeyRing.generate("k1");
-        Map<String, String> privateKeys = ring.encodedPrivateKeys();
-        ReceiptKeyRing reloaded = ReceiptKeyRing.fromEncoded(privateKeys, "k1");
+        Map<String, String> keyPairs = ring.encodedKeyPairs();
+        ReceiptKeyRing reloaded = ReceiptKeyRing.fromEncoded(keyPairs, "k1");
 
         assertThat(reloaded.verify(ring.sign(receipt()))).isTrue();
         assertThat(ReceiptKeyRing.verify(ring.sign(receipt()), ring.publicKeys().get("k1"))).isTrue();
