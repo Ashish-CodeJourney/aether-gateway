@@ -92,6 +92,12 @@ public class BatchController {
             .propertyNamingStrategy(tools.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
             .disable(tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .build();
+    private static final JsonMapper DTO_WRITER = JsonMapper.builder()
+            .propertyNamingStrategy(tools.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
+            .changeDefaultPropertyInclusion(inclusion -> inclusion
+                    .withValueInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                    .withContentInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL))
+            .build();
     private static final int DEFAULT_LIST_LIMIT = 20;
     private static final int MAX_LIST_LIMIT = 100;
     private static final String ERROR_FILE_PREFIX = "file-errors-";
@@ -159,6 +165,11 @@ public class BatchController {
     }
 
     private ResponseEntity<Object> upload(ApiKeyContext key, byte[] content) {
+        BatchFile file = uploadInput(key, content);
+        return ResponseEntity.ok(fileObject(file, content.length));
+    }
+
+    private BatchFile uploadInput(ApiKeyContext key, byte[] content) {
         Upload upload = prepare(content, key.keyId());
         boolean providerStores = upload.batches().storesInput();
         String providerFileId = providerStores ? upload.batches().uploadInput(upload.jsonl()) : "";
@@ -168,7 +179,7 @@ public class BatchController {
         if (!providerStores) {
             store.saveInputContent(file.id(), upload.jsonl());
         }
-        return ResponseEntity.ok(fileObject(file, upload.jsonl().length));
+        return file;
     }
 
     /**
@@ -233,6 +244,10 @@ public class BatchController {
         String inputFileId = String.valueOf(request.getOrDefault("input_file_id", ""));
         String endpoint = String.valueOf(request.getOrDefault("endpoint", DEFAULT_ENDPOINT));
         String window = String.valueOf(request.getOrDefault("completion_window", DEFAULT_COMPLETION_WINDOW));
+        return ResponseEntity.ok(batchObject(createJob(key, inputFileId, endpoint, window, attribution)));
+    }
+
+    private BatchJob createJob(ApiKeyContext key, String inputFileId, String endpoint, String window, RequestAttribution attribution) {
         BatchFile input = ownedFile(key, inputFileId)
                 .filter(file -> file.purpose() == BatchFilePurpose.INPUT)
                 .orElseThrow(() -> notFound("No batch input file '" + inputFileId + "'"));
@@ -257,7 +272,160 @@ public class BatchController {
         if (metrics != null) {
             metrics.recordBatchCreated(job.provider());
         }
-        return ResponseEntity.ok(batchObject(job));
+        return job;
+    }
+
+    @PostMapping("/v1/messages/batches")
+    public Mono<ResponseEntity<Object>> createMessageBatch(@RequestBody(required = false) Map<String, Object> body,
+                                                           ServerWebExchange exchange) {
+        Map<String, Object> request = body == null ? Map.of() : body;
+        return authenticated(exchange.getRequest(),
+                key -> blocking(() -> createMessageBatch(key, request, attributionOf(exchange.getRequest()))));
+    }
+
+    @GetMapping("/v1/messages/batches")
+    public Mono<ResponseEntity<Object>> listMessageBatches(
+            @org.springframework.web.bind.annotation.RequestParam(value = "limit", required = false) Integer limit,
+            @org.springframework.web.bind.annotation.RequestParam(value = "after_id", required = false) String after,
+            ServerWebExchange exchange) {
+        return authenticated(exchange.getRequest(), key -> blocking(() -> {
+            Map<String, Object> page = list(key.keyId(), limit, after);
+            Map<String, Object> object = new LinkedHashMap<>();
+            object.put("data", store.jobsForKey(key.keyId(), 10_000).stream()
+                    .filter(job -> ((List<?>) page.get("data")).stream()
+                            .anyMatch(item -> job.id().equals(((Map<?, ?>) item).get("id"))))
+                    .map(BatchController::messageBatchObject)
+                    .toList());
+            object.put("has_more", page.get("has_more"));
+            object.put("first_id", page.get("first_id"));
+            object.put("last_id", page.get("last_id"));
+            return ResponseEntity.ok(object);
+        }));
+    }
+
+    @GetMapping("/v1/messages/batches/{id}")
+    public Mono<ResponseEntity<Object>> retrieveMessageBatch(@PathVariable("id") String id, ServerWebExchange exchange) {
+        return authenticated(exchange.getRequest(), key -> blocking(() -> ResponseEntity.ok(
+                messageBatchObject(refreshOwned(key, id, BatchCapability::retrieve)))));
+    }
+
+    @PostMapping("/v1/messages/batches/{id}/cancel")
+    public Mono<ResponseEntity<Object>> cancelMessageBatch(@PathVariable("id") String id, ServerWebExchange exchange) {
+        return authenticated(exchange.getRequest(), key -> blocking(() -> ResponseEntity.ok(
+                messageBatchObject(refreshOwned(key, id, BatchCapability::cancel)))));
+    }
+
+    @GetMapping("/v1/messages/batches/{id}/results")
+    public Mono<ResponseEntity<Object>> messageBatchResults(@PathVariable("id") String id, ServerWebExchange exchange) {
+        return authenticated(exchange.getRequest(), key -> blocking(() -> anthropicResults(key, id)));
+    }
+
+    /**
+     * Issue #26: Anthropic's Message Batches API in front of the same
+     * pipeline. Each request's params are translated to an OpenAI chat
+     * completion line, so the batch is routed, reserved, settled and
+     * billed exactly like one uploaded through {@code /v1/files}.
+     */
+    private ResponseEntity<Object> createMessageBatch(ApiKeyContext key, Map<String, Object> request, RequestAttribution attribution) {
+        JsonNode requests = JSON.valueToTree(request).path("requests");
+        if (!requests.isArray() || requests.isEmpty()) {
+            throw badRequest("A message batch needs a non-empty 'requests' array");
+        }
+        StringBuilder jsonl = new StringBuilder();
+        for (JsonNode entry : requests) {
+            JsonNode params = entry.path("params");
+            if (!params.isObject()) {
+                throw badRequest("Every message batch request needs a custom_id and a params object");
+            }
+            ObjectNode line = JSON.createObjectNode();
+            line.put("custom_id", entry.path("custom_id").asString(""));
+            line.put("method", "POST");
+            line.put("url", DEFAULT_ENDPOINT);
+            line.set("body", DTO_WRITER.valueToTree(anthropicParams(params)));
+            jsonl.append(JSON.writeValueAsString(line)).append('\n');
+        }
+        BatchFile input = uploadInput(key, jsonl.toString().getBytes(StandardCharsets.UTF_8));
+        return ResponseEntity.ok(messageBatchObject(createJob(key, input.id(), DEFAULT_ENDPOINT, DEFAULT_COMPLETION_WINDOW, attribution)));
+    }
+
+    private static com.aether.gateway.proxy.web.ChatCompletionRequestDto anthropicParams(JsonNode params) {
+        try {
+            return com.aether.gateway.proxy.web.anthropic.AnthropicRequestTranslation.toChatRequest(params);
+        } catch (RuntimeException e) {
+            throw badRequest("A message batch request's params are not a valid Messages request: " + e.getMessage());
+        }
+    }
+
+    private BatchJob refreshOwned(ApiKeyContext key, String id, ProviderCall call) {
+        BatchJob job = store.findJob(id)
+                .filter(found -> found.apiKeyId().equals(key.keyId()))
+                .orElseThrow(() -> notFound("No batch '" + id + "'"));
+        BatchJob updated = refreshJob(job, call);
+        settle(updated);
+        return updated;
+    }
+
+    private ResponseEntity<Object> anthropicResults(ApiKeyContext key, String id) {
+        BatchJob job = store.findJob(id)
+                .filter(found -> found.apiKeyId().equals(key.keyId()))
+                .orElseThrow(() -> notFound("No batch '" + id + "'"));
+        BatchFile output = Optional.ofNullable(job.outputFileId()).flatMap(store::findFile)
+                .orElseThrow(() -> notFound("Batch '" + id + "' has no results yet"));
+        settle(job);
+        BatchResults results = capability(output.provider(), output.apiKeyId()).results(output.providerFileId());
+        String openAi = results.translated() ? openAiOutput(results) : new String(results.jsonl(), StandardCharsets.UTF_8);
+        String anthropic = openAi.lines()
+                .filter(line -> !line.isBlank())
+                .map(line -> JSON.writeValueAsString(anthropicResultLine(JSON.readTree(line))))
+                .reduce(new StringBuilder(), (text, line) -> text.append(line).append('\n'), StringBuilder::append)
+                .toString();
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/x-jsonl")).body(anthropic);
+    }
+
+    private ObjectNode anthropicResultLine(JsonNode openAiLine) {
+        ObjectNode line = JSON.createObjectNode();
+        line.put("custom_id", openAiLine.path("custom_id").asString(""));
+        ObjectNode result = line.putObject("result");
+        JsonNode response = openAiLine.path("response");
+        if (response.isObject() && response.path("status_code").asInt(0) == 200 && response.path("body").isObject()) {
+            var completion = dtoMapper.responseFromJson(JSON.writeValueAsString(response.get("body")));
+            result.put("type", "succeeded");
+            result.set("message", DTO_WRITER.valueToTree(
+                    com.aether.gateway.proxy.web.anthropic.AnthropicResponseTranslation.toMessage(completion)));
+            return line;
+        }
+        JsonNode error = openAiLine.path("error");
+        String message = error.path("message").asString(response.path("body").path("error").path("message").asString(""));
+        result.put("type", "errored");
+        ObjectNode envelope = result.putObject("error");
+        envelope.put("type", "error");
+        ObjectNode detail = envelope.putObject("error");
+        detail.put("type", error.path("code").asString("api_error"));
+        detail.put("message", message);
+        return line;
+    }
+
+    private static Map<String, Object> messageBatchObject(BatchJob job) {
+        boolean ended = job.isFinished();
+        var counts = job.counts();
+        Map<String, Object> requestCounts = new LinkedHashMap<>();
+        requestCounts.put("processing", ended ? 0 : Math.max(0, counts.total() - counts.completed() - counts.failed()));
+        requestCounts.put("succeeded", counts.completed());
+        requestCounts.put("errored", "cancelled".equals(job.status()) || "expired".equals(job.status()) ? 0 : counts.failed());
+        requestCounts.put("canceled", "cancelled".equals(job.status()) ? Math.max(0, counts.total() - counts.completed()) : 0);
+        requestCounts.put("expired", "expired".equals(job.status()) ? Math.max(0, counts.total() - counts.completed()) : 0);
+        Map<String, Object> object = new LinkedHashMap<>();
+        object.put("id", job.id());
+        object.put("type", "message_batch");
+        object.put("processing_status", ended ? "ended" : "cancelling".equals(job.status()) ? "canceling" : "in_progress");
+        object.put("request_counts", requestCounts);
+        object.put("ended_at", null);
+        object.put("created_at", job.createdAt().toString());
+        object.put("expires_at", job.createdAt().plus(java.time.Duration.ofHours(24)).toString());
+        object.put("archived_at", null);
+        object.put("cancel_initiated_at", null);
+        object.put("results_url", job.outputFileId() == null ? null : "/v1/messages/batches/" + job.id() + "/results");
+        return object;
     }
 
     /**
@@ -654,6 +822,7 @@ public class BatchController {
         return Optional.ofNullable(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION))
                 .filter(value -> value.startsWith("Bearer "))
                 .map(value -> value.substring(7).trim())
+                .or(() -> Optional.ofNullable(request.getHeaders().getFirst("x-api-key")).map(String::trim))
                 .filter(value -> !value.isBlank());
     }
 }
