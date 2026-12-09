@@ -460,6 +460,22 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void readsTheBatchBucketOfAVertexProvider() {
+        String yaml = """
+                providers:
+                  vertex-gemini:
+                    type: vertex
+                    region: us-central1
+                    project: acme-prod
+                    publisher: google
+                    batchBucket: acme-batches
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("vertex-gemini").cloud().batchBucket()).isEqualTo("acme-batches");
+    }
+
+    @Test
     void readsTheGooglePublisherOfAVertexProvider() {
         String yaml = """
                 providers:
