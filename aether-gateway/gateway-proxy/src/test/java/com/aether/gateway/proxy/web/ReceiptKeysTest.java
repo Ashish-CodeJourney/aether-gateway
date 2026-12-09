@@ -46,6 +46,14 @@ class ReceiptKeysTest {
     }
 
     @Test
+    void theReceiptStaysOutOfTheBodyUnlessConfigured() {
+        MockEnvironment enabled = new MockEnvironment().withProperty("aether.receipts.enabled", "true");
+
+        assertThat(new ReceiptConfig().receiptIssuer(enabled).inBody()).isFalse();
+        assertThat(new ReceiptConfig().receiptIssuer(enabled.withProperty("aether.receipts.in-body", "true")).inBody()).isTrue();
+    }
+
+    @Test
     void aSingleKeyCanOptInWhileTheGatewayDefaultIsOff() {
         ReceiptIssuer issuer = new ReceiptConfig().receiptIssuer(new MockEnvironment().withProperty("aether.receipts.keys.key-1", "true"));
 

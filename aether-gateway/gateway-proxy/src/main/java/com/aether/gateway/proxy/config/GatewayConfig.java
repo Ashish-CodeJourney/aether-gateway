@@ -106,6 +106,12 @@ public class GatewayConfig {
         return new com.aether.gateway.core.domain.tiering.TierSavingsLedger();
     }
 
+    /** Issue #108: shared by the proxy, which records issued receipts, and GET /admin/costs, which totals them per key. */
+    @Bean
+    public com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger receiptSavingsLedger() {
+        return new com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger();
+    }
+
     @Bean
     public Scheduler virtualThreadScheduler() {
         return Schedulers.fromExecutor(Executors.newVirtualThreadPerTaskExecutor());

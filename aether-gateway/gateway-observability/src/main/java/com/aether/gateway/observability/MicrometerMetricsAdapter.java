@@ -99,6 +99,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordPolicyMatch(String ruleId, String outcome) {
+        Counter.builder("aether_gateway_policy_matches_total")
+                .tags("rule", ruleId, "outcome", outcome)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
     public void recordMcpToolCall(String server, String tool, McpCallOutcome outcome, Duration duration) {
         Counter.builder("aether_gateway_mcp_tool_calls_total")
                 .tags("server", server, "tool", tool, "outcome", outcome.wireName())

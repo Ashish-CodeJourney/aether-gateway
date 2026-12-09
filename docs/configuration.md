@@ -77,6 +77,7 @@ Signed cost and savings receipts, off by default. See [signed receipts](/docs/us
 | `AETHER_RECEIPTS_ENABLED` | `aether.receipts.enabled` | `false` | Attach a receipt to every key's responses |
 | — | `aether.receipts.keys` | *(none)* | Map of API key id to `true`/`false`, overriding `aether.receipts.enabled` for that key (`anonymous` for unauthenticated traffic) |
 | — | `aether.receipts.signing-keys` | *(none)* | Map of key id to an Ed25519 key pair, `<pkcs8-base64>.<x509-base64>`. Every key listed is published at `/.well-known/aether-receipt-keys`. With receipts on and none set, an ephemeral key is generated at startup and its receipts cannot be verified after a restart |
+| `AETHER_RECEIPTS_IN_BODY` | `aether.receipts.in-body` | `false` | Also put a non-streamed `/v1/chat/completions` response's receipt in its body as `aether.receipt` (it is always in `X-Aether-Receipt`) |
 | `AETHER_RECEIPTS_ACTIVE_KEY_ID` | `aether.receipts.active-key-id` | *(none)* | The signing key that signs new receipts; required when `aether.receipts.signing-keys` is set |
 
 ## Provider credentials
