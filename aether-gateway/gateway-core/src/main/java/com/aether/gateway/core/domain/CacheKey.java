@@ -4,9 +4,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
-/** F4.1: exact-match cache keyed by SHA-256 of (normalised messages + model + params). */
+/**
+ * F4.1: exact-match cache keyed by SHA-256 of (normalised messages + model + params). Issue #112: a request
+ * carrying a {@link CacheTemplate} is keyed on (template identity, variable part) instead of its messages.
+ */
 public final class CacheKey {
 
     private CacheKey() {
@@ -18,9 +24,6 @@ public final class CacheKey {
     }
 
     private static String canonicalize(ChatCompletionRequest request) {
-        String messagesPart = request.messages().stream()
-                .map(CacheKey::canonicalizeMessage)
-                .collect(Collectors.joining("|"));
         String toolsPart = String.join(",", request.tools());
         return "model=" + request.model()
                 + ";temperature=" + request.temperature()
@@ -29,7 +32,70 @@ public final class CacheKey {
                 + thinkingPart(request.thinking())
                 + optionsPart(request.options())
                 + formatPart(request.responseFormat())
-                + ";messages=" + messagesPart;
+                + messagesPart(request);
+    }
+
+    private static String messagesPart(ChatCompletionRequest request) {
+        return switch (request.cacheTemplate()) {
+            case null -> ";messages=" + canonicalMessages(request.messages().stream());
+            case CacheTemplate.Registered registered -> ";template=" + registeredIdentity(registered)
+                    + ";variables=" + canonicalVariables(registered.variables());
+            case CacheTemplate.SystemPrompt ignored -> ";template=" + systemIdentity(request)
+                    + ";messages=" + canonicalMessages(request.messages().stream().filter(m -> !isSystem(m)));
+        };
+    }
+
+    /** Issue #112: the text a semantic lookup embeds and fingerprints: only the variable part of a templated request. */
+    public static String semanticText(ChatCompletionRequest request) {
+        return switch (request.cacheTemplate()) {
+            case null -> joinContents(request.messages().stream());
+            case CacheTemplate.Registered registered -> new TreeMap<>(registered.variables()).entrySet().stream()
+                    .map(e -> e.getKey() + ": " + e.getValue().strip())
+                    .collect(Collectors.joining(". "));
+            case CacheTemplate.SystemPrompt ignored -> joinContents(request.messages().stream().filter(m -> !isSystem(m)));
+        };
+    }
+
+    /**
+     * Issue #112: a comma-free token naming the template and its version, empty for an untemplated request. Added to
+     * the semantic fingerprint so a semantic hit never crosses templates or template versions.
+     */
+    public static Optional<String> templateToken(ChatCompletionRequest request) {
+        return switch (request.cacheTemplate()) {
+            case null -> Optional.empty();
+            case CacheTemplate.Registered registered -> Optional.of("template:" + sha256Hex(registeredIdentity(registered)));
+            case CacheTemplate.SystemPrompt ignored -> Optional.of("template:" + systemIdentity(request));
+        };
+    }
+
+    private static String registeredIdentity(CacheTemplate.Registered registered) {
+        return "prompt:" + lengthPrefixed(registered.promptName()) + "@" + registered.version();
+    }
+
+    private static String systemIdentity(ChatCompletionRequest request) {
+        return "system:" + sha256Hex(canonicalMessages(request.messages().stream().filter(CacheKey::isSystem)));
+    }
+
+    private static String canonicalVariables(Map<String, String> variables) {
+        return new TreeMap<>(variables).entrySet().stream()
+                .map(e -> lengthPrefixed(e.getKey()) + "=" + lengthPrefixed(normalizeWhitespace(e.getValue())))
+                .collect(Collectors.joining(","));
+    }
+
+    private static String lengthPrefixed(String value) {
+        return value.length() + ":" + value;
+    }
+
+    private static boolean isSystem(ChatMessage message) {
+        return "system".equals(message.role()) || "developer".equals(message.role());
+    }
+
+    private static String canonicalMessages(java.util.stream.Stream<ChatMessage> messages) {
+        return messages.map(CacheKey::canonicalizeMessage).collect(Collectors.joining("|"));
+    }
+
+    private static String joinContents(java.util.stream.Stream<ChatMessage> messages) {
+        return messages.map(ChatMessage::content).collect(Collectors.joining(". "));
     }
 
     private static String formatPart(ResponseFormat format) {
