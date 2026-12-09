@@ -65,6 +65,7 @@ class ChatCompletionControllerIpAllowlistTest {
     private final RoutingSource routingSource = mock(RoutingSource.class);
     private final CostModelPort costModelPort = mock(CostModelPort.class);
     private final MetricsPort metricsPort = mock(MetricsPort.class);
+    private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
 
     private WebTestClient client(List<String> allowlist, String peer, String... trustedProxies) {
         when(apiKeyLookupPort.findByRawKey(RAW_KEY)).thenReturn(Optional.of(new ApiKeyContext(KEY_ID, null, null, null)));
@@ -82,7 +83,7 @@ class ChatCompletionControllerIpAllowlistTest {
         var controller = new ChatCompletionController(
                 chatCompletionUseCase, mock(ChatStreamUseCase.class, CALLS_REAL_METHODS), apiKeyLookupPort, quotaPort,
                 mock(IpRateLimitPort.class), new TokenEstimator(12), cachePort, routingSource, metricsPort,
-                mock(RequestLogPort.class), costModelPort, mock(PromptRegistryPort.class),
+                requestLogPort, costModelPort, mock(PromptRegistryPort.class),
                 keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF, new ChatCompletionDtoMapper(), Schedulers.immediate(),
                 false, 0.94, TestSessionGates.unguarded(), GenAiTelemetryPort.NOOP, AuditExportPort.NOOP, PayloadLimitsPort.NONE);
         var store = new InMemoryIpAllowlistStore();
@@ -140,5 +141,18 @@ class ChatCompletionControllerIpAllowlistTest {
     @Test
     void aForwardedHeaderFromAnUntrustedPeerIsNotBelieved() {
         post(client(List.of("203.0.113.0/24"), "198.51.100.7"), "203.0.113.9").expectStatus().isForbidden();
+    }
+
+    @Test
+    void aRefusalIsCountedAndWrittenToTheRequestLogAgainstTheKey() {
+        post(client(List.of("10.0.0.0/8"), "198.51.100.7"), null).expectStatus().isForbidden();
+
+        verify(metricsPort).recordKeyRefusal("ip_not_allowed");
+        ArgumentCaptor<com.aether.gateway.core.domain.RequestLogEntry> entry =
+                ArgumentCaptor.forClass(com.aether.gateway.core.domain.RequestLogEntry.class);
+        verify(requestLogPort).log(entry.capture());
+        assertThat(entry.getValue().status()).isEqualTo("IP_NOT_ALLOWED");
+        assertThat(entry.getValue().errorCode()).isEqualTo("ip_not_allowed");
+        assertThat(entry.getValue().apiKeyId()).hasToString(KEY_ID);
     }
 }

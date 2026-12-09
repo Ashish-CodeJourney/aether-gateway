@@ -28,6 +28,7 @@ class RequestAdmissionIpAllowlistTest {
 
     private final ApiKeyLookupPort keys = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
+    private final com.aether.gateway.core.port.MetricsPort metrics = mock(com.aether.gateway.core.port.MetricsPort.class);
 
     private RequestAdmission admission(String... allowlist) {
         when(keys.findByRawKey("sk-test")).thenReturn(Optional.of(new ApiKeyContext(KEY_ID, null, null, null)));
@@ -36,6 +37,7 @@ class RequestAdmissionIpAllowlistTest {
         var store = new InMemoryIpAllowlistStore();
         store.save(KEY_ID, IpAllowlist.of(List.of(allowlist)));
         var admission = new RequestAdmission(keys, quotaPort, mock(IpRateLimitPort.class), false);
+        admission.setMetrics(metrics);
         admission.setIpAllowlist(store);
         return admission;
     }
@@ -49,6 +51,7 @@ class RequestAdmissionIpAllowlistTest {
             assertThat(refused.code()).isEqualTo("ip_not_allowed");
         });
         verify(quotaPort, never()).checkAndReserve(any(), anyString(), anyLong());
+        verify(metrics).recordKeyRefusal("ip_not_allowed");
     }
 
     @Test
