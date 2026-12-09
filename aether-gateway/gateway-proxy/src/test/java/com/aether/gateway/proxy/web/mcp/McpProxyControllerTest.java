@@ -343,7 +343,7 @@ class McpProxyControllerTest {
         post(fixture, "github")
                 .header("X-Aether-Customer-Id", "acme")
                 .header("X-Aether-Feature-Id", "issue-triage")
-                .bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk();
+                .bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk().expectBody().jsonPath("$.result").exists();
 
         assertThat(fixture.requestLog()).singleElement().satisfies(entry -> {
             assertThat(entry.customerId()).isEqualTo("acme");
