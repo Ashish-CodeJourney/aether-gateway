@@ -2,7 +2,9 @@ package com.aether.gateway.admin.web;
 
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.eval.CaseResponse;
+import com.aether.gateway.core.domain.eval.JudgeVerdict;
 import com.aether.gateway.core.port.EvaluationTargetPort;
+import com.aether.gateway.core.port.JudgePort;
 import com.aether.gateway.registry.inmemory.InMemoryEvaluationStore;
 import com.aether.gateway.registry.inmemory.InMemoryPromptRegistry;
 import org.junit.jupiter.api.Test;
@@ -32,14 +34,22 @@ class PromptEvaluationAdminControllerTest {
             ? new CaseResponse.Answered("Echo: " + variables.get("word"), 25, new BigDecimal("0.0001"), 8, 3)
             : new CaseResponse.Answered("Echo: nothing", 30, null, 8, 3);
 
+    private static final JudgePort STRICT_JUDGE = (judgeModel, rubric, output) ->
+            new JudgeVerdict(output.contains("hello"), "graded by " + judgeModel, 10, new BigDecimal("0.0002"));
+
     private static WebTestClient client() {
+        return client(null);
+    }
+
+    private static WebTestClient client(String defaultJudgeModel) {
         var registry = new InMemoryPromptRegistry(InstantSource.fixed(NOW));
         registry.createPrompt("greeting");
         registry.createVersion("greeting", List.of(new ChatMessage("user", "{{word}}")), Set.of("word"), null);
         registry.createVersion("greeting", List.of(new ChatMessage("user", "nothing")), Set.of(), null);
         var store = new InMemoryEvaluationStore();
         return WebTestClient.bindToController(
-                new PromptEvaluationAdminController(registry, store, ECHO_TEMPLATE, InstantSource.fixed(NOW), Schedulers.immediate()),
+                new PromptEvaluationAdminController(registry, store, ECHO_TEMPLATE, STRICT_JUDGE, defaultJudgeModel,
+                        InstantSource.fixed(NOW), Schedulers.immediate()),
                 new PromptAdminController(registry, store, Schedulers.immediate())).build();
     }
 
@@ -213,5 +223,62 @@ class PromptEvaluationAdminControllerTest {
         putSuite(client, false);
 
         promote(client, 2).expectStatus().isOk();
+    }
+
+    private static final String JUDGE_SUITE = """
+            {"cases": [{"name": "greets", "variables": {"word": "hello"}, "expect": {"type": "judge", "value": "Greets the user"}}]}
+            """;
+
+    private static void putJudgeSuite(WebTestClient client) {
+        client.put().uri("/admin/prompts/greeting/evaluation").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(JUDGE_SUITE).exchange().expectStatus().isOk();
+    }
+
+    @Test
+    void judgeCasesAreGradedByTheConfiguredJudgeModel() {
+        WebTestClient client = client("grader");
+        putJudgeSuite(client);
+
+        evaluate(client, 1).expectStatus().isCreated().expectBody()
+                .jsonPath("$.passed").isEqualTo(true)
+                .jsonPath("$.cases[0].cost_usd").isEqualTo("0.0003")
+                .jsonPath("$.cases[0].latency_ms").isEqualTo(35);
+        evaluate(client, 2).expectStatus().isCreated().expectBody()
+                .jsonPath("$.passed").isEqualTo(false)
+                .jsonPath("$.cases[0].failure").isEqualTo("judge: graded by grader");
+    }
+
+    @Test
+    void theRunCanNameItsOwnJudgeModel() {
+        WebTestClient client = client("grader");
+        putJudgeSuite(client);
+
+        client.post().uri("/admin/prompts/greeting/versions/2/evaluate").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"model\": \"echo\", \"judge_model\": \"other-grader\"}").exchange()
+                .expectStatus().isCreated().expectBody()
+                .jsonPath("$.cases[0].failure").isEqualTo("judge: graded by other-grader");
+    }
+
+    @Test
+    void judgeCasesWithoutAnyJudgeModelAreRejected() {
+        WebTestClient client = client(null);
+        putJudgeSuite(client);
+
+        evaluate(client, 1).expectStatus().isBadRequest().expectBody()
+                .jsonPath("$.detail").value(detail -> org.assertj.core.api.Assertions.assertThat((String) detail).contains("judge model"));
+    }
+
+    @Test
+    void aJsonSchemaSuiteIsSavedAndScored() {
+        WebTestClient client = client();
+        client.put().uri("/admin/prompts/greeting/evaluation").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"cases": [{"name": "json", "variables": {"word": "hello"},
+                          "expect": {"type": "json_schema", "value": "{\\"type\\":\\"object\\"}"}}]}
+                        """).exchange().expectStatus().isOk();
+
+        evaluate(client, 1).expectStatus().isCreated().expectBody()
+                .jsonPath("$.passed").isEqualTo(false)
+                .jsonPath("$.cases[0].failure").value(f -> org.assertj.core.api.Assertions.assertThat((String) f).startsWith("output is not JSON"));
     }
 }

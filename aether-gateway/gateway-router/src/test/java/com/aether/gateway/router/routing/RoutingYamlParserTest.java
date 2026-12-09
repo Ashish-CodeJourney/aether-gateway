@@ -473,6 +473,29 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void parsesABedrockProvidersBatchStorageAndRole() {
+        String yaml = """
+                providers:
+                  bedrock-batch:
+                    type: bedrock-converse
+                    region: us-east-1
+                    batchStorageUri: s3://batch-bucket/aether
+                    batchRoleArn: arn:aws:iam::123456789012:role/BatchRole
+                  bedrock-plain:
+                    type: bedrock
+                    region: us-east-1
+                routes: []
+                """;
+
+        var providers = parser.parse(yaml).providers();
+
+        assertThat(providers.get("bedrock-batch").cloud().batchStorageUri()).isEqualTo("s3://batch-bucket/aether");
+        assertThat(providers.get("bedrock-batch").cloud().batchRoleArn()).isEqualTo("arn:aws:iam::123456789012:role/BatchRole");
+        assertThat(providers.get("bedrock-plain").cloud().batchStorageUri()).isNull();
+        assertThat(providers.get("bedrock-plain").cloud().batchRoleArn()).isNull();
+    }
+
+    @Test
     void defaultsBedrockCredentialEnvVarNamesToTheStandardAwsOnes() {
         String yaml = """
                 providers:
@@ -520,6 +543,22 @@ class RoutingYamlParserTest {
 
         assertThat(provider.baseUrl()).isEqualTo("https://us-east5-aiplatform.googleapis.com");
         assertThat(provider.cloud()).isEqualTo(new CloudSettings("us-east5", "acme-prod", null, null, null, "VERTEX_SA_JSON", "anthropic"));
+    }
+
+    @Test
+    void readsTheBatchBucketOfAVertexProvider() {
+        String yaml = """
+                providers:
+                  vertex-gemini:
+                    type: vertex
+                    region: us-central1
+                    project: acme-prod
+                    publisher: google
+                    batchBucket: acme-batches
+                routes: []
+                """;
+
+        assertThat(parser.parse(yaml).providers().get("vertex-gemini").cloud().batchBucket()).isEqualTo("acme-batches");
     }
 
     @Test
@@ -724,6 +763,38 @@ class RoutingYamlParserTest {
         LoadedRoutingConfig config = parser.parse(yaml);
 
         assertThat(config.routes().get("fast-chat").cache().semantic()).isFalse();
+    }
+
+    @Test
+    void aCacheBlockCanOptInToTemplateAwareCaching() {
+        String yaml = """
+                providers:
+                  mock-primary:
+                    baseUrl: http://localhost:8082
+                routes:
+                  - alias: fast-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                        weight: 100
+                    cache:
+                      enabled: true
+                      template: true
+                      ttl: 6h
+                  - alias: plain
+                    chain:
+                      - provider: mock-primary
+                        model: mock
+                        weight: 100
+                    cache:
+                      enabled: true
+                      ttl: 6h
+                """;
+
+        LoadedRoutingConfig config = parser.parse(yaml);
+
+        assertThat(config.routes().get("fast-chat").cache().template()).isTrue();
+        assertThat(config.routes().get("plain").cache().template()).isFalse();
     }
 
     @Test

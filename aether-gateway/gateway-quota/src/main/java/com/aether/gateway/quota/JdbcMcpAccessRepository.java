@@ -36,6 +36,10 @@ public class JdbcMcpAccessRepository implements McpAccessPort {
     }
 
     private void replaceGrants(UUID id, McpAccessPolicy policy) {
+        jdbcClient.sql("UPDATE api_key SET mcp_tool_calls_per_minute = :limit WHERE id = :id")
+                .param("id", id)
+                .param("limit", policy.toolCallsPerMinute().isPresent() ? policy.toolCallsPerMinute().getAsInt() : null, java.sql.Types.INTEGER)
+                .update();
         List<Map.Entry<String, Set<String>>> grants = List.copyOf(policy.toolsByServer().entrySet());
         jdbcClient.sql("""
                         WITH upserted AS (
@@ -67,7 +71,12 @@ public class JdbcMcpAccessRepository implements McpAccessPort {
                         rs.getString("server_name"),
                         Stream.of((String[]) rs.getArray("tools").getArray()).collect(Collectors.toUnmodifiableSet())))
                 .list();
-        return new McpAccessPolicy(grants.stream().collect(Collectors.toUnmodifiableMap(Grant::server, Grant::tools)));
+        Integer limit = jdbcClient.sql("SELECT mcp_tool_calls_per_minute FROM api_key WHERE id = :id")
+                .param("id", id)
+                .query((rs, rowNum) -> (Integer) rs.getObject(1))
+                .optional().orElse(null);
+        return new McpAccessPolicy(grants.stream().collect(Collectors.toUnmodifiableMap(Grant::server, Grant::tools)),
+                limit == null ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(limit));
     }
 
     private static Optional<UUID> parseId(String keyId) {

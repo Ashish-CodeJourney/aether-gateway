@@ -77,6 +77,9 @@ class ProviderSupportMatrixTest {
             new Probe("inline documents", adapter -> chat(adapter, attached(Attachment.inline(Attachment.Kind.DOCUMENT, "application/pdf", PDF)))),
             new Probe("document urls", adapter -> chat(adapter, attached(Attachment.fromUrl(Attachment.Kind.DOCUMENT, "https://example.com/a.pdf")))),
             new Probe("embeddings", adapter -> called(() -> adapter.embed(new EmbeddingRequest("model", List.of("hi"), null)))),
+            new Probe("batch api", adapter -> adapter.batches()
+                    .map(batches -> called(() -> batches.retrieve("batch-probe")))
+                    .orElse(Outcome.NOT_SENT)),
             new Probe("token counting", adapter -> called(() -> adapter.countInputTokens(
                     request(List.of(new ChatMessage("user", "hi")), List.of(), null, null, null)))));
 

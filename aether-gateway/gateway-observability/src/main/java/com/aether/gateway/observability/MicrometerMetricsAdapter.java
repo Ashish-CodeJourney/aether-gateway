@@ -256,4 +256,28 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .register(registry)
                 .increment(costUsd);
     }
+
+    @Override
+    public void recordBatchCreated(String provider) {
+        Counter.builder("aether_gateway_batches_created_total")
+                .tag("provider", nullToUnknown(provider))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void recordBatchSettled(String provider, String status, long inputTokens, long outputTokens, double costUsd) {
+        String providerTag = nullToUnknown(provider);
+        Counter.builder("aether_gateway_batches_settled_total")
+                .tag("provider", providerTag)
+                .tag("status", nullToUnknown(status))
+                .register(registry)
+                .increment();
+        Counter.builder("aether_gateway_batch_tokens_total").tag("provider", providerTag).tag("direction", "input")
+                .register(registry).increment(inputTokens);
+        Counter.builder("aether_gateway_batch_tokens_total").tag("provider", providerTag).tag("direction", "output")
+                .register(registry).increment(outputTokens);
+        Counter.builder("aether_gateway_batch_cost_usd_total").tag("provider", providerTag)
+                .register(registry).increment(costUsd);
+    }
 }

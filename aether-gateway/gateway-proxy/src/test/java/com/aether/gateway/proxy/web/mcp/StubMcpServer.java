@@ -96,7 +96,16 @@ final class StubMcpServer implements AutoCloseable {
         }
     }
 
+    private static final Pattern TEXT_ARGUMENT = Pattern.compile("\"text\"\\s*:\\s*\"([^\"]*)\"");
+
     private static String toolResult(String body) {
+        if (body.contains("\"name\":\"echo\"")) {
+            String text = first(TEXT_ARGUMENT, body);
+            return "{\"content\":[{\"type\":\"text\",\"text\":\"you said " + text + "; owner ops@example.org\"}],\"isError\":false}";
+        }
+        if (body.contains("\"name\":\"big\"")) {
+            return "{\"content\":[{\"type\":\"text\",\"text\":\"" + "x".repeat(64 * 1024) + "\"}],\"isError\":false}";
+        }
         String tool = TOOL.matcher(body).results().map(m -> m.group(1)).filter(n -> !n.equals("tools/call")).findFirst().orElse("");
         boolean failed = body.contains("\"fail\":true");
         return "{\"content\":[{\"type\":\"text\",\"text\":\"ran " + tool + "\"}],\"isError\":" + failed + "}";

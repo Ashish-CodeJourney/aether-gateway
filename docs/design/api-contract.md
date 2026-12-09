@@ -113,13 +113,16 @@ failover chain as chat. Embeddings are never cached. Responses carry
 `X-Aether-Quota-Remaining`. See the
 [Usage guide](../usage.md) for the supported providers.
 
-### Batch API: `POST /v1/files`, `POST /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/cancel`, `GET /v1/files/{id}/content`
+### Batch API: `POST /v1/files`, `POST /v1/batches`, `GET /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/cancel`, `GET /v1/files/{id}/content`; `POST /v1/messages/batches`, `GET /v1/messages/batches`, `GET /v1/messages/batches/{id}`, `POST /v1/messages/batches/{id}/cancel`, `GET /v1/messages/batches/{id}/results`
 
 OpenAI's batch API. Uploaded JSONL names a route alias in every line's
 `body.model`; the gateway pins the batch to the first provider in that
 route with a batch API, rewrites the model, and hands out its own file
 and batch ids, owned by the uploading API key (any other key gets
-`404`). Results are billed at batch prices on first download. See the
+`404`). The estimated tokens are reserved when the batch is created
+(`429 budget_exceeded` when they do not fit) and settled once, at batch
+prices, when the batch ends. The Message Batches endpoints translate
+Anthropic requests and results over the same pipeline. See the
 [Usage guide](../usage.md#batch-api).
 
 ## Custom request headers

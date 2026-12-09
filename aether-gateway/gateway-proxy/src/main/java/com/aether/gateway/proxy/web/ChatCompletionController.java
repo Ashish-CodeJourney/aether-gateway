@@ -14,6 +14,7 @@ import com.aether.gateway.core.domain.CostCalculator;
 import com.aether.gateway.core.domain.ModelPricing;
 import com.aether.gateway.core.domain.PromptNotFoundException;
 import com.aether.gateway.core.domain.PromptReference;
+import com.aether.gateway.core.domain.CacheTemplate;
 import com.aether.gateway.core.domain.PromptTemplateRenderer;
 import com.aether.gateway.core.domain.PromptVariableValidationException;
 import com.aether.gateway.core.domain.PromptVersion;
@@ -514,7 +515,7 @@ public class ChatCompletionController {
                         metricsPort.recordPayloadTrimmed(within.trimmedBytes());
                         optimizations.record("payload_trim");
                     }
-                    ChatCompletionRequest domainRequest = within.request();
+                    ChatCompletionRequest domainRequest = withCacheTemplate(within.request(), resolvedPromptVersion.get(), effectiveDto.variables());
                     attachmentLimit.check(domainRequest);
                     // Validated before any quota is reserved, so a rejected
                     // header never leaves a reservation behind.
@@ -547,7 +548,7 @@ public class ChatCompletionController {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
                                                 Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
                                         case PiiScreening.Passed<ChatCompletionRequest> passed -> {
-                                            ChatCompletionRequest optimised = optimise(passed.request(), optimisations, optimizations);
+                                            ChatCompletionRequest optimised = optimise(keepTemplateUnlessRedacted(passed, domainRequest), optimisations, optimizations);
                                             yield Mono
                                                 .fromCallable(() -> recordPiiRedaction(passed.vault(), optimizations))
                                                 .map(ignored -> checkCache(quotaOutcome, optimised, noCachePresent, routeCache, cacheMatching)
@@ -1288,6 +1289,22 @@ public class ChatCompletionController {
         var builder = ResponseEntity.status(HttpStatus.BAD_REQUEST);
         quotaHeader(builder, proceed.allowed());
         return builder.body((Object) body);
+    }
+
+    /**
+     * Issue #112: a registered prompt is cached on its id, version and variable values; a route with
+     * {@code cache.template: true} treats its system prompt as the template. Everything else keeps its full-text key.
+     */
+    private ChatCompletionRequest withCacheTemplate(ChatCompletionRequest request, PromptVersion prompt, Map<String, String> variables) {
+        if (prompt != null) {
+            return request.withCacheTemplate(CacheTemplate.registered(prompt.promptId(), prompt.version(), variables));
+        }
+        return routeCacheFor(request).template() ? request.withCacheTemplate(CacheTemplate.SYSTEM_PROMPT) : request;
+    }
+
+    /** Issue #112: redacted text never keys on raw variable values, and never stores them as semantic text. */
+    private static ChatCompletionRequest keepTemplateUnlessRedacted(PiiScreening.Passed<ChatCompletionRequest> passed, ChatCompletionRequest original) {
+        return passed.detections().isEmpty() ? passed.request().withCacheTemplate(original.cacheTemplate()) : passed.request();
     }
 
     /** Issue #113: applies the route's opt-in optimisations after PII screening and payload limits, before the cache key. */

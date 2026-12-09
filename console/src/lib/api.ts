@@ -94,6 +94,24 @@ export interface RequestLogEntry {
   created_at: string
 }
 
+export interface BatchJobSummary {
+  id: string
+  status: string
+  provider: string
+  route: string
+  model: string
+  createdAt: string
+  total: number
+  completed: number
+  failed: number
+  reservedTokens: number
+  inputTokens?: number
+  outputTokens?: number
+  costUsd?: number
+  customerId?: string
+  featureId?: string
+}
+
 export interface SessionSummary {
   session_id: string
   turns: number
@@ -136,6 +154,39 @@ export interface PromptVersionResponse {
   prompt_id: string
   prompt_name: string
   version: number
+}
+
+export interface EvaluationExpectation {
+  type: 'exact' | 'contains' | 'regex' | 'json_schema' | 'judge'
+  value: string
+}
+
+export interface EvaluationSuite {
+  gate_required: boolean
+  cases: { name: string; variables: Record<string, string>; expect: EvaluationExpectation }[]
+}
+
+export interface EvaluationCaseResult {
+  name: string
+  passed: boolean
+  output: string | null
+  failure: string | null
+  latency_ms: number
+  cost_usd?: string | null
+  input_tokens?: number | null
+  output_tokens?: number | null
+}
+
+export interface EvaluationRun {
+  id: string
+  prompt: string
+  version: number
+  model: string
+  min_score: number
+  score: number
+  passed: boolean
+  created_at: string
+  cases: EvaluationCaseResult[]
 }
 
 export type AnomalyAction = 'alert' | 'block'
@@ -197,6 +248,52 @@ export interface ShadowRecord {
   created_at: string
 }
 
+export interface McpServer {
+  name: string
+  url: string
+  credential_env: string | null
+  created_at: string
+}
+
+export type McpOutcome =
+  | 'ok'
+  | 'tool_error'
+  | 'denied'
+  | 'upstream_error'
+  | 'rate_limited'
+  | 'response_too_large'
+  | 'pii_blocked'
+
+export interface McpToolCall {
+  id: string
+  api_key_id: string
+  server: string
+  tool: string
+  arguments_sha256: string
+  duration_ms: number
+  outcome: McpOutcome | string
+  session_id: string | null
+  created_at: string
+}
+
+export interface McpAccess {
+  servers: Record<string, string[]>
+  tool_calls_per_minute: number | null
+}
+
+export const problemDetail = (error: unknown): string => {
+  if (!(error instanceof Error)) return String(error)
+  try {
+    const parsed: unknown = JSON.parse(error.message)
+    if (parsed && typeof parsed === 'object' && 'detail' in parsed && typeof parsed.detail === 'string') {
+      return parsed.detail
+    }
+  } catch {
+    return error.message
+  }
+  return error.message
+}
+
 export function createAdminApi(gatewayUrl: string, adminKey: string) {
   return {
     listApiKeys: () => request<ApiKeySummary[]>(gatewayUrl, adminKey, '/admin/api-keys'),
@@ -239,6 +336,8 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
     recentRequests: (limit = 100) =>
       request<RequestLogEntry[]>(gatewayUrl, adminKey, `/admin/requests?limit=${limit}`),
 
+    batches: (keyId: string, limit = 50) =>
+      request<BatchJobSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/batches?limit=${limit}`),
     sessions: (keyId: string, limit = 50) =>
       request<SessionSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions?limit=${limit}`),
     sessionTimeline: (keyId: string, sessionId: string) =>
@@ -247,6 +346,16 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
     experiments: () => request<Experiments>(gatewayUrl, adminKey, '/admin/experiments'),
     shadowRecords: (route: string, limit = 20) =>
       request<ShadowRecord[]>(gatewayUrl, adminKey, `/admin/experiments/shadow/${encodeURIComponent(route)}/records?limit=${limit}`),
+    mcpServers: () => request<McpServer[]>(gatewayUrl, adminKey, '/admin/mcp/servers'),
+    registerMcpServer: (body: { name: string; url: string; credential_env?: string }) =>
+      request<McpServer>(gatewayUrl, adminKey, '/admin/mcp/servers', { method: 'POST', body: JSON.stringify(body) }),
+    deleteMcpServer: (name: string) =>
+      request<void>(gatewayUrl, adminKey, `/admin/mcp/servers/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    mcpToolCalls: (limit = 50) =>
+      request<McpToolCall[]>(gatewayUrl, adminKey, `/admin/mcp/tool-calls?limit=${limit}`),
+    mcpAccess: (id: string) => request<McpAccess>(gatewayUrl, adminKey, `/admin/api-keys/${id}/mcp-access`),
+    setMcpAccess: (id: string, body: McpAccess) =>
+      request<McpAccess>(gatewayUrl, adminKey, `/admin/api-keys/${id}/mcp-access`, { method: 'PUT', body: JSON.stringify(body) }),
 
     providerHealth: () => request<BreakerStatus[]>(gatewayUrl, adminKey, '/admin/providers/health'),
 
@@ -262,6 +371,15 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
         method: 'PUT',
         body: JSON.stringify({ version }),
       }),
+    evaluationSuite: (name: string) =>
+      request<EvaluationSuite>(gatewayUrl, adminKey, `/admin/prompts/${encodeURIComponent(name)}/evaluation`),
+    evaluatePromptVersion: (name: string, version: number, body: { model: string; min_score?: number; judge_model?: string }) =>
+      request<EvaluationRun>(gatewayUrl, adminKey, `/admin/prompts/${encodeURIComponent(name)}/versions/${version}/evaluate`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    evaluationRuns: (name: string, version: number) =>
+      request<EvaluationRun[]>(gatewayUrl, adminKey, `/admin/prompts/${encodeURIComponent(name)}/versions/${version}/evaluations`),
   }
 }
 

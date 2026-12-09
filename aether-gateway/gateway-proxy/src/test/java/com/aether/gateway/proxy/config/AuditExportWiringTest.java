@@ -65,4 +65,33 @@ class AuditExportWiringTest {
         assertThatThrownBy(() -> AuditExportWiring.s3("file:///tmp", "eu-west-1", "audit", "AKID", "secret", null))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("http");
     }
+
+    @Test
+    void parsesOtlpHeadersFromACommaSeparatedList() {
+        assertThat(AuditExportWiring.headers("authorization=Bearer abc, x-tenant = t1,"))
+                .containsExactlyInAnyOrderEntriesOf(java.util.Map.of("authorization", "Bearer abc", "x-tenant", "t1"));
+        assertThat(AuditExportWiring.headers("")).isEmpty();
+    }
+
+    @Test
+    void refusesAMalformedOtlpHeaderWithoutEchoingItsValue() {
+        assertThatThrownBy(() -> AuditExportWiring.headers("Bearer-secret-token"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("AETHER_AUDIT_OTLP_HEADERS")
+                .hasMessageNotContaining("secret");
+    }
+
+    @Test
+    void defaultsTheAzureEndpointToTheAccountsBlobHost() {
+        assertThat(AuditExportWiring.azure("", "acct", "audit", "a2V5").endpoint())
+                .isEqualTo(URI.create("https://acct.blob.core.windows.net"));
+        assertThatThrownBy(() -> AuditExportWiring.azure("", "acct", "audit", ""))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("AETHER_AUDIT_AZURE_ACCOUNT_KEY");
+    }
+
+    @Test
+    void refusesANonHttpOtlpEndpoint() {
+        assertThatThrownBy(() -> AuditExportWiring.httpEndpoint("file:///tmp/x", "AETHER_AUDIT_OTLP_ENDPOINT"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("AETHER_AUDIT_OTLP_ENDPOINT");
+    }
 }

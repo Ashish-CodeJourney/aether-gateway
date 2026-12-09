@@ -166,7 +166,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
   implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.5.0")
   ```
 - **MCP gateway.** Register remote MCP servers once; clients reach them through `/mcp/{server}` with their Aether key, with per-key tool grants, credentials kept out of clients, and every tool call audited. See [MCP gateway](docs/usage.md#mcp-gateway).
-- **Batch API.** OpenAI's file and batch endpoints for offline work at batch prices, with the same keys, budgets and request log. First increment: OpenAI-compatible providers only, no up-front budget check. See [Batch API](docs/usage.md#batch-api).
+- **Batch API.** OpenAI's file and batch endpoints and Anthropic's Message Batches endpoints for offline work at batch prices, on every provider with a batch API (OpenAI-compatible, Anthropic, Gemini, Vertex, Bedrock), with the budget reserved up front, settled when the batch ends, and the same keys, request log and admin view. See [Batch API](docs/usage.md#batch-api).
 - **Cost-aware tiered routing.** A tiered route sends easy prompts to a cheap route and the rest to a strong one, with a heuristic or small-model classifier, a shadow mode for rollout, and estimated savings against always using the strong tier. See [tiered routing](docs/usage.md#cost-aware-tiered-routing).
 - **A/B and shadow traffic.** Split real traffic between routes or prompt versions by weight, sticky per key or session; mirror a share of a route's requests to a candidate route off the client path, on its own daily budget, with optional judge-model scoring; compare cost, latency and error rate per arm and per shadow in the console. See [A/B split](docs/usage.md#ab-traffic-split-between-routes) and [shadow traffic](docs/usage.md#shadow-traffic).
 - **Policy rules.** Organisation-wide allow and deny rules on key tags, route and temperature in a hot-reloadable `policies.yaml`, with a dry-run mode. See [policy rules](docs/usage.md#policy-rules).
@@ -177,7 +177,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **Tool-result prompt-injection screening.** Rule-based screening of tool output before it reaches a provider, to flag or block. See [tool-result screening](docs/usage.md#tool-result-screening-prompt-injection).
 - **Canary tokens for system prompt leakage.** A per-request marker in the system prompt; a response (streamed or not) that reveals it is flagged or blocked, per route. See [canary tokens](docs/usage.md#canary-tokens-system-prompt-leakage).
 - **Prompt evaluation runs and promotion gate.** Store a test set per prompt, run it against a version, and block alias promotion until the version passes. See [evaluating a prompt version](docs/usage.md#evaluating-a-prompt-version-before-promoting-it).
-- **Audit export to S3.** A tamper-evident, hash-chained JSON Lines copy of the request log in any S3-compatible bucket. See [audit export](docs/usage.md#audit-export-to-object-storage).
+- **Audit export.** A tamper-evident, hash-chained JSON Lines copy of the request log in S3-compatible storage, Google Cloud Storage or Azure Blob, or as OTLP log records. See [audit export](docs/usage.md#audit-export-to-object-storage-or-otlp).
 - **Default cloud credentials.** `credentials: default` uses the AWS default chain (environment, profile, EKS IRSA, ECS/EKS container credentials, EC2 role) or Google ADC (key files, gcloud, workload identity federation, metadata server) for Bedrock and Vertex. See [cloud credentials](docs/usage.md#cloud-credentials-for-bedrock-and-vertex).
 - **Provider-native token counting.** `/v1/messages/count_tokens` and quota estimates use the provider's own count on Anthropic, Gemini, Vertex (`google`) and Bedrock, and fall back to an estimate elsewhere. See [token counting](docs/usage.md#anthropic-messages-api).
 - **Per-key reasoning budget cap.** `max_reasoning_budget_tokens` bounds `thinking` and `reasoning_effort` on every provider. See [reasoning](docs/usage.md#reasoning).
@@ -188,24 +188,24 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 What each provider type supports today. `400` means the gateway refuses the request before calling that provider. The [full matrix](https://ashish-codejourney.github.io/aether-gateway/docs/usage/#provider-support-matrix), with attachments, token counting, credentials and footnotes, is in the usage guide. A test (`ProviderSupportMatrixTest`) probes every adapter and fails if a checked cell here or there disagrees with the code.
 
 <!-- provider-support-matrix -->
-| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `openai-compatible` (also `openai`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
-| `openrouter` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
-| `mistral` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
-| `deepseek` | yes | yes | yes | yes | no | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
-| `xai` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
-| `together` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
-| `groq` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
-| `cohere` | yes | yes | yes | yes | yes | yes | 400 unless `high` | reads cached tokens | inline and URL | no | stub only |
-| `gemini` | yes | yes | yes | yes | yes | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
-| `vertex` (publisher `google`) | yes | yes | yes | yes | no | yes | yes | reads cached tokens | inline only | no | stub only |
-| `anthropic` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |
-| `vertex` (publisher `anthropic`) | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
-| `bedrock` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
-| `bedrock-converse` | yes | yes | yes | yes (not `none`) | no | 400 | 400 | reads and writes | inline only | no | stub only |
-| `ollama` | yes | yes | yes | 400 | yes | yes | ignored | no | inline images only | no | stub; opt-in live |
-| `azure` | planned | | | | | | | | | | |
+| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Batch API | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai-compatible` (also `openai`) | yes | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `openrouter` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `mistral` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `deepseek` | yes | yes | yes | yes | no | no | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `xai` | yes | yes | yes | yes | no | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `together` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `groq` | yes | yes | yes | yes | no | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `cohere` | yes | yes | yes | yes | yes | no | yes | 400 unless `high` | reads cached tokens | inline and URL | no | stub only |
+| `gemini` | yes | yes | yes | yes | yes | yes (inline requests) | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `vertex` (publisher `google`) | yes | yes | yes | yes | no | no; yes with `batchBucket` | yes | yes | reads cached tokens | inline only | no | stub only |
+| `anthropic` | yes | yes | yes | yes | no | yes (Message Batches) | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |
+| `vertex` (publisher `anthropic`) | yes | yes | yes | yes | no | no; yes with `batchBucket` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
+| `bedrock` | yes | yes | yes | yes | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
+| `bedrock-converse` | yes | yes | yes | yes (not `none`) | no | no; yes with `batchStorageUri` and `batchRoleArn` | 400 | 400 | reads and writes | inline only | no | stub only |
+| `ollama` | yes | yes | yes | 400 | yes | no | yes | ignored | no | inline images only | no | stub; opt-in live |
+| `azure` | planned |  |  |  |  |  |  |  |  |  |  |  |
 
 ### Semantic cache (experimental)
 

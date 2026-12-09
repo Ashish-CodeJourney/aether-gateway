@@ -63,14 +63,26 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
 | `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` | `aether.payload-limits.default.max-tool-result-bytes` | *(no limit)* | Largest single tool result |
-| `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_MESSAGES` | `aether.payload-limits.default.max-messages` | *(no limit)* | Most messages in one request |
-| `AETHER_PAYLOAD_LIMITS_DEFAULT_ACTION` | `aether.payload-limits.default.action` | `reject` | `reject` (413) or `trim` old tool results |
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_IMAGE_BYTES` | `aether.payload-limits.default.max-image-bytes` | *(no limit)* | Most decoded inline image bytes in one request |
+| `AETHER_PAYLOAD_LIMITS_HARD_MAX_MESSAGES` | `aether.payload-limits.hard-max-messages` | `1000` | Most messages any key may allow in one request, even when its own `max_messages` is higher |
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_MESSAGES` | `aether.payload-limits.default.max-messages` | `100` | Most messages in one request |
+| `AETHER_PAYLOAD_LIMITS_DEFAULT_ACTION` | `aether.payload-limits.default.action` | `reject` | `reject` (413) or `trim` old tool results and images |
 | `AETHER_PAYLOAD_LIMITS_DEFAULT_KEEP_RECENT_TURNS` | `aether.payload-limits.default.keep-recent-turns` | `0` | In `trim` mode, user turns whose tool results are never trimmed |
 | `AETHER_TOOL_SCREENING_DEFAULT_MODE` | `aether.tool-screening.default-mode` | `off` | `off`, `flag`, `strip` or `block` for every key |
 | — | `aether.tool-screening.keys` | *(none)* | Map of API key id to mode, overriding the default for that key |
 | `AETHER_TOOL_SCREENING_CLASSIFIER_MODEL` | `aether.tool-screening.classifier.model` | *(none)* | Route alias of a model that also judges tool results the rules find clean |
 | `AETHER_TOOL_SCREENING_CLASSIFIER_TIMEOUT` | `aether.tool-screening.classifier.timeout` | `2s` | Latency budget for one classifier call |
 | `AETHER_TOOL_SCREENING_CLASSIFIER_FAIL_MODE` | `aether.tool-screening.classifier.fail-mode` | `open` | `open` lets text pass when the classifier overruns or fails; `closed` reports `classifier_unavailable` |
+
+## MCP gateway
+
+See [MCP gateway](/docs/usage/#mcp-gateway).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_MCP_ALLOWED_INTERNAL_HOSTS` | `aether.mcp.allowed-internal-hosts` | *(none)* | Comma-separated host names that may be registered as MCP servers even though they resolve to private addresses |
+| `AETHER_MCP_MAX_RESPONSE_BYTES` | `aether.mcp.max-response-bytes` | `10485760` | Largest `tools/call` or `tools/list` response relayed; larger ones become a JSON-RPC error |
+| `AETHER_MCP_PII_SCREENING` | `aether.mcp.pii-screening` | `false` | Apply each key's PII policy to MCP tool arguments and results |
 
 ## Receipts
 
@@ -109,11 +121,23 @@ Encrypted provider credentials managed through the admin API, off until a master
 | `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS` | `aether.providers.anthropic.auto-cache-system-min-chars` | `0` | System prompts at least this long get a prompt-cache breakpoint; `0` is off |
 | `AETHER_VERTEX_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Google token endpoints in credential files, comma-separated |
 
+## Batch API
+
+See [Batch API](/docs/usage/#batch-api). Provider-side batch settings (`batchBucket` for Vertex, `batchStorageUri` and `batchRoleArn` for Bedrock) go on the provider in `routing.yaml`.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_BATCHES_POLLER_ENABLED` | `aether.batches.poller-enabled` | `true` | Set `false` to stop the background poller; batches then settle only when retrieved or downloaded |
+| `AETHER_BATCHES_POLL_INTERVAL` | `aether.batches.poll-interval` | `PT1M` | Delay between poller passes |
+| `AETHER_BATCHES_POLL_INITIAL_DELAY` | `aether.batches.poll-initial-delay` | `PT30S` | Delay after startup before the first pass |
+| `AETHER_BATCHES_POLL_BATCH_SIZE` | `aether.batches.poll-batch-size` | `100` | Most unsettled batches refreshed per pass, oldest first |
+
 ## Prompt evaluation
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
 | `AETHER_EVALUATION_API_KEY` | `aether.evaluation.api-key` | *(none)* | API key that evaluation cases are sent with and billed to |
+| `AETHER_EVALUATION_JUDGE_MODEL` | `aether.evaluation.judge-model` | *(none)* | Route alias that grades `judge` evaluation cases when a run names no `judge_model` |
 | `AETHER_EVALUATION_BASE_URL` | `aether.evaluation.base-url` | `http://127.0.0.1:<server port>` | Where the gateway reaches its own chat endpoint to run cases |
 
 ## Telemetry
@@ -152,17 +176,28 @@ See [spend anomaly alerts](/docs/usage/#spend-anomaly-alerts). Alerts use the bu
 
 ## Audit export
 
-See [audit export to object storage](/docs/usage/#audit-export-to-object-storage).
+See [audit export to object storage or OTLP](/docs/usage/#audit-export-to-object-storage-or-otlp).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
 | `AETHER_AUDIT_ENABLED` | `aether.audit.enabled` | `false` | Turns audit export on |
+| `AETHER_AUDIT_SINK` | `aether.audit.sink` | `s3` | `s3`, `gcs`, `azure-blob` or `otlp` |
 | `AETHER_AUDIT_S3_ENDPOINT` | `aether.audit.s3.endpoint` | *(required)* | `http`/`https` S3-compatible endpoint, path-style |
 | `AETHER_AUDIT_S3_REGION` | `aether.audit.s3.region` | `us-east-1` | SigV4 signing region |
 | `AETHER_AUDIT_S3_BUCKET` | `aether.audit.s3.bucket` | *(required)* | Destination bucket |
 | `AETHER_AUDIT_S3_ACCESS_KEY_ID` | `aether.audit.s3.access-key-id` | *(required)* | Access key id |
 | `AETHER_AUDIT_S3_SECRET_ACCESS_KEY` | `aether.audit.s3.secret-access-key` | *(required)* | Secret access key |
 | `AETHER_AUDIT_S3_SESSION_TOKEN` | `aether.audit.s3.session-token` | *(none)* | Session token for temporary credentials |
+| `AETHER_AUDIT_GCS_ENDPOINT` | `aether.audit.gcs.endpoint` | `https://storage.googleapis.com` | GCS JSON API endpoint |
+| `AETHER_AUDIT_GCS_BUCKET` | `aether.audit.gcs.bucket` | *(required for gcs)* | Destination bucket |
+| `AETHER_AUDIT_GCS_AUTH` | `aether.audit.gcs.auth` | `adc` | `adc` (Application Default Credentials) or `none` for emulators |
+| `AETHER_AUDIT_AZURE_ENDPOINT` | `aether.audit.azure.endpoint` | `https://<account>.blob.core.windows.net` | Blob service endpoint |
+| `AETHER_AUDIT_AZURE_ACCOUNT` | `aether.audit.azure.account` | *(required for azure-blob)* | Storage account name |
+| `AETHER_AUDIT_AZURE_CONTAINER` | `aether.audit.azure.container` | *(required for azure-blob)* | Destination container |
+| `AETHER_AUDIT_AZURE_ACCOUNT_KEY` | `aether.audit.azure.account-key` | *(required for azure-blob)* | Base64 account key for Shared Key signing |
+| `AETHER_AUDIT_OTLP_ENDPOINT` | `aether.audit.otlp.endpoint` | *(required for otlp)* | Full OTLP/HTTP logs URL, for example `http://collector:4318/v1/logs` |
+| `AETHER_AUDIT_OTLP_HEADERS` | `aether.audit.otlp.headers` | *(none)* | Comma-separated `name=value` headers, for example an auth token |
+| `AETHER_AUDIT_OTLP_MAX_BATCH` | `aether.audit.otlp.max-batch` | `512` | Records per OTLP request |
 | `AETHER_AUDIT_PREFIX` | `aether.audit.prefix` | `audit` | Object key prefix |
 | `AETHER_AUDIT_INSTANCE_ID` | `aether.audit.instance-id` | host name | Separates the chains of different replicas |
 | `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `aether.audit.max-records-per-file` | `10000` | Seals a file early at this many records |

@@ -1,6 +1,7 @@
 package com.aether.gateway.core.domain.eval;
 
 import com.aether.gateway.core.port.EvaluationTargetPort;
+import com.aether.gateway.core.port.JudgePort;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -126,5 +127,82 @@ class EvaluatorTest {
     void aRunNeedsAModel() {
         assertThatThrownBy(() -> new EvalRunRequest("p", 1, " ", 1.0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new EvalRunRequest("p", 1, null, 1.0)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static EvalCase judged(String name, String rubric) {
+        return new EvalCase(name, Map.of("word", "hello"), Expectation.of("judge", rubric));
+    }
+
+    private static EvalRun judgedRun(EvalCase evalCase, String judgeModel, JudgePort judge) {
+        return Evaluator.run(new EvalRunRequest("greeting", 2, "echo", 1.0, judgeModel), List.of(evalCase), ECHO, judge, "run-1", NOW);
+    }
+
+    @Test
+    void aJudgeCaseIsScoredByTheJudgeModelWithTheRubricAndTheOutput() {
+        List<String> seen = new ArrayList<>();
+        JudgePort judge = (model, rubric, output) -> {
+            seen.add(model + " | " + rubric + " | " + output);
+            return new JudgeVerdict(true, "polite enough", 60, new BigDecimal("0.0001"));
+        };
+
+        EvalRun run = judgedRun(judged("polite", "Greets the user"), "grader", judge);
+
+        assertThat(seen).containsExactly("grader | Greets the user | Echo: hello");
+        EvalCaseResult result = run.results().getFirst();
+        assertThat(result.passed()).isTrue();
+        assertThat(result.failure()).isNull();
+        assertThat(result.output()).isEqualTo("Echo: hello");
+    }
+
+    @Test
+    void aJudgeCaseCostAndLatencyIncludeTheJudgeCall() {
+        JudgePort judge = (model, rubric, output) -> new JudgeVerdict(true, "ok", 60, new BigDecimal("0.0001"));
+
+        EvalCaseResult result = judgedRun(judged("polite", "Greets"), "grader", judge).results().getFirst();
+
+        assertThat(result.latencyMs()).isEqualTo(100);
+        assertThat(result.costUsd()).isEqualByComparingTo("0.0003");
+        assertThat(result.inputTokens()).isEqualTo(10);
+    }
+
+    @Test
+    void aJudgeCaseWithAnUnpricedJudgeKeepsTheCaseCost() {
+        JudgePort judge = (model, rubric, output) -> new JudgeVerdict(true, "ok", 0, null);
+
+        assertThat(judgedRun(judged("polite", "Greets"), "grader", judge).results().getFirst().costUsd()).isEqualByComparingTo("0.0002");
+    }
+
+    @Test
+    void aRejectingJudgeFailsTheCaseWithItsReason() {
+        JudgePort judge = (model, rubric, output) -> new JudgeVerdict(false, "the reply is rude", 5, null);
+
+        EvalRun run = judgedRun(judged("polite", "Is polite"), "grader", judge);
+
+        assertThat(run.passed()).isFalse();
+        assertThat(run.results().getFirst().failure()).isEqualTo("judge: the reply is rude");
+    }
+
+    @Test
+    void aJudgeCaseFailsWhenNoJudgeModelIsConfigured() {
+        JudgePort judge = (model, rubric, output) -> {
+            throw new AssertionError("the judge must not be called");
+        };
+
+        EvalRun run = judgedRun(judged("polite", "Is polite"), null, judge);
+
+        assertThat(run.results().getFirst().failure()).contains("no judge model configured");
+    }
+
+    @Test
+    void aJudgeIsNotCalledWhenTheGatewayFailedTheCase() {
+        JudgePort judge = (model, rubric, output) -> {
+            throw new AssertionError("the judge must not be called");
+        };
+        EvaluationTargetPort failing = (prompt, version, model, variables) -> new CaseResponse.Failed(500, "boom", 3);
+
+        EvalRun run = Evaluator.run(new EvalRunRequest("greeting", 2, "echo", 1.0, "grader"),
+                List.of(judged("polite", "Is polite")), failing, judge, "run-1", NOW);
+
+        assertThat(run.results().getFirst().failure()).isEqualTo("gateway returned 500: boom");
     }
 }

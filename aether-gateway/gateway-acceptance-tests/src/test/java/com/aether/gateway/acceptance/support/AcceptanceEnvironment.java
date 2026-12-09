@@ -163,6 +163,12 @@ public final class AcceptanceEnvironment {
         // ANONYMOUS_NAMESPACE convention above), so the suite opts back
         // in explicitly rather than silently relying on the default.
         gatewayEnv.put("AETHER_SECURITY_ALLOW_ANONYMOUS", "true");
+        gatewayEnv.put("AETHER_MCP_ALLOWED_INTERNAL_HOSTS", "localhost");
+        // Issue #33: audit records go to an in-process OTLP logs endpoint,
+        // with body capture off for every key.
+        gatewayEnv.put("AETHER_AUDIT_ENABLED", "true");
+        gatewayEnv.put("AETHER_AUDIT_SINK", "otlp");
+        gatewayEnv.put("AETHER_AUDIT_OTLP_ENDPOINT", AuditLogReceiver.start());
         gatewayProcess = startJar(System.getProperty("gateway.proxy.jar"), gatewayEnv);
         waitForHealthy(gatewayBaseUrl());
 
@@ -173,6 +179,7 @@ public final class AcceptanceEnvironment {
         if (gatewayProcess != null) {
             gatewayProcess.destroy();
         }
+        AuditLogReceiver.stop();
         if (mockPrimaryProcess != null) {
             mockPrimaryProcess.destroy();
         }

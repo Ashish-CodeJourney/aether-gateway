@@ -79,4 +79,22 @@ class McpAccessPolicyTest {
     void aNullGrantMapIsNoAccess() {
         assertThat(new McpAccessPolicy(null)).isEqualTo(McpAccessPolicy.NONE);
     }
+
+    @Test
+    void aPolicyHasNoToolCallRateLimitUnlessOneIsSet() {
+        var policy = new McpAccessPolicy(Map.of("github", Set.of("*")));
+
+        assertThat(policy.toolCallsPerMinute()).isEmpty();
+        assertThat(policy.withToolCallsPerMinute(30).toolCallsPerMinute()).hasValue(30);
+        assertThat(policy.withToolCallsPerMinute(30).toolsByServer()).isEqualTo(policy.toolsByServer());
+    }
+
+    @Test
+    void aToolCallRateLimitMustBePositive() {
+        var policy = new McpAccessPolicy(Map.of());
+
+        assertThatThrownBy(() -> policy.withToolCallsPerMinute(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tool_calls_per_minute");
+    }
 }
