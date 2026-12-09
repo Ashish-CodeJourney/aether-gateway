@@ -49,6 +49,8 @@ import com.aether.gateway.core.domain.injection.InjectionMode;
 import com.aether.gateway.core.domain.injection.ToolResultScreener;
 import com.aether.gateway.core.domain.injection.ToolResultScreening;
 import com.aether.gateway.core.domain.pii.PiiPolicy;
+import com.aether.gateway.core.domain.canary.Canary;
+import com.aether.gateway.core.domain.canary.CanaryMode;
 import com.aether.gateway.core.domain.optimise.OptimisationSettings;
 import com.aether.gateway.core.domain.optimise.OptimisedRequest;
 import com.aether.gateway.core.domain.optimise.PromptOptimiser;
@@ -160,6 +162,7 @@ public class ChatCompletionController {
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
     private static final String OPTIMISATIONS_HEADER = "X-Aether-Optimisations";
+    private static final String CANARY_LEAK_HEADER = "X-Aether-Canary-Leak";
     private static final String RECEIPT_HEADER = "X-Aether-Receipt";
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
@@ -1028,9 +1031,17 @@ public class ChatCompletionController {
             return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
         // Miss or Bypass: no cached response available, dispatch to the provider normally.
+        CanaryGuard canary = canaryFor(domainRequest);
         return domainRequest.stream()
-                ? streamingResponse(session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault)
-                : nonStreamingResponse(session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault);
+                ? streamingResponse(session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, canary)
+                : nonStreamingResponse(session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault, canary);
+    }
+
+    /** Issue #114: a fresh marker per provider call on a route with {@code canary: flag|block}; cache hits never reach a provider. */
+    private CanaryGuard canaryFor(ChatCompletionRequest domainRequest) {
+        return routingSource.routeFor(domainRequest.model())
+                .map(route -> CanaryGuard.of(route.alias(), route.canary()))
+                .orElse(CanaryGuard.OFF);
     }
 
     private ResponseEntity<Object> sessionRejectedResponse(
@@ -1166,16 +1177,62 @@ public class ChatCompletionController {
     // ---- Cache miss / bypass: normal dispatch to the provider, storing on a genuine Miss only ----
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault,
+            CanaryGuard canary) {
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
-        return Mono.fromCallable(() -> chatCompletionUseCase.complete(domainRequest, span))
+        return Mono.fromCallable(() -> chatCompletionUseCase.complete(canary.outbound(domainRequest), span))
                 .subscribeOn(virtualThreadScheduler)
-                .doOnNext(response -> {
-                    reconcileAndRelease(key, allowed, response);
-                    maybeStore(cacheLookup, domainRequest, response);
+                .map(raw -> new CanaryScreened(canary.strip(raw), canary.leakedIn(raw)))
+                .doOnNext(screened -> {
+                    reconcileAndRelease(key, allowed, screened.response());
+                    if (screened.leaked()) {
+                        metricsPort.recordCanaryLeak(canary.route(), canary.mode());
+                    }
+                    if (!screened.blockedBy(canary)) {
+                        maybeStore(cacheLookup, domainRequest, screened.response());
+                    }
                 })
                 .doOnError(error -> reconcileAndReleaseOnFailure(key, allowed))
-                .map(response -> toResponseEntity(session, response, allowed, domainRequest, key, cacheLookup, requestStartNanos, vault, span));
+                .map(screened -> screened.blockedBy(canary)
+                        ? canaryBlockedResponse(session, (ProviderResponse.Completion) screened.response(), allowed, domainRequest, key, cacheLookup, requestStartNanos, span)
+                        : toResponseEntity(session, screened.response(), allowed, domainRequest, key, cacheLookup, requestStartNanos, vault, span,
+                                screened.leaked() ? CanaryGuard.ERROR_CODE : null));
+    }
+
+    /** Issue #114: ends a stream whose output revealed the canary marker in block mode. */
+    private static final class CanaryLeakException extends RuntimeException {
+        CanaryLeakException() {
+            super("The response revealed the system prompt and was withheld", null, false, false);
+        }
+    }
+
+    /** Issue #114: a provider response, with the canary stripped, and whether it had revealed the marker. */
+    private record CanaryScreened(ProviderResponse response, boolean leaked) {
+        boolean blockedBy(CanaryGuard canary) {
+            return leaked && canary.mode() == CanaryMode.BLOCK;
+        }
+    }
+
+    /** Issue #114: the response revealed the system prompt; it is replaced by an error, though its tokens are still paid for and logged. */
+    private ResponseEntity<Object> canaryBlockedResponse(
+            SessionGate.Check session, ProviderResponse.Completion completion, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
+            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
+        long totalMs = elapsedMillis(requestStartNanos);
+        String cacheHeaderValue = cacheLookup.decision().headerValue();
+        CostOutcome cost = recordObservability(session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
+                completion.response().usage(), totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "BLOCKED", CanaryGuard.ERROR_CODE,
+                completion.response(), finishReasons(completion.response()), span, cacheLookup.tier());
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/" + CanaryGuard.ERROR_CODE, CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value(),
+                "The response revealed the system prompt and was withheld", "/v1/chat/completions");
+        var builder = ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .header(CACHE_HEADER, cacheHeaderValue)
+                .header(CANARY_LEAK_HEADER, "true")
+                .header(ATTEMPTS_HEADER, String.valueOf(completion.attemptCount()))
+                .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
+        quotaHeader(builder, allowed);
+        sessionCostHeader(builder, cost);
+        return builder.body((Object) body);
     }
 
     /**
@@ -1226,7 +1283,7 @@ public class ChatCompletionController {
 
     private ResponseEntity<Object> toResponseEntity(
             SessionGate.Check session, ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
-            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, GenAiTelemetryPort.GenAiSpan span) {
+            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, GenAiTelemetryPort.GenAiSpan span, String canaryLeak) {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
@@ -1234,7 +1291,7 @@ public class ChatCompletionController {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
-                        usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, completion.response(),
+                        usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", canaryLeak, completion.response(),
                         finishReasons(completion.response()), span, cacheLookup.tier());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
@@ -1245,6 +1302,9 @@ public class ChatCompletionController {
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
                 if (cost.unpriced()) {
                     builder.header(COST_UNPRICED_HEADER, "true");
+                }
+                if (canaryLeak != null) {
+                    builder.header(CANARY_LEAK_HEADER, "true");
                 }
                 cost.tierSavingsUsd().ifPresent(saved -> builder.header(TIER_SAVINGS_HEADER, saved.toPlainString()));
                 if (completion.servedByProvider() != null) {
@@ -1299,14 +1359,14 @@ public class ChatCompletionController {
 
     private Mono<ResponseEntity<Object>> streamingResponse(
             SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens,
-            CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
+            CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, CanaryGuard canary) {
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
         Flow.Publisher<ProviderResponse.StreamChunk> upstream;
         try {
             // Resolved before streamStarted() and before any response
             // headers exist, so a provider refusing the request (e.g.
             // ToolsNotSupportedException) still surfaces as a plain 4xx.
-            upstream = chatStreamUseCase.stream(domainRequest, span);
+            upstream = chatStreamUseCase.stream(canary.outbound(domainRequest), span);
         } catch (RuntimeException e) {
             reconcileAndReleaseOnFailure(key, allowed);
             throw e;
@@ -1325,7 +1385,7 @@ public class ChatCompletionController {
                                 session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span));
                     }
                     return Mono.just(streamingBody(
-                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, span));
+                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, span, canary));
                 }, false)
                 .single();
     }
@@ -1367,8 +1427,11 @@ public class ChatCompletionController {
     private ResponseEntity<Object> streamingBody(
             SessionGate.Check session, Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault,
-            GenAiTelemetryPort.GenAiSpan span) {
+            GenAiTelemetryPort.GenAiSpan span, CanaryGuard canary) {
         AtomicReference<String> finishReason = new AtomicReference<>();
+        Canary.Scanner canaryScanner = canary.scanner();
+        AtomicBoolean canaryLeaked = new AtomicBoolean(false);
+        boolean canaryBlocks = canary.mode() == CanaryMode.BLOCK;
         AtomicInteger chunksSent = new AtomicInteger(0);
         StringBuilder accumulated = new StringBuilder();
         AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -1387,13 +1450,24 @@ public class ChatCompletionController {
             long totalMs = elapsedMillis(requestStartNanos);
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
             CostOutcome outcome = recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
-                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status, null, null,
+                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status,
+                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier());
             settled.set(outcome);
             return outcome;
         };
 
         Flux<ServerSentEvent<String>> body = chunks
+                // Issue #114: scanned incrementally, so a marker split across chunks is still found; in block mode the
+                // chunk that completes it is never sent and the stream ends with an error event instead.
+                .concatMap(chunk -> {
+                    if (canaryScanner == null || canaryLeaked.get() || !canaryScanner.feed(chunk.deltaContent())) {
+                        return Flux.just(chunk);
+                    }
+                    canaryLeaked.set(true);
+                    metricsPort.recordCanaryLeak(canary.route(), canary.mode());
+                    return canaryBlocks ? Flux.<ProviderResponse.StreamChunk>error(new CanaryLeakException()) : Flux.just(chunk);
+                })
                 .doOnNext(chunk -> {
                     chunksSent.incrementAndGet();
                     if (!chunk.toolCallDeltas().isEmpty()) {
@@ -1419,6 +1493,9 @@ public class ChatCompletionController {
                 .onErrorResume(ProviderStreamException.class, failure -> Mono.just(ServerSentEvent.builder(mapper.toJson(
                         new StreamErrorEventDto(new StreamErrorEventDto.Error(failure.getMessage(), failure.errorCode(), failure.httpStatus()))))
                         .build()))
+                .onErrorResume(CanaryLeakException.class, leak -> Mono.just(ServerSentEvent.builder(mapper.toJson(
+                        new StreamErrorEventDto(new StreamErrorEventDto.Error(leak.getMessage(), CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value()))))
+                        .build()))
                 .doOnCancel(() -> {
                     cancelled.set(true);
                     log.info("Stream for model {} cancelled by client after {} chunks", domainRequest.model(), chunksSent.get());
@@ -1437,10 +1514,10 @@ public class ChatCompletionController {
                     releaseStreamQuota(key, allowed, tokens.total());
                     // F4.6: never cache a cancelled stream or one that errored.
                     if (cacheLookup.decision() instanceof CacheDecision.Miss && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
-                        storeStreamedResponse(cacheLookup, domainRequest, streamId, accumulated.toString(), reportedUsage.get());
+                        storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get());
                     }
                     if (settled.get() == null) {
-                        settle.apply(cancelled.get() ? "CANCELLED" : sawError.get() ? "FAILED" : "OK");
+                        settle.apply(cancelled.get() ? "CANCELLED" : canaryLeaked.get() && canaryBlocks ? "BLOCKED" : sawError.get() ? "FAILED" : "OK");
                     }
                 });
 
