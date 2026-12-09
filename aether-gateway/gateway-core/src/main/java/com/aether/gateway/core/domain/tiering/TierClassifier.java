@@ -7,4 +7,9 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 public interface TierClassifier {
 
     Tier classify(ChatCompletionRequest request);
+
+    /** A classifier that needs to call a model gets its client here; the others ignore it. */
+    default TierClassifier bind(TierModelClient client) {
+        return this;
+    }
 }
