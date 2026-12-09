@@ -31,6 +31,9 @@ routes:
       semantic: false     # optional, default true; false = exact-match only
       threshold: 0.94     # optional; defaults to aether.cache.default-threshold
       ttl: 6h             # optional, default 6h; s/m/h/d suffixes or ISO-8601
+      verify:             # optional; a judge route confirms each semantic near-match
+        route: judge      # a chain route in this file
+        timeoutMs: 2000   # optional, default 2000
 ```
 
 ## Semantics

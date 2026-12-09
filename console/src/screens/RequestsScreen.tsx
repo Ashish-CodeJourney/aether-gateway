@@ -8,6 +8,8 @@ const CACHE_OUTCOME_VARIANT: Record<string, 'default' | 'secondary' | 'outline'>
   MISS: 'outline',
   EXACT_HIT: 'default',
   SEMANTIC_HIT: 'default',
+  SEMANTIC_VERIFIED_HIT: 'default',
+  SEMANTIC_REJECTED: 'outline',
   BYPASS: 'secondary',
 }
 
