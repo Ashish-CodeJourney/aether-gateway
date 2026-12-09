@@ -599,9 +599,12 @@ public class ChatCompletionController {
         long completionTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
         String costHeader = response.getHeaders().getFirst(COST_HEADER);
         BigDecimal cost = costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO;
-        BigDecimal withoutGateway = counterfactualCost(requestedModel, selection, Usage.of((int) promptTokens, (int) completionTokens))
-                .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
-                .orElse(cost);
+        String tierSavings = response.getHeaders().getFirst(TIER_SAVINGS_HEADER);
+        BigDecimal withoutGateway = tierSavings != null
+                ? cost.add(new BigDecimal(tierSavings))
+                : counterfactualCost(requestedModel, selection, Usage.of((int) promptTokens, (int) completionTokens))
+                        .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
+                        .orElse(cost);
         String failoverChain = response.getHeaders().getFirst(FAILOVER_CHAIN_HEADER);
         Receipt receipt = new Receipt(
                 "rcpt_" + UUID.randomUUID(),
