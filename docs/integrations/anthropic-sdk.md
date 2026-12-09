@@ -2,7 +2,7 @@
 title: Anthropic SDK
 ---
 
-The Anthropic SDKs send `POST /v1/messages`, which the gateway serves for every provider behind a route (see [Anthropic Messages API](/docs/usage/#anthropic-messages-api)). Set the base URL to the gateway **without** `/v1`, since the SDK appends `/v1/messages` itself, and pass a gateway API key as the API key. The SDKs also read `ANTHROPIC_BASE_URL` ([Anthropic docs: Python SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python), [TypeScript SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/typescript)).
+The Anthropic SDKs send `POST /v1/messages`, which the gateway serves for every provider behind a route (see [Anthropic Messages API](/docs/usage/#anthropic-messages-api)). Set the base URL to the gateway **without** `/v1`, since the SDK appends `/v1/messages` itself, and pass a gateway API key as the API key. The Python SDK documents `base_url` and the `ANTHROPIC_BASE_URL` environment variable ([Anthropic docs: Python SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python)); the TypeScript SDK's equivalent option is `baseURL` ([TypeScript SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/typescript), confirmed by the CI example below).
 
 ## Python
 
