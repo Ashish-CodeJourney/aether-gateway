@@ -14,7 +14,16 @@ package com.aether.gateway.router.routing;
  * credential stored through the admin API; at most one of the two is set.
  */
 public record ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
-                             String credentialsRef) {
+                             String credentialsRef, AzureSettings azure) {
+
+    public ProviderConfig {
+        azure = azure == null ? AzureSettings.NONE : azure;
+    }
+
+    public ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
+                          String credentialsRef) {
+        this(name, baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, AzureSettings.NONE);
+    }
 
     public ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud) {
         this(name, baseUrl, type, apiKeyEnvVar, cloud, null);

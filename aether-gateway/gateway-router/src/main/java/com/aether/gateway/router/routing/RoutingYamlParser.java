@@ -40,7 +40,7 @@ public class RoutingYamlParser {
 
     /** Issue #115: provider types that authenticate with a single API key a stored credential can supply. */
     private static final Set<String> API_KEY_TYPES = Set.of("openai", "openai-compatible", "anthropic", "gemini", "ollama",
-            "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere");
+            "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere", AzureSettings.TYPE);
 
     public static boolean authenticatesWithApiKey(String type) {
         return API_KEY_TYPES.contains(type);
@@ -55,7 +55,9 @@ public class RoutingYamlParser {
             throw new IllegalArgumentException(
                     "Provider '" + providerName + "' must set either apiKeyEnvVar or credentialsRef, not both");
         }
-        if (!API_KEY_TYPES.contains(type)) {
+        boolean apiKeyAuth = API_KEY_TYPES.contains(type)
+                && (!AzureSettings.TYPE.equals(type) || AzureSettings.parse(providerName, type, providerMap).usesApiKey());
+        if (!apiKeyAuth) {
             throw new IllegalArgumentException("Provider '" + providerName + "' of type '" + type
                     + "' cannot use credentialsRef: it does not authenticate with an API key");
         }
@@ -76,12 +78,15 @@ public class RoutingYamlParser {
             Map<String, Object> providerMap = (Map<String, Object>) entry.getValue();
             String type = (String) providerMap.getOrDefault("type", "mock");
             String credentialsRef = credentialsRef(entry.getKey(), type, providerMap);
-            String apiKeyEnvVar = credentialsRef != null
+            AzureSettings azure = AzureSettings.parse(entry.getKey(), type, providerMap);
+            String apiKeyEnvVar = credentialsRef != null || (azure != AzureSettings.NONE && !azure.usesApiKey())
                     ? null
-                    : (String) providerMap.getOrDefault("apiKeyEnvVar", OpenAiCompatiblePresetDefaults.apiKeyEnvVar(type));
+                    : (String) providerMap.getOrDefault("apiKeyEnvVar", defaultApiKeyEnvVar(type));
             CloudSettings cloud = CloudProviderDefaults.cloudSettings(entry.getKey(), type, providerMap);
-            String baseUrl = (String) providerMap.getOrDefault("baseUrl", defaultBaseUrl(type, cloud.region()));
-            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud, credentialsRef));
+            String baseUrl = AzureSettings.TYPE.equals(type)
+                    ? AzureSettings.baseUrl(entry.getKey(), providerMap)
+                    : (String) providerMap.getOrDefault("baseUrl", defaultBaseUrl(type, cloud.region()));
+            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, azure));
         }
 
         Map<String, RouteConfig> routes = new LinkedHashMap<>();
@@ -284,6 +289,10 @@ public class RoutingYamlParser {
             case 'd' -> Duration.ofDays(amount);
             default -> throw new IllegalArgumentException("Unsupported TTL unit in '" + value + "'");
         };
+    }
+
+    private static String defaultApiKeyEnvVar(String type) {
+        return AzureSettings.TYPE.equals(type) ? AzureSettings.DEFAULT_API_KEY_ENV_VAR : OpenAiCompatiblePresetDefaults.apiKeyEnvVar(type);
     }
 
     private static String defaultBaseUrl(String type, String region) {

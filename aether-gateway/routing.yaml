@@ -58,6 +58,13 @@ providers:
   #   type: openai
   #   apiKeyEnvVar: OPENAI_API_KEY
   #
+  # azure-openai:
+  #   type: azure-openai
+  #   resource: your-azure-openai-resource
+  #   apiVersion: "2024-10-21"          # omit to call /openai/v1/
+  #   deployments: { gpt-4.1: your-gpt-41-deployment }
+  #   credentials: api-key              # or client-secret, managed-identity
+  #
   # Anything speaking the OpenAI wire format - LiteLLM, vLLM, TGI, a
   # vendor's compatible endpoint - uses the generic type. Point baseUrl
   # at the proxy's own /v1 and it fans out from there.

@@ -120,6 +120,8 @@ Encrypted provider credentials managed through the admin API, off until a master
 | `AETHER_PROVIDERS_ANTHROPIC_DEFAULT_MAX_TOKENS` | `aether.providers.anthropic.default-max-tokens` | `4096` | `max_tokens` sent to Anthropic-format providers (Anthropic, Bedrock, Vertex Anthropic) when the request sets none |
 | `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS` | `aether.providers.anthropic.auto-cache-system-min-chars` | `0` | System prompts at least this long get a prompt-cache breakpoint; `0` is off |
 | `AETHER_VERTEX_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Google token endpoints in credential files, comma-separated |
+| `AETHER_AZURE_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Microsoft Entra ID authorities for `azure-openai` client-secret auth (via `AZURE_AUTHORITY_HOST`), comma-separated |
+| `AZURE_OPENAI_API_KEY`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_AUTHORITY_HOST`, `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | — | *(none)* | Default credential variables of an `azure-openai` provider; see [Azure OpenAI](usage.md#azure-openai) |
 
 ## Batch API
 

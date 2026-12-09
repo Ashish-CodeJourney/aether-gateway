@@ -2,6 +2,8 @@ package com.aether.gateway.starter;
 
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
+import com.aether.gateway.providers.azure.AzureAuthSettings;
+import com.aether.gateway.providers.azure.AzureOpenAiAdapter;
 import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
 import com.aether.gateway.providers.bedrock.BedrockAdapter;
@@ -23,6 +25,7 @@ import com.aether.gateway.providers.vertex.VertexAdapter;
 import com.aether.gateway.providers.vertex.VertexPublisher;
 import com.aether.gateway.providers.vertex.VertexSettings;
 import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
+import com.aether.gateway.router.routing.AzureSettings;
 import com.aether.gateway.router.routing.CloudSettings;
 import com.aether.gateway.router.routing.ProviderBaseUrlValidator;
 import com.aether.gateway.router.routing.ProviderConfig;
@@ -75,6 +78,9 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String
                     vertexTokens(config.cloud()), RestClient.builder(), WebClient.builder());
             case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
                     config.name(), config.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
+            case AzureSettings.TYPE -> AzureOpenAiAdapter.create(config.name(), config.baseUrl(), config.azure().apiVersion(),
+                    config.azure().deployments(), azureAuth(config.azure()), apiKey, env,
+                    url -> new ProviderBaseUrlValidator().validate(config.name() + " token endpoint", url));
             case "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere" -> new OpenAiCompatibleAdapter(
                     config.name(), config.baseUrl(), apiKey, OpenAiCompatiblePreset.forType(config.type()),
                     RestClient.builder(), WebClient.builder());
@@ -110,6 +116,10 @@ record ProviderAdapters(AetherProperties.Anthropic anthropic, Map<String, String
         TokenEndpointPolicy.fromSetting(env.get(TokenEndpointPolicy.SETTING)).check(key.tokenUri());
         new ProviderBaseUrlValidator().validate("vertex token endpoint", key.tokenUri());
         return new ServiceAccountTokenSource(key, Clock.systemUTC(), RestClient.builder());
+    }
+
+    static AzureAuthSettings azureAuth(AzureSettings azure) {
+        return new AzureAuthSettings(azure.credentials(), azure.tenantIdEnvVar(), azure.clientIdEnvVar(), azure.clientSecretEnvVar());
     }
 
     private String envOrNull(String envVarName) {
