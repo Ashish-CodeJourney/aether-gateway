@@ -11,13 +11,19 @@ public record AetherUsageDto(
         @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal sessionCostUsd,
         int providerCacheReadTokens,
         int providerCacheWriteTokens,
+        @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal tierSavingsUsd,
         @JsonInclude(JsonInclude.Include.NON_NULL) @JsonRawValue String receipt) {
 
+    public AetherUsageDto(BigDecimal costUsd, BigDecimal sessionCostUsd, int providerCacheReadTokens, int providerCacheWriteTokens,
+            BigDecimal tierSavingsUsd) {
+        this(costUsd, sessionCostUsd, providerCacheReadTokens, providerCacheWriteTokens, tierSavingsUsd, null);
+    }
+
     public AetherUsageDto(BigDecimal costUsd, BigDecimal sessionCostUsd, int providerCacheReadTokens, int providerCacheWriteTokens) {
-        this(costUsd, sessionCostUsd, providerCacheReadTokens, providerCacheWriteTokens, null);
+        this(costUsd, sessionCostUsd, providerCacheReadTokens, providerCacheWriteTokens, null, null);
     }
 
     public AetherUsageDto withReceipt(String signedReceiptJson) {
-        return new AetherUsageDto(costUsd, sessionCostUsd, providerCacheReadTokens, providerCacheWriteTokens, signedReceiptJson);
+        return new AetherUsageDto(costUsd, sessionCostUsd, providerCacheReadTokens, providerCacheWriteTokens, tierSavingsUsd, signedReceiptJson);
     }
 }

@@ -5,6 +5,8 @@ import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.SessionSummary;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.SessionQueryPort;
+import com.aether.gateway.core.port.TierSavingsQueryPort;
+import com.aether.gateway.core.domain.tiering.TierSavingsLedger.RouteSavings;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.sql.ResultSet;
@@ -15,14 +17,14 @@ import java.util.List;
 import java.util.UUID;
 
 /** Read-only counterpart to {@link JdbcRequestLogWriter}; the console's request explorer screen. */
-public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, SessionQueryPort {
+public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, SessionQueryPort, TierSavingsQueryPort {
 
     private static final String SELECT_ENTRIES = """
             SELECT id, api_key_id, trace_id, route_alias, provider, model,
                    prompt_id, prompt_version, streamed, cache_outcome, similarity,
                    input_tokens, output_tokens, cost_usd, saved_usd,
                    ttfb_ms, total_ms, attempt_count, failover_chain,
-                   status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id
+                   status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd
             FROM request_log
             """;
 
@@ -91,7 +93,30 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                 rs.getString("tier_classified"),
                 rs.getString("ab_arm"),
                 rs.getString("customer_id"),
-                rs.getString("feature_id"));
+                rs.getString("feature_id"),
+                rs.getBigDecimal("tier_savings_usd"));
+    }
+
+    @Override
+    public List<RouteSavings> tierSavingsByRoute() {
+        return jdbcClient.sql("""
+                        SELECT route_alias,
+                               COUNT(*) AS requests,
+                               COUNT(*) FILTER (WHERE tier = 'cheap') AS cheap_requests,
+                               COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                               COALESCE(SUM(tier_savings_usd), 0) AS tier_savings_usd
+                        FROM request_log
+                        WHERE tier IS NOT NULL AND tier_savings_usd IS NOT NULL
+                        GROUP BY route_alias
+                        ORDER BY route_alias
+                        """)
+                .query((rs, rowNum) -> new RouteSavings(
+                        rs.getString("route_alias"),
+                        rs.getLong("requests"),
+                        rs.getLong("cheap_requests"),
+                        rs.getBigDecimal("cost_usd"),
+                        rs.getBigDecimal("tier_savings_usd")))
+                .list();
     }
 
     @Override
@@ -130,7 +155,7 @@ public class JdbcRequestLogQueryRepository implements RequestLogQueryPort, Sessi
                                prompt_id, prompt_version, streamed, cache_outcome, similarity,
                                input_tokens, output_tokens, cost_usd, saved_usd,
                                ttfb_ms, total_ms, attempt_count, failover_chain,
-                               status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id
+                               status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd
                         FROM request_log
                         WHERE api_key_id = :apiKeyId AND session_id = :sessionId
                         ORDER BY created_at

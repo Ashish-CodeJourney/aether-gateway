@@ -87,6 +87,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
@@ -100,10 +101,24 @@ import java.util.concurrent.Executors;
 @Configuration
 public class GatewayConfig {
 
-    /** Issue #28: shared by the proxy, which records tiered requests, and GET /admin/costs, which reports them. */
+    /**
+     * Issue #28: shared by the proxy, which records tiered requests, and GET /admin/costs, which reports them.
+     * It starts from the totals already in the request log, so they survive a restart; a log that cannot be read
+     * at startup leaves it starting from zero rather than stopping the gateway.
+     */
     @Bean
-    public com.aether.gateway.core.domain.tiering.TierSavingsLedger tierSavingsLedger() {
-        return new com.aether.gateway.core.domain.tiering.TierSavingsLedger();
+    public com.aether.gateway.core.domain.tiering.TierSavingsLedger tierSavingsLedger(
+            org.springframework.beans.factory.ObjectProvider<com.aether.gateway.core.port.TierSavingsQueryPort> recorded) {
+        try {
+            return com.aether.gateway.core.domain.tiering.TierSavingsLedger.startingFrom(
+                    Optional.ofNullable(recorded.getIfUnique())
+                            .map(com.aether.gateway.core.port.TierSavingsQueryPort::tierSavingsByRoute)
+                            .orElse(List.of()));
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(GatewayConfig.class)
+                    .warn("Could not read tier savings from the request log; GET /admin/costs starts from zero", e);
+            return new com.aether.gateway.core.domain.tiering.TierSavingsLedger();
+        }
     }
 
     /** Issue #108: shared by the proxy, which records issued receipts, and GET /admin/costs, which totals them per key. */

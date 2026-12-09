@@ -238,6 +238,9 @@ public final class LiteSchema {
                     );
                     ALTER TABLE batch_job ADD COLUMN customer_id TEXT;
                     ALTER TABLE batch_job ADD COLUMN feature_id TEXT;
+                    """),
+            new SqliteMigration(19, """
+                    ALTER TABLE request_log ADD COLUMN tier_savings_usd TEXT;
                     """));
 
     private LiteSchema() {
