@@ -188,24 +188,24 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 What each provider type supports today. `400` means the gateway refuses the request before calling that provider. The [full matrix](https://ashish-codejourney.github.io/aether-gateway/docs/usage/#provider-support-matrix), with attachments, token counting, credentials and footnotes, is in the usage guide. A test (`ProviderSupportMatrixTest`) probes every adapter and fails if a checked cell here or there disagrees with the code.
 
 <!-- provider-support-matrix -->
-| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `openai-compatible` (also `openai`) | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
-| `openrouter` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
-| `mistral` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
-| `deepseek` | yes | yes | yes | yes | no | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
-| `xai` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
-| `together` | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
-| `groq` | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
-| `cohere` | yes | yes | yes | yes | yes | yes | 400 unless `high` | reads cached tokens | inline and URL | no | stub only |
-| `gemini` | yes | yes | yes | yes | yes | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
-| `vertex` (publisher `google`) | yes | yes | yes | yes | no | yes | yes | reads cached tokens | inline only | no | stub only |
-| `anthropic` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |
-| `vertex` (publisher `anthropic`) | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
-| `bedrock` | yes | yes | yes | yes | no | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
-| `bedrock-converse` | yes | yes | yes | yes (not `none`) | no | 400 | 400 | reads and writes | inline only | no | stub only |
-| `ollama` | yes | yes | yes | 400 | yes | yes | ignored | no | inline images only | no | stub; opt-in live |
-| `azure` | planned | | | | | | | | | | |
+| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Embeddings | Batch API | Structured output | Reasoning | Prompt-cache accounting | Images | Built-in pricing | Verified against |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai-compatible` (also `openai`) | yes | yes | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `openrouter` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `mistral` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `deepseek` | yes | yes | yes | yes | no | no | 400 | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `xai` | yes | yes | yes | yes | no | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub only |
+| `together` | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | no | stub only |
+| `groq` | yes | yes | yes | yes | no | yes | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `cohere` | yes | yes | yes | yes | yes | no | yes | 400 unless `high` | reads cached tokens | inline and URL | no | stub only |
+| `gemini` | yes | yes | yes | yes | yes | yes (inline requests) | yes | yes | reads cached tokens | inline and URL | yes | stub; opt-in live |
+| `vertex` (publisher `google`) | yes | yes | yes | yes | no | no; yes with `batchBucket` | yes | yes | reads cached tokens | inline only | no | stub only |
+| `anthropic` | yes | yes | yes | yes | no | yes (Message Batches) | yes (not with tools or thinking) | yes | markers, reads and writes | inline and URL | yes | stub only |
+| `vertex` (publisher `anthropic`) | yes | yes | yes | yes | no | no; yes with `batchBucket` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
+| `bedrock` | yes | yes | yes | yes | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
+| `bedrock-converse` | yes | yes | yes | yes (not `none`) | no | no; yes with `batchStorageUri` and `batchRoleArn` | 400 | 400 | reads and writes | inline only | no | stub only |
+| `ollama` | yes | yes | yes | 400 | yes | no | yes | ignored | no | inline images only | no | stub; opt-in live |
+| `azure` | planned |  |  |  |  |  |  |  |  |  |  |  |
 
 ### Semantic cache (experimental)
 
