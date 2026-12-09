@@ -34,6 +34,34 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         this.clock = clock;
         this.restClient = restBuilder.build();
         this.webClient = webBuilder.build();
+        this.batches = settings.batchConfigured()
+                ? java.util.Optional.of(new BedrockBatchClient(settings, new BedrockBatchClient.Format() {
+                    @Override
+                    public String invocationType() {
+                        return "Converse";
+                    }
+
+                    @Override
+                    public tools.jackson.databind.JsonNode modelInput(ChatCompletionRequest request) {
+                        return ConverseTranslation.json().readTree(ConverseTranslation.requestBody(request));
+                    }
+
+                    @Override
+                    public com.aether.gateway.core.domain.ChatCompletionResponse response(tools.jackson.databind.JsonNode modelOutput,
+                                                                                         String recordId) {
+                        return ConverseTranslation.toDomainResponse(modelOutput, settings.providerName() + "-" + recordId,
+                                settings.providerName(), clock.instant().getEpochSecond());
+                    }
+                }, clock, restBuilder.clone()))
+                : java.util.Optional.empty();
+    }
+
+    private final java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches;
+
+    /** Issue #26: Bedrock batch inference in Converse format, when an S3 location and service role are configured. */
+    @Override
+    public java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches() {
+        return batches;
     }
 
     @Override
