@@ -2,6 +2,9 @@ package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.CacheDecision;
+import com.aether.gateway.core.domain.CustomerBudgets;
+import com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore;
+import com.aether.gateway.quota.inmemory.InMemoryCustomerSpend;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
@@ -75,6 +78,8 @@ class ChatCompletionControllerTieringTest {
     private static final String KEY_ID = "6a2f4c1e-0000-4000-8000-000000000001";
 
     private final TierSavingsLedger ledger = new TierSavingsLedger();
+    private final InMemoryCustomerBudgetStore customerBudgets = new InMemoryCustomerBudgetStore();
+    private final InMemoryCustomerSpend customerSpend = new InMemoryCustomerSpend();
 
     private WebTestClient client(TierMode mode) {
         return client(mode, new HeuristicTierClassifier(200, 4));
@@ -131,6 +136,8 @@ class ChatCompletionControllerTieringTest {
                 0.94,
                 TestSessionGates.unguarded());
         controller.setTierSavingsLedger(ledger);
+        controller.setCustomerBudgetStore(customerBudgets);
+        controller.setCustomerSpend(customerSpend);
         return WebTestClient.bindToController(controller).build();
     }
 
@@ -379,6 +386,38 @@ class ChatCompletionControllerTieringTest {
 
         client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
                 .header("Authorization", "Bearer " + RAW_KEY)
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectHeader().valueEquals("X-Aether-Tier", "strong");
+
+        verify(chatCompletionUseCase, never()).complete(org.mockito.ArgumentMatchers.argThat(r -> r.model().equals("tiny")));
+    }
+
+    @Test
+    void theClassifiersOwnCallCountsAgainstTheCallersCustomerBudget() {
+        customerBudgets.save(KEY_ID, new CustomerBudgets(new BigDecimal("100"), java.util.Map.of()));
+
+        client(TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofSeconds(2)))
+                .post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .header("X-Aether-Customer-Id", "acme")
+                .bodyValue(ask("smart", "What is the capital of France?"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Tier", "cheap");
+
+        assertThat(customerSpend.spentThisMonth(KEY_ID, "acme")).isEqualByComparingTo("0.000009");
+    }
+
+    @Test
+    void aClassifierCallOverTheCustomersBudgetIsNotMadeAndTheStrongTierServes() {
+        WebTestClient client = client(TierMode.ACTIVE, ModelTierClassifier.unbound("tiny", Duration.ofSeconds(2)));
+        customerBudgets.save(KEY_ID, new CustomerBudgets(new BigDecimal("100"), java.util.Map.of()));
+        customerSpend.charge(KEY_ID, "acme", new BigDecimal("100"));
+
+        client.post().uri("/v1/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .header("X-Aether-Customer-Id", "acme")
                 .bodyValue(ask("smart", "What is the capital of France?"))
                 .exchange()
                 .expectHeader().valueEquals("X-Aether-Tier", "strong");
