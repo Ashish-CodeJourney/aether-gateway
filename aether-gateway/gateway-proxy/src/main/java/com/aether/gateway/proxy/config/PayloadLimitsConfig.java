@@ -19,13 +19,16 @@ import java.util.Locale;
 @Configuration(proxyBeanMethods = false)
 public class PayloadLimitsConfig {
 
-    record Entry(Integer maxToolResultBytes, Integer maxMessages, String action, Integer keepRecentTurns) {
+    /** No key's {@code max_messages} may go above this, whatever an operator stores. */
+    public static final int DEFAULT_HARD_MAX_MESSAGES = 1000;
+
+    record Entry(Integer maxToolResultBytes, Integer maxMessages, String action, Integer keepRecentTurns, Long maxImageBytes) {
 
         PayloadLimits toLimits() {
             PayloadLimits.OverLimitAction parsed = action == null
                     ? PayloadLimits.OverLimitAction.REJECT
                     : PayloadLimits.OverLimitAction.valueOf(action.trim().toUpperCase(Locale.ROOT));
-            return new PayloadLimits(maxToolResultBytes, maxMessages, parsed, keepRecentTurns == null ? 0 : keepRecentTurns);
+            return new PayloadLimits(maxToolResultBytes, maxMessages, parsed, keepRecentTurns == null ? 0 : keepRecentTurns, maxImageBytes);
         }
     }
 
@@ -34,7 +37,12 @@ public class PayloadLimitsConfig {
         PayloadLimits defaults = Binder.get(environment).bind("aether.payload-limits.default", Entry.class)
                 .map(Entry::toLimits)
                 .orElse(PayloadLimits.NONE);
+        int hardMaxMessages = environment.getProperty("aether.payload-limits.hard-max-messages", Integer.class, DEFAULT_HARD_MAX_MESSAGES);
+        if (hardMaxMessages < 1) {
+            throw new IllegalArgumentException("aether.payload-limits.hard-max-messages must be at least 1");
+        }
         PayloadLimitsStorePort perKey = store.getIfAvailable(() -> PayloadLimitsStorePort.EMPTY);
-        return keyId -> keyId == null ? defaults : perKey.find(keyId).orElse(defaults);
+        PayloadLimits cappedDefaults = defaults.cappedAt(hardMaxMessages);
+        return keyId -> keyId == null ? cappedDefaults : perKey.find(keyId).map(limits -> limits.cappedAt(hardMaxMessages)).orElse(cappedDefaults);
     }
 }

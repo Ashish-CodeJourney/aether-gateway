@@ -20,7 +20,7 @@ public abstract class PayloadLimitsStoreContract {
     @Test
     void storedLimitsAreReturnedForThatKey() {
         String keyId = existingKeyId();
-        var limits = new PayloadLimits(65_536, 60, PayloadLimits.OverLimitAction.TRIM, 3);
+        var limits = new PayloadLimits(65_536, 60, PayloadLimits.OverLimitAction.TRIM, 3, 5_000_000_000L);
 
         store().save(keyId, limits);
 
@@ -30,7 +30,7 @@ public abstract class PayloadLimitsStoreContract {
     @Test
     void savingAgainReplacesEveryLimit() {
         String keyId = existingKeyId();
-        store().save(keyId, new PayloadLimits(1, 2, PayloadLimits.OverLimitAction.TRIM, 3));
+        store().save(keyId, new PayloadLimits(1, 2, PayloadLimits.OverLimitAction.TRIM, 3, 4L));
 
         store().save(keyId, new PayloadLimits(null, 9, PayloadLimits.OverLimitAction.REJECT, 0));
 

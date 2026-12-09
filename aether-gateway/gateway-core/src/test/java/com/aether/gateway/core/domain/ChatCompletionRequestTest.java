@@ -24,26 +24,14 @@ class ChatCompletionRequestTest {
     }
 
     @Test
-    void rejectsMoreThanTheMaximumAllowedMessageCount() {
-        List<ChatMessage> tooMany = java.util.stream.IntStream.range(0, ChatCompletionRequest.MAX_MESSAGES + 1)
+    void leavesTheMessageCountLimitToThePerKeyPayloadLimits() {
+        List<ChatMessage> longConversation = java.util.stream.IntStream.range(0, 150)
                 .mapToObj(i -> userMessage("message " + i))
                 .toList();
 
-        assertThatThrownBy(() -> new ChatCompletionRequest("mock", tooMany, false))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("messages")
-                .hasMessageContaining(String.valueOf(ChatCompletionRequest.MAX_MESSAGES));
-    }
+        var request = new ChatCompletionRequest("mock", longConversation, false);
 
-    @Test
-    void acceptsExactlyTheMaximumAllowedMessageCount() {
-        List<ChatMessage> exactlyMax = java.util.stream.IntStream.range(0, ChatCompletionRequest.MAX_MESSAGES)
-                .mapToObj(i -> userMessage("message " + i))
-                .toList();
-
-        var request = new ChatCompletionRequest("mock", exactlyMax, false);
-
-        assertThat(request.messages()).hasSize(ChatCompletionRequest.MAX_MESSAGES);
+        assertThat(request.messages()).hasSize(150);
     }
 
     @Test

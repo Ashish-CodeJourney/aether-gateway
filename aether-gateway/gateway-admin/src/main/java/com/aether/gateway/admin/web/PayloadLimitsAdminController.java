@@ -19,11 +19,11 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Issue #35: per-key limits on tool result size and message count, with reject or trim on breach. */
+/** Issue #35: per-key limits on tool result size, image bytes and message count, with reject or trim on breach. */
 @RestController
 public class PayloadLimitsAdminController {
 
-    public record PayloadLimitsDto(Integer maxToolResultBytes, Integer maxMessages, String action, Integer keepRecentTurns) {
+    public record PayloadLimitsDto(Integer maxToolResultBytes, Integer maxMessages, String action, Integer keepRecentTurns, Long maxImageBytes) {
     }
 
     private final PayloadLimitsStorePort store;
@@ -67,7 +67,7 @@ public class PayloadLimitsAdminController {
 
     private static PayloadLimits toLimits(PayloadLimitsDto request) {
         return new PayloadLimits(request.maxToolResultBytes(), request.maxMessages(), action(request.action()),
-                request.keepRecentTurns() == null ? 0 : request.keepRecentTurns());
+                request.keepRecentTurns() == null ? 0 : request.keepRecentTurns(), request.maxImageBytes());
     }
 
     private static PayloadLimits.OverLimitAction action(String wire) {
@@ -82,7 +82,7 @@ public class PayloadLimitsAdminController {
 
     private static PayloadLimitsDto toDto(PayloadLimits limits) {
         return new PayloadLimitsDto(limits.maxToolResultBytes(), limits.maxMessages(),
-                limits.action().name().toLowerCase(Locale.ROOT), limits.keepRecentTurns());
+                limits.action().name().toLowerCase(Locale.ROOT), limits.keepRecentTurns(), limits.maxImageBytes());
     }
 
     private static Mono<ResponseEntity<Object>> badRequest(IllegalArgumentException e) {
