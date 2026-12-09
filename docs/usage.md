@@ -636,6 +636,22 @@ aether:
 
 (or `AETHER_PAYLOAD_LIMITS_DEFAULT_MAX_TOOL_RESULT_BYTES` and so on). With nothing configured there are no per-key limits. Lite mode keeps per-key payload limits in memory, as it does session caps, so set them again after a restart or use the gateway-wide default.
 
+## Per-key IP allowlists
+
+A key can be limited to the networks it was issued for, so a leaked key is useless anywhere else (`PUT /admin/api-keys/{id}/ip-allowlist`, or `aether keys allowlist <id> --ip 10.0.0.0/8 --ip 203.0.113.9`):
+
+```json
+{"allowed_ips": ["10.0.0.0/8", "2001:db8::/32", "203.0.113.9"]}
+```
+
+Entries are single IPv4 or IPv6 addresses or CIDR blocks; host names are rejected with 400. An empty list (or `aether keys allowlist <id> --clear`) removes the restriction, and a key with no list may be used from any address.
+
+The check runs right after the key is looked up, before policies, quota and any provider call. A request from any other address is refused with `403` and `title` `ip_not_allowed` (on the MCP gateway, a JSON-RPC error with code `-32003`). It applies to every endpoint that takes an API key: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, the batch and file endpoints, and `/mcp/{server}` (not yet `/v1/messages/count_tokens`). Every provider is treated the same, since the check happens before routing.
+
+**Client address.** By default the gateway uses the address of the connection itself and ignores `X-Forwarded-For`, which the caller controls. Behind a load balancer or reverse proxy, list the proxies in `aether.security.trusted-proxies` (`AETHER_SECURITY_TRUSTED_PROXIES`, comma-separated addresses or CIDR blocks). Only a connection from a trusted proxy has its `X-Forwarded-For` believed, and the client is the rightmost hop in it that is not itself a trusted proxy, so a value the caller prepends is ignored. The same client address is used for the anonymous per-IP limit.
+
+Allowlists are stored in Postgres in full mode and in the SQLite file in lite mode when `AETHER_LITE_DATA_DIR` is set (in memory otherwise).
+
 ## Cost optimisations: output caps and prompt cleanup
 
 A route can opt in to request rewrites that cut cost without changing what the request means. Every step is off by default; with no `optimise:` block a request is forwarded exactly as before.
@@ -729,6 +745,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
 | `GET /admin/api-keys/{id}/payload-limits` · `PUT /admin/api-keys/{id}/payload-limits` | Read or replace a key's payload limits (see [payload limits](#payload-limits-for-long-agent-conversations)); a negative limit or unknown `action` is rejected with 400, an unknown key with 404, and `GET` on a key with no stored limits returns 404 |
+| `GET /admin/api-keys/{id}/ip-allowlist` · `PUT /admin/api-keys/{id}/ip-allowlist` | Read or replace a key's IP allowlist, `{"allowed_ips": ["10.0.0.0/8"]}` (see [per-key IP allowlists](#per-key-ip-allowlists)); an entry that is not an address or CIDR block is rejected with 400, an unknown key with 404, and an empty list allows every address |
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
 | `GET /admin/mcp/tool-calls?limit=50` | Most recent MCP tool calls, newest first (at most 500) |
