@@ -128,6 +128,67 @@ public class BatchApiSteps {
         assertThat(lastResponse.statusCode()).as(lastResponse.body()).isEqualTo(status);
     }
 
+    @Given("an API key for batch work with a budget of {long} tokens")
+    public void anApiKeyForBatchWorkWithABudget(long budget) {
+        key = AcceptanceEnvironment.createApiKeyWithId(null, null, budget);
+    }
+
+    @When("that key tries to create a batch from the uploaded file")
+    public void thatKeyTriesToCreateABatch() throws Exception {
+        String body = """
+                {"input_file_id": "%s", "endpoint": "/v1/chat/completions", "completion_window": "24h"}
+                """.formatted(fileId);
+        lastResponse = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/batches", body, key.rawKey());
+    }
+
+    @When("that key creates an Anthropic message batch of {int} requests for model {string}")
+    public void thatKeyCreatesAnAnthropicMessageBatch(int count, String model) throws Exception {
+        String requests = String.join(",", IntStream.range(0, count)
+                .mapToObj(i -> """
+                        {"custom_id":"req-%d","params":{"model":"%s","max_tokens":64,"messages":[{"role":"user","content":"batch %d"}]}}"""
+                        .formatted(i, model, i))
+                .toList());
+        HttpResponse<String> response = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/messages/batches",
+                "{\"requests\":[" + requests + "]}", key.rawKey());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        JsonNode created = json.readTree(response.body());
+        assertThat(created.get("type").asString()).isEqualTo("message_batch");
+        batchId = created.get("id").asString();
+    }
+
+    @When("that key retrieves the message batch")
+    public void thatKeyRetrievesTheMessageBatch() throws Exception {
+        lastResponse = client.get(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/messages/batches/" + batchId,
+                Map.of("x-api-key", key.rawKey()));
+        assertThat(lastResponse.statusCode()).as(lastResponse.body()).isEqualTo(200);
+        batch = json.readTree(lastResponse.body());
+    }
+
+    @Then("the message batch has ended with {int} succeeded requests")
+    public void theMessageBatchHasEnded(int succeeded) {
+        assertThat(batch.get("processing_status").asString()).isEqualTo("ended");
+        assertThat(batch.get("request_counts").get("succeeded").asInt()).isEqualTo(succeeded);
+        assertThat(batch.get("results_url").asString()).endsWith("/results");
+    }
+
+    @When("that key reads the message batch results")
+    public void thatKeyReadsTheMessageBatchResults() throws Exception {
+        lastResponse = client.get(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/messages/batches/" + batchId + "/results",
+                Map.of("x-api-key", key.rawKey()));
+        assertThat(lastResponse.statusCode()).as(lastResponse.body()).isEqualTo(200);
+    }
+
+    @Then("the message batch results have {int} succeeded lines")
+    public void theMessageBatchResultsHaveSucceededLines(int count) {
+        List<JsonNode> lines = lastResponse.body().lines().filter(line -> !line.isBlank()).map(json::readTree).toList();
+        assertThat(lines).hasSize(count);
+        assertThat(lines).allSatisfy(line -> {
+            assertThat(line.get("custom_id").asString()).startsWith("req-");
+            assertThat(line.get("result").get("type").asString()).isEqualTo("succeeded");
+            assertThat(line.get("result").get("message").get("type").asString()).isEqualTo("message");
+        });
+    }
+
     private JsonNode readForecast() throws Exception {
         HttpResponse<String> response = client.get(AcceptanceEnvironment.gatewayBaseUrl() + "/admin/keys/" + key.id() + "/forecast",
                 Map.of("X-Aether-Admin-Key", AcceptanceEnvironment.adminApiKey()));
