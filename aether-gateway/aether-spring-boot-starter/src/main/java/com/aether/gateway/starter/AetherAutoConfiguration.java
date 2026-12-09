@@ -2,6 +2,9 @@ package com.aether.gateway.starter;
 
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.domain.credentials.MasterKeyring;
+import com.aether.gateway.core.domain.credentials.ProviderCredentialVault;
+import com.aether.gateway.core.port.ProviderCredentialStorePort;
 import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
@@ -70,11 +73,28 @@ public class AetherAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public RoutingPolicyRepository aetherRoutingPolicyRepository(AetherProperties properties, ResourceLoader resourceLoader) {
+    public ProviderCredentialStorePort aetherProviderCredentialStore() {
+        return new InMemoryCredentialStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ProviderCredentialVault aetherProviderCredentialVault(
+            AetherProperties properties, ProviderCredentialStorePort store, InstantSource clock) {
+        AetherProperties.Credentials credentials = properties.credentials();
+        return new ProviderCredentialVault(store,
+                MasterKeyring.cipher(credentials.masterKey(), credentials.masterKeyId(), credentials.retiredMasterKeys()),
+                clock, credentials.cacheTtl());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingPolicyRepository aetherRoutingPolicyRepository(
+            AetherProperties properties, ResourceLoader resourceLoader, ProviderCredentialVault vault) {
         return new RoutingPolicyRepository(
                 ResourcePaths.resolve(resourceLoader, properties.routing().location()),
                 new ProviderAdapters(properties.providers().anthropic(), System.getenv(),
-                        Path.of(System.getProperty("user.home"))));
+                        Path.of(System.getProperty("user.home")), vault::reveal));
     }
 
     @Bean
