@@ -61,4 +61,8 @@ public interface MetricsPort {
     /** Issue #31: prompt-injection signals found in tool results, counted per rule, with the action the key's policy took. */
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
+
+    /** Issue #32: a policy rule matched a request; outcome is deny, would_deny or force. */
+    default void recordPolicyMatch(String ruleId, String outcome) {
+    }
 }

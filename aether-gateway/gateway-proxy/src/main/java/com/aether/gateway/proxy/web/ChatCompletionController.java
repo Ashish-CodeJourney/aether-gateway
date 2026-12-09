@@ -161,6 +161,7 @@ public class ChatCompletionController {
     private static final String TOOL_RESULT_FLAGGED_HEADER = "X-Aether-Tool-Result-Flagged";
     private static final String POLICY_RULE_HEADER = "X-Aether-Policy-Rule";
     private static final String POLICY_DRY_RUN_HEADER = "X-Aether-Policy-Dry-Run";
+    private static final String POLICY_FORCED_HEADER = "X-Aether-Policy-Forced";
     private static final String OPTIMISATIONS_HEADER = "X-Aether-Optimisations";
     private static final String CANARY_LEAK_HEADER = "X-Aether-Canary-Leak";
     private static final String RECEIPT_HEADER = "X-Aether-Receipt";
@@ -350,6 +351,22 @@ public class ChatCompletionController {
     private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
     private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
 
+    private com.aether.gateway.core.port.CustomerBudgetStorePort customerBudgetStore = com.aether.gateway.core.port.CustomerBudgetStorePort.EMPTY;
+    private com.aether.gateway.core.port.CustomerSpendPort customerSpend = com.aether.gateway.core.port.CustomerSpendPort.UNLIMITED;
+    private CustomerBudgetGate customerBudgets = CustomerBudgetGate.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerBudgetStore(com.aether.gateway.core.port.CustomerBudgetStorePort store) {
+        this.customerBudgetStore = store;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerSpend(com.aether.gateway.core.port.CustomerSpendPort spend) {
+        this.customerSpend = spend;
+        this.customerBudgets = new CustomerBudgetGate(customerBudgetStore, customerSpend);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setIpAllowlist(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
         this.ipAllowlist = ipAllowlist;
@@ -363,6 +380,13 @@ public class ChatCompletionController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setReceipts(ReceiptIssuer receipts) {
         this.receipts = receipts;
+    }
+
+    private com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger receiptSavings = new com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReceiptSavingsLedger(com.aether.gateway.core.domain.receipt.ReceiptSavingsLedger ledger) {
+        this.receiptSavings = ledger;
     }
 
     /**
@@ -398,6 +422,7 @@ public class ChatCompletionController {
         java.util.concurrent.atomic.AtomicLong trimmedBytes = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> flaggedToolRules = new AtomicReference<>();
         AtomicReference<String> policyDryRunRule = new AtomicReference<>();
+        AtomicReference<String> policyForcedRules = new AtomicReference<>();
         // Issue #113: the optimisation steps applied to this request, kept for the response header (and request receipts).
         AtomicReference<OptimisedRequest> optimisations = new AtomicReference<>();
         AtomicReference<String> requestedModel = new AtomicReference<>();
@@ -419,15 +444,21 @@ public class ChatCompletionController {
                     Optional<RouteSelection> tiering = abRoutingFor(requested, sessionId, resolvedKey, clientIp)
                             .or(() -> tierRoutingFor(requested, tierHeader, resolvedKey.orElse(null)));
                     tiering.ifPresent(resolvedSelection::set);
-                    ChatCompletionRequest mappedRequest = tiering
+                    ChatCompletionRequest routedRequest = tiering
                             .map(t -> requested.withModel(t.targetAlias()))
                             .orElse(requested);
-                    PolicyDecision policy = evaluatePolicies(resolvedKey, requested, mappedRequest);
+                    PolicyDecision policy = evaluatePolicies(resolvedKey, requested, routedRequest);
                     if (policy instanceof PolicyDecision.Denied denied) {
                         return Mono.just(policyDeniedResponse(denied));
                     }
                     if (policy instanceof PolicyDecision.WouldDeny wouldDeny) {
                         policyDryRunRule.set(wouldDeny.ruleId());
+                    }
+                    ChatCompletionRequest mappedRequest = policy instanceof PolicyDecision.Allowed allowed
+                            ? routedRequest.withForced(allowed.forced())
+                            : routedRequest;
+                    if (policy instanceof PolicyDecision.Allowed allowed && !allowed.forcedBy().isEmpty()) {
+                        policyForcedRules.set(String.join(",", allowed.forcedBy()));
                     }
                     PayloadOutcome payload = payloadLimitsPort.limitsFor(resolvedKey.map(ApiKeyContext::keyId).orElse(null)).apply(mappedRequest);
                     if (payload instanceof PayloadOutcome.Exceeded exceeded) {
@@ -481,10 +512,11 @@ public class ChatCompletionController {
                 .map(response -> attachTrimmedBytesHeader(response, trimmedBytes.get()))
                 .map(response -> attachToolResultFlaggedHeader(response, flaggedToolRules.get()))
                 .map(response -> attachHeader(response, POLICY_DRY_RUN_HEADER, policyDryRunRule.get()))
+                .map(response -> attachHeader(response, POLICY_FORCED_HEADER, policyForcedRules.get()))
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
                 .map(response -> attachRunHeaders(response, sessionCheck.get()))
-                .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations))
+                .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations, trimmedBytes.get()))
                 .onErrorResume(AttachmentsTooLargeException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.CONTENT_TOO_LARGE, AttachmentsTooLargeException.ERROR_CODE, e.getMessage())))
                 .onErrorResume(InvalidAttributionException.class,
@@ -688,54 +720,109 @@ public class ChatCompletionController {
     }
 
     /**
-     * Issue #108: a signed receipt for a successful non-streamed completion, built from what the
-     * response already says (cost header, cache header, usage) plus the request's route selection,
-     * so it adds no provider call. The counterfactual prices the same usage on the route the client
-     * asked for (the strong tier of a tiered route) at its primary chain member.
+     * Issue #108: a signed receipt for a successful completion, built from what the response already
+     * says (cost header or the stream's final {@code aether} chunk, cache header, usage) plus the
+     * request's route selection, so it adds no provider call. A non-streamed response carries it in
+     * {@code X-Aether-Receipt} (and in the body's {@code aether.receipt} when configured); a stream,
+     * whose headers are sent before its cost is known, carries it on the final {@code aether} chunk.
+     * The counterfactual prices the same usage on the route the client asked for (the strong tier of a
+     * tiered route) at its primary chain member, plus any tokens payload trimming removed.
      */
     private ResponseEntity<Object> attachReceipt(
-            ResponseEntity<Object> response, String requestedModel, RouteSelection selection, String keyId, OptimizationsApplied optimizations) {
-        if (!receipts.issuesFor(keyId) || !response.getStatusCode().is2xxSuccessful()
-                || !(response.getBody() instanceof ChatCompletionResponseDto dto)) {
+            ResponseEntity<Object> response, String requestedModel, RouteSelection selection, String keyId,
+            OptimizationsApplied optimizations, long trimmedBytes) {
+        if (!receipts.issuesFor(keyId) || !response.getStatusCode().is2xxSuccessful()) {
             return response;
         }
-        String cacheHeader = response.getHeaders().getFirst(CACHE_HEADER);
+        ReceiptRequest request = new ReceiptRequest(requestedModel, selection, keyId, optimizations, trimmedBytes / BYTES_PER_TOKEN, response.getHeaders());
+        if (response.getBody() instanceof ChatCompletionResponseDto dto) {
+            String costHeader = response.getHeaders().getFirst(COST_HEADER);
+            String signed = signReceipt(request, costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO,
+                    dto.usage() != null ? dto.usage().toDomain() : Usage.of(0, 0), dto.model(),
+                    Optional.ofNullable(response.getHeaders().getFirst(TIER_SAVINGS_HEADER)).map(BigDecimal::new));
+            String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(signed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ResponseEntity<Object> withHeader = attachHeader(response, RECEIPT_HEADER, encoded);
+            return receipts.inBody()
+                    ? ResponseEntity.status(withHeader.getStatusCode()).headers(withHeader.getHeaders()).body(dto.withReceipt(signed))
+                    : withHeader;
+        }
+        if (response.getBody() instanceof Flux<?> events) {
+            return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
+                    .body(events.map(event -> withStreamReceipt(event, request)));
+        }
+        return response;
+    }
+
+    private static final long BYTES_PER_TOKEN = 4;
+
+    private record ReceiptRequest(
+            String requestedModel, RouteSelection selection, String keyId, OptimizationsApplied optimizations,
+            long trimmedTokens, org.springframework.http.HttpHeaders headers) {
+    }
+
+    private Object withStreamReceipt(Object event, ReceiptRequest request) {
+        if (!(event instanceof ServerSentEvent<?> sse) || !(sse.data() instanceof String data) || !data.contains("\"aether\"")) {
+            return event;
+        }
+        StreamChunkResponseDto chunk = mapper.streamChunkFromJson(data);
+        if (chunk.aether() == null || !chunk.choices().isEmpty()) {
+            return event;
+        }
+        String signed = signReceipt(request, chunk.aether().costUsd(),
+                chunk.usage() != null ? chunk.usage().toDomain() : Usage.of(0, 0), chunk.model(), Optional.empty());
+        return ServerSentEvent.builder(mapper.toJson(new StreamChunkResponseDto(chunk.id(), chunk.object(), chunk.created(), chunk.model(),
+                chunk.choices(), chunk.usage(), chunk.aether().withReceipt(signed)))).build();
+    }
+
+    private String signReceipt(ReceiptRequest request, BigDecimal cost, Usage usage, String servedModel, Optional<BigDecimal> tierSavings) {
+        String cacheHeader = request.headers().getFirst(CACHE_HEADER);
         String cache = "EXACT_HIT".equals(cacheHeader) ? "exact" : "SEMANTIC_HIT".equals(cacheHeader) ? "semantic" : "miss";
         boolean cacheHit = !cache.equals("miss");
         if (cacheHit) {
-            optimizations.record("cache");
+            request.optimizations().record("cache");
         }
+        RouteSelection selection = request.selection();
         Optional<TierDecision> tierDecision = Optional.ofNullable(selection).flatMap(RouteSelection::tierDecision);
         if (tierDecision.map(decision -> decision.effective() == Tier.CHEAP).orElse(false)) {
-            optimizations.record("tier");
+            request.optimizations().record("tier");
         }
-        Usage usage = dto.usage() != null ? dto.usage().toDomain() : Usage.of(0, 0);
-        String costHeader = response.getHeaders().getFirst(COST_HEADER);
-        BigDecimal cost = costHeader != null ? new BigDecimal(costHeader) : BigDecimal.ZERO;
-        String tierSavings = response.getHeaders().getFirst(TIER_SAVINGS_HEADER);
-        BigDecimal withoutGateway = tierSavings != null
-                ? cost.add(new BigDecimal(tierSavings))
-                : counterfactualCost(requestedModel, selection, usage)
+        BigDecimal routing = tierSavings
+                .map(cost::add)
+                .orElseGet(() -> counterfactualCost(request.requestedModel(), selection, usage)
                         .filter(counterfactual -> counterfactual.compareTo(cost) > 0)
-                        .orElse(cost);
-        String failoverChain = response.getHeaders().getFirst(FAILOVER_CHAIN_HEADER);
+                        .orElse(cost));
+        BigDecimal withoutGateway = routing.add(trimmingSaving(request, usage));
+        String failoverChain = request.headers().getFirst(FAILOVER_CHAIN_HEADER);
         Receipt receipt = new Receipt(
                 "rcpt_" + UUID.randomUUID(),
                 cost,
                 withoutGateway,
-                cacheHit ? (long) usage.promptTokens() + usage.completionTokens() : 0,
+                (cacheHit ? (long) usage.promptTokens() + usage.completionTokens() : 0) + request.trimmedTokens(),
                 withoutGateway.subtract(cost),
-                requestedModel,
-                dto.model(),
-                selection != null ? selection.routeAlias() : requestedModel,
+                request.requestedModel(),
+                servedModel,
+                selection != null ? selection.routeAlias() : request.requestedModel(),
                 tierDecision.map(decision -> decision.effective().label()).orElse(null),
                 selection != null ? selection.abArm() : null,
                 cache,
                 failoverChain != null && failoverChain.contains(","),
-                optimizations.names());
-        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(receipts.keyRing().sign(receipt).toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        return attachHeader(response, RECEIPT_HEADER, encoded);
+                request.optimizations().names());
+        receiptSavings.record(request.keyId(), receipt);
+        return receipts.keyRing().sign(receipt).toJson();
+    }
+
+    /** What the tokens payload trimming removed would have cost as input on the counterfactual route. */
+    private BigDecimal trimmingSaving(ReceiptRequest request, Usage usage) {
+        if (request.trimmedTokens() == 0) {
+            return BigDecimal.ZERO;
+        }
+        int trimmed = (int) request.trimmedTokens();
+        Usage untrimmed = new Usage(usage.promptTokens() + trimmed, usage.completionTokens(), usage.totalTokens() + trimmed,
+                usage.cacheWriteTokens(), usage.cacheReadTokens());
+        return counterfactualCost(request.requestedModel(), request.selection(), untrimmed)
+                .flatMap(withTrimmed -> counterfactualCost(request.requestedModel(), request.selection(), usage).map(withTrimmed::subtract))
+                .orElse(BigDecimal.ZERO);
     }
 
     private Optional<BigDecimal> counterfactualCost(String requestedModel, RouteSelection selection, Usage usage) {
@@ -764,19 +851,9 @@ public class ChatCompletionController {
      * caps still apply to whatever the policies allow.
      */
     private PolicyDecision evaluatePolicies(Optional<ApiKeyContext> key, ChatCompletionRequest requested, ChatCompletionRequest effective) {
-        var request = new PolicyRequest(
-                java.util.Set.copyOf(key.map(ApiKeyContext::tags).orElse(List.of())), requested.model(), effective.temperature());
-        PolicyDecision decision = policies.current().evaluate(request);
-        String keyId = key.map(ApiKeyContext::keyId).orElse("anonymous");
-        switch (decision) {
-            case PolicyDecision.Denied denied -> log.warn("policy rule {} denied a request from key {} for route {}: {}",
-                    denied.ruleId(), keyId, request.routeAlias(), denied.reason());
-            case PolicyDecision.WouldDeny wouldDeny -> log.info("policy rule {} would have denied a request from key {} for route {} (dry run): {}",
-                    wouldDeny.ruleId(), keyId, request.routeAlias(), wouldDeny.reason());
-            case PolicyDecision.Allowed allowed -> {
-            }
-        }
-        return decision;
+        var request = PolicyRequests.forRoute(key, requested.model(), routingSource.routeFor(effective.model()),
+                effective.temperature(), effective.options().maxTokens(), effective.options().topP());
+        return PolicyRequests.evaluateAndRecord(policies.current(), request, key, metricsPort);
     }
 
     private static ResponseEntity<Object> ipNotAllowedResponse(ApiKeyContext key, String clientIp) {
@@ -876,6 +953,10 @@ public class ChatCompletionController {
         record IpRateLimited() implements QuotaOutcome {
         }
 
+        /** Issue #109: the key had quota, but the request's end customer is over its monthly budget. */
+        record CustomerBudgetExceeded(ApiKeyContext key, SessionGate.Check session) implements QuotaOutcome {
+        }
+
         /** No usable API key, and this deployment does not serve anonymous traffic. */
         record Unauthenticated() implements QuotaOutcome {
         }
@@ -943,6 +1024,13 @@ public class ChatCompletionController {
         String requestId = UUID.randomUUID().toString();
         QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
         return switch (decision) {
+            case QuotaDecision.Allowed allowed when !customerBudgets.admit(
+                    key.keyId(), domainRequest.attribution(), requestId, estimatedCostUsd(domainRequest, estimatedTokens)) -> {
+                quotaPort.reconcile(key.keyId(), requestId, 0);
+                quotaPort.releaseConcurrencySlot(key.keyId(), requestId);
+                sessionGate.release(session);
+                yield new QuotaOutcome.CustomerBudgetExceeded(key, session);
+            }
             case QuotaDecision.Allowed allowed -> new QuotaOutcome.Proceed(key, allowed, estimatedTokens, session);
             case QuotaDecision.Rejected rejected -> {
                 sessionGate.release(session);
@@ -960,6 +1048,9 @@ public class ChatCompletionController {
         }
         if (quotaOutcome instanceof QuotaOutcome.SessionRejected) {
             return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("session_rejected"), RouteCacheConfig.DISABLED, matching);
+        }
+        if (quotaOutcome instanceof QuotaOutcome.CustomerBudgetExceeded) {
+            return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass(CustomerBudgetGate.ERROR_CODE), RouteCacheConfig.DISABLED, matching);
         }
         if (quotaOutcome instanceof QuotaOutcome.IpRateLimited) {
             return new CacheLookup(ANONYMOUS_NAMESPACE, new CacheDecision.Bypass("ip_rate_limited"), RouteCacheConfig.DISABLED, matching);
@@ -1069,6 +1160,9 @@ public class ChatCompletionController {
         if (quotaOutcome instanceof QuotaOutcome.IpRateLimited) {
             return Mono.just(ipRateLimitedResponse(domainRequest, requestStartNanos));
         }
+        if (quotaOutcome instanceof QuotaOutcome.CustomerBudgetExceeded exceeded) {
+            return Mono.just(customerBudgetExceededResponse(exceeded, domainRequest, requestStartNanos));
+        }
         if (quotaOutcome instanceof QuotaOutcome.Unauthenticated) {
             return Mono.just(unauthenticatedResponse(domainRequest, requestStartNanos));
         }
@@ -1099,6 +1193,28 @@ public class ChatCompletionController {
         return routingSource.routeFor(domainRequest.model())
                 .map(route -> CanaryGuard.of(route.alias(), route.canary()))
                 .orElse(CanaryGuard.OFF);
+    }
+
+    private ResponseEntity<Object> customerBudgetExceededResponse(
+            QuotaOutcome.CustomerBudgetExceeded exceeded, ChatCompletionRequest domainRequest, long requestStartNanos) {
+        var body = new ErrorEnvelopeDto(
+                "https://aether.dev/problems/" + CustomerBudgetGate.ERROR_CODE,
+                CustomerBudgetGate.ERROR_CODE,
+                HttpStatus.TOO_MANY_REQUESTS.value(),
+                customerBudgets.exceededMessage(domainRequest.attribution()),
+                "/v1/chat/completions");
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(exceeded.session(), domainRequest, exceeded.key(), null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), "CUSTOMER_BUDGET_EXCEEDED", CustomerBudgetGate.ERROR_CODE);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
+    }
+
+    /** Issue #109: a pessimistic price for the request before routing, on the route's primary model; zero when unpriced. */
+    private BigDecimal estimatedCostUsd(ChatCompletionRequest domainRequest, long estimatedTokens) {
+        Optional<ChainMember> primary = pricedChainMember(null, domainRequest.model());
+        return Optional.ofNullable(resolvePricing(null, primary, domainRequest.model()))
+                .map(pricing -> CostCalculator.costUsd(pricing, Usage.of(0, (int) Math.min(Integer.MAX_VALUE, estimatedTokens))))
+                .orElse(BigDecimal.ZERO);
     }
 
     private ResponseEntity<Object> sessionRejectedResponse(
@@ -1179,6 +1295,7 @@ public class ChatCompletionController {
         if (key != null && allowed != null) {
             quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
             quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+            customerBudgets.release(allowed.requestId());
         }
         ChatCompletionResponseDto dto = PiiResponseRestorer.restore(mapper.responseFromJson(responseBodyJson), vault);
         String cacheHeaderValue = similarity != null ? "SEMANTIC_HIT" : "EXACT_HIT";
@@ -1210,6 +1327,7 @@ public class ChatCompletionController {
                 .delayElements(STREAM_REPLAY_WORD_DELAY)
                 .map(word -> streamChunkEvent(id, dto.model(), word, false))
                 .concatWith(Mono.just(streamChunkEvent(id, dto.model(), "", true)))
+                .concatWith(Mono.fromSupplier(() -> costSummaryEvent(id, dto.model(), cost, dto.usage() != null ? dto.usage().toDomain() : null)))
                 .concatWith(Mono.just(ServerSentEvent.<String>builder("[DONE]").build()));
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -1320,6 +1438,7 @@ public class ChatCompletionController {
                 : 0;
         quotaPort.reconcile(key.keyId(), allowed.requestId(), actualTokens);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+        customerBudgets.release(allowed.requestId());
     }
 
     private void reconcileAndReleaseOnFailure(ApiKeyContext key, QuotaDecision.Allowed allowed) {
@@ -1328,6 +1447,7 @@ public class ChatCompletionController {
         }
         quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+        customerBudgets.release(allowed.requestId());
     }
 
     private void releaseStreamQuota(ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens) {
@@ -1336,6 +1456,7 @@ public class ChatCompletionController {
         }
         quotaPort.reconcile(key.keyId(), allowed.requestId(), estimatedTokens);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
+        customerBudgets.release(allowed.requestId());
     }
 
     private ResponseEntity<Object> toResponseEntity(
@@ -1710,6 +1831,7 @@ public class ChatCompletionController {
                 .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId())
                 .withTierSavings(tierSavingsUsd.orElse(null));
         requestLogPort.log(entry);
+        customerBudgets.charge(key != null ? key.keyId() : null, domainRequest.attribution(), costUsd);
         if (domainRequest.attribution().featureId() != null) {
             metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());
         }

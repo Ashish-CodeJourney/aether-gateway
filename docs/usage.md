@@ -403,7 +403,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
 | `X-Aether-Canary-Leak` | `true` when a non-streamed response revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `X-Aether-Optimisations` | Present only when the route's [cost optimisations](#cost-optimisations-output-caps-and-prompt-cleanup) changed the request - the steps applied, comma-separated, e.g. `output_cap,whitespace` |
-| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages` |
+| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful responses on `/v1/chat/completions`, `/v1/responses` and `/v1/messages`; a stream carries it on its [final `aether` chunk or event](#receipts-on-streamed-responses) instead |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 | `X-Aether-Run-Budget-Remaining-USD` · `X-Aether-Run-Steps-Remaining` | Present only when the run set `X-Aether-Run-Budget-USD` / `X-Aether-Run-Max-Steps` (see [per-run budget](#per-run-budget-and-step-ceiling)) - what the run has left after this turn |
 
@@ -435,7 +435,7 @@ On `/v1/responses` the same object is set on the `response` of the final `respon
 
 A receipt is one signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default; turn it on for every key with `aether.receipts.enabled=true`, or for single keys with `aether.receipts.keys.<key-id>=true` (a key can also opt out with `false`). See [configuration](/docs/configuration/#receipts). Building a receipt adds no provider call: it uses the cost and usage the gateway already computed.
 
-A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
+A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. With `aether.receipts.in-body=true`, a non-streamed `/v1/chat/completions` body also carries the same signed JSON as `aether.receipt` (`/v1/responses` and `/v1/messages` keep their own body shapes and carry it in the header only). Decoded:
 
 ```json
 {"ab_arm":null,"cache":"miss","cost_saved_usd":"0.018","cost_usd":"0.002","cost_without_gateway_usd":"0.020",
@@ -447,9 +447,9 @@ A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messag
 | Field | Meaning |
 |---|---|
 | `cost_usd` | What the request cost: `X-Aether-Cost-USD`, so `0` for a cache hit |
-| `cost_without_gateway_usd` | The same usage priced at the primary model of the route the client asked for, with no gateway cache and no tiering. Provider prompt-cache reads and writes are priced at that model's cache rates, exactly as `cost_usd` prices them: the provider's prompt cache is not a gateway saving. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
+| `cost_without_gateway_usd` | The same usage priced at the primary model of the route the client asked for, with no gateway cache and no tiering. Provider prompt-cache reads and writes are priced at that model's cache rates, exactly as `cost_usd` prices them: the provider's prompt cache is not a gateway saving. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Tokens payload trimming removed are added back as input tokens on that model. Never less than `cost_usd`; equal to it when the model has no price |
 | `cost_saved_usd` | `cost_without_gateway_usd - cost_usd` |
-| `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, else `0` |
+| `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, plus the input tokens [payload trimming](#payload-limits-for-long-agent-conversations) removed (`X-Aether-Trimmed-Bytes / 4`, the same 4-bytes-per-token estimate quota reservations use) |
 | `requested_model` / `route_alias` / `served_model` | The `model` the client sent, the route that handled it, and the model named in the response |
 | `tier` / `ab_arm` | The tier or A/B arm that served, or `null` |
 | `cache` | `exact`, `semantic` or `miss` (a bypass counts as `miss`) |
@@ -486,9 +486,23 @@ Exit codes: `0` the signature is valid; `1` the receipt was altered (`INVALID_SI
 
 Inside `ChatCompletionController.complete`, each request has one `OptimizationsApplied` ledger (`com.aether.gateway.core.domain.receipt`). A step that changes what the request costs calls `optimizations.record("<snake_case_name>")` before the response is built; names are deduplicated and sorted, so recording order does not affect the signature. Document a new name in the table above.
 
-### Not yet covered
+### Receipts on streamed responses
 
-Streamed responses carry no receipt yet, and `GET /admin/costs` does not yet total savings per key (issue #108).
+A stream's headers are sent before its cost is known, so a streamed response has no `X-Aether-Receipt` header. Its receipt rides on the final `aether` chunk, the one sent just before `data: [DONE]`, as `aether.receipt`: the same signed JSON object, not base64-encoded:
+
+```text
+data: {"id":"aether-...","object":"chat.completion.chunk","created":1765280000,"model":"small-model","choices":[],
+       "usage":{...},"aether":{"cost_usd":0.002,"provider_cache_read_tokens":0,"provider_cache_write_tokens":0,
+       "receipt":{"ab_arm":null,"cache":"miss",...,"signature":"m2Vh...","signing_key_id":"2026-06"}}}
+
+data: [DONE]
+```
+
+A streamed cache hit replays the stored answer and then sends the same final `aether` chunk (cost `0`), so it carries its receipt too. A stream that fails, is cancelled or is blocked mid-way never reaches that chunk and has no receipt; nothing was settled for it to attest to. `/v1/responses` streams carry it on the `response.completed` event as `response.aether.receipt`, and `/v1/messages` streams on the `message_delta` event as `aether.receipt`. Pass `aether.receipt` (as JSON) to `aether receipt verify`.
+
+### Per-key savings totals
+
+`GET /admin/costs` lists, under `keys`, each API key's totals over every receipt the gateway issued since it started: `receipts`, `costUsd`, `costWithoutGatewayUsd`, `costSavedUsd` and `tokensSaved`, exactly the sums of the receipts that key's holder can verify (`anonymous` for unauthenticated traffic). Requests without a receipt are not counted, so the list is empty while receipts are off. Like the `tiering` section it resets on restart.
 
 ## Agent sessions and runaway guards
 
@@ -547,13 +561,30 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model": "chat", "messages": [{"role": "user", "content": "Summarise this"}]}'
 ```
 
-- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, whichever provider serves the request.
+- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings`, `POST /v1/batches` (the batch's billed results carry the attribution it was created with) and MCP tool calls through `/mcp/{server}`, whichever provider serves the request.
 - **Request log.** Each request records `customer_id` and `feature_id` (`customerId`/`featureId` in `GET /admin/requests`), or null when the header was not sent.
 - **Reports.** `GET /admin/usage?groupBy=customer` or `groupBy=feature` (and `aether cost report --group-by customer|feature`) reports cost and tokens per customer or feature. Combine with `apiKeyId` (`--key`) to split one key's spend. Requests sent without the header are reported together as `unattributed`.
 - **Metrics.** Feature ids are a bounded set you choose, so each feature-attributed request increments `aether_gateway_feature_requests_total{feature}` and `aether_gateway_feature_cost_usd_total{feature}`. Customer ids can number in the thousands, so they are kept out of metrics: use the request log and the admin API for them.
 - **Without the headers** a request behaves exactly as before.
 
-Not yet available: per-customer budgets (a monthly dollar cap per customer on a key), and attribution on `/v1/embeddings`, batches and MCP calls.
+- **MCP tool calls** that carry either header are written to the request log with it (tool calls are free, so they count requests, not cost).
+
+### Per-customer monthly budgets
+
+Cap what each end customer may spend through a key each UTC month, with a default for every customer and overrides for some:
+
+```bash
+curl -X PUT http://localhost:8080/admin/api-keys/$KEY_ID/customer-budgets \
+  -H "Authorization: Bearer $AETHER_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"default_monthly_usd": 25, "overrides": {"acme-corp": 500, "trial-user-7": 0}}'
+# or: aether keys customer-budgets $KEY_ID --default 25 --customer acme-corp=500 --customer trial-user-7=0
+```
+
+- **Enforcement.** A request whose `X-Aether-Customer-Id` is at or over its budget is refused with `429 customer_budget_exceeded` before any provider is called (and before the cache), after the key's own quota; the key's quota reservation is released. Other customers on the same key are unaffected.
+- **Atomic reservation.** Like the key's token budget, a chat request reserves its estimated cost (the pessimistic token estimate priced at the route's primary model) while it is in flight, so concurrent requests cannot jointly overrun a budget; the reservation is replaced by the actual cost when the request finishes. Unpriced models reserve $0 and still stop at the budget. Embeddings reserve nothing up front and are admitted while the customer is under budget; a batch is refused at `POST /v1/batches` once the customer is at its budget, and its cost is counted when its results are downloaded and billed.
+- **Who is limited.** Only requests that send `X-Aether-Customer-Id` on a key with customer budgets. Customers without an override use the default; with no default they are unlimited. Requests without the header are never limited by customer budgets.
+- **Where spend lives.** Full mode keeps each customer's monthly spend in Redis (shared by every replica); lite mode keeps it in process memory, so it starts at $0 again after a restart. Budgets themselves are stored in Postgres or SQLite.
+- `GET /admin/api-keys/{id}/customer-budgets` returns the stored budgets; `PUT` replaces them (`{"overrides": {}}` removes every budget). Use `GET /admin/usage?groupBy=customer&apiKeyId=...` to see what each customer has spent.
 
 ## Cost-aware tiered routing
 
@@ -765,10 +796,10 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/prompts/{name}/versions/{v}/evaluate` · `GET /admin/prompts/{name}/versions/{v}/evaluations` · `GET /admin/evaluations/{id}` | Run the cases against a version; list that version's runs, newest first; fetch one run with every case's output, verdict, cost and latency |
 | `GET /admin/routes` · `POST /admin/routes/reload` | Inspect the live routing policy; hot-reload `routing.yaml` |
 | `POST /admin/cost-model/reload` | Hot-reload `cost-model.yaml` (an invalid file is rejected with 400 and the old prices stay in force) |
-| `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=` | Hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
+| `GET /admin/policies` · `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=&maxTokens=&topP=&providers=&models=` | List the rules in force; hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
-| `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier, over the request log plus requests since startup: totals and a per-route breakdown under `tiering` |
+| `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier, over the request log plus requests since startup: totals and a per-route breakdown under `tiering`; per-key [receipt](#per-key-savings-totals) totals under `keys` |
 | `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`, `customer`, `feature`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests?limit=100&before=&beforeId=` | Request log explorer (provider, cache outcome, cost, latency per request), newest first, ordered by `createdAt` then `id`. Pass the `createdAt` and `id` of the last entry of a page as `before` (ISO instant) and `beforeId` to get the entries older than it; the two must be given together, otherwise 400 |
@@ -776,6 +807,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
 | `GET /admin/api-keys/{id}/payload-limits` · `PUT /admin/api-keys/{id}/payload-limits` | Read or replace a key's payload limits (see [payload limits](#payload-limits-for-long-agent-conversations)); a negative limit or unknown `action` is rejected with 400, an unknown key with 404, and `GET` on a key with no stored limits returns 404 |
+| `GET /admin/api-keys/{id}/customer-budgets` · `PUT /admin/api-keys/{id}/customer-budgets` | Read or replace a key's monthly dollar budgets per end customer, `{"default_monthly_usd": 25, "overrides": {"acme-corp": 500}}` (see [per-customer monthly budgets](#per-customer-monthly-budgets)); a negative amount or invalid customer id is rejected with 400, an unknown key with 404 |
 | `GET /admin/api-keys/{id}/ip-allowlist` · `PUT /admin/api-keys/{id}/ip-allowlist` | Read or replace a key's IP allowlist, `{"allowed_ips": ["10.0.0.0/8"]}` (see [per-key IP allowlists](#per-key-ip-allowlists)); an entry that is not an address or CIDR block is rejected with 400, an unknown key with 404, and an empty list allows every address |
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
 | `GET /admin/api-keys/{id}/mcp-access` · `PUT /admin/api-keys/{id}/mcp-access` | Read or replace a key's MCP grants: `{"servers": {"github": ["get_issue"], "docs": ["*"]}}` |
@@ -888,10 +920,14 @@ Not yet available: a per-key setting (canaries are per route), scanning tool-cal
 
 ## Policy rules
 
-Organisation-wide rules live in one file, `policies.yaml` (path from `POLICIES_CONFIG_PATH`, default `policies.yaml` in the working directory; a missing file means no rules). Edit it and `POST /admin/policies/reload`; no restart is needed. A file with an unknown field, action or mode, a duplicate rule `id`, or a `deny` rule without a `reason` is rejected with 400 and the previous rules stay in force.
+Organisation-wide rules live in one file, `policies.yaml` (path from `POLICIES_CONFIG_PATH`, default `policies.yaml` in the working directory; a missing file means no rules). Edit it and `POST /admin/policies/reload`; no restart is needed. A file with an unknown field, action, mode or forced parameter, a duplicate rule `id`, a `deny` rule without a `reason`, or a `force` rule without a `set` is rejected with 400 and the previous rules stay in force.
 
 ```yaml
 mode: enforce            # or dry-run
+providerRegions:         # provider ID (as in routing.yaml) -> region; used by region / regionNotIn
+  bedrock-eu: eu
+  vertex-eu: eu
+  openai: us
 rules:
   - id: ops-exempt       # first matching rule wins, so exemptions go first
     match:
@@ -908,6 +944,19 @@ rules:
       temperatureAbove: 1.2                    # strictly above
     action: deny
     reason: temperature above 1.2 is not allowed
+  - id: eu-residency
+    match:
+      keyTags: [data:eu]
+      regionNotIn: [eu]                        # the route can reach a provider outside the EU
+    action: deny
+    reason: EU keys must stay on EU providers
+  - id: batch-defaults
+    match:
+      keyTags: [team:batch]
+    action: force                              # overrides the request, then evaluation continues
+    set:
+      max_tokens: 1024
+      temperature: 0.2
 ```
 
 | Condition | Matches when |
@@ -916,20 +965,34 @@ rules:
 | `routeAlias` | the `model` the client asked for is one of these |
 | `routeAliasNotIn` | the `model` the client asked for is none of these |
 | `temperatureAbove` | the request sets `temperature` above this value |
+| `maxTokensAbove` | the request sets `max_tokens` (or `max_completion_tokens`) above this value |
+| `topPAbove` | the request sets `top_p` above this value |
+| `model` | the route can send the request to one of these upstream models |
+| `provider` | the route can send the request to one of these providers |
+| `providerNotIn` | the route can send the request to a provider outside this list |
+| `region` | the route can send the request to a provider in one of these regions |
+| `regionNotIn` | the route can send the request to a provider outside these regions; a provider missing from `providerRegions` counts as outside every region |
 
-Every condition a rule sets must hold; a rule with an empty `match` matches every request. A request no rule matches is allowed. A denied request gets `403 policy_denied` with the rule ID and reason in `detail` and an `X-Aether-Policy-Rule: <id>` header, and the gateway logs the rule ID, key ID and route. With `mode: dry-run` no rule is enforced: the request goes ahead, the response carries `X-Aether-Policy-Dry-Run: <id>` naming the rule that would have denied it, and the match is logged.
+Provider, model and region conditions look at the whole chain of the route the request will use (after a [tiered](#cost-aware-tiered-routing) or [A/B](#ab-traffic-split-between-routes) route has picked its target), fallbacks included, because any of them may serve the request. So a residency rule denies a route that could fail over to a provider outside the region, before anything is sent. Every provider type is treated the same: regions are whatever you declare in `providerRegions`.
 
-Check a rule before relying on it:
+Actions: `allow` and `deny` end evaluation (the first one that matches decides). `force` sets `temperature`, `max_tokens` and/or `top_p` (in `set`) and evaluation carries on, so a later `deny` can still refuse the request; when two force rules set the same parameter the earlier one wins. Conditions are always checked against the request as the client sent it. A forced request carries `X-Aether-Policy-Forced: <id>[,<id>...]`.
+
+Every condition a rule sets must hold; a rule with an empty `match` matches every request. A request no rule matches is allowed. A denied request gets `403 policy_denied` with the rule ID and reason in `detail` and an `X-Aether-Policy-Rule: <id>` header, and the gateway logs the rule ID, key ID and route. With `mode: dry-run` no rule is enforced: the request goes ahead, the response carries `X-Aether-Policy-Dry-Run: <id>` naming the rule that would have denied it, and the match is logged; force rules change nothing in dry-run. Every match is counted in `aether_gateway_policy_matches_total{rule,outcome}` (`outcome` is `deny`, `would_deny` or `force`).
+
+`GET /admin/policies` shows the mode, provider regions and rules in force, so you can confirm what a reload picked up. Check a rule before relying on it:
 
 ```bash
 curl "localhost:8080/admin/policies/test?keyTags=team:research&routeAlias=frontier&temperature=0.7" \
   -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY"
 # {"decision":"deny","ruleId":"research-routes","reason":"research keys may only use the research routes"}
+curl "localhost:8080/admin/policies/test?keyTags=data:eu&routeAlias=chat&providers=bedrock-eu,openai&models=claude&maxTokens=4000&topP=0.9" \
+  -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY"
+# {"decision":"deny","ruleId":"eu-residency","reason":"EU keys must stay on EU providers"}
 ```
 
-Where it runs: on `POST /v1/chat/completions` (and `/v1/messages` and `/v1/responses`, which share that pipeline), right after the API key is resolved and before payload limits, the quota reservation, tool-result screening, PII redaction, the cache and routing. A denied request reserves no quota and reaches no provider. Rules see the alias the client asked for, before a [tiered route](#cost-aware-tiered-routing) picks a tier. Policies decide whether a request may run; the per-key controls (PII redaction, payload limits, tool-result screening, reasoning budget, session caps) still apply to every request a policy allows. See [ADR-016](adr/016-policy-rules-as-configuration.md).
+The test endpoint does not look up routes: pass the providers and models of the route you want to check in `providers` and `models`. An allowed request that force rules changed reports `forced` and `forcedBy`.
 
-Not yet available: matching on the resolved provider or region, other request parameters, a "force parameter" action, rules on `/v1/embeddings`, denials in the request log, and a per-rule metric.
+Where it runs: on `POST /v1/chat/completions` (and `/v1/messages` and `/v1/responses`, which share that pipeline), right after the API key is resolved and before payload limits, the quota reservation, tool-result screening, PII redaction, the cache and routing. A denied request reserves no quota and reaches no provider. Rules see the alias the client asked for, before a [tiered route](#cost-aware-tiered-routing) picks a tier. Policies decide whether a request may run; the per-key controls (PII redaction, payload limits, tool-result screening, reasoning budget, session caps) still apply to every request a policy allows. On `POST /v1/embeddings` the same rules run once the key is admitted (parameter conditions never match there and force rules have nothing to set); a denied embeddings request releases its quota reservation, is refused with `403 policy_denied` and is recorded in the request log with status `POLICY_DENIED`. See [ADR-016](adr/016-policy-rules-as-configuration.md).
 
 ## Observability
 
@@ -961,6 +1024,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |
 | `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |
 | `aether_gateway_mcp_tool_call_duration_seconds` | timer | `server`, `outcome` | MCP `tools/call` latency |

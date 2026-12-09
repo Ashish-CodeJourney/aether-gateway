@@ -75,6 +75,18 @@ public record ChatCompletionRequest(
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, requestAttribution);
     }
 
+    /** Issue #32: the same request with the parameters a policy force rule sets; unset values keep the client's. */
+    public ChatCompletionRequest withForced(com.aether.gateway.core.domain.policy.ForcedParameters forced) {
+        if (forced.isEmpty()) {
+            return this;
+        }
+        var forcedOptions = new GenerationOptions(
+                forced.maxTokens() != null ? forced.maxTokens() : options.maxTokens(), options.stop(),
+                forced.topP() != null ? forced.topP() : options.topP(), options.topK(), options.seed());
+        return new ChatCompletionRequest(model, messages, stream, forced.temperature() != null ? forced.temperature() : temperature,
+                tools, toolChoice, thinking, forcedOptions, responseFormat, attribution);
+    }
+
     public boolean usesTools() {
         return !tools.isEmpty() || messages.stream().anyMatch(ChatMessage::hasToolContent);
     }
