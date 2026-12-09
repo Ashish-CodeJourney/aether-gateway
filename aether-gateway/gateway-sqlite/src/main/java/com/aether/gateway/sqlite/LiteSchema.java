@@ -264,6 +264,14 @@ public final class LiteSchema {
                     """),
             new SqliteMigration(22, """
                     ALTER TABLE request_log ADD COLUMN tool_result_flags TEXT NOT NULL DEFAULT '';
+                    """),
+            new SqliteMigration(23, """
+                    ALTER TABLE batch_file ADD COLUMN input_content BLOB;
+                    ALTER TABLE batch_file ADD COLUMN estimated_tokens INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE batch_job ADD COLUMN error_file_id TEXT;
+                    ALTER TABLE batch_job ADD COLUMN reserved_tokens INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE batch_job ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
+                    CREATE INDEX batch_job_unsettled ON batch_job (settled, created_at);
                     """));
 
     private LiteSchema() {

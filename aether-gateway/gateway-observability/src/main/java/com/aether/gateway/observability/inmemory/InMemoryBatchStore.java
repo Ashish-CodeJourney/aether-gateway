@@ -16,6 +16,8 @@ public class InMemoryBatchStore implements BatchStorePort {
     private final Map<String, BatchFile> files = new ConcurrentHashMap<>();
     private final Map<String, BatchJob> jobs = new ConcurrentHashMap<>();
     private final Set<String> claimed = ConcurrentHashMap.newKeySet();
+    private final Map<String, byte[]> contents = new ConcurrentHashMap<>();
+    private final Set<String> settled = ConcurrentHashMap.newKeySet();
 
     @Override
     public void saveFile(BatchFile file) {
@@ -49,5 +51,29 @@ public class InMemoryBatchStore implements BatchStorePort {
     @Override
     public boolean claimUsage(String fileId) {
         return claimed.add(fileId);
+    }
+
+    @Override
+    public void saveInputContent(String fileId, byte[] jsonl) {
+        contents.put(fileId, jsonl.clone());
+    }
+
+    @Override
+    public Optional<byte[]> inputContent(String fileId) {
+        return Optional.ofNullable(contents.get(fileId)).map(byte[]::clone);
+    }
+
+    @Override
+    public boolean claimSettlement(String jobId) {
+        return jobs.containsKey(jobId) && settled.add(jobId);
+    }
+
+    @Override
+    public List<BatchJob> unsettledJobs(int limit) {
+        return jobs.values().stream()
+                .filter(job -> !settled.contains(job.id()))
+                .sorted(Comparator.comparing(BatchJob::createdAt))
+                .limit(Math.max(0, limit))
+                .toList();
     }
 }
