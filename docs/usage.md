@@ -354,6 +354,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Tier-Classified` | Present only on a tiered route: the tier the classifier chose. Differs from `X-Aether-Tier` in shadow mode and when the client forced a tier |
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
+| `X-Aether-Receipt` | Present only when [receipts](#signed-cost-and-savings-receipts) are on for the key: the signed receipt, base64url-encoded JSON. Non-streamed successful completions only |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 
 ### Cost and cache usage of a streamed response
@@ -378,6 +379,56 @@ data: [DONE]
 The chunk has an empty `choices` array, as OpenAI's own usage chunk does, and repeats the provider's final `usage` when there was one. It is a plain `data:` event with no `event:` name, so the official OpenAI SDKs read it like any other chunk: the Python SDK's models accept unknown fields (`extra="allow"` in `openai/_models.py`) and expose it as `chunk.aether` (or `chunk.model_extra["aether"]`); the JS SDK passes the parsed JSON through, so it is `chunk.aether`. Repeating `usage` matters for the Python SDK's `client.chat.completions.stream()` helper, which copies each chunk's `usage` onto its accumulated completion (`openai/lib/streaming/chat/_completions.py`), so the final completion keeps the provider's usage. A stream that fails mid-way (it ends with an `error` event) or is cancelled by the client gets no summary chunk; its cost is still recorded in the request log and the session total.
 
 On `/v1/responses` the same object is set on the `response` of the final `response.completed` (or `response.incomplete`) event as `response.aether`; on `/v1/messages` it is set on the `message_delta` event as `aether`. Both are vendor fields the OpenAI and Anthropic SDKs ignore.
+
+## Signed cost and savings receipts
+
+A receipt is one signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default; turn it on for every key with `aether.receipts.enabled=true`, or for single keys with `aether.receipts.keys.<key-id>=true` (a key can also opt out with `false`). See [configuration](/docs/configuration/#receipts). Building a receipt adds no provider call: it uses the cost and usage the gateway already computed.
+
+A successful non-streamed `/v1/chat/completions` response carries it in `X-Aether-Receipt` as base64url-encoded JSON. Decoded:
+
+```json
+{"ab_arm":null,"cache":"miss","cost_saved_usd":"0.018","cost_usd":"0.002","cost_without_gateway_usd":"0.020",
+ "fallback_used":false,"optimizations_applied":["tier"],"receipt_id":"rcpt_6f1c...","requested_model":"smart",
+ "route_alias":"smart","served_model":"small-model","tier":"cheap","tokens_saved":0,
+ "signature":"m2Vh...","signing_key_id":"2026-06"}
+```
+
+| Field | Meaning |
+|---|---|
+| `cost_usd` | What the request cost: `X-Aether-Cost-USD`, so `0` for a cache hit |
+| `cost_without_gateway_usd` | The same prompt and completion tokens priced at the primary model of the route the client asked for, with no cache, no tiering and no provider prompt-cache discount. For a [tiered route](#cost-aware-tiered-routing) that is the strong tier; for an [A/B route](#ab-traffic-split-between-routes) the arm that served. Never less than `cost_usd`; equal to it when the model has no price |
+| `cost_saved_usd` | `cost_without_gateway_usd - cost_usd` |
+| `tokens_saved` | Tokens no provider was billed for: the prompt and completion tokens of a cache hit, else `0` |
+| `requested_model` / `route_alias` / `served_model` | The `model` the client sent, the route that handled it, and the model named in the response |
+| `tier` / `ab_arm` | The tier or A/B arm that served, or `null` |
+| `cache` | `exact`, `semantic` or `miss` (a bypass counts as `miss`) |
+| `fallback_used` | `true` when more than one provider was tried |
+| `optimizations_applied` | Sorted names of what changed the cost: `cache`, `tier` (the cheap tier served), `payload_trim`, `pii_redaction` |
+| `receipt_id` | Unique id, `rcpt_<uuid>` |
+| `signature` / `signing_key_id` | Ed25519 signature (base64url, no padding) and the id of the key that made it |
+
+Money is a decimal string so no floating-point formatting enters the signature.
+
+### Verifying a receipt
+
+The signature covers the receipt's canonical form: every field except `signature` and `signing_key_id`, keys in sorted order, no whitespace, `null` for absent values, strings escaped as JSON. The decoded header is already in that form, so a verifier removes the trailing `,"signature":...,"signing_key_id":...` pair, checks the remaining bytes with the Ed25519 public key named by `signing_key_id`, and fails on any change to any field.
+
+The public keys are at `GET /.well-known/aether-receipt-keys` (no authentication):
+
+```json
+{"keys":[{"key_id":"2026-01","algorithm":"Ed25519","public_key":"MCowBQYDK2VwAyEA...","active":false},
+         {"key_id":"2026-06","algorithm":"Ed25519","public_key":"MCowBQYDK2VwAyEA...","active":true}]}
+```
+
+`public_key` is a base64 X.509 SubjectPublicKeyInfo, which `java.security.KeyFactory`, OpenSSL and most Ed25519 libraries read directly. To rotate, add a new key under `aether.receipts.signing-keys`, point `aether.receipts.active-key-id` at it and keep the old one configured: it stops signing but stays published, so receipts it signed still verify.
+
+### Adding an optimisation to `optimizations_applied`
+
+Inside `ChatCompletionController.complete`, each request has one `OptimizationsApplied` ledger (`com.aether.gateway.core.domain.receipt`). A step that changes what the request costs calls `optimizations.record("<snake_case_name>")` before the response is built; names are deduplicated and sorted, so recording order does not affect the signature. Document a new name in the table above.
+
+### Not yet covered
+
+Streamed responses, `/v1/responses` and `/v1/messages` carry no receipt yet, there is no `aether receipt verify` CLI command, and `GET /admin/costs` does not yet total savings per key (issue #108).
 
 ## Agent sessions and runaway guards
 
