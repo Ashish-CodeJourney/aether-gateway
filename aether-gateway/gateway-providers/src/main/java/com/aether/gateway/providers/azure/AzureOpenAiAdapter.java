@@ -73,6 +73,15 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                 .build();
     }
 
+    /** Wires an adapter from routing.yaml settings, resolving its credential from {@code env} (see {@link AzureCredentials}). */
+    public static AzureOpenAiAdapter create(String providerName, String baseUrl, String apiVersion, java.util.Map<String, String> deployments,
+                                            AzureAuthSettings auth, String apiKey, java.util.Map<String, String> env,
+                                            java.util.function.Consumer<String> tokenUrlValidator) {
+        return new AzureOpenAiAdapter(new AzureOpenAiSettings(providerName, baseUrl, apiVersion, deployments),
+                AzureCredentials.resolve(auth, apiKey, env, tokenUrlValidator, java.time.Clock.systemUTC(), RestClient.builder()),
+                RestClient.builder(), WebClient.builder());
+    }
+
     @Override
     public String providerName() {
         return settings.providerName();

@@ -260,6 +260,7 @@ public class GatewayConfig {
             // (issue #117) add each provider's documented limits.
             case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
+            case com.aether.gateway.router.routing.AzureSettings.TYPE -> azureOpenAiAdapter(providerConfig, apiKey);
             case "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere" -> new OpenAiCompatibleAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), apiKey,
                     com.aether.gateway.providers.openai.OpenAiCompatiblePreset.forType(providerConfig.type()),
@@ -267,6 +268,16 @@ public class GatewayConfig {
             default -> new MockProviderAdapter(
                     providerConfig.name(), providerConfig.baseUrl(), RestClient.builder(), WebClient.builder());
         };
+    }
+
+    private static ProviderAdapter azureOpenAiAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig, String apiKey) {
+        var azure = providerConfig.azure();
+        return com.aether.gateway.providers.azure.AzureOpenAiAdapter.create(providerConfig.name(), providerConfig.baseUrl(),
+                azure.apiVersion(), azure.deployments(),
+                new com.aether.gateway.providers.azure.AzureAuthSettings(azure.credentials(), azure.tenantIdEnvVar(),
+                        azure.clientIdEnvVar(), azure.clientSecretEnvVar()),
+                apiKey, System.getenv(),
+                url -> new ProviderBaseUrlValidator().validate(providerConfig.name() + " token endpoint", url));
     }
 
     private static AwsCredentialsProvider awsCredentialsProvider(CloudSettings cloud) {
