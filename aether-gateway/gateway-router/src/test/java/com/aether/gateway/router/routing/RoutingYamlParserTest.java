@@ -69,6 +69,55 @@ class RoutingYamlParserTest {
     }
 
     @Test
+    void parsesAModelClassifierWithItsRouteAndLatencyBudget() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: smart-cheap, strong: smart-strong }
+                    classifier: { type: model, route: smart-cheap, timeoutMs: 150 }
+                """;
+
+        var tiering = parser.parse(yaml).routes().get("smart").tiering().orElseThrow();
+
+        assertThat(tiering.classifier()).isEqualTo(
+                com.aether.gateway.core.domain.tiering.ModelTierClassifier.unbound("smart-cheap", java.time.Duration.ofMillis(150)));
+    }
+
+    @Test
+    void aModelClassifierDefaultsToAFiveHundredMillisecondBudget() {
+        String yaml = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: smart-cheap, strong: smart-strong }
+                    classifier: { type: model, route: smart-cheap }
+                """;
+
+        var classifier = parser.parse(yaml).routes().get("smart").tiering().orElseThrow().classifier();
+
+        assertThat(classifier).isEqualTo(
+                com.aether.gateway.core.domain.tiering.ModelTierClassifier.unbound("smart-cheap", java.time.Duration.ofMillis(500)));
+    }
+
+    @Test
+    void refusesAModelClassifierWithoutAChainRoute() {
+        String missing = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: smart-cheap, strong: smart-strong }
+                    classifier: { type: model }
+                """;
+        String undefined = TIER_ROUTES + """
+                  - alias: smart
+                    strategy: tiered
+                    tiers: { cheap: smart-cheap, strong: smart-strong }
+                    classifier: { type: model, route: nowhere }
+                """;
+
+        assertThatThrownBy(() -> parser.parse(missing)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("classifier.route");
+        assertThatThrownBy(() -> parser.parse(undefined)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("nowhere");
+    }
+
+    @Test
     void aChainRouteHasNoTiering() {
         assertThat(parser.parse(TIER_ROUTES).routes().get("smart-cheap").tiering()).isEmpty();
     }
