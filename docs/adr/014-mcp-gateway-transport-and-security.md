@@ -74,8 +74,10 @@ grow a parallel stack.
 8. **Per-key tool-call rate limit.** A key's MCP access may carry
    `tool_calls_per_minute`, stored with the key (`api_key.mcp_tool_calls_per_minute`).
    Only `tools/call` requests count, in a fixed calendar-minute window
-   held in each gateway instance; with several replicas the limit applies
-   per replica. A call over the limit gets HTTP 429, `Retry-After` and
+   behind `McpToolCallRateLimitPort`. Full mode counts in Redis with an
+   atomic Lua `INCR` + `EXPIRE` on `mcp:tool-calls:{key}:{minute}`, so the
+   limit is shared across replicas, like quotas; lite mode (one process)
+   counts in memory. Both pass the same contract test. A call over the limit gets HTTP 429, `Retry-After` and
    JSON-RPC error `-32029`, and is audited as `rate_limited`.
 9. **Response size cap.** `tools/call` and `tools/list` responses are
    buffered up to `aether.mcp.max-response-bytes` (default 10 MiB) so they
