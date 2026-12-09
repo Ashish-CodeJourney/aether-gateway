@@ -52,7 +52,7 @@ every one of them.
 - A customer can overshoot its budget by at most the cost of requests that
   were admitted while it was still under (bounded by the estimates, or by
   one request's cost for unpriced models and embeddings).
-- Lite mode keeps spend in memory, so it resets on restart; the budgets
+- Lite mode keeps spend in memory and rebuilds it at startup from the SQLite request log (current UTC month); the budgets
   themselves persist in SQLite.
 - Budget storage uses Flyway V21 / LiteSchema 18 (`api_key_customer_budget`,
   with `'*'` as the default row, which no valid customer id can collide
