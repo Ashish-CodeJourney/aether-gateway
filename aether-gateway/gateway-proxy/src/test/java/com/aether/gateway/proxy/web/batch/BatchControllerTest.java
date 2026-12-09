@@ -131,6 +131,10 @@ class BatchControllerTest {
     }
 
     private static Fixture fixture() {
+        return fixture(com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY);
+    }
+
+    private static Fixture fixture(com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist) {
         var batches = new StubBatches();
         Map<String, ProviderAdapter> adapters = Map.of(
                 "no-batches", new StubAdapter("no-batches", Optional.empty()),
@@ -180,6 +184,7 @@ class BatchControllerTest {
                 raw -> Optional.ofNullable(keys.get(raw)), routing, new InMemoryBatchStore(),
                 (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
                 quotaPort, requestLog::add, InstantSource.fixed(NOW), Schedulers.immediate());
+        controller.setIpAllowlist(ipAllowlist);
         return new Fixture(WebTestClient.bindToController(controller).build(), batches, requestLog, quota);
     }
 
@@ -218,6 +223,16 @@ class BatchControllerTest {
     private static String outputFileId(Fixture fixture, String batchId) {
         return get(fixture, RAW_KEY, "/v1/batches/" + batchId).expectStatus().isOk()
                 .expectBody(Map.class).returnResult().getResponseBody().get("output_file_id").toString();
+    }
+
+    @Test
+    void aKeyUsedFromOutsideItsIpAllowlistIsRefusedWith403() {
+        var allowlists = new com.aether.gateway.quota.inmemory.InMemoryIpAllowlistStore();
+        allowlists.save(KEY_ID, com.aether.gateway.core.domain.IpAllowlist.of(List.of("10.0.0.0/8")));
+        var fixture = fixture(allowlists);
+
+        get(fixture, RAW_KEY, "/v1/batches/batch_x").expectStatus().isForbidden()
+                .expectBody().jsonPath("$.title").isEqualTo("ip_not_allowed");
     }
 
     @Test
