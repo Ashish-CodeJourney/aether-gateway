@@ -710,9 +710,42 @@ Entries are single IPv4 or IPv6 addresses or CIDR blocks; host names are rejecte
 
 The check runs right after the key is looked up, before policies, quota and any provider call. A request from any other address is refused with `403` and `title` `ip_not_allowed` (on the MCP gateway, a JSON-RPC error with code `-32003`). It applies to every endpoint that takes an API key: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, the batch and file endpoints,, `/v1/messages/count_tokens` and `/mcp/{server}`. Every provider is treated the same, since the check happens before routing.
 
-**Client address.** By default the gateway uses the address of the connection itself and ignores `X-Forwarded-For`, which the caller controls. Behind a load balancer or reverse proxy, list the proxies in `aether.security.trusted-proxies` (`AETHER_SECURITY_TRUSTED_PROXIES`, comma-separated addresses or CIDR blocks). Only a connection from a trusted proxy has its `X-Forwarded-For` believed, and the client is the rightmost hop in it that is not itself a trusted proxy, so a value the caller prepends is ignored. The same client address is used for the anonymous per-IP limit.
+Each refusal is counted in `aether_gateway_key_refusals_total{reason="ip_not_allowed"}` and written to the request log against the key, with status `IP_NOT_ALLOWED` and error code `ip_not_allowed`, so repeated attempts from a leaked key show up in `GET /admin/requests` and on dashboards.
 
-Allowlists are stored in Postgres in full mode and in the SQLite file in lite mode when `AETHER_LITE_DATA_DIR` is set (in memory otherwise).
+**Client address.** By default the gateway uses the address of the connection itself and ignores `X-Forwarded-For` and `Forwarded`, which the caller controls. Behind a load balancer or reverse proxy, list the proxies in `aether.security.trusted-proxies` (`AETHER_SECURITY_TRUSTED_PROXIES`, comma-separated addresses or CIDR blocks). Only a connection from a trusted proxy has its forwarding header believed, and the client is the rightmost hop in it that is not itself a trusted proxy, so a value the caller prepends is ignored. The standard RFC 7239 `Forwarded` header (`Forwarded: for=203.0.113.9;proto=https, for="[2001:db8::1]:4711"`) is read the same way, using each element's `for=` node with quotes, ports and IPv6 brackets removed; when a proxy sends both headers, `Forwarded` wins. The same client address is used for the anonymous per-IP limit.
+
+Allowlists are stored in Postgres in full mode and in the SQLite file in lite mode when `AETHER_LITE_DATA_DIR` is set (in memory otherwise). In the [admin console](/docs/getting-started/#the-admin-console), the **Protection** button on a key edits its allowlist and spend anomaly settings.
+
+## Spend anomaly alerts
+
+A budget catches runaway spend only when it is used up. Spend anomaly detection notices a spike as it happens: watch a key, and when its spend over the last few minutes jumps well above its normal rate the gateway fires an alert, and can pause the key.
+
+```bash
+curl -X PUT "$GATEWAY/admin/api-keys/$KEY_ID/spend-anomaly" -H "X-Aether-Admin-Key: $ADMIN_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"anomaly_action": "block", "multiplier": 5, "min_spend_usd": 2.00}'
+# or: aether keys anomaly <id> --action block --multiplier 5 --min-spend-usd 2.00
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `anomaly_action` | *(required)* | `alert` sends a notification only; `block` also pauses the key |
+| `multiplier` | `5` | How many times the baseline the window spend must exceed; must be greater than 1 |
+| `min_spend_usd` | `1.00` | Floor: window spend below this never alerts, so a quiet key's first few requests do not page anyone |
+
+**Detection.** Every priced request's cost (chat, Messages, Responses, embeddings and batch results, from every provider alike) is added to the key's spend history. A watched key is anomalous when its spend over the detection window (`aether.spend-anomaly.window`, default 5 minutes) is at least `min_spend_usd` **and** more than `multiplier` times its baseline: the spend over the preceding baseline period (`aether.spend-anomaly.baseline`, default 24 hours, read in whole five-minute buckets ending before the window) scaled to one window. A key with no history has a baseline of zero, so the floor alone decides. Each key alerts at most once per window. In full mode the spend history is kept in Redis (ten-second buckets for the window and five-minute buckets for the baseline, expiring when no longer needed), so every replica shares one baseline and it survives restarts; in lite mode it is kept in memory and starts empty after a restart. Settings and pause state are stored in Postgres, or in SQLite in lite mode with `AETHER_LITE_DATA_DIR` set, so a pause applies on every replica.
+
+**Alert.** The alert goes to the same webhooks as [budget alerts](#budget-forecasts-and-alerts) (`aether.budget-alerts.webhook-urls` and `slack-webhook-urls`, with the same retries), and is counted in `aether_gateway_spend_anomalies_total{action}`. The generic JSON payload:
+
+```json
+{"event": "aether.spend.anomaly", "key_id": "6a2f...", "anomaly_action": "block",
+ "window_spend_usd": 12.50, "baseline_spend_usd": 0.40, "multiplier": 5,
+ "window_seconds": 300, "detected_at": "2026-12-01T10:00:00Z"}
+```
+
+**Block.** In `block` mode the request that tipped the key over still completes, and every later request with that key is refused with `429` and `title` `key_paused_anomaly` before quota or any provider call, on every endpoint that takes an API key. Refusals are counted in `aether_gateway_key_refusals_total{reason="key_paused_anomaly"}` and request-logged with status `KEY_PAUSED_ANOMALY`. The key stays paused until an operator unpauses it (`POST /admin/api-keys/{id}/spend-anomaly/unpause`, `aether keys anomaly <id> --unpause`, or the console); spend from before the unpause is not counted again.
+
+`GET /admin/api-keys/{id}/spend-anomaly` returns the settings plus `paused`, `paused_at`, `resumed_at`, `alert_count` and `last_alert_at`; `DELETE` stops watching the key. A key with no settings is not watched.
 
 ## Cost optimisations: output caps and prompt cleanup
 
@@ -807,6 +840,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `GET /admin/api-keys/{id}/sessions/{sessionId}` | One session's timeline: every request in order with model, provider, status, tokens, cost and the tool call names it carried (404 for an unknown session) |
 | `GET /admin/api-keys/{id}/session-limits` · `PUT /admin/api-keys/{id}/session-limits` | Read or replace a key's session caps (negative values are rejected with 400, an unknown key with 404) |
 | `GET /admin/api-keys/{id}/payload-limits` · `PUT /admin/api-keys/{id}/payload-limits` | Read or replace a key's payload limits (see [payload limits](#payload-limits-for-long-agent-conversations)); a negative limit or unknown `action` is rejected with 400, an unknown key with 404, and `GET` on a key with no stored limits returns 404 |
+| `GET` · `PUT` · `DELETE /admin/api-keys/{id}/spend-anomaly` · `POST /admin/api-keys/{id}/spend-anomaly/unpause` | Read, set or remove a key's [spend anomaly](#spend-anomaly-alerts) settings, `{"anomaly_action": "block", "multiplier": 5, "min_spend_usd": 1.00}`, and unpause a key paused in block mode; an invalid action or a multiplier not above 1 is rejected with 400, an unknown or unwatched key with 404 |
 | `GET /admin/api-keys/{id}/customer-budgets` · `PUT /admin/api-keys/{id}/customer-budgets` | Read or replace a key's monthly dollar budgets per end customer, `{"default_monthly_usd": 25, "overrides": {"acme-corp": 500}}` (see [per-customer monthly budgets](#per-customer-monthly-budgets)); a negative amount or invalid customer id is rejected with 400, an unknown key with 404 |
 | `GET /admin/api-keys/{id}/ip-allowlist` · `PUT /admin/api-keys/{id}/ip-allowlist` | Read or replace a key's IP allowlist, `{"allowed_ips": ["10.0.0.0/8"]}` (see [per-key IP allowlists](#per-key-ip-allowlists)); an entry that is not an address or CIDR block is rejected with 400, an unknown key with 404, and an empty list allows every address |
 | `POST /admin/mcp/servers` · `GET /admin/mcp/servers` · `GET /admin/mcp/servers/{name}` · `DELETE /admin/mcp/servers/{name}` | Register, list, read and remove remote MCP servers: `name`, `url` (SSRF-checked, 400 if it resolves to a private address) and optional `credential_env` (see MCP gateway below) |
@@ -1050,6 +1084,8 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
+| `aether_gateway_key_refusals_total` | counter | `reason` (`ip_not_allowed`, `key_paused_anomaly`) | Requests with a valid key refused before quota: outside the key's [IP allowlist](#per-key-ip-allowlists), or the key is paused after a [spend anomaly](#spend-anomaly-alerts) |
+| `aether_gateway_spend_anomalies_total` | counter | `action` (`alert`, `block`) | [Spend anomalies](#spend-anomaly-alerts) detected |
 | `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |
 | `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](#canary-tokens-system-prompt-leakage) |
 | `aether_gateway_mcp_tool_calls_total` | counter | `server`, `tool`, `outcome` | MCP `tools/call` requests (`ok`, `tool_error`, `denied`, `upstream_error`) |

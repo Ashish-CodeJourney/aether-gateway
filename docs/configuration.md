@@ -43,7 +43,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_ADMIN_CONSOLE_ORIGIN` | `aether.admin.console-origin` | `http://localhost:5173` | Browser origin of the operator console, the only origin allowed CORS access to `/admin/**` |
 | `AETHER_SECURITY_ALLOW_ANONYMOUS` | `aether.security.allow-anonymous` | `false` | Serve requests with no API key, or an unknown one. Such requests are unmetered and use your provider credentials; for local demos only |
 | `AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT` | `aether.security.anonymous-ip-rps-limit` | `5` | Requests per second per client IP on the anonymous path. Requests with a real API key use the key's own limit instead |
-| `AETHER_SECURITY_TRUSTED_PROXIES` | `aether.security.trusted-proxies` | *(empty)* | Comma-separated addresses or CIDR blocks of your reverse proxies. Only a connection from one of these has its `X-Forwarded-For` header believed; the client address is then the rightmost hop that is not a trusted proxy. Used by [per-key IP allowlists](/docs/usage/#per-key-ip-allowlists) and the anonymous per-IP limit. Empty: the connection's own address is always used |
+| `AETHER_SECURITY_TRUSTED_PROXIES` | `aether.security.trusted-proxies` | *(empty)* | Comma-separated addresses or CIDR blocks of your reverse proxies. Only a connection from one of these has its `X-Forwarded-For` or RFC 7239 `Forwarded` header believed; the client address is then the rightmost hop that is not a trusted proxy. Used by [per-key IP allowlists](/docs/usage/#per-key-ip-allowlists) and the anonymous per-IP limit. Empty: the connection's own address is always used |
 
 ## Requests, quotas and cache
 
@@ -136,6 +136,15 @@ See [budget forecasts and alerts](/docs/usage/#budget-forecasts-and-alerts).
 | `AETHER_BUDGET_ALERTS_BACKOFF` | `aether.budget-alerts.backoff` | `PT1S` | First retry delay; doubles each retry |
 | `AETHER_BUDGET_ALERTS_TIMEOUT` | `aether.budget-alerts.timeout` | `PT5S` | Timeout of one webhook call |
 | `AETHER_BUDGET_ALERTS_ENABLED` | `aether.budget-alerts.enabled` | `true` | Set `false` to stop alerting even with webhooks configured |
+
+## Spend anomaly alerts
+
+See [spend anomaly alerts](/docs/usage/#spend-anomaly-alerts). Alerts use the budget alert webhooks above.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_SPEND_ANOMALY_WINDOW` | `aether.spend-anomaly.window` | `PT5M` | Detection window: a watched key's spend over this period is compared with its baseline |
+| `AETHER_SPEND_ANOMALY_BASELINE` | `aether.spend-anomaly.baseline` | `PT24H` | Baseline period before the window, scaled to one window's length |
 
 ## Audit export
 

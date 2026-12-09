@@ -348,6 +348,15 @@ public class ChatCompletionController {
         this.injectionDetector = detector;
     }
 
+
+    private com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor;
+
+    /** Issue #116: optional; without it no key is ever paused for a spend spike. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSpendAnomalyMonitor(com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor) {
+        this.spendAnomalyMonitor = spendAnomalyMonitor;
+    }
+
     private com.aether.gateway.core.port.IpAllowlistStorePort ipAllowlist = com.aether.gateway.core.port.IpAllowlistStorePort.EMPTY;
     private ClientIpResolver clientIpResolver = new ClientIpResolver(List.of());
 
@@ -439,7 +448,11 @@ public class ChatCompletionController {
                     ChatCompletionRequest requested = mapper.toDomain(effectiveDto)
                             .withAttribution(attribution.forApiKey(resolvedKey.map(ApiKeyContext::keyId).orElse(null)));
                     if (resolvedKey.isPresent() && !ipAllowlist.find(resolvedKey.get().keyId()).permits(clientIp)) {
-                        return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp));
+                        return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp, requested, requestStartNanos));
+                    }
+                    if (resolvedKey.isPresent() && spendAnomalyMonitor != null && spendAnomalyMonitor.isPaused(resolvedKey.get().keyId())) {
+                        return Mono.just(keyRefusedResponse(resolvedKey.get(), requested, requestStartNanos, HttpStatus.TOO_MANY_REQUESTS,
+                                "key_paused_anomaly", "This API key is paused after a spend anomaly; an operator must unpause it."));
                     }
                     requestedModel.set(requested.model());
                     resolvedKey.ifPresent(key -> receiptKeyId.set(key.keyId()));
@@ -681,6 +694,9 @@ public class ChatCompletionController {
                 null, List.of(), null, null, null)
                 .withAttribution(question.attribution().customerId(), question.attribution().featureId()));
         customerBudgets.charge(key != null ? key.keyId() : null, question.attribution(), costUsd);
+        if (key != null && spendAnomalyMonitor != null) {
+            spendAnomalyMonitor.record(key.keyId(), costUsd);
+        }
         metricsPort.recordRequest(new RequestMetrics(
                 provider, model, question.model(), keyTag, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
                 costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
@@ -866,12 +882,23 @@ public class ChatCompletionController {
         return PolicyRequests.evaluateAndRecord(policies.current(), request, key, metricsPort);
     }
 
-    private static ResponseEntity<Object> ipNotAllowedResponse(ApiKeyContext key, String clientIp) {
+    private ResponseEntity<Object> ipNotAllowedResponse(
+            ApiKeyContext key, String clientIp, ChatCompletionRequest domainRequest, long requestStartNanos) {
         log.info("key {} refused: client address {} is not in its IP allowlist", key.keyId(), clientIp);
-        var body = new ErrorEnvelopeDto(
-                "https://aether.dev/problems/ip_not_allowed", "ip_not_allowed", HttpStatus.FORBIDDEN.value(),
-                "This API key may not be used from address " + clientIp, "/v1/chat/completions");
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body((Object) body);
+        return keyRefusedResponse(key, domainRequest, requestStartNanos, HttpStatus.FORBIDDEN, "ip_not_allowed",
+                "This API key may not be used from address " + clientIp);
+    }
+
+    /** Issue #116: a recognised key refused before quota (IP allowlist, anomaly pause), counted and request-logged against the key. */
+    private ResponseEntity<Object> keyRefusedResponse(
+            ApiKeyContext key, ChatCompletionRequest domainRequest, long requestStartNanos,
+            HttpStatus status, String code, String detail) {
+        metricsPort.recordKeyRefusal(code);
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, key, null, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, 0, List.of(), code.toUpperCase(java.util.Locale.ROOT), code);
+        var body = new ErrorEnvelopeDto("https://aether.dev/problems/" + code, code, status.value(), detail, "/v1/chat/completions");
+        return ResponseEntity.status(status).body((Object) body);
     }
 
     private ResponseEntity<Object> policyDeniedResponse(PolicyDecision.Denied denied) {
@@ -1841,6 +1868,9 @@ public class ChatCompletionController {
                 .withAttribution(domainRequest.attribution().customerId(), domainRequest.attribution().featureId())
                 .withTierSavings(tierSavingsUsd.orElse(null));
         requestLogPort.log(entry);
+        if (key != null && spendAnomalyMonitor != null) {
+            spendAnomalyMonitor.record(key.keyId(), costUsd);
+        }
         customerBudgets.charge(key != null ? key.keyId() : null, domainRequest.attribution(), costUsd);
         if (domainRequest.attribution().featureId() != null) {
             metricsPort.recordFeatureRequest(domainRequest.attribution().featureId(), costUsd.doubleValue());

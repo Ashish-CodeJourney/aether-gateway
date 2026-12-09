@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
+import { KeyProtectionDialog } from './KeyProtectionDialog'
 
 const parseReasoningBudget = (text: string): number | undefined =>
   text.trim() === '' ? undefined : Number(text)
@@ -129,6 +130,7 @@ export function KeysScreen() {
                       >
                         {key.enabled ? 'Disable' : 'Enable'}
                       </Button>
+                      <KeyProtectionDialog apiKey={key} />
                       <Button size="sm" variant="destructive" onClick={() => deleteMutation.mutate(key.id)}>
                         Delete
                       </Button>

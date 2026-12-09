@@ -108,6 +108,10 @@ aether keys customer-budgets <id> --clear         # remove every customer budget
 aether keys provider-credentials <id>             # which stored credential the key brings, per provider
 aether keys provider-credentials <id> --set openai-main=team-a-openai   # replace the mapping
 aether keys provider-credentials <id> --clear     # use every provider's own credential again
+aether keys anomaly <id>                          # show spend anomaly settings and pause state
+aether keys anomaly <id> --action block --multiplier 5 --min-spend-usd 2.00   # watch the key
+aether keys anomaly <id> --unpause                # let a key paused by a spend spike serve again
+aether keys anomaly <id> --off                    # stop watching the key
 ```
 
 `keys create` prints the raw key on stdout, and only the raw key, so it can be captured directly:

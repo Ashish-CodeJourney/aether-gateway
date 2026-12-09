@@ -62,6 +62,14 @@ public interface MetricsPort {
     default void recordToolResultInjection(Map<String, Long> detections, InjectionMode action) {
     }
 
+    /** Issue #116: a recognised key refused before any quota or provider call; {@code reason} is ip_not_allowed or key_paused_anomaly. */
+    default void recordKeyRefusal(String reason) {
+    }
+
+    /** Issue #116: a key's spend spiked past its anomaly threshold; {@code action} is alert or block. */
+    default void recordSpendAnomaly(com.aether.gateway.core.domain.anomaly.AnomalyAction action) {
+    }
+
     /** Issue #32: a policy rule matched a request; outcome is deny, would_deny or force. */
     default void recordPolicyMatch(String ruleId, String outcome) {
     }

@@ -16,7 +16,7 @@ import java.util.stream.StreamSupport;
 @Command(name = "keys", description = "Manage gateway API keys.",
         subcommands = {KeysCommands.ListKeys.class, KeysCommands.CreateKey.class, KeysCommands.RevokeKey.class, KeysCommands.Allowlist.class,
                 KeysCommands.CustomerBudgets.class,
-                KeysCommands.ProviderCredentials.class})
+                KeysCommands.ProviderCredentials.class, KeysCommands.Anomaly.class})
 final class KeysCommands {
 
     static Table table(JsonNode keys) {
@@ -125,6 +125,63 @@ final class KeysCommands {
         private static Table entries(JsonNode allowlist) {
             return Table.of(List.of("ALLOWED IP"), StreamSupport.stream(allowlist.path("allowed_ips").spliterator(), false)
                     .map(entry -> List.of(entry.asString())).toList());
+        }
+    }
+
+    @Command(name = "anomaly",
+            description = "Show a key's spend anomaly settings and pause state, watch it with --action, stop with --off, or --unpause it.")
+    static final class Anomaly extends Leaf {
+        @Parameters(paramLabel = "ID", description = "Key id, as shown by `aether keys list`.")
+        String id;
+
+        @Option(names = "--action", description = "alert (notify only) or block (notify and pause the key).")
+        String action;
+
+        @Option(names = "--multiplier", description = "Alert when window spend is more than this many times the baseline (default 5).")
+        java.math.BigDecimal multiplier;
+
+        @Option(names = "--min-spend-usd", description = "Ignore spikes below this spend in the window (default 1.00).")
+        java.math.BigDecimal minSpendUsd;
+
+        @Option(names = "--unpause", description = "Let a key paused by a spend anomaly serve again.")
+        boolean unpause;
+
+        @Option(names = "--off", description = "Stop watching the key's spend.")
+        boolean off;
+
+        @Override
+        protected int execute(Context context) {
+            String path = "/admin/api-keys/" + id + "/spend-anomaly";
+            if (off) {
+                context.admin().delete(path);
+                context.output().result(Output.Result.of(Json.object().put("id", id).put("watched", false), Table.single(id))
+                        .withNote("API key " + id + " is no longer watched for spend anomalies"));
+                return 0;
+            }
+            if (unpause) {
+                JsonNode state = context.admin().post(path + "/unpause", Json.object());
+                context.output().result(Output.Result.of(state, state(state)).withNote("API key " + id + " unpaused"));
+                return 0;
+            }
+            if (action == null) {
+                JsonNode state = context.admin().get(path);
+                context.output().result(Output.Result.of(state, state(state)));
+                return 0;
+            }
+            ObjectNode body = Json.object().put("anomaly_action", action).put("multiplier", multiplier).put("min_spend_usd", minSpendUsd);
+            JsonNode stored = context.admin().put(path, body);
+            context.output().result(Output.Result.of(stored, state(stored))
+                    .withNote("API key " + id + " is watched for spend anomalies (" + action + ")"));
+            return 0;
+        }
+
+        private static Table state(JsonNode state) {
+            return Table.of(List.of("ACTION", "MULTIPLIER", "MIN SPEND USD", "STATE", "ALERTS"), List.of(List.of(
+                    state.path("anomaly_action").asString(),
+                    state.path("multiplier").asString(),
+                    state.path("min_spend_usd").asString(),
+                    state.path("paused").asBoolean(false) ? "paused" : "active",
+                    state.path("alert_count").asString())));
         }
     }
 

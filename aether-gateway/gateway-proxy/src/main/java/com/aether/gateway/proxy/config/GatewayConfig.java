@@ -437,6 +437,32 @@ public class GatewayConfig {
                 BudgetAlertWiring.ssrfCheck(), maxAttempts, backoff, d -> Thread.sleep(d));
     }
 
+    /** Issue #116: spend spikes go to the same webhooks as budget alerts, and are counted. */
+    @Bean
+    public com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor(
+            com.aether.gateway.core.port.SpendAnomalyStorePort spendAnomalyStore,
+            ObjectProvider<com.aether.gateway.core.port.SpendHistoryPort> spendHistory,
+            List<WebhookTarget> budgetAlertWebhookTargets,
+            com.aether.gateway.core.port.MetricsPort metricsPort,
+            Clock gatewayClock,
+            @Value("${aether.spend-anomaly.window:PT5M}") Duration window,
+            @Value("${aether.spend-anomaly.baseline:PT24H}") Duration baseline,
+            @Value("${aether.budget-alerts.max-attempts:4}") int maxAttempts,
+            @Value("${aether.budget-alerts.backoff:PT1S}") Duration backoff,
+            @Value("${aether.budget-alerts.timeout:PT5S}") Duration timeout) {
+        var webhooks = new com.aether.gateway.observability.alerting.WebhookSpendAnomalyNotifier(new WebhookBudgetAlertNotifier(
+                budgetAlertWebhookTargets, new JdkHttpWebhookTransport(timeout), BudgetAlertWiring.ssrfCheck(), maxAttempts, backoff,
+                d -> Thread.sleep(d)));
+        com.aether.gateway.core.port.SpendAnomalyNotifierPort notifier = anomaly -> {
+            metricsPort.recordSpendAnomaly(anomaly.action());
+            Thread.ofVirtual().name("spend-anomaly-alert").start(() -> webhooks.deliver(anomaly));
+        };
+        return new com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor(spendAnomalyStore, notifier, gatewayClock, window, baseline,
+                spendHistory.getIfAvailable(() -> new com.aether.gateway.core.domain.anomaly.InMemorySpendHistory(
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.fineRetention(window),
+                        com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor.coarseRetention(window, baseline))));
+    }
+
     @Bean
     public BudgetForecastService budgetForecastService(
             ApiKeyAdminPort apiKeyAdminPort, UsageQueryPort usageQueryPort, BudgetAlertDedupePort budgetAlertDedupePort,

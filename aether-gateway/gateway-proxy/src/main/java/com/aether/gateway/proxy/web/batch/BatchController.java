@@ -237,6 +237,17 @@ public class BatchController {
                 file.model(), null, null, false, NO_CACHE, null, saturated(results.inputTokens()), saturated(results.outputTokens()),
                 cost, null, null, 0, 1, List.of(file.provider()), "OK", null, clock.instant())
                 .withAttribution(attribution.customerId(), attribution.featureId()));
+        if (spendAnomalyMonitor != null) {
+            spendAnomalyMonitor.record(file.apiKeyId(), cost);
+        }
+    }
+
+    private com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor;
+
+    /** Issue #116: optional; without it no key is ever paused for a spend spike. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSpendAnomalyMonitor(com.aether.gateway.core.domain.anomaly.SpendAnomalyMonitor spendAnomalyMonitor) {
+        this.spendAnomalyMonitor = spendAnomalyMonitor;
     }
 
     private Upload prepare(byte[] content, String keyId) {
