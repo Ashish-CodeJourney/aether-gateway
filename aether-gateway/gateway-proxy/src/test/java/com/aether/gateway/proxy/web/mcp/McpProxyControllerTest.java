@@ -95,6 +95,9 @@ class McpProxyControllerTest {
         }
     }
 
+    private McpProxySettings settings = McpProxySettings.DEFAULTS;
+    private com.aether.gateway.core.domain.pii.PiiPolicy piiPolicy = com.aether.gateway.core.domain.pii.PiiPolicy.OFF;
+
     private Fixture fixture(StubMcpServer stub, McpAccessPolicy policy, Map<String, String> environment) {
         upstream = stub;
         List<McpToolCall> audit = new CopyOnWriteArrayList<>();
@@ -150,6 +153,8 @@ class McpProxyControllerTest {
                 registry, access, callLog, requestLog::add, metrics, WebClient.builder().build(), environment::get,
                 InstantSource.fixed(NOW), Schedulers.immediate());
         controller.setIpAllowlist(ipAllowlist);
+        controller.setSettings(settings);
+        controller.setPiiPolicies(keyId -> piiPolicy);
         return new Fixture(WebTestClient.bindToController(controller).build(), audit, requestLog, metrics);
     }
 
@@ -435,5 +440,88 @@ class McpProxyControllerTest {
             assertThat(r.header("Mcp-Session-Id")).isEqualTo("upstream-session-1");
             assertThat(r.header("Authorization")).isEqualTo("Bearer " + SECRET);
         });
+    }
+
+    @Test
+    void toolCallsBeyondTheKeysPerMinuteLimitAreRefusedAuditedAndNotForwarded() throws IOException {
+        var fixture = fixture(StubMcpServer.json(), grant("*").withToolCallsPerMinute(2));
+
+        post(fixture, "github").bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk();
+        post(fixture, "github").bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk();
+        post(fixture, "github").bodyValue(toolsCall("get_issue", "{}")).exchange()
+                .expectStatus().isEqualTo(429)
+                .expectHeader().exists("Retry-After")
+                .expectBody().jsonPath("$.id").isEqualTo(3).jsonPath("$.error.code").isEqualTo(-32029);
+        post(fixture, "github").bodyValue(TOOLS_LIST).exchange().expectStatus().isOk();
+
+        assertThat(upstream.received()).hasSize(3);
+        assertThat(fixture.audit()).extracting(McpToolCall::outcome)
+                .containsExactly(McpCallOutcome.OK, McpCallOutcome.OK, McpCallOutcome.RATE_LIMITED);
+        assertThat(fixture.metrics().toolCalls).contains("github/get_issue=rate_limited");
+    }
+
+    @Test
+    void aToolCallResponseLargerThanTheLimitIsReplacedByAnErrorAndAudited() throws IOException {
+        settings = new McpProxySettings(16 * 1024, false);
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github").bodyValue(toolsCall("big", "{}")).exchange()
+                .expectStatus().isEqualTo(502)
+                .expectBody().jsonPath("$.id").isEqualTo(3).jsonPath("$.error.code").isEqualTo(-32603)
+                .jsonPath("$.error.message").value(m -> assertThat(m.toString()).contains("larger than"));
+        post(fixture, "github").bodyValue(toolsCall("get_issue", "{}")).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.result.content[0].text").isEqualTo("ran get_issue");
+
+        assertThat(fixture.audit()).extracting(McpToolCall::outcome)
+                .containsExactly(McpCallOutcome.RESPONSE_TOO_LARGE, McpCallOutcome.OK);
+    }
+
+    @Test
+    void aToolsListResponseLargerThanTheLimitIsABadGateway() throws IOException {
+        settings = new McpProxySettings(64, false);
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github").bodyValue(TOOLS_LIST).exchange().expectStatus().isEqualTo(502)
+                .expectBody().jsonPath("$.error.code").isEqualTo(-32603);
+    }
+
+    @Test
+    void withPiiScreeningOnRedactsPersonalDataInToolArgumentsAndResults() throws IOException {
+        settings = new McpProxySettings(McpProxySettings.DEFAULTS.maxResponseBytes(), true);
+        piiPolicy = com.aether.gateway.core.domain.pii.PiiPolicy.of(PiiMode.REDACT);
+        var fixture = fixture(StubMcpServer.sse(), grant("*"));
+
+        String body = post(fixture, "github").bodyValue(toolsCall("echo", "{\"text\":\"mail jane@example.com\"}")).exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).returnResult().getResponseBody();
+
+        assertThat(upstream.received().getFirst().body()).doesNotContain("jane@example.com").contains("[EMAIL_1]");
+        assertThat(body).contains("notifications/progress").doesNotContain("ops@example.org").contains("you said mail [EMAIL_1]");
+        assertThat(fixture.audit()).singleElement().satisfies(call -> assertThat(call.outcome()).isEqualTo(McpCallOutcome.OK));
+    }
+
+    @Test
+    void withPiiScreeningOnABlockPolicyRefusesToolArgumentsWithPersonalData() throws IOException {
+        settings = new McpProxySettings(McpProxySettings.DEFAULTS.maxResponseBytes(), true);
+        piiPolicy = com.aether.gateway.core.domain.pii.PiiPolicy.of(PiiMode.BLOCK);
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github").bodyValue(toolsCall("echo", "{\"text\":\"mail jane@example.com\"}")).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.error.code").isEqualTo(-32602)
+                .jsonPath("$.error.message").value(m -> assertThat(m.toString()).contains("EMAIL"));
+
+        assertThat(upstream.received()).isEmpty();
+        assertThat(fixture.audit()).singleElement().satisfies(call -> assertThat(call.outcome()).isEqualTo(McpCallOutcome.PII_BLOCKED));
+    }
+
+    @Test
+    void withPiiScreeningOffToolTrafficPassesUnchangedWhateverTheKeysPolicy() throws IOException {
+        piiPolicy = com.aether.gateway.core.domain.pii.PiiPolicy.of(PiiMode.REDACT);
+        var fixture = fixture(StubMcpServer.json(), grant("*"));
+
+        post(fixture, "github").bodyValue(toolsCall("echo", "{\"text\":\"mail jane@example.com\"}")).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.result.content[0].text").isEqualTo("you said mail jane@example.com; owner ops@example.org");
     }
 }

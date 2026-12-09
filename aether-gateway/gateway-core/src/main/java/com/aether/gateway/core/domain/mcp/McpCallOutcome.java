@@ -6,7 +6,10 @@ public enum McpCallOutcome {
     OK,
     TOOL_ERROR,
     DENIED,
-    UPSTREAM_ERROR;
+    UPSTREAM_ERROR,
+    RATE_LIMITED,
+    RESPONSE_TOO_LARGE,
+    PII_BLOCKED;
 
     public String wireName() {
         return name().toLowerCase(Locale.ROOT);

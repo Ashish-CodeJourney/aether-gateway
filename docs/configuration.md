@@ -73,6 +73,16 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_TOOL_SCREENING_CLASSIFIER_TIMEOUT` | `aether.tool-screening.classifier.timeout` | `2s` | Latency budget for one classifier call |
 | `AETHER_TOOL_SCREENING_CLASSIFIER_FAIL_MODE` | `aether.tool-screening.classifier.fail-mode` | `open` | `open` lets text pass when the classifier overruns or fails; `closed` reports `classifier_unavailable` |
 
+## MCP gateway
+
+See [MCP gateway](/docs/usage/#mcp-gateway).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_MCP_ALLOWED_INTERNAL_HOSTS` | `aether.mcp.allowed-internal-hosts` | *(none)* | Comma-separated host names that may be registered as MCP servers even though they resolve to private addresses |
+| `AETHER_MCP_MAX_RESPONSE_BYTES` | `aether.mcp.max-response-bytes` | `10485760` | Largest `tools/call` or `tools/list` response relayed; larger ones become a JSON-RPC error |
+| `AETHER_MCP_PII_SCREENING` | `aether.mcp.pii-screening` | `false` | Apply each key's PII policy to MCP tool arguments and results |
+
 ## Receipts
 
 Signed cost and savings receipts, off by default. See [signed receipts](/docs/usage/#signed-cost-and-savings-receipts).

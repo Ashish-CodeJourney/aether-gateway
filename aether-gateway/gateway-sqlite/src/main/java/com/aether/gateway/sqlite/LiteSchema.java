@@ -275,6 +275,9 @@ public final class LiteSchema {
                     ALTER TABLE batch_job ADD COLUMN output_tokens INTEGER;
                     ALTER TABLE batch_job ADD COLUMN cost_usd TEXT;
                     CREATE INDEX batch_job_unsettled ON batch_job (settled, created_at);
+                    """),
+            new SqliteMigration(24, """
+                    ALTER TABLE api_key ADD COLUMN mcp_tool_calls_per_minute INTEGER;
                     """));
 
     private LiteSchema() {

@@ -73,6 +73,11 @@ public class LiteModeInfrastructureConfig {
     }
 
     @Bean
+    public com.aether.gateway.core.port.McpToolCallRateLimitPort mcpToolCallRateLimitPort() {
+        return new com.aether.gateway.quota.inmemory.InMemoryMcpToolCallRateLimiter();
+    }
+
+    @Bean
     public InMemoryIpRateLimitAdapter inMemoryIpRateLimitAdapter(
             InstantSource liteModeClock,
             @Value("${aether.security.anonymous-ip-rps-limit:5}") int anonymousIpRpsLimit,

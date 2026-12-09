@@ -202,6 +202,52 @@ export interface SpendAnomalyState {
   last_alert_at: string | null
 }
 
+export interface McpServer {
+  name: string
+  url: string
+  credential_env: string | null
+  created_at: string
+}
+
+export type McpOutcome =
+  | 'ok'
+  | 'tool_error'
+  | 'denied'
+  | 'upstream_error'
+  | 'rate_limited'
+  | 'response_too_large'
+  | 'pii_blocked'
+
+export interface McpToolCall {
+  id: string
+  api_key_id: string
+  server: string
+  tool: string
+  arguments_sha256: string
+  duration_ms: number
+  outcome: McpOutcome | string
+  session_id: string | null
+  created_at: string
+}
+
+export interface McpAccess {
+  servers: Record<string, string[]>
+  tool_calls_per_minute: number | null
+}
+
+export const problemDetail = (error: unknown): string => {
+  if (!(error instanceof Error)) return String(error)
+  try {
+    const parsed: unknown = JSON.parse(error.message)
+    if (parsed && typeof parsed === 'object' && 'detail' in parsed && typeof parsed.detail === 'string') {
+      return parsed.detail
+    }
+  } catch {
+    return error.message
+  }
+  return error.message
+}
+
 export function createAdminApi(gatewayUrl: string, adminKey: string) {
   return {
     listApiKeys: () => request<ApiKeySummary[]>(gatewayUrl, adminKey, '/admin/api-keys'),
@@ -250,6 +296,17 @@ export function createAdminApi(gatewayUrl: string, adminKey: string) {
       request<SessionSummary[]>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions?limit=${limit}`),
     sessionTimeline: (keyId: string, sessionId: string) =>
       request<SessionTimeline>(gatewayUrl, adminKey, `/admin/api-keys/${keyId}/sessions/${encodeURIComponent(sessionId)}`),
+
+    mcpServers: () => request<McpServer[]>(gatewayUrl, adminKey, '/admin/mcp/servers'),
+    registerMcpServer: (body: { name: string; url: string; credential_env?: string }) =>
+      request<McpServer>(gatewayUrl, adminKey, '/admin/mcp/servers', { method: 'POST', body: JSON.stringify(body) }),
+    deleteMcpServer: (name: string) =>
+      request<void>(gatewayUrl, adminKey, `/admin/mcp/servers/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    mcpToolCalls: (limit = 50) =>
+      request<McpToolCall[]>(gatewayUrl, adminKey, `/admin/mcp/tool-calls?limit=${limit}`),
+    mcpAccess: (id: string) => request<McpAccess>(gatewayUrl, adminKey, `/admin/api-keys/${id}/mcp-access`),
+    setMcpAccess: (id: string, body: McpAccess) =>
+      request<McpAccess>(gatewayUrl, adminKey, `/admin/api-keys/${id}/mcp-access`, { method: 'PUT', body: JSON.stringify(body) }),
 
     providerHealth: () => request<BreakerStatus[]>(gatewayUrl, adminKey, '/admin/providers/health'),
 
