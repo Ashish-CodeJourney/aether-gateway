@@ -1,6 +1,7 @@
 // @ts-check
 import {defineConfig} from 'astro/config';
 import starlight from '@astrojs/starlight';
+import starlightLlmsTxt from 'starlight-llms-txt';
 
 // GitHub Pages: project site at https://<org>.github.io/<repo>/
 export default defineConfig({
@@ -11,6 +12,8 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Aether Gateway',
+      // Publishes /llms.txt, /llms-full.txt and /llms-small.txt for coding assistants.
+      plugins: [starlightLlmsTxt()],
       description:
         'A self-hosted LLM gateway - streaming proxy, multi-provider failover, and vector-based semantic caching',
       favicon: '/favicon.svg',
@@ -86,6 +89,13 @@ export default defineConfig({
         {label: 'Provider support', link: '/docs/usage/#provider-support-matrix'},
         {label: 'CLI (aether)', link: '/docs/cli/'},
         {label: 'Spring Boot starter', link: '/docs/spring-boot-starter/'},
+        {
+          label: 'Integrations',
+          items: [
+            {label: 'Overview', link: '/docs/integrations/'},
+            {autogenerate: {directory: 'docs/integrations'}},
+          ],
+        },
         {label: 'Configuration reference', link: '/docs/configuration/'},
         {label: 'Architecture Decisions', items: [{autogenerate: {directory: 'docs/adr'}}]},
         {label: 'Design Docs', items: [{autogenerate: {directory: 'docs/design'}}]},
