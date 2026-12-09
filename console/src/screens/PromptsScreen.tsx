@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
+import { PromptEvaluationCard } from './PromptEvaluationCard'
 
 /**
  * F7.4's exit criterion, demonstrated through the UI: create a prompt,
@@ -95,6 +96,8 @@ export function PromptsScreen() {
           </Button>
         </CardContent>
       </Card>
+
+      <PromptEvaluationCard promptName={promptName} />
     </div>
   )
 }
