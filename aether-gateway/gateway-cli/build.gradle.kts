@@ -26,6 +26,7 @@ dependencies {
     implementation("info.picocli:picocli:4.7.7")
     implementation("tools.jackson.core:jackson-databind")
 
+    testImplementation(project(":gateway-core"))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
