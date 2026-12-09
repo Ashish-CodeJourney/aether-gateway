@@ -352,6 +352,7 @@ Every response carries headers describing exactly what happened, useful for debu
 | `X-Aether-Prompt-Version` | Present only when the request referenced a prompt (see below) - which version actually served it |
 | `X-Aether-Tier` | Present only on a [tiered route](#cost-aware-tiered-routing): `cheap` or `strong`, the tier that served the request |
 | `X-Aether-Tier-Classified` | Present only on a tiered route: the tier the classifier chose. Differs from `X-Aether-Tier` in shadow mode and when the client forced a tier |
+| `X-Aether-Tier-Savings-USD` | Present only on a tiered route's non-streamed provider response: the estimated USD saved against always using the strong tier (`0` when the strong tier served it) |
 | `X-Aether-AB-Arm` | Present only on an [A/B route](#ab-traffic-split-between-routes): the name of the arm that served the request |
 | `X-Aether-Trimmed-Bytes` | Present only when the key's payload limits trimmed older tool results from this request (see [payload limits](#payload-limits-for-long-agent-conversations)) - how many bytes were removed |
 | `X-Aether-Session-Cost-USD` | Present only when the request carried `X-Aether-Session-Id` and an API key (see below) - the session's running cost including this turn; absent on a streamed turn, which carries it in its final chunk instead (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
@@ -432,10 +433,22 @@ routes:
 
 Clients call `"model": "smart"`. The heuristic classifier picks the strong tier when the request offers or uses tools, contains a code fence (```` ``` ````), has more than `maxPromptChars` characters of message content in total, or has more than `maxMessages` messages; anything else goes to the cheap tier. If the classifier fails, the strong tier is used.
 
+**Model-based classifier.** Instead of the heuristic, a small model can judge each request. Point `classifier.route` at any chain route (a small Gemini, Llama or Haiku model, for example) and give it a latency budget:
+
+```yaml
+    classifier:
+      type: model
+      route: smart-cheap    # any chain route in this file
+      timeoutMs: 300        # optional; default 500
+```
+
+The gateway sends the classifier route the latest user message (up to 4,000 characters) with an instruction to answer `cheap` or `strong`, through the normal routing path, so that route's chain and failover apply. If the answer does not arrive within `timeoutMs`, the call fails, or the answer names neither tier, the request goes to the strong tier. The classifier call adds up to `timeoutMs` to every request on the route, including in shadow mode and when `X-Aether-Tier` forces a tier, and it is not written to the request log or charged to the caller's key.
+
 - **Shadow mode** (`mode: shadow`) is for rollout: every request is served by the strong tier, exactly as before, and the classifier's choice is only recorded. Watch `X-Aether-Tier-Classified`, the request log and the metric below, then switch to `mode: active`.
 - **Forcing a tier:** `X-Aether-Tier: cheap` or `X-Aether-Tier: strong` overrides the classifier, in either mode. Any other value is `400 invalid_request`. The header is ignored on a route that is not tiered.
 - **Failover** happens inside the chosen tier, following that tier's chain. A request is never moved to the other tier because its tier failed.
 - **Visibility:** the response carries `X-Aether-Tier` and `X-Aether-Tier-Classified`. The request log records the tiered alias as `route_alias` with `tier` and `tier_classified` (`GET /admin/requests`), and every decision increments `aether_gateway_tier_decisions_total{route, classified, tier, source}`, where `source` is `classifier`, `shadow` or `override`. Cost per tier comes from the existing cost metrics, which are tagged with the serving provider and model.
+- **Estimated savings:** for a request the cheap tier served, the gateway prices the same token usage at the strong tier's first chain member and reports the difference as the estimated savings (never negative; `0` when the strong tier served the request, when the strong tier's model has no price, or for a cache hit). It appears as `X-Aether-Tier-Savings-USD` on non-streamed responses, in `aether_gateway_tier_savings_usd_total{route}`, and in `GET /admin/costs`, which totals cost and savings per tiered route since the gateway started (it resets on restart; use the metric for long-term trends).
 - Caching follows the tier that serves the request (its `cache:` block). The tiered route itself has no chain and no cache of its own.
 - A tier must name a chain route defined in the same file; a tiered route cannot be a tier of another one. Both are checked when `routing.yaml` is loaded or reloaded.
 
@@ -564,6 +577,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=` | Hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
+| `GET /admin/costs` | Tiered routes' cost and estimated savings against always using the strong tier since the gateway started: totals and a per-route breakdown under `tiering` |
 | `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests?limit=100&before=&beforeId=` | Request log explorer (provider, cache outcome, cost, latency per request), newest first, ordered by `createdAt` then `id`. Pass the `createdAt` and `id` of the last entry of a page as `before` (ISO instant) and `beforeId` to get the entries older than it; the two must be given together, otherwise 400 |
@@ -708,6 +722,7 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_payload_trimmed_bytes_total` | counter | none | Bytes of old tool results removed by payload limits in `trim` mode |
 | `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
+| `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
 | `aether_audit_records_exported_total` | counter | none | Records written to the audit bucket |
 | `aether_audit_records_failed_total` | counter | `reason` (`upload`, `buffer_full`) | Audit records dropped |
