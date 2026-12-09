@@ -19,7 +19,9 @@ public class JdbcUsageQueryRepository implements UsageQueryPort {
             "key", "api_key_id",
             "provider", "provider",
             "model", "model",
-            "route", "route_alias");
+            "route", "route_alias",
+            "customer", "COALESCE(customer_id, '" + UsageAggregator.UNATTRIBUTED + "')",
+            "feature", "COALESCE(feature_id, '" + UsageAggregator.UNATTRIBUTED + "')");
 
     private final JdbcClient jdbcClient;
 

@@ -205,6 +205,11 @@ public final class LiteSchema {
                         created_at  TEXT NOT NULL
                     );
                     CREATE INDEX prompt_eval_run_version ON prompt_eval_run (prompt_name, version, sequence);
+                    """),
+            new SqliteMigration(15, """
+                    ALTER TABLE request_log ADD COLUMN customer_id TEXT;
+                    ALTER TABLE request_log ADD COLUMN feature_id TEXT;
+                    CREATE INDEX request_log_key_customer_created ON request_log (api_key_id, customer_id, created_at);
                     """));
 
     private LiteSchema() {

@@ -502,6 +502,27 @@ Per API key, an operator can cap a single session (`PUT /admin/api-keys/{id}/ses
 
 The running totals are checked and the turn counted in one atomic Redis script, so concurrent turns in one session cannot overshoot `max_turns`. Totals expire 24 hours after a session's last turn. A rejected turn is not counted, and neither is a turn that passed the session check but was then refused by the key's own quota (the turn is given back). Requests without an API key can carry a session id for tracing only: caps and loop detection are per key, and an anonymous request has no key to attach them to, so the per-IP anonymous rate limit is what bounds that traffic. Give agents their own API key if they need session caps. Every rejection increments `aether_gateway_session_rejections_total{reason=...}`.
 
+## Cost attribution per customer and feature
+
+When one API key serves many end customers or product features, tag each request with who and what it is for:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $AETHER_KEY" \
+  -H "X-Aether-Customer-Id: acme-corp" \
+  -H "X-Aether-Feature-Id: doc-summary" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "chat", "messages": [{"role": "user", "content": "Summarise this"}]}'
+```
+
+- **Headers.** `X-Aether-Customer-Id` and `X-Aether-Feature-Id` are both optional and independent. A value is 1-128 characters of letters, digits and `. _ : @ -` (surrounding whitespace is trimmed). Anything else is refused with `400 invalid_attribution` before any provider is called. They apply to `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, whichever provider serves the request.
+- **Request log.** Each request records `customer_id` and `feature_id` (`customerId`/`featureId` in `GET /admin/requests`), or null when the header was not sent.
+- **Reports.** `GET /admin/usage?groupBy=customer` or `groupBy=feature` (and `aether cost report --group-by customer|feature`) reports cost and tokens per customer or feature. Combine with `apiKeyId` (`--key`) to split one key's spend. Requests sent without the header are reported together as `unattributed`.
+- **Metrics.** Feature ids are a bounded set you choose, so each feature-attributed request increments `aether_gateway_feature_requests_total{feature}` and `aether_gateway_feature_cost_usd_total{feature}`. Customer ids can number in the thousands, so they are kept out of metrics: use the request log and the admin API for them.
+- **Without the headers** a request behaves exactly as before.
+
+Not yet available: per-customer budgets (a monthly dollar cap per customer on a key), and attribution on `/v1/embeddings`, batches and MCP calls.
+
 ## Cost-aware tiered routing
 
 A tiered route sends easy prompts to a cheaper model and the rest to a more capable one. Each tier is an ordinary route in `routing.yaml`, with its own provider chain, weights and failover, so any provider can be on either side (a small Llama on Groq or Ollama against a frontier model on OpenAI, Anthropic, Gemini, Vertex or Bedrock):
@@ -687,7 +708,7 @@ Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a
 | `POST /admin/policies/reload` · `GET /admin/policies/test?keyTags=&routeAlias=&temperature=` | Hot-reload `policies.yaml` (an invalid file is rejected with 400 and the old rules stay in force); evaluate a sample request against the rules in force (see [policy rules](#policy-rules)) |
 | `GET /admin/providers/health` · `GET /admin/providers/{name}/breaker` | Provider health and circuit breaker state |
 | `GET /admin/cache/stats` · `DELETE /admin/cache` | Cache hit-rate stats; invalidate the whole cache |
-| `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`), optional `apiKeyId` to limit it to one key |
+| `GET /admin/usage` | Aggregated token/cost usage: `from`, `to`, `groupBy` (`key`, `provider`, `model`, `route`, `customer`, `feature`), optional `apiKeyId` to limit it to one key |
 | `GET /admin/keys/{id}/forecast` · `GET /admin/budget/forecast` | Month-end token and spend forecast for one key, or every enabled key |
 | `GET /admin/requests?limit=100&before=&beforeId=` | Request log explorer (provider, cache outcome, cost, latency per request), newest first, ordered by `createdAt` then `id`. Pass the `createdAt` and `id` of the last entry of a page as `before` (ISO instant) and `beforeId` to get the entries older than it; the two must be given together, otherwise 400 |
 | `GET /admin/api-keys/{id}/sessions?limit=50` | A key's agent sessions, most recently active first: turns, input/output/total tokens, cost, start, last activity and duration |
@@ -834,6 +855,8 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
+| `aether_gateway_feature_requests_total` | counter | `feature` | Requests sent with `X-Aether-Feature-Id` |
+| `aether_gateway_feature_cost_usd_total` | counter | `feature` | Cost in USD of requests sent with `X-Aether-Feature-Id` |
 | `aether_audit_records_exported_total` | counter | none | Records written to the audit bucket |
 | `aether_audit_records_failed_total` | counter | `reason` (`upload`, `buffer_full`) | Audit records dropped |
 | `gen_ai_client_operation_duration_seconds` | timer (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `error_type` | OpenTelemetry GenAI operation duration |

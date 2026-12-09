@@ -20,7 +20,8 @@ class RequestLogAdminControllerTest {
     private static RequestLogEntry entry(String model) {
         return new RequestLogEntry(
                 UUID.randomUUID(), UUID.randomUUID(), null, "r", "p", model, null, null, false, "MISS", null,
-                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of(), "OK", null, AT, null, List.of(), "cheap", "strong", "candidate");
+                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of(), "OK", null, AT, null, List.of(), "cheap", "strong", "candidate")
+                .withAttribution("acme-corp", "doc-summary");
     }
 
     private record FakeLog() implements RequestLogQueryPort {
@@ -64,6 +65,16 @@ class RequestLogAdminControllerTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$[0].abArm").isEqualTo("candidate");
+    }
+
+    @Test
+    void eachEntryShowsTheCustomerAndFeatureItWasAttributedTo() {
+        client().get().uri("/admin/requests")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$[0].customerId").isEqualTo("acme-corp")
+                .jsonPath("$[0].featureId").isEqualTo("doc-summary");
     }
 
     @Test

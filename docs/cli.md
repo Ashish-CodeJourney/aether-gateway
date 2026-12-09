@@ -124,6 +124,8 @@ aether cost report --since 7d --group-by provider
 aether cost report --since 2026-11-01 --group-by key
 aether cost report --key ci                          # one key's totals (id or name)
 aether cost report --key ci --group-by model         # one key's spend per model
+aether cost report --key ci --group-by customer      # one key's spend per end customer (X-Aether-Customer-Id)
+aether cost report --since 7d --group-by feature     # spend per product feature (X-Aether-Feature-Id)
 ```
 
 `--since` accepts a relative window (`30d`, `12h`, `45m`), a date (`2026-11-01`, read as midnight UTC) or an ISO instant. Rows are sorted by cost, highest first. The table view adds a `TOTAL` row, and `--json` includes `from`, `to`, `groupBy`, `rows` and `totals`.

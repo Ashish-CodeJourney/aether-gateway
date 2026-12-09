@@ -160,4 +160,15 @@ class CostReportCommandTest {
             assertThat(result.exitCode()).isEqualTo(2);
         }
     }
+
+    @Test
+    void costCanBeGroupedByEndCustomerOrFeature() {
+        try (StubAdminServer server = StubAdminServer.start().on("GET", "/admin/usage", 200, "[]")) {
+            assertThat(CliRunner.run(env(server, false), "cost", "report", "--group-by", "customer").exitCode()).isZero();
+            assertThat(query(server)).containsEntry("groupBy", "customer");
+
+            assertThat(CliRunner.run(env(server, false), "cost", "report", "--group-by", "feature").exitCode()).isZero();
+            assertThat(query(server)).containsEntry("groupBy", "feature");
+        }
+    }
 }

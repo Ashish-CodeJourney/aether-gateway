@@ -188,4 +188,16 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .register(registry)
                 .increment();
     }
+
+    @Override
+    public void recordFeatureRequest(String featureId, double costUsd) {
+        Counter.builder("aether_gateway_feature_requests_total")
+                .tag("feature", nullToUnknown(featureId))
+                .register(registry)
+                .increment();
+        Counter.builder("aether_gateway_feature_cost_usd_total")
+                .tag("feature", nullToUnknown(featureId))
+                .register(registry)
+                .increment(costUsd);
+    }
 }

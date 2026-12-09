@@ -99,7 +99,7 @@ public abstract class RequestLogContract {
                 UUID.randomUUID(), 3, true, "SEMANTIC_HIT", 0.5,
                 12, 34, new BigDecimal("0.000123"), new BigDecimal("0.000045"),
                 7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW,
-                "agent-run-1", List.of("search", "fetch"), "strong", "cheap", "candidate");
+                "agent-run-1", List.of("search", "fetch"), "strong", "cheap", "candidate", "acme-corp", "doc-summary");
 
         logAndAwait(List.of(logged));
 
@@ -122,6 +122,29 @@ public abstract class RequestLogContract {
         logAndAwait(List.of(entryAt(NOW)));
 
         assertThat(store.query().recent(1).getFirst().abArm()).isNull();
+    }
+
+    @Test
+    void anEntryWithoutAttributionHeadersHasNoCustomerOrFeature() {
+        logAndAwait(List.of(entryAt(NOW)));
+
+        RequestLogEntry read = store.query().recent(1).getFirst();
+        assertThat(read.customerId()).isNull();
+        assertThat(read.featureId()).isNull();
+    }
+
+    @Test
+    void usageCanBeGroupedByCustomerOrFeatureWithUnattributedRequestsTogether() {
+        UUID key = registeredApiKeyId();
+        logAndAwait(List.of(
+                entry(key, NOW, new Usage("p", "m", "r", 1, 1, "0.000300", "0")).withAttribution("acme", "search"),
+                entry(key, NOW, new Usage("p", "m", "r", 1, 1, "0.000200", "0")).withAttribution("globex", "search"),
+                entry(key, NOW, new Usage("p", "m", "r", 1, 1, "0.000100", "0"))));
+
+        assertThat(store.usage().query(NOW.minusSeconds(60), NOW.plusSeconds(60), "customer"))
+                .extracting(UsageAggregate::groupValue).containsExactly("acme", "globex", "unattributed");
+        assertThat(store.usage().query(NOW.minusSeconds(60), NOW.plusSeconds(60), "feature"))
+                .extracting(UsageAggregate::groupValue).containsExactly("search", "unattributed");
     }
 
     @Test

@@ -39,6 +39,15 @@ class PromptOptimiserTest {
     }
 
     @Test
+    void aRewrittenRequestKeepsItsCustomerAndFeatureAttribution() {
+        var attribution = com.aether.gateway.core.domain.RequestAttribution.fromHeaders("acme", "search");
+        OptimisedRequest result = OPTIMISER.optimise(
+                request(new ChatMessage("user", "hi")).withAttribution(attribution), only(512, true, false, null));
+
+        assertThat(result.request().attribution()).isEqualTo(attribution);
+    }
+
+    @Test
     void outputCapAppliesADefaultMaxTokensWhenTheClientSentNone() {
         OptimisedRequest result = OPTIMISER.optimise(request(new ChatMessage("user", "hi")), only(512, false, false, null));
 
