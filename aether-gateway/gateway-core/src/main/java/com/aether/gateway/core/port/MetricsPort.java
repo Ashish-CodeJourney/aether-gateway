@@ -34,6 +34,10 @@ public interface MetricsPort {
     default void recordTierDecision(String routeAlias, TierDecision decision) {
     }
 
+    /** Issue #111: one judge verdict on a semantic cache near-match, and how long the judge took. */
+    default void recordCacheVerification(String routeAlias, com.aether.gateway.core.domain.cache.SemanticCacheJudge.Verdict verdict, Duration latency) {
+    }
+
     /** Issue #28: estimated USD a tiered request saved against always using the strong tier (zero when it did not). */
     default void recordTierSavings(String routeAlias, double savedUsd) {
     }

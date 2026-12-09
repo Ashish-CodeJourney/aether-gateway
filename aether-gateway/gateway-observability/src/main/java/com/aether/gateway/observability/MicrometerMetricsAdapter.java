@@ -212,6 +212,19 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordCacheVerification(String routeAlias, com.aether.gateway.core.domain.cache.SemanticCacheJudge.Verdict verdict, Duration latency) {
+        Counter.builder("aether_gateway_cache_verifications_total")
+                .tag("route", nullToUnknown(routeAlias))
+                .tag("outcome", verdict.label())
+                .register(registry)
+                .increment();
+        Timer.builder("aether_gateway_cache_verification_duration")
+                .tag("route", nullToUnknown(routeAlias))
+                .register(registry)
+                .record(latency);
+    }
+
+    @Override
     public void recordTierSavings(String routeAlias, double savedUsd) {
         Counter.builder("aether_gateway_tier_savings_usd_total")
                 .tag("route", nullToUnknown(routeAlias))
