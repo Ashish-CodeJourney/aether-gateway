@@ -59,35 +59,47 @@ const LITE_RUN = `docker run -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=${LIT
 
 const guide = (slug: string): string => `${base}/docs/guides/${slug}/`;
 
-type FeatureGroup = {id: string; title: string; icon: string; lede: string; items: string[]; links: {label: string; href: string}[]};
+type Outcome = {title: string; body: string; icon: string; href: string; label: string};
+
+const OUTCOMES: Outcome[] = [
+  {
+    title: 'Stay up when a provider fails',
+    body: 'Each model name maps to an ordered list of providers. When one errors or slows down, the next one answers, mid-stream cancellation included.',
+    icon: 'route',
+    href: guide('routing'),
+    label: 'Routing and failover',
+  },
+  {
+    title: 'Cut and control spend',
+    body: 'Repeat questions come back from cache for $0, every response carries its cost, and keys and customers get hard budgets.',
+    icon: 'ledger',
+    href: guide('cost'),
+    label: 'Cost control',
+  },
+  {
+    title: 'Govern what reaches providers',
+    body: 'Personal data is masked before it leaves, policy rules block or rewrite requests, and every call is logged for audit.',
+    icon: 'shield',
+    href: guide('security'),
+    label: 'Security',
+  },
+];
+
+type FeatureGroup = {id: string; title: string; icon: string; items: string[]; links: {label: string; href: string}[]};
 
 const FEATURE_GROUPS: FeatureGroup[] = [
   {
     id: 'reliability',
     title: 'Reliability',
     icon: 'route',
-    lede: 'A provider outage should not become your outage.',
-    items: [
-      'Failover along an ordered provider chain per model alias',
-      'Circuit breakers, retries and bulkheads',
-      'SSE streaming; a client disconnect cancels the upstream call',
-      'Graceful stream drain on Kubernetes rolling updates',
-    ],
+    items: ['Provider failover per model', 'Retries and circuit breakers', 'Streaming that survives redeploys'],
     links: [{label: 'Routing', href: guide('routing')}],
   },
   {
     id: 'cost',
     title: 'Cost',
     icon: 'ledger',
-    lede: 'Know what every call costs, and pay for fewer of them.',
-    items: [
-      'Exact, semantic, verified and template-aware caching',
-      'Tiered routing: easy prompts to a cheap model',
-      'Batch API at batch prices, budget reserved up front',
-      'Ed25519-signed cost and savings receipts',
-      'Per-key quotas and per-customer budgets',
-      'Output caps and prompt cleanup',
-    ],
+    items: ['Exact and meaning-based caching', 'Budgets per key and per customer', 'Batch API and signed cost receipts'],
     links: [
       {label: 'Caching', href: guide('caching')},
       {label: 'Cost control', href: guide('cost')},
@@ -95,60 +107,32 @@ const FEATURE_GROUPS: FeatureGroup[] = [
   },
   {
     id: 'security',
-    title: 'Security & governance',
+    title: 'Security',
     icon: 'shield',
-    lede: 'Control what reaches a provider, and keep a record of it.',
-    items: [
-      'Policy rules with a dry-run mode',
-      'Reversible PII redaction, streaming included',
-      'Tool-result prompt-injection screening',
-      'Canary tokens for system prompt leaks',
-      'Per-key IP allowlists and spend-anomaly alerts',
-      'AES-256-GCM encrypted provider credentials',
-      'Hash-chained audit export to S3, GCS, Azure Blob or OTLP',
-    ],
+    items: ['Masks personal data, then restores it', 'Policy rules with a dry-run mode', 'Encrypted provider keys and an audit log'],
     links: [{label: 'Security', href: guide('security')}],
   },
   {
     id: 'agents',
     title: 'Agents & tools',
     icon: 'tool',
-    lede: 'Guard rails for long-running, tool-calling agents.',
-    items: [
-      'MCP gateway with per-key tool grants and audited calls',
-      'Agent sessions with cost, turn and token caps',
-      'Repeated identical tool calls rejected as a loop',
-      'Payload limits for long agent conversations',
-    ],
+    items: ['MCP gateway with per-key tool access', 'Cost and turn limits per agent session', 'Stops agents stuck in a tool loop'],
     links: [{label: 'Agents and MCP', href: guide('agents')}],
   },
   {
     id: 'quality',
     title: 'Quality',
     icon: 'check',
-    lede: 'Change prompts and models with evidence, not hope.',
-    items: [
-      'Versioned prompt registry with aliases',
-      'Evaluation runs that gate alias promotion',
-      'A/B splits between routes or prompt versions',
-      'Shadow traffic with its own budget and judge scoring',
-    ],
+    items: ['Versioned prompts', 'Evaluations before you promote a change', 'A/B and shadow traffic'],
     links: [{label: 'Prompts and evaluations', href: guide('prompts')}],
   },
   {
     id: 'operations',
     title: 'Operations',
     icon: 'chart',
-    lede: 'Run it like any other service you own.',
-    items: [
-      'Prometheus metrics and a Grafana dashboard',
-      'OpenTelemetry GenAI tracing',
-      'Operator console, admin API and the aether CLI',
-      'Hot-reloadable routing; Compose and Kubernetes manifests',
-    ],
+    items: ['Prometheus, Grafana and OpenTelemetry', 'Console, admin API and CLI', 'Docker, Compose and Kubernetes'],
     links: [
       {label: 'Observability', href: guide('observability')},
-      {label: 'Admin API', href: guide('admin-api')},
       {label: 'Deploying', href: guide('deploying')},
     ],
   },
@@ -480,21 +464,39 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <p class="eyebrow">Features</p>
             <h2 id="features-title" class="section-title">Everything around the model call.</h2>
             <p class="section-lede">
-              Calling a model is one line. Keeping it reliable, affordable, safe and measurable is the rest &ndash;
-              grouped here by what you need, each linked to its guide.
+              Calling a model is one line. Keeping it up, affordable and under control is the rest. Three things
+              most teams come for, then everything else, each linked to its guide.
             </p>
           </div>
+          <ul class="outcome-grid">
+            {
+              OUTCOMES.map((o, i) => (
+                <li class="outcome reveal" style={`--d:${i * 80}ms`}>
+                  <span class="feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[o.icon]} />
+                  </span>
+                  <h3 class="outcome-title">{o.title}</h3>
+                  <p class="feature-body">{o.body}</p>
+                  <p class="feature-links">
+                    <a href={o.href}>
+                      {o.label} <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </p>
+                </li>
+              ))
+            }
+          </ul>
+          <h3 class="kicker feature-kicker">Everything else, by area</h3>
           <ul class="feature-grid">
             {
               FEATURE_GROUPS.map((g, i) => (
-                <li class="feature reveal" style={`--d:${(i % 3) * 70}ms`} aria-labelledby={`fg-${g.id}`}>
+                <li class="feature feature-compact reveal" style={`--d:${(i % 3) * 70}ms`} aria-labelledby={`fg-${g.id}`}>
                   <div class="feature-head">
-                    <span class="feature-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[g.icon]} />
+                    <span class="feature-icon feature-icon-sm" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[g.icon]} />
                     </span>
-                    <h3 class="feature-title" id={`fg-${g.id}`}>{g.title}</h3>
+                    <h4 class="feature-title" id={`fg-${g.id}`}>{g.title}</h4>
                   </div>
-                  <p class="feature-body">{g.lede}</p>
                   <ul class="feature-list">
                     {g.items.map((item) => <li>{item}</li>)}
                   </ul>
@@ -513,7 +515,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                 <span class="feature-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS.plug} />
                 </span>
-                <h3 class="feature-title" id="fg-providers">Providers</h3>
+                <h4 class="feature-title" id="fg-providers">Providers</h4>
               </div>
               <p class="feature-body">
                 Native adapters for each platform plus OpenAI-compatible presets. Clients call OpenAI Chat Completions, the Responses
@@ -1789,6 +1791,52 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .feature-links a:hover {
         text-decoration: underline;
+      }
+      .outcome-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1rem;
+        list-style: none;
+        margin: 0 0 3rem;
+        padding: 0;
+      }
+      @media (max-width: 900px) {
+        .outcome-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .outcome {
+        display: flex;
+        flex-direction: column;
+        padding: 1.8rem 1.6rem;
+        border: 1px solid var(--dk-line-accent, #a5e9f5);
+        border-radius: var(--radius);
+        background: linear-gradient(180deg, var(--surface), var(--tint));
+        box-shadow: var(--shadow-md);
+      }
+      .outcome-title {
+        font-size: 1.25rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        margin-bottom: 0.6rem;
+      }
+      .outcome .feature-body {
+        margin-bottom: 1.1rem;
+      }
+      .feature-kicker {
+        text-align: center;
+        margin-bottom: 1.1rem;
+      }
+      .feature-compact {
+        padding: 1.2rem 1.25rem;
+      }
+      .feature-compact .feature-list {
+        margin: 0.2rem 0 0.9rem;
+      }
+      .feature-icon-sm {
+        width: 2.1rem;
+        height: 2.1rem;
+        border-radius: 10px;
       }
       .feature-wide {
         grid-column: 1 / -1;
