@@ -177,22 +177,24 @@ const FLOW: {title: string; body: string; infra: string}[] = [
   {title: 'Account', body: 'Tokens, cost, cache write and metrics, off the hot path.', infra: 'Prometheus'},
 ];
 
-const COMPARE_COLUMNS = ['Aether Gateway', 'LiteLLM', 'Portkey Gateway', 'Build your own'];
+const COMPARE_COLUMNS = ['Aether Gateway', 'LiteLLM Proxy', 'Portkey Gateway', 'Kong AI Gateway', 'Cloudflare AI Gateway'];
+const ENT = '<span class="tier">Enterprise</span>';
+const CHECK = '<span class="muted-cell">check docs</span>';
 const COMPARE_ROWS: {label: string; cells: string[]}[] = [
-  {label: 'Runtime', cells: ['Java 25 · Spring Boot 4.1 (JVM)', 'Python', 'TypeScript', 'Your stack']},
+  {label: 'Self-hosted', cells: ['Yes: one container, or Compose / Kubernetes', 'Yes', 'Yes', 'Yes', 'No, managed by Cloudflare']},
   {
     label: 'License',
-    cells: ['MIT, no paid edition', 'MIT core, enterprise features licensed separately', 'MIT gateway, managed platform available', 'Yours'],
-  },
-  {
-    label: 'Self-hosting',
-    cells: [
-      'One <code>docker compose</code> stack: gateway, Postgres + pgvector, Redis, Prometheus, Grafana',
-      'Supported',
-      'Supported',
-      'You design, build and operate it',
-    ],
-  },
+    cells: ['MIT, no paid edition', 'Open-source core; enterprise features need a commercial license', 'MIT; some features hosted or enterprise only', 'Kong Gateway is Apache-2.0; many AI plugins are Enterprise', 'Proprietary service']},
+  {label: 'Runtime', cells: ['JVM (Java 25)', 'Python', 'Node.js (TypeScript)', CHECK, 'Cloudflare network']},
+  {label: 'Provider failover', cells: ['Yes', 'Yes', 'Yes', `Yes ${ENT}`, 'Yes']},
+  {label: 'Semantic cache', cells: ['Yes', 'Yes', `Yes, hosted ${ENT}`, `Yes ${ENT}`, 'No, exact match only']},
+  {label: 'Verified semantic cache', cells: ['Yes: a judge model confirms near-matches', CHECK, CHECK, CHECK, CHECK]},
+  {label: 'Spend budgets', cells: ['Per key and per customer', 'Yes; some budget types Enterprise', `Per virtual key ${ENT}`, 'Yes', 'Yes']},
+  {label: 'Signed cost receipts', cells: ['Yes, Ed25519', CHECK, CHECK, CHECK, CHECK]},
+  {label: 'MCP gateway', cells: ['Yes', 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
+  {label: 'PII redaction', cells: ['Yes, reversible', 'Yes (Presidio)', `Yes ${ENT}`, `Yes ${ENT}`, 'Yes (DLP)']},
+  {label: 'Batch API', cells: ['Yes', 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
+  {label: 'Record / replay testing', cells: ['Not yet', CHECK, CHECK, CHECK, CHECK]},
 ];
 ---
 
@@ -568,8 +570,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <p class="eyebrow">Compare</p>
             <h2 id="compare-title" class="section-title">Where Aether fits.</h2>
             <p class="section-lede">
-              There are good LLM gateways already. Here is an honest look at how Aether differs, so you can pick the
-              right one.
+              There are good LLM gateways already. Here is how they compare on what their own public docs say, so you
+              can pick the right one. <span class="tier">Enterprise</span> marks a paid tier; &ldquo;check docs&rdquo;
+              means we could not confirm it either way.
             </p>
           </div>
           <div class="table-wrap reveal" role="region" aria-labelledby="compare-title" tabindex="0">
@@ -614,8 +617,10 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             </div>
           </div>
           <p class="footnote">
-            Details about other projects are summarised from their public repositories and may change; check their
-            documentation for current status.
+            Summarised from each project&rsquo;s public docs and repositories in December 2026 (<a href="https://docs.litellm.ai/docs/enterprise">LiteLLM</a>,
+            <a href="https://github.com/Portkey-AI/gateway">Portkey</a>, <a href="https://developer.konghq.com/ai-gateway/">Kong</a>,
+            <a href="https://developers.cloudflare.com/ai-gateway/features/">Cloudflare</a>). Products change; check their documentation
+            before you decide.
           </p>
         </div>
       </section>
@@ -1961,7 +1966,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .compare {
         width: 100%;
-        min-width: 720px;
+        min-width: 920px;
         border-collapse: collapse;
         font-size: 0.93rem;
       }
@@ -1992,7 +1997,21 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .compare .is-us {
         background: linear-gradient(180deg, var(--dk-sky-wash, rgba(207, 245, 251, 0.45)), var(--dk-peri-wash, rgba(220, 232, 255, 0.35)));
         color: var(--ink);
-        width: 28%;
+        width: 20%;
+      }
+      .compare .tier {
+        display: inline-block;
+        padding: 0.05rem 0.4rem;
+        border-radius: 6px;
+        background: var(--tint-2);
+        color: var(--ink-2);
+        font-size: 0.72rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .compare .muted-cell {
+        color: var(--faint);
+        font-style: italic;
       }
       .compare thead .is-us {
         color: var(--teal);
