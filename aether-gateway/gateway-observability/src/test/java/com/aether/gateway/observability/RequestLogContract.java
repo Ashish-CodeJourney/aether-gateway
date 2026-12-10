@@ -105,7 +105,8 @@ public abstract class RequestLogContract {
                 12, 34, new BigDecimal("0.000123"), new BigDecimal("0.000045"),
                 7, 89, 2, List.of("mock-primary", "mock-fallback"), "OK", null, NOW,
                 "agent-run-1", List.of("search", "fetch"), "strong", "cheap", "candidate", "acme-corp", "doc-summary")
-                .withTierSavings(new BigDecimal("0.000067"));
+                .withTierSavings(new BigDecimal("0.000067"))
+                .withLinkedRequest(UUID.randomUUID());
 
         logAndAwait(List.of(logged));
 
@@ -141,6 +142,13 @@ public abstract class RequestLogContract {
     @Test
     void anEmptyLogHasNoTierSavings() {
         assertThat(store.tierSavings().tierSavingsByRoute()).isEmpty();
+    }
+
+    @Test
+    void anEntryMadeOnItsOwnLinksToNoOtherRequest() {
+        logAndAwait(List.of(entryAt(NOW)));
+
+        assertThat(store.query().recent(1).getFirst().linkedRequestId()).isNull();
     }
 
     @Test

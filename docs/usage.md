@@ -464,7 +464,8 @@ Every response carries headers describing exactly what happened, useful for debu
 
 | Header | Meaning |
 |---|---|
-| `X-Aether-Cache` | `MISS`, `EXACT_HIT`, `SEMANTIC_HIT`, or `BYPASS` (the cache was not consulted: `X-Aether-No-Cache`, tools in the request, `temperature > 0.3`, or caching off for the route) |
+| `X-Aether-Cache` | `MISS`, `EXACT_HIT`, `SEMANTIC_HIT`, or `BYPASS` (the cache was not consulted: `X-Aether-No-Cache`, tools in the request, `temperature > 0.3`, or caching off for the route); on a route with [`cache.verify`](#verified-semantic-cache), `SEMANTIC_VERIFIED_HIT` (the judge confirmed the near-match) or `SEMANTIC_REJECTED` (it did not, so the provider answered) |
+| `X-Aether-Cache-Verify-Ms`, `X-Aether-Cache-Verify-Cost-USD` | Only when a [cache judge](#verified-semantic-cache) was asked: how long it took and what its call cost |
 | `X-Aether-Cost-USD` | Real cost for a miss, `0` for any cache hit; absent on a streamed miss, whose cost is only known once the stream ends (see [streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 | `X-Aether-Cost-Unpriced` | `true` when the serving provider's model has no price in `cost-model.yaml`, so the cost shown is `0` only because it is unknown (see [cost model](design/cost-model.md#built-in-catalogue-and-unpriced-models)). Absent otherwise. Non-streamed responses only |
 | `X-Aether-Provider` | Which provider actually served this (useful for confirming failover happened) |
@@ -912,6 +913,36 @@ When many requests share one long template and differ only in a few values, the 
 
 This works the same for every provider. See [Semantic cache correctness](./design/cache-correctness.md#template-aware-keys-issue-112).
 
+## Verified semantic cache
+
+A semantic match only says two questions are close. "What is the capital of Austria?" and "What is the capital of Australia?" can score above the threshold and still need different answers. A route can name a judge route that must confirm each semantic near-match before it is served:
+
+```yaml
+routes:
+  - alias: judge
+    chain:
+      - provider: openai
+        model: gpt-4o-mini
+  - alias: support
+    chain:
+      - provider: anthropic
+        model: claude-sonnet-4-5
+    cache:
+      enabled: true
+      verify:
+        route: judge       # a chain route in the same file
+        timeoutMs: 2000    # optional, default 2000
+```
+
+- **Only semantic near-matches are judged.** Exact hits are served as before, and a miss goes to the provider as before. `verify` on a route with `semantic: false` fails routing.yaml validation.
+- **The judge is asked one question:** the request's latest user message and the cached answer, with an instruction to reply `yes` if the answer correctly answers the new question and `no` otherwise (at most 3 output tokens, temperature 0). The cached answer is served only on a plain `yes`; the response says `X-Aether-Cache: SEMANTIC_VERIFIED_HIT`.
+- **It fails closed.** A `no`, any other reply, a judge error or no answer within `timeoutMs` treats the near-match as a miss: the provider answers, the response says `X-Aether-Cache: SEMANTIC_REJECTED`, and the provider's answer is stored in the cache. An unverified entry is never served.
+- **The judge's call is the caller's**, like the [tier classifier's](#cost-aware-tiered-routing): it goes through normal routing (any provider), is reserved against and reconciled to the caller's key quota and customer budget, and counts towards the key's spend-anomaly window. If the key's quota or budget refuses it, the call is not made and the near-match is not served.
+- **Visibility.** The judge's call is a separate request-log entry on the judge route whose `linkedRequestId` (`GET /admin/requests`) is the id of the request it judged; that request's own entry has `cache_outcome` `SEMANTIC_VERIFIED_HIT` or `SEMANTIC_REJECTED`. The response carries `X-Aether-Cache-Verify-Ms` and `X-Aether-Cache-Verify-Cost-USD`, and every verdict increments `aether_gateway_cache_verifications_total{route, outcome}` (`confirmed`, `rejected`, `timeout`, `error`) and is timed in `aether_gateway_cache_verification_duration`.
+- **Receipts** include the judge in `cost_usd`. A verified hit's `cost_saved_usd` is what the cache saved minus the judge's cost; a rejected near-match is a `miss` whose `cost_saved_usd` is reduced by the judge's cost (it can be negative), so receipt totals never overstate what verification saved.
+
+On a timeout the judge's call is abandoned but may still finish at its provider; when it does, it is logged and charged like any other judge call. Every provider behaves the same: the judge route may use any provider the gateway supports.
+
 ## The prompt registry
 
 Create and version a named prompt via the [admin API](#admin-api), then reference it from a request instead of inlining the prompt text:
@@ -1259,6 +1290,8 @@ Every metric the gateway registers, as Prometheus names them at `/actuator/prome
 | `aether_gateway_optimisation_tokens_saved_total` | counter | `step` | Estimated prompt tokens the step removed (characters / 4, before minus after; always 0 for `output_cap`, which bounds output instead) |
 | `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
+| `aether_gateway_cache_verifications_total` | counter | `route`, `outcome` (`confirmed`, `rejected`, `timeout`, `error`) | [Cache judge](#verified-semantic-cache) verdicts on semantic near-matches |
+| `aether_gateway_cache_verification_duration` | timer | `route` | Cache judge latency |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |
 | `aether_gateway_ab_assignments_total` | counter | `route`, `arm` | A/B route assignments |
 | `aether_gateway_shadow_requests_total` | counter | `route`, `outcome` | Shadow mirrors of a route's requests: `ok`, `error`, `skipped_budget` (the route's daily shadow budget is spent) or `dropped` |

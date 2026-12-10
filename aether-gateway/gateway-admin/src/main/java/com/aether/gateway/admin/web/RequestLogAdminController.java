@@ -44,7 +44,8 @@ public class RequestLogAdminController {
                                 e.id().toString(), e.apiKeyId().toString(), e.routeAlias(), e.provider(), e.model(),
                                 e.streamed(), e.cacheOutcome(), e.similarity(), e.inputTokens(), e.outputTokens(),
                                 e.costUsd(), e.savedUsd(), e.ttfbMs(), e.totalMs(), e.status(), e.errorCode(), e.createdAt(),
-                                e.tier(), e.tierClassified(), e.abArm(), e.customerId(), e.featureId()))
+                                e.tier(), e.tierClassified(), e.abArm(), e.customerId(), e.featureId(),
+                                e.linkedRequestId() == null ? null : e.linkedRequestId().toString()))
                         .toList()))
                 .onErrorResume(IllegalArgumentException.class, RequestLogAdminController::badRequest)
                 .onErrorResume(DateTimeParseException.class, RequestLogAdminController::badRequest);

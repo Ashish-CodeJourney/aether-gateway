@@ -15,13 +15,15 @@ import java.util.UUID;
 class RequestLogAdminControllerTest {
 
     private static final Instant AT = Instant.parse("2026-12-01T10:00:00.123456Z");
+    private static final UUID LINKED_ID = UUID.fromString("6a2f4c1e-0000-4000-8000-00000000000a");
     private static final UUID CURSOR_ID = UUID.fromString("6a2f4c1e-0000-4000-8000-000000000009");
 
     private static RequestLogEntry entry(String model) {
         return new RequestLogEntry(
                 UUID.randomUUID(), UUID.randomUUID(), null, "r", "p", model, null, null, false, "MISS", null,
                 1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of(), "OK", null, AT, null, List.of(), "cheap", "strong", "candidate")
-                .withAttribution("acme-corp", "doc-summary");
+                .withAttribution("acme-corp", "doc-summary")
+                .withLinkedRequest(LINKED_ID);
     }
 
     private record FakeLog() implements RequestLogQueryPort {
@@ -56,6 +58,15 @@ class RequestLogAdminControllerTest {
                 .expectBody()
                 .jsonPath("$[0].tier").isEqualTo("cheap")
                 .jsonPath("$[0].tierClassified").isEqualTo("strong");
+    }
+
+    @Test
+    void aJudgeCallShowsTheRequestItWasMadeFor() {
+        client().get().uri("/admin/requests")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$[0].linkedRequestId").isEqualTo(LINKED_ID.toString());
     }
 
     @Test

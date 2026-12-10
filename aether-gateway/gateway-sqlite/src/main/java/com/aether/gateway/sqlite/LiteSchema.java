@@ -301,6 +301,9 @@ public final class LiteSchema {
                         created_at_millis  INTEGER NOT NULL
                     );
                     CREATE INDEX shadow_record_route_created ON shadow_record (route_alias, created_at_millis);
+                    """),
+            new SqliteMigration(28, """
+                    ALTER TABLE request_log ADD COLUMN linked_request_id TEXT;
                     """));
 
     private LiteSchema() {

@@ -34,6 +34,7 @@ import java.util.Set;
 public class RoutingYamlParser {
 
     private static final long DEFAULT_CLASSIFIER_TIMEOUT_MS = 500;
+    private static final long DEFAULT_CACHE_VERIFY_TIMEOUT_MS = 2000;
     /** Issue #113: the tool-definition size above which {@code compact_tool_schemas: true} strips schema annotations. */
     public static final int DEFAULT_COMPACT_TOOL_SCHEMAS_ABOVE_BYTES = 2048;
     private static final List<String> OPTIMISE_STEPS = List.of("output_cap", "whitespace", "dedupe_system", "compact_tool_schemas");
@@ -109,6 +110,8 @@ public class RoutingYamlParser {
                 requireChainRoute(routes, route.alias(), model.route());
             }
         }));
+        routes.values().forEach(route -> route.cache().verify().ifPresent(verify ->
+                requireChainRoute(routes, route.alias(), verify.route())));
         routes.values().forEach(route -> route.abSplit().ifPresent(policy ->
                 policy.arms().forEach(arm -> requireChainRoute(routes, route.alias(), arm.routeAlias()))));
         routes.values().forEach(route -> route.shadow().ifPresent(policy -> {
@@ -128,7 +131,7 @@ public class RoutingYamlParser {
                         (String) m.get("model"),
                         (Integer) m.get("weight")))
                 .toList();
-        RouteCacheConfig cacheConfig = parseCacheConfig((Map<String, Object>) routeMap.get("cache"));
+        RouteCacheConfig cacheConfig = parseCacheConfig(alias, (Map<String, Object>) routeMap.get("cache"));
         return new RouteConfig(alias, chain, cacheConfig)
                 .withOptimise(parseOptimise(alias, (Map<String, Object>) routeMap.get("optimise")))
                 .withCanary(parseCanary(alias, routeMap.get("canary")))
@@ -262,7 +265,8 @@ public class RoutingYamlParser {
     }
 
     /** F4.7: routing.yaml's optional per-route {@code cache:} block (PRD section 7's example). Absent means disabled. */
-    private RouteCacheConfig parseCacheConfig(Map<String, Object> cacheRaw) {
+    @SuppressWarnings("unchecked")
+    private RouteCacheConfig parseCacheConfig(String alias, Map<String, Object> cacheRaw) {
         if (cacheRaw == null) {
             return RouteCacheConfig.DISABLED;
         }
@@ -271,8 +275,25 @@ public class RoutingYamlParser {
         OptionalDouble threshold = thresholdRaw == null ? OptionalDouble.empty() : OptionalDouble.of(thresholdRaw.doubleValue());
         Duration ttl = parseDuration((String) cacheRaw.getOrDefault("ttl", "6h"));
         boolean semantic = !Boolean.FALSE.equals(cacheRaw.getOrDefault("semantic", Boolean.TRUE));
+        Optional<RouteCacheConfig.Verify> verify = parseCacheVerify(alias, (Map<String, Object>) cacheRaw.get("verify"));
+        if (verify.isPresent() && !semantic) {
+            throw new IllegalArgumentException("Route '" + alias + "' verifies cache matches but has semantic: false; only semantic matches are verified");
+        }
         boolean template = Boolean.TRUE.equals(cacheRaw.getOrDefault("template", Boolean.FALSE));
-        return new RouteCacheConfig(enabled, threshold, ttl, semantic, template);
+        return new RouteCacheConfig(enabled, threshold, ttl, semantic, template, verify);
+    }
+
+    /** Issue #111: {@code cache.verify: {route, timeoutMs}} names the judge route that confirms semantic near-matches. */
+    private static Optional<RouteCacheConfig.Verify> parseCacheVerify(String alias, Map<String, Object> verifyRaw) {
+        if (verifyRaw == null) {
+            return Optional.empty();
+        }
+        String route = (String) verifyRaw.get("route");
+        if (route == null || route.isBlank()) {
+            throw new IllegalArgumentException("Route '" + alias + "' has a cache.verify block without cache.verify.route");
+        }
+        Object timeoutRaw = verifyRaw.getOrDefault("timeoutMs", verifyRaw.getOrDefault("timeout_ms", DEFAULT_CACHE_VERIFY_TIMEOUT_MS));
+        return Optional.of(new RouteCacheConfig.Verify(route, Duration.ofMillis(((Number) timeoutRaw).longValue())));
     }
 
     /** Supports routing.yaml's shorthand duration suffixes (s/m/h/d) as well as full ISO-8601 ("PT6H"). */
