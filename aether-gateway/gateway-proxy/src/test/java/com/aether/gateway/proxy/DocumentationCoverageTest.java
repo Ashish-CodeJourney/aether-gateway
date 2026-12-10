@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Keeps the reference docs in step with the code: every metric the
  * gateway registers must appear in the metrics reference of
- * docs/usage.md, every AETHER_* environment variable and aether.*
+ * docs/guides/observability.md, every AETHER_* environment variable and aether.*
  * property it reads must appear in docs/configuration.md, and every
  * sidebar link of the docs site must resolve to a page. Every
  * integration guide links to a runnable example that CI exercises
@@ -28,7 +28,8 @@ class DocumentationCoverageTest {
 
     private static final Path REPO_ROOT = Path.of("..", "..");
     private static final Path GRADLE_ROOT = REPO_ROOT.resolve("aether-gateway");
-    private static final String METRICS_HEADING = "### Metrics reference";
+    private static final String OBSERVABILITY_GUIDE = "docs/guides/observability.md";
+    private static final String METRICS_HEADING = "## Metrics reference";
 
     private static final Set<String> NOT_DOCUMENTED_ENV_VARS = Set.of(
             "AETHER_BENCH_RESULTS_DIR");
@@ -56,7 +57,7 @@ class DocumentationCoverageTest {
                 }
             }
         });
-        assertThat(missing).as("metrics missing from the metrics reference in docs/usage.md").isEmpty();
+        assertThat(missing).as("metrics missing from the metrics reference in " + OBSERVABILITY_GUIDE).isEmpty();
     }
 
     @Test
@@ -139,13 +140,11 @@ class DocumentationCoverageTest {
     }
 
     private static String metricsReference() {
-        String usage = read(REPO_ROOT.resolve("docs/usage.md"));
-        int start = usage.indexOf(METRICS_HEADING);
-        assertThat(start).as("docs/usage.md has a '" + METRICS_HEADING + "' section").isNotNegative();
-        int end = usage.indexOf("\n## ", start);
-        int nextSibling = usage.indexOf("\n### ", start + METRICS_HEADING.length());
-        int stop = Stream.of(end, nextSibling).filter(i -> i >= 0).min(Integer::compare).orElse(usage.length());
-        return usage.substring(start, stop);
+        String guide = read(REPO_ROOT.resolve(OBSERVABILITY_GUIDE));
+        int start = guide.indexOf(METRICS_HEADING);
+        assertThat(start).as(OBSERVABILITY_GUIDE + " has a '" + METRICS_HEADING + "' section").isNotNegative();
+        int end = guide.indexOf("\n## ", start + METRICS_HEADING.length());
+        return guide.substring(start, end >= 0 ? end : guide.length());
     }
 
     private static Stream<Path> mainSources(String extension) {

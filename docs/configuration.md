@@ -6,7 +6,7 @@ sidebar:
 
 Every setting the gateway reads at startup, grouped by area. Each one is a Spring property; the environment variable next to it sets it. Any property can also be set through Spring Boot's relaxed binding (for example `aether.session.tool-loop-threshold` as `AETHER_SESSION_TOOL_LOOP_THRESHOLD`), and properties with no dedicated variable below are set that way. Durations use ISO-8601 (`PT5M`).
 
-Not listed here: the settings of the `mock-provider` test server and of the benchmark harness (`AETHER_BENCH_RESULTS_DIR`), which are for local testing only; provider credentials, whose variable names you choose in `routing.yaml` (see [routing policy](/docs/design/routing-policy)); and the cloud SDK variables read by `credentials: default` (see [cloud credentials](/docs/usage/#cloud-credentials-for-bedrock-and-vertex)). The [Spring Boot starter](/docs/spring-boot-starter/) has its own `aether.*` properties, documented on its page.
+Not listed here: the settings of the `mock-provider` test server and of the benchmark harness (`AETHER_BENCH_RESULTS_DIR`), which are for local testing only; provider credentials, whose variable names you choose in `routing.yaml` (see [routing policy](/docs/design/routing-policy)); and the cloud SDK variables read by `credentials: default` (see [cloud credentials](/docs/guides/security/#cloud-credentials-for-bedrock-and-vertex)). The [Spring Boot starter](/docs/spring-boot-starter/) has its own `aether.*` properties, documented on its page.
 
 ## Server, storage and mode
 
@@ -20,7 +20,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `SPRING_PROFILES_ACTIVE=lite` | `aether.mode` | `full` | `lite` runs one process with no Postgres, Redis or ONNX model (see [lite mode](/docs/design/lite-mode)). `GET /actuator/info` reports the mode |
 | `ROUTING_CONFIG_PATH` | `aether.routing.config-path` | `routing.yaml` | Routes and providers file |
 | `COST_MODEL_CONFIG_PATH` | `aether.cost-model.config-path` | `cost-model.yaml` | Prices file |
-| `POLICIES_CONFIG_PATH` | `aether.policies.config-path` | `policies.yaml` | [Policy rules](/docs/usage/#policy-rules) file |
+| `POLICIES_CONFIG_PATH` | `aether.policies.config-path` | `policies.yaml` | [Policy rules](/docs/guides/security/#policy-rules) file |
 | `AETHER_REQUEST_LOG_PARTITION_MONTHS_AHEAD` | `aether.request-log.partition-months-ahead` | `6` | Months of `request_log` partitions kept created ahead of the current one (full mode). The table has no default partition, so running out stops request logging |
 
 ## Lite mode
@@ -30,7 +30,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_LITE_DATA_DIR` | `aether.lite.data-dir` | *(empty)* | Empty keeps every store in memory; a directory persists them to one SQLite file there |
 | `AETHER_LITE_BOOTSTRAP_API_KEY` | `aether.lite.bootstrap-api-key` | *(none)* | Registered at startup as a working API key |
 | `AETHER_LITE_REQUEST_LOG_CAPACITY` | `aether.lite.request-log.capacity` | `10000` | Most recent requests kept for the request explorer and `/admin/usage` |
-| `AETHER_SHADOW_RETENTION_DAYS` | `aether.shadow.retention-days` | `30` | Days of [shadow records](usage.md#shadow-traffic) kept, in every mode; older ones are deleted at startup and daily (at least 2) |
+| `AETHER_SHADOW_RETENTION_DAYS` | `aether.shadow.retention-days` | `30` | Days of [shadow records](guides/routing.md#shadow-traffic) kept, in every mode; older ones are deleted at startup and daily (at least 2) |
 | — | `aether.lite.mcp-tool-calls.capacity` | `10000` | Most recent MCP tool calls kept in memory |
 | `AETHER_LITE_CACHE_MAX_ENTRIES` | `aether.lite.cache.max-entries` | `10000` | Exact-match cache entry limit |
 | `AETHER_LITE_CACHE_MAX_BYTES` | `aether.lite.cache.max-bytes` | `67108864` | Exact-match cache size limit in bytes |
@@ -44,7 +44,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_ADMIN_CONSOLE_ORIGIN` | `aether.admin.console-origin` | `http://localhost:5173` | Browser origin of the operator console, the only origin allowed CORS access to `/admin/**` |
 | `AETHER_SECURITY_ALLOW_ANONYMOUS` | `aether.security.allow-anonymous` | `false` | Serve requests with no API key, or an unknown one. Such requests are unmetered and use your provider credentials; for local demos only |
 | `AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT` | `aether.security.anonymous-ip-rps-limit` | `5` | Requests per second per client IP on the anonymous path. Requests with a real API key use the key's own limit instead |
-| `AETHER_SECURITY_TRUSTED_PROXIES` | `aether.security.trusted-proxies` | *(empty)* | Comma-separated addresses or CIDR blocks of your reverse proxies. Only a connection from one of these has its `X-Forwarded-For` or RFC 7239 `Forwarded` header believed; the client address is then the rightmost hop that is not a trusted proxy. Used by [per-key IP allowlists](/docs/usage/#per-key-ip-allowlists) and the anonymous per-IP limit. Empty: the connection's own address is always used |
+| `AETHER_SECURITY_TRUSTED_PROXIES` | `aether.security.trusted-proxies` | *(empty)* | Comma-separated addresses or CIDR blocks of your reverse proxies. Only a connection from one of these has its `X-Forwarded-For` or RFC 7239 `Forwarded` header believed; the client address is then the rightmost hop that is not a trusted proxy. Used by [per-key IP allowlists](/docs/guides/security/#per-key-ip-allowlists) and the anonymous per-IP limit. Empty: the connection's own address is always used |
 
 ## Requests, quotas and cache
 
@@ -52,13 +52,13 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 |---|---|---|---|
 | `AETHER_ATTACHMENTS_MAX_BYTES` | `aether.attachments.max-bytes` | `10485760` | Decoded bytes of inline images and documents one request may carry; over it, `413 attachments_too_large` |
 | `AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS` | `aether.quota.assumed-max-output-tokens` | `500` | Output tokens assumed when reserving quota for a request that sets no `max_tokens` |
-| `AETHER_SESSION_TOOL_LOOP_THRESHOLD` | `aether.session.tool-loop-threshold` | `5` | Repeats of the same tool call that count as a loop in an [agent session](/docs/usage/#agent-sessions-and-runaway-guards); `0` turns detection off |
+| `AETHER_SESSION_TOOL_LOOP_THRESHOLD` | `aether.session.tool-loop-threshold` | `5` | Repeats of the same tool call that count as a loop in an [agent session](/docs/guides/agents/#agent-sessions-and-runaway-guards); `0` turns detection off |
 | `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |
 | `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where the embedding model's ONNX resources are unpacked (full mode) |
 
 ## Payload limits and tool-result screening
 
-`aether.payload-limits.default` and `aether.tool-screening.default-mode` apply to keys with no setting of their own, and to anonymous traffic. See [payload limits](/docs/usage/#payload-limits-for-long-agent-conversations) and [tool-result screening](/docs/usage/#tool-result-screening-prompt-injection).
+`aether.payload-limits.default` and `aether.tool-screening.default-mode` apply to keys with no setting of their own, and to anonymous traffic. See [payload limits](/docs/guides/cost/#payload-limits-for-long-agent-conversations) and [tool-result screening](/docs/guides/security/#tool-result-screening-prompt-injection).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -76,7 +76,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 
 ## MCP gateway
 
-See [MCP gateway](/docs/usage/#mcp-gateway).
+See [MCP gateway](/docs/guides/agents/#mcp-gateway).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -86,7 +86,7 @@ See [MCP gateway](/docs/usage/#mcp-gateway).
 
 ## Receipts
 
-Signed cost and savings receipts, off by default. See [signed receipts](/docs/usage/#signed-cost-and-savings-receipts).
+Signed cost and savings receipts, off by default. See [signed receipts](/docs/guides/cost/#signed-cost-and-savings-receipts).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -98,7 +98,7 @@ Signed cost and savings receipts, off by default. See [signed receipts](/docs/us
 
 ## Provider credentials
 
-Encrypted provider credentials managed through the admin API, off until a master key is set. See [stored provider credentials](/docs/usage/#stored-provider-credentials).
+Encrypted provider credentials managed through the admin API, off until a master key is set. See [stored provider credentials](/docs/guides/security/#stored-provider-credentials).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -121,11 +121,11 @@ Encrypted provider credentials managed through the admin API, off until a master
 | `AETHER_PROVIDERS_ANTHROPIC_AUTO_CACHE_SYSTEM_MIN_CHARS` | `aether.providers.anthropic.auto-cache-system-min-chars` | `0` | System prompts at least this long get a prompt-cache breakpoint; `0` is off |
 | `AETHER_VERTEX_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Google token endpoints in credential files, comma-separated |
 | `AETHER_AZURE_TOKEN_HOSTS` | — | *(none)* | Extra hosts trusted as Microsoft Entra ID authorities for `azure-openai` client-secret auth (via `AZURE_AUTHORITY_HOST`), comma-separated |
-| `AZURE_OPENAI_API_KEY`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_AUTHORITY_HOST`, `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | — | *(none)* | Default credential variables of an `azure-openai` provider; see [Azure OpenAI](usage.md#azure-openai) |
+| `AZURE_OPENAI_API_KEY`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_AUTHORITY_HOST`, `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | — | *(none)* | Default credential variables of an `azure-openai` provider; see [Azure OpenAI](guides/providers.md#azure-openai) |
 
 ## Batch API
 
-See [Batch API](/docs/usage/#batch-api). Provider-side batch settings (`batchBucket` for Vertex, `batchStorageUri` and `batchRoleArn` for Bedrock) go on the provider in `routing.yaml`.
+See [Batch API](/docs/guides/api/#batch-api). Provider-side batch settings (`batchBucket` for Vertex, `batchStorageUri` and `batchRoleArn` for Bedrock) go on the provider in `routing.yaml`.
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -148,11 +148,11 @@ See [Batch API](/docs/usage/#batch-api). Provider-side batch settings (`batchBuc
 |---|---|---|---|
 | `AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT` | `aether.telemetry.genai.capture-content` | `false` | Add prompt and completion text to GenAI spans |
 
-OTLP export uses the standard `OTEL_*` variables; see [OpenTelemetry GenAI traces](/docs/usage/#opentelemetry-genai-traces).
+OTLP export uses the standard `OTEL_*` variables; see [OpenTelemetry GenAI traces](/docs/guides/observability/#opentelemetry-genai-traces).
 
 ## Budget alerts
 
-See [budget forecasts and alerts](/docs/usage/#budget-forecasts-and-alerts).
+See [budget forecasts and alerts](/docs/guides/observability/#budget-forecasts-and-alerts).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -169,7 +169,7 @@ See [budget forecasts and alerts](/docs/usage/#budget-forecasts-and-alerts).
 
 ## Spend anomaly alerts
 
-See [spend anomaly alerts](/docs/usage/#spend-anomaly-alerts). Alerts use the budget alert webhooks above.
+See [spend anomaly alerts](/docs/guides/security/#spend-anomaly-alerts). Alerts use the budget alert webhooks above.
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
@@ -178,7 +178,7 @@ See [spend anomaly alerts](/docs/usage/#spend-anomaly-alerts). Alerts use the bu
 
 ## Audit export
 
-See [audit export to object storage or OTLP](/docs/usage/#audit-export-to-object-storage-or-otlp).
+See [audit export to object storage or OTLP](/docs/guides/observability/#audit-export-to-object-storage-or-otlp).
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|

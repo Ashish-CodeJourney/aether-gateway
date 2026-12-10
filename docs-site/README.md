@@ -19,7 +19,7 @@ npm run build   # static output in dist/, not committed (see .gitignore)
 
 ## Adding or editing content
 
-Edit files under `../docs/` (the repository's real docs folder), not anything under `docs-site/`. New top-level folders need a new symlink added under `src/content/docs/docs/` and a corresponding sidebar group in `astro.config.mjs` - Starlight's sidebar groups aren't derived from the filesystem the way Docusaurus's `_category_.json` was.
+Edit files under `../docs/` (the repository's real docs folder), not anything under `docs-site/`. New top-level folders need a new symlink added under `src/content/docs/docs/` and a corresponding sidebar group in `astro.config.mjs` - Starlight's sidebar groups aren't derived from the filesystem the way Docusaurus's `_category_.json` was. Link between pages with relative `.md` paths (`../cli.md#setup`) so they work on GitHub too; `src/plugins/docs-links.mjs` turns them into site URLs, and `npm run build` ends with `scripts/check-links.mjs`, which fails on any internal link or anchor that does not resolve.
 
 ## One-time GitHub setup this repo needs
 

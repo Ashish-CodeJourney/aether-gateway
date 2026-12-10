@@ -2,12 +2,17 @@
 import {defineConfig} from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import {satteri} from '@astrojs/markdown-satteri';
+import {docsLinksPlugin} from './src/plugins/docs-links.mjs';
 
 // GitHub Pages: project site at https://<org>.github.io/<repo>/
 export default defineConfig({
   site: 'https://ashish-codejourney.github.io',
   base: '/aether-gateway/',
   trailingSlash: 'never',
+  markdown: {
+    processor: satteri({hastPlugins: [docsLinksPlugin({base: '/aether-gateway/'})]}),
+  },
 
   integrations: [
     starlight({
@@ -83,12 +88,30 @@ export default defineConfig({
         },
       ],
       sidebar: [
-        {label: 'Introduction', link: '/docs/'},
-        {label: 'Getting Started', link: '/docs/getting-started/'},
-        {label: 'Usage Guide', link: '/docs/usage/'},
-        {label: 'Provider support', link: '/docs/usage/#provider-support-matrix'},
-        {label: 'CLI (aether)', link: '/docs/cli/'},
-        {label: 'Spring Boot starter', link: '/docs/spring-boot-starter/'},
+        {
+          label: 'Start here',
+          items: [
+            {label: 'Introduction', link: '/docs/'},
+            {label: 'Getting Started', link: '/docs/getting-started/'},
+          ],
+        },
+        {
+          label: 'Guides',
+          items: [
+            {label: 'All guides', link: '/docs/usage/'},
+            {label: 'Providers', link: '/docs/guides/providers/'},
+            {label: 'API', link: '/docs/guides/api/'},
+            {label: 'Routing', link: '/docs/guides/routing/'},
+            {label: 'Caching', link: '/docs/guides/caching/'},
+            {label: 'Cost', link: '/docs/guides/cost/'},
+            {label: 'Security', link: '/docs/guides/security/'},
+            {label: 'Agents', link: '/docs/guides/agents/'},
+            {label: 'Prompts', link: '/docs/guides/prompts/'},
+            {label: 'Observability', link: '/docs/guides/observability/'},
+            {label: 'Admin API', link: '/docs/guides/admin-api/'},
+            {label: 'Deploying', link: '/docs/guides/deploying/'},
+          ],
+        },
         {
           label: 'Integrations',
           items: [
@@ -96,9 +119,21 @@ export default defineConfig({
             {autogenerate: {directory: 'docs/integrations'}},
           ],
         },
-        {label: 'Configuration reference', link: '/docs/configuration/'},
-        {label: 'Architecture Decisions', items: [{autogenerate: {directory: 'docs/adr'}}]},
-        {label: 'Design Docs', items: [{autogenerate: {directory: 'docs/design'}}]},
+        {
+          label: 'Reference',
+          items: [
+            {label: 'CLI (aether)', link: '/docs/cli/'},
+            {label: 'Configuration', link: '/docs/configuration/'},
+            {label: 'Spring Boot starter', link: '/docs/spring-boot-starter/'},
+          ],
+        },
+        {
+          label: 'Architecture',
+          items: [
+            {label: 'Decisions (ADRs)', collapsed: true, items: [{autogenerate: {directory: 'docs/adr'}}]},
+            {label: 'Design docs', collapsed: true, items: [{autogenerate: {directory: 'docs/design'}}]},
+          ],
+        },
         {
           label: 'Project',
           items: [

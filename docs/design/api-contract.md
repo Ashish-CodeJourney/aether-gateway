@@ -6,7 +6,7 @@ Covers every endpoint, header, and error envelope shape the gateway
 exposes. The mock provider speaks the same OpenAI wire format on its own
 side, one layer further out, so the gateway can be exercised end to end
 without a real provider. For worked examples, see the
-[Usage guide](../usage.md).
+[API guide](../guides/api.md).
 
 ## Authentication
 
@@ -70,7 +70,7 @@ pipeline like `/v1/messages`: `input`, `instructions`, function tools,
 streaming events (the streamed cost summary is set on the final
 `response.completed` / `response.incomplete` event's `response.aether`). `store: true`, `previous_response_id` and hosted tools
 are refused with `400`. Errors use OpenAI's `{"error": {...}}` shape. See
-the [Usage guide](../usage.md#openai-responses-api).
+the [Usage guide](../guides/api.md#openai-responses-api).
 
 ### `POST /v1/messages` (Anthropic-compatible)
 
@@ -86,7 +86,7 @@ streaming (`message_start`, `ping`, `content_block_start`,
 9457 envelope, including the `400` `invalid_request_error` returned for a
 request body that is missing or is not valid JSON. `/v1/chat/completions`
 keeps its own error format for the same input. See the
-[Usage guide](../usage.md#anthropic-messages-api).
+[Usage guide](../guides/api.md#anthropic-messages-api).
 
 ### `POST /v1/messages/count_tokens`
 
@@ -96,7 +96,7 @@ Vertex Gemini, Bedrock Anthropic); otherwise it is the gateway's own
 estimate. `X-Aether-Token-Count: provider|estimate` says which, and
 `X-Aether-Provider` names the counting provider. Counts toward the key's
 request rate limit (`429` when exceeded) but reserves zero tokens.
-See the [Usage guide](../usage.md#anthropic-messages-api).
+See the [Usage guide](../guides/api.md#anthropic-messages-api).
 
 ### `GET /v1/models`
 
@@ -111,7 +111,7 @@ OpenAI embeddings shape (`model`, `input`, `encoding_format`,
 failover chain as chat. Embeddings are never cached. Responses carry
 `X-Aether-Provider`, `X-Aether-Attempts`, `X-Aether-Cost-USD` and
 `X-Aether-Quota-Remaining`. See the
-[Usage guide](../usage.md) for the supported providers.
+[Providers guide](../guides/providers.md) for the supported providers.
 
 ### Batch API: `POST /v1/files`, `POST /v1/batches`, `GET /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/cancel`, `GET /v1/files/{id}/content`; `POST /v1/messages/batches`, `GET /v1/messages/batches`, `GET /v1/messages/batches/{id}`, `POST /v1/messages/batches/{id}/cancel`, `GET /v1/messages/batches/{id}/results`
 
@@ -123,7 +123,7 @@ and batch ids, owned by the uploading API key (any other key gets
 (`429 budget_exceeded` when they do not fit) and settled once, at batch
 prices, when the batch ends. The Message Batches endpoints translate
 Anthropic requests and results over the same pipeline. See the
-[Usage guide](../usage.md#batch-api).
+[Usage guide](../guides/api.md#batch-api).
 
 ## Custom request headers
 

@@ -11,7 +11,7 @@ dependencies {
 }
 
 tasks.test {
-    inputs.files(rootProject.file("../README.md"), rootProject.file("../docs/usage.md"))
+    inputs.files(rootProject.file("../README.md"), rootProject.file("../docs/guides/providers.md"))
         .withPropertyName("providerSupportMatrices")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }

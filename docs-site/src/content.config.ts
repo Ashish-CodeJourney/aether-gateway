@@ -7,7 +7,7 @@ import {docsSchema} from '@astrojs/starlight/schema';
 // `docs-site/`), not a copy - the content itself is NOT duplicated
 // here, matching what dozens of source comments across the codebase
 // already cross-reference by that same relative path. Each entry
-// (adr/, design/, getting-started.md, index.md, usage.md) is symlinked
+// (adr/, design/, guides/, getting-started.md, index.md, usage.md) is symlinked
 // individually, rather than symlinking the whole `docs/` directory in
 // one shot, so `docs/plan/` (the phase-by-phase build plan, gitignored
 // internal planning material - see ../.gitignore) and `docs/PRD.md`

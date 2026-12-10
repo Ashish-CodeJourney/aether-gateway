@@ -314,7 +314,7 @@ request's model becomes the chosen tier's alias, so the tier's chain,
 breakers, failover, cache settings and pricing all apply unchanged. The
 original alias is kept for the request log's `route_alias`, next to
 `tier` and `tier_classified` (Flyway V13, SQLite lite schema 11).
-See [usage](../usage.md#cost-aware-tiered-routing) for configuration.
+See [usage](../guides/routing.md#cost-aware-tiered-routing) for configuration.
 
 `ModelTierClassifier` (`classifier: {type: model, route, timeoutMs}`)
 asks a chain route to answer `cheap` or `strong`. The parser creates it
@@ -362,7 +362,7 @@ Like tiering, the choice is made in the proxy before quota, cache and
 routing: the request's model becomes the arm's route alias, and the A/B
 alias is kept for the request log's `route_alias`, next to `ab_arm`
 (Flyway V16, SQLite lite schema 13). See
-[usage](../usage.md#ab-traffic-split-between-routes) for configuration.
+[usage](../guides/routing.md#ab-traffic-split-between-routes) for configuration.
 
 An arm may carry `prompt:` (a prompt-registry version or alias). The
 proxy computes the arm before rendering `X-Aether-Prompt` and swaps the
@@ -380,7 +380,7 @@ through the ordinary routing use case. Each call is priced like any
 other and stored as a `ShadowRecord` (Flyway V30, SQLite lite schema
 25); it never touches the caller's key quota, customer budget or the
 request log. See [ADR-027](../adr/027-shadow-traffic.md) and
-[usage](../usage.md#shadow-traffic).
+[usage](../guides/routing.md#shadow-traffic).
 
 `GET /admin/experiments` reads per-arm totals from the request log
 (`AbArmStatsQueryPort`) and per-route shadow totals from the shadow

@@ -50,7 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Keeps the published provider support matrix honest: every checked cell
- * in README.md and docs/usage.md is compared with what the adapter
+ * in README.md and docs/guides/providers.md is compared with what the adapter
  * actually does when probed against a stub server. A cell that says
  * {@code 400} must be refused locally with a 400 before any upstream
  * call; a cell that says {@code yes} for embeddings or token counting
@@ -116,8 +116,8 @@ class ProviderSupportMatrixTest {
     }
 
     @Test
-    void readme_and_usage_guide_each_publish_a_matrix_with_a_row_per_provider_type() {
-        for (String file : List.of("README.md", "docs/usage.md")) {
+    void readme_and_providers_guide_each_publish_a_matrix_with_a_row_per_provider_type() {
+        for (String file : List.of("README.md", "docs/guides/providers.md")) {
             Table table = table(file);
             assertThat(table.rows().keySet()).as(file).containsAll(PROVIDERS.keySet());
             assertThat(table.rows()).as(file).doesNotContainKey("azure");
@@ -126,7 +126,7 @@ class ProviderSupportMatrixTest {
 
     @Test
     void every_checked_cell_matches_what_the_adapter_does() {
-        for (String file : List.of("README.md", "docs/usage.md")) {
+        for (String file : List.of("README.md", "docs/guides/providers.md")) {
             Table table = table(file);
             PROVIDERS.forEach((provider, factory) -> PROBES.forEach(probe -> column(table, probe.column()).ifPresent(index -> {
                 String cell = table.rows().get(provider).get(index).toLowerCase(Locale.ROOT);
