@@ -40,7 +40,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
-| `AETHER_ADMIN_API_KEY` | `aether.admin.api-key` | *(empty)* | Key for `/admin/**` (`X-Aether-Admin-Key`). Empty rejects every admin request; in lite mode a key is generated and logged at startup instead |
+| `AETHER_ADMIN_API_KEY` | `aether.admin.api-key` | *(empty)* | Key for `/admin/**` (`X-Aether-Admin-Key`). Empty rejects every admin request; in lite mode a key is generated for that run instead (its startup log line masks the key, so set this explicitly) |
 | `AETHER_ADMIN_CONSOLE_ORIGIN` | `aether.admin.console-origin` | `http://localhost:5173` | Browser origin of the operator console, the only origin allowed CORS access to `/admin/**` |
 | `AETHER_SECURITY_ALLOW_ANONYMOUS` | `aether.security.allow-anonymous` | `false` | Serve requests with no API key, or an unknown one. Such requests are unmetered and use your provider credentials; for local demos only |
 | `AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT` | `aether.security.anonymous-ip-rps-limit` | `5` | Requests per second per client IP on the anonymous path. Requests with a real API key use the key's own limit instead |
