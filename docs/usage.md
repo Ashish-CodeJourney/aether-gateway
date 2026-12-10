@@ -59,5 +59,5 @@ The usage guide has been split into one page per topic:
 | Policy rules | [Security](guides/security.md#policy-rules) |
 | Observability | [Observability](guides/observability.md) |
 | Cloud credentials for Bedrock and Vertex | [Security](guides/security.md#cloud-credentials-for-bedrock-and-vertex) |
-| Deploying | [Deploying](guides/deploying.md#docker-compose-and-kubernetes) |
-| Embedding the gateway in a Spring Boot application | [Deploying](guides/deploying.md#embedding-the-gateway-in-a-spring-boot-application) |
+| Deploying | [Deploying](guides/deploying.md#kubernetes) |
+| Embedding the gateway in a Spring Boot application | [Deploying](guides/deploying.md#embedding-in-a-spring-boot-application) |
