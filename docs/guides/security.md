@@ -108,7 +108,7 @@ curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/provider-credentials -H "X-Aet
 
 ### Secrets in logs
 
-Log messages and stack traces pass through a scrubber that replaces common key shapes with `[REDACTED]`: `sk-…`, `AIza…`, `ya29.…`, `AKIA…`/`ASIA…`, `gsk_…`, `xai-…`, `aeth_…`, `Bearer …`, `api_key=`/`x-api-key:`. It's a safety net for the default console pattern; if you replace `logback-spring.xml` (e.g. JSON logs), keep the `ScrubbedMessageConverter`/`ScrubbedThrowableConverter` rules.
+Log messages and stack traces pass through a scrubber that replaces common key shapes with `[REDACTED]`: `sk-…`, `AIza…`, `ya29.…`, `AKIA…`/`ASIA…`, `gsk_…`, `xai-…`, `aeth_…`, `Bearer …`, `api_key=`/`x-api-key:`. It's a safety net for the default console pattern; if you replace `logback-spring.xml` (e.g. JSON logs), keep the `ScrubbedMessageConverter`/`ScrubbedThrowableConverter` rules. The one exception is deliberate and narrow: in lite mode, a run with no `AETHER_ADMIN_API_KEY` prints the key it generated on a single `AETHER ADMIN KEY: ...` line straight to stdout, outside the logging pipeline, because the operator cannot use the admin API otherwise. Nothing else bypasses the scrubber.
 
 ## PII redaction
 

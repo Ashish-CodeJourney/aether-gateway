@@ -1,7 +1,11 @@
 package com.aether.gateway.proxy.config;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,9 +54,42 @@ class LiteModeStartupReportTest {
     }
 
     @Test
-    void theGeneratedAdminKeyIsAnnouncedOnceWithHowToPinIt() {
-        String announcement = LiteModeStartupReport.generatedAdminKeyAnnouncement("aeth_admin_secret");
+    void theScrubbedWarningAnnouncesTheKeyWithoutCarryingIt() {
+        String announcement = LiteModeStartupReport.generatedAdminKeyAnnouncement();
 
-        assertThat(announcement).contains("aeth_admin_secret").contains("AETHER_ADMIN_API_KEY");
+        assertThat(announcement)
+                .contains("generated an admin key")
+                .contains("AETHER_ADMIN_API_KEY")
+                .contains("AETHER ADMIN KEY")
+                .doesNotContain("aeth_");
+    }
+
+    @Test
+    void theGeneratedAdminKeyIsPrintedOnceOnItsOwnUnscrubbedLine() {
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("aether.admin.api-key", "aeth_admin_example_key_0123456789")
+                .withProperty(LiteAdminKeyEnvironmentPostProcessor.GENERATED_MARKER, "true");
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(captured, true, StandardCharsets.UTF_8);
+
+        new LiteModeStartupReport(environment, Map.of()).report(out);
+
+        String printed = captured.toString(StandardCharsets.UTF_8);
+        assertThat(printed).contains("AETHER ADMIN KEY: aeth_admin_example_key_0123456789");
+        assertThat(printed).contains("AETHER_ADMIN_API_KEY");
+        assertThat(printed.lines().filter(line -> line.contains("aeth_admin_example_key_0123456789")).count())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void aConfiguredAdminKeyIsNotPrinted() {
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("aether.admin.api-key", "aeth_admin_configured_key_0123456789");
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(captured, true, StandardCharsets.UTF_8);
+
+        new LiteModeStartupReport(environment, Map.of()).report(out);
+
+        assertThat(captured.toString(StandardCharsets.UTF_8)).doesNotContain("aeth_admin_configured_key_0123456789");
     }
 }
