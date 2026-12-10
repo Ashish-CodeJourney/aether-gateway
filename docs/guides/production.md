@@ -1,0 +1,69 @@
+---
+title: Production checklist
+description: "What to change before exposing the gateway: auth and the admin key, TLS, Postgres and Redis, secrets, replicas, observability, backups and upgrades."
+---
+
+Work through this list before real traffic reaches the gateway. The shipped Compose file and `k8s/` manifests are demo and proof-test setups; each item says what to change. How to deploy is in [Deploying](deploying.md).
+
+## Mode
+
+- [ ] **Run full mode** (the default image tag, not `:lite`) for more than one replica, the semantic cache, or state you can't lose. Lite mode enforces limits per process, and without `AETHER_LITE_DATA_DIR` it forgets keys, prompts, the request log and budgets on restart ([Lite mode](../design/lite-mode.md)).
+- [ ] **Pin an exact image version** (`ashishvaghelaa/aether-gateway-proxy:1.6.0`), not `latest` or `edge`, so every replica and every rollback runs the same build.
+
+## Authentication and the admin key
+
+- [ ] **Anonymous access is off.** `AETHER_SECURITY_ALLOW_ANONYMOUS` must be unset or `false`; the Compose stack sets it to `true` for the demo. With it off, requests without a valid key get `401` ([authentication](security.md#authentication)).
+- [ ] **Set a strong `AETHER_ADMIN_API_KEY`** (for example `openssl rand -hex 32`) and replace every `dev-admin-key-do-not-use-in-production` default in Compose and `k8s/05-secret.yaml`.
+- [ ] **Keep `/admin/**` off the public internet.** Expose only `/v1/*` (and `/mcp/*` if you use the [MCP gateway](agents.md#mcp-gateway)) through your ingress; reach the admin API from an internal network or a VPN.
+- [ ] **Set `AETHER_ADMIN_CONSOLE_ORIGIN`** to the console's real origin if you run the operator console; it is the only origin allowed CORS access to `/admin/**`.
+- [ ] **Issue one API key per application or team**, with rate, concurrency and monthly token limits ([Admin API](admin-api.md)). Consider [IP allowlists](security.md#per-key-ip-allowlists), [spend anomaly alerts](security.md#spend-anomaly-alerts) and [PII redaction](security.md#pii-redaction) per key.
+- [ ] **Remove any bootstrap key.** `AETHER_LITE_BOOTSTRAP_API_KEY` is a lite-mode convenience with no limits.
+
+## TLS and the network edge
+
+- [ ] **Terminate TLS in front of the gateway** (load balancer, ingress controller or reverse proxy). The gateway serves plain HTTP on `GATEWAY_PORT` (default `8080`).
+- [ ] **Set `AETHER_SECURITY_TRUSTED_PROXIES`** to your proxies' addresses or CIDR blocks so per-IP limits and allowlists see the real client address from `X-Forwarded-For`. Leave it empty if nothing proxies the gateway.
+- [ ] **Allow egress** from the gateway to your providers' HTTPS endpoints. Provider base URLs that resolve to private addresses are refused ([FAQ](faq.md#can-i-use-a-model-running-on-my-own-machine-or-network)).
+- [ ] **Size `AETHER_MAX_REQUEST_BODY`** (default `16MB`) and your proxy's body limit for your largest attachments.
+- [ ] **Allow long requests** in your proxy: streams and slow models can run for minutes. Set idle and read timeouts accordingly.
+
+## Postgres and Redis
+
+- [ ] **Use managed or properly operated Postgres with pgvector** (`GATEWAY_DB_URL`, `GATEWAY_DB_USER`, `GATEWAY_DB_PASSWORD`). `k8s/01-postgres.yaml` has no persistence, HA or backups.
+- [ ] **Use a persistent, highly available Redis** (`SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`). Quota checks fail closed when Redis is unreachable (`429 quota_store_unavailable`), so a Redis outage stops traffic.
+- [ ] **Keep request-log partitions ahead.** `request_log` is partitioned by month with no default partition; the gateway keeps `AETHER_REQUEST_LOG_PARTITION_MONTHS_AHEAD` (default `6`) months created. Make sure the gateway runs at least once in that window so it can create more.
+
+## Secrets and provider credentials
+
+- [ ] **Provider keys come from environment variables or stored credentials**, never from `routing.yaml`. In Kubernetes, put them in a Secret managed by your secrets tooling (External Secrets, Sealed Secrets, Vault), not the dev values in `k8s/05-secret.yaml`.
+- [ ] **For [stored provider credentials](security.md#stored-provider-credentials)**, set the master key from a file or AWS KMS (`AETHER_CREDENTIALS_MASTER_KEY_SOURCE=file` or `aws-kms`) rather than a plain env var, and back it up: without it the stored credentials can't be decrypted.
+- [ ] **Bedrock and Vertex use workload identity** where possible ([cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex)).
+
+## Scaling and availability
+
+- [ ] **Run at least two replicas** behind the Service, with the PodDisruptionBudget in `k8s/11-gateway-pdb.yaml`.
+- [ ] **Keep the graceful-drain settings**: the readiness probe on `/actuator/health/readiness`, the `preStop` sleep and `terminationGracePeriodSeconds: 50`, so rolling updates don't cut in-flight streams ([Kubernetes deployment](../design/kubernetes-deployment.md#the-graceful-drain-chain)).
+- [ ] **Autoscale on in-flight streams, not CPU.** `k8s/12-gateway-hpa.yaml` scales on `aether_gateway_in_flight_streams` and needs Prometheus Adapter.
+- [ ] **Set memory limits with headroom** for native memory ([why](../design/kubernetes-deployment.md#memory-maxrampercentage-doesnt-see-native-memory)).
+- [ ] **Set every route's chain to at least two providers** for the routes that matter, so a provider outage fails over instead of failing.
+
+## Observability
+
+- [ ] **Scrape `/actuator/prometheus`** (`k8s/14-gateway-servicemonitor.yaml` for the Prometheus Operator) and import the Grafana dashboard ([Observability](observability.md)).
+- [ ] **Alert on** error rate, circuit breaker state, latency, spend and quota refusals.
+- [ ] **Export traces** with the standard `OTEL_*` variables if you run an OpenTelemetry collector.
+- [ ] **Configure [budget alerts](../configuration.md#budget-alerts)** and, if you need an audit trail outside the gateway, [audit export](observability.md#audit-export-to-object-storage-or-otlp).
+
+## Backups
+
+- [ ] **Back up Postgres**: it holds API keys, prompts and their versions, stored provider credentials (encrypted), the request log and the semantic cache. The cache can be rebuilt; the rest can't.
+- [ ] **Keep `routing.yaml`, `cost-model.yaml` and `policies.yaml` in version control.** They hold no secrets.
+- [ ] **Back up the credentials master key** separately from the database.
+- [ ] **Redis** holds quota counters, rate limits and breaker hints; losing it resets current usage counters but no configuration.
+
+## Upgrades and migrations
+
+- [ ] **Read the release notes** for each version you skip.
+- [ ] **Migrations run automatically.** Flyway applies new database migrations when the gateway starts, so there is no manual schema step. Back up Postgres first.
+- [ ] **Roll out one version at a time** with a rolling update; keep the previous image tag ready for rollback.
+- [ ] **Reload instead of restarting** for routing changes: `POST /admin/routes/reload` validates the new file and keeps the old policy if it is invalid. Environment changes (new provider keys) need a restart.

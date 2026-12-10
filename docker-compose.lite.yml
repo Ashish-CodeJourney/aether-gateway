@@ -25,7 +25,7 @@ services:
       # production secrets. Lite mode registers the bootstrap key as a
       # working API key at startup (once; it is kept in the data file).
       AETHER_ADMIN_API_KEY: ${AETHER_ADMIN_API_KEY:-dev-admin-key-do-not-use-in-production}
-      AETHER_LITE_BOOTSTRAP_API_KEY: ${AETHER_LITE_BOOTSTRAP_API_KEY:-aeth_lite_local_dev_key}
+      AETHER_LITE_BOOTSTRAP_API_KEY: ${AETHER_LITE_BOOTSTRAP_API_KEY:-aeth_try_me}
       # Real provider credentials, passed through from the host shell or
       # a root .env file (gitignored); routes for providers without a key
       # simply fail over or return the provider's error.

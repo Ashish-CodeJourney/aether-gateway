@@ -13,7 +13,7 @@
 
 **One self-hosted endpoint in front of all your LLM providers, speaking both the OpenAI and the Anthropic API, with failover, caching, quotas, PII redaction and per-request cost tracking built in.**
 
-Free and open source (MIT). Java 25 / Spring Boot 4.1.
+Free and open source (MIT). The server runs on Java 25 / Spring Boot 4.1; your applications can be in any language, since they talk to it over plain HTTP.
 
 <p align="center">
   <a href="https://ashish-codejourney.github.io/aether-gateway/#watch">
@@ -39,7 +39,7 @@ Lite mode runs the whole gateway in a single container: no Postgres, no Redis, n
 
 ```bash
 docker run -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_try_me ashishvaghelaa/aether-gateway-proxy:lite
-# or, from a checkout: docker compose -f docker-compose.lite.yml up --build   (key: aeth_lite_local_dev_key)
+# or, from a checkout: make lite   (same key, aeth_try_me)
 
 curl -sS -D - http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer aeth_try_me" -H "Content-Type: application/json" \
@@ -49,32 +49,22 @@ curl -sS -D - http://localhost:8080/v1/chat/completions \
 
 Building the images from a checkout needs Docker BuildKit with the `buildx` plugin (bundled with Docker Desktop; on Linux install `docker-buildx-plugin`). The published images need neither.
 
-The `echo` model answers in-process, so you need no provider key. Add `-e OPENAI_API_KEY=...` (or `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`) and use the `gpt`, `gemini` or `claude` model aliases for real providers.
+The `echo` model answers in-process, so you need no provider key. Add `-e OPENAI_API_KEY=...` (or `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`) and use the `gpt`, `gemini` or `claude` model aliases for real providers. To add your own providers, mount a `routing.yaml` over `/app/config/routing.yaml`; [Getting started](https://ashish-codejourney.github.io/aether-gateway/docs/getting-started/) walks through it.
 
 Lite mode is single-replica and caching is exact-match only. By default it is **not durable**: API keys, prompts, the request log and budgets reset on restart. Set `AETHER_LITE_DATA_DIR` to a mounted volume (as `docker-compose.lite.yml` does) to persist them to an embedded SQLite file. See [lite mode](https://ashish-codejourney.github.io/aether-gateway/docs/design/lite-mode) for the full support matrix. `:lite` is published with each release; `:edge-lite` tracks trunk.
 
-### The full stack
+### Call it from your code
 
-```bash
-docker compose up -d
-# First run builds the images and downloads the embedding model; give it a minute, then:
-curl -X POST http://localhost:8080/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"mock","messages":[{"role":"user","content":"hello"}]}'
-```
-
-That brings up the gateway, Postgres + pgvector, Redis, two mock providers (so you can test failover without a real outage), Prometheus, and Grafana with a pre-built dashboard at `http://localhost:3000`. You don't need any provider keys to try it.
-
-Then point any OpenAI SDK at `http://localhost:8080/v1`.
+Any language can call the gateway over HTTP; the JVM is only what the server runs on. Point any OpenAI SDK at `http://localhost:8080/v1` with the demo key:
 
 **Python**
 
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:8080/v1", api_key="local-dev")
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="aeth_try_me")
 reply = client.chat.completions.create(
-    model="mock",
+    model="echo",
     messages=[{"role": "user", "content": "What is 2+2?"}],
 )
 print(reply.choices[0].message.content)
@@ -85,13 +75,27 @@ print(reply.choices[0].message.content)
 ```ts
 import OpenAI from "openai";
 
-const client = new OpenAI({ baseURL: "http://localhost:8080/v1", apiKey: "local-dev" });
+const client = new OpenAI({ baseURL: "http://localhost:8080/v1", apiKey: "aeth_try_me" });
 const reply = await client.chat.completions.create({
-  model: "mock",
+  model: "echo",
   messages: [{ role: "user", content: "What is 2+2?" }],
 });
 console.log(reply.choices[0].message.content);
 ```
+
+### The full stack (Docker Compose)
+
+For the semantic cache, durable Postgres/Redis state, mock providers that demonstrate failover, and Grafana, run the Compose stack from a checkout:
+
+```bash
+docker compose up -d
+# First run builds the images and downloads the embedding model; give it a minute, then:
+curl -X POST http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"mock","messages":[{"role":"user","content":"hello"}]}'
+```
+
+That brings up the gateway, Postgres + pgvector, Redis, two mock providers (so you can test failover without a real outage), Prometheus, and Grafana with a pre-built dashboard at `http://localhost:3000`. You don't need any provider keys to try it.
 
 The Compose stack allows anonymous requests so the quickstart works without creating a key first. Outside local development, create real API keys through the admin API. Anonymous access is off by default and in the Kubernetes manifests. To use real providers, set their keys (for example `OPENAI_API_KEY` or `GEMINI_API_KEY`) in your shell or a root `.env` file and use the `gpt` or `gemini` model aliases from [`routing.docker.yaml`](routing.docker.yaml).
 

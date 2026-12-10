@@ -4,34 +4,43 @@ sidebar:
   order: 1
 ---
 
-**Aether Gateway is a self-hosted control plane that sits between your applications and LLM providers.** Point an existing OpenAI-compatible SDK at it instead of at a provider directly, and it transparently handles:
+**Aether Gateway is a self-hosted gateway between your applications and LLM providers.** Your code sends OpenAI- or Anthropic-format requests to one endpoint; the gateway routes each one to a provider, fails over when that provider is down, and adds caching, quotas, PII redaction and per-request cost on the way.
 
-- **Routing and failover** across multiple providers (OpenAI, Anthropic, Gemini, Groq, Ollama, AWS Bedrock, Google Vertex AI, or any OpenAI-compatible endpoint), with circuit breakers, retries, and bulkheads so a failing provider doesn't take your application down with it. Streaming requests fail over too, up to their first chunk, and `X-Aether-Failover-Chain` shows every provider that was tried.
-- **Response caching** - identical requests are answered from Redis (with Postgres behind it) instead of hitting a provider again, cutting both latency and cost. Semantic matching of near-duplicate prompts (Postgres + pgvector, with a guard against false hits) is an opt-in per route; the shipped configs set `cache.semantic: false` for exact-only caching (see [Semantic cache correctness](/docs/design/cache-correctness)).
-- **Tool calling and embeddings** - OpenAI-format `tools` and `tool_calls` pass through, streaming included, and `POST /v1/embeddings` gets the same authentication, quotas, failover and cost headers as chat.
-- **Quota enforcement** - per-API-key rate limits, concurrency caps, and monthly token budgets, enforced atomically before a request is ever dispatched.
-- **Cost accounting** - every request's real (or avoided, on a cache hit) cost is computed from the token usage the provider reports (streams included) and a configurable per-model price sheet, and exposed in response headers, logs, and a Grafana dashboard.
-- **A versioned prompt registry** - name a prompt, version it, and roll a production alias back to a previous version instantly, with no gateway restart.
-- **An operator console** - a small internal UI for API keys, the prompt registry, cache stats, and a request log explorer.
-- **Agent and governance features** - an [MCP gateway](/docs/guides/agents/#mcp-gateway) with per-key tool grants, [policy rules](/docs/guides/security/#policy-rules), [per-key payload limits](/docs/guides/cost/#payload-limits-for-long-agent-conversations), [tool-result prompt-injection screening](/docs/guides/security/#tool-result-screening-prompt-injection) and [audit export to object storage or OTLP](/docs/guides/observability/#audit-export-to-object-storage-or-otlp).
-- **Routing and cost controls** - [cost-aware tiered routing](/docs/guides/routing/#cost-aware-tiered-routing), [A/B traffic splits](/docs/guides/routing/#ab-traffic-split-between-routes), the [Batch API](/docs/guides/api/#batch-api) and a [per-key reasoning budget cap](/docs/guides/api/#reasoning).
-- **Prompt evaluation** - run a test set against a prompt version and [gate alias promotion](/docs/guides/prompts/#evaluating-a-prompt-version-before-promoting-it) on the result.
+**Any language can use it.** Clients talk to it over HTTP with the OpenAI or Anthropic SDK they already have, or plain `curl`. The server runs on the JVM (Java 25, Spring Boot 4.1); your applications don't need to.
 
-The engineering value here isn't in calling models - it's in everything *around* the call: streaming concurrency, distributed state, resilience patterns, cache-correctness tradeoffs, and measured performance under real Kubernetes orchestration.
+## What it does
+
+- **One endpoint, three client APIs:** OpenAI Chat Completions, the OpenAI Responses API and the Anthropic Messages API, with streaming, tools, images and structured output ([API](guides/api.md)).
+- **Routing and failover:** each model alias maps to an ordered chain of providers, with circuit breakers, retries and bulkheads ([Routing](guides/routing.md)).
+- **Caching:** exact-match by default, opt-in semantic matching with a verifying judge ([Caching](guides/caching.md)).
+- **Quotas and keys:** per-key rate, concurrency and monthly token limits, IP allowlists, spend anomaly alerts ([Security](guides/security.md)).
+- **Cost on every response:** `X-Aether-Cost-USD` and related headers, budgets, signed receipts ([Cost](guides/cost.md)).
+- **Governance and agents:** PII redaction, policy rules, tool-result screening, an MCP gateway, session and run budgets ([Agents](guides/agents.md)).
+- **Operations:** a prompt registry, Prometheus metrics and a Grafana dashboard, OpenTelemetry traces, an admin API, CLI and console.
+
+## Providers
+
+OpenAI and any OpenAI-compatible API (vLLM, LiteLLM, TGI and others), with presets for OpenRouter, Mistral, DeepSeek, xAI, Together, Groq and Cohere; Anthropic; Google Gemini; Vertex AI (Gemini and Anthropic models); AWS Bedrock (InvokeModel and Converse); Azure OpenAI; and Ollama. Feature support per provider is in the [provider matrix](guides/providers.md).
+
+## When to use it
+
+- You call more than one LLM provider, or want to be able to switch without changing application code.
+- You need failover when a provider is down or rate limiting you.
+- You want spend limits, cost per request and a request log across teams or customers.
+- You must self-host: prompts, keys and logs stay on your infrastructure.
+
+## When not to use it
+
+- You call one provider from one application and need none of the above; the provider's SDK is simpler.
+- You need the widest provider coverage or a hosted service; LiteLLM and Portkey cover more providers, and Portkey offers a managed option.
+- Your model runs on a private network address (local Ollama, in-cluster vLLM): provider base URLs that resolve to private addresses are refused ([FAQ](guides/faq.md#can-i-use-a-model-running-on-my-own-machine-or-network)).
 
 ## Where to go next
 
-- **[Getting Started](/docs/getting-started)** - bring up the whole stack locally and make your first request in under a minute.
-- **[Guides](/docs/usage)** - task-focused pages by topic: [providers](/docs/guides/providers/), the [API](/docs/guides/api/), [routing](/docs/guides/routing/), [caching](/docs/guides/caching/), [cost](/docs/guides/cost/), [security](/docs/guides/security/), [agents](/docs/guides/agents/), [prompts](/docs/guides/prompts/), [observability](/docs/guides/observability/), the [admin API](/docs/guides/admin-api/) and [deploying](/docs/guides/deploying/).
-- **[Configuration reference](/docs/configuration)** - every environment variable and `aether.*` property, with defaults.
-- **[Architecture Decisions](/docs/adr/hexagonal-module-layout)** - the significant, hard-to-reverse technical decisions and the reasoning behind each.
-- **[Design Docs](/docs/design/api-contract)** - narrative documentation of how specific subsystems actually work.
-- **[Requirements index](/docs/design/requirements)** - what every `F4.5`-style identifier in the source comments and tests actually means, and where it is implemented and proven.
+- [Getting started](getting-started.md): a request through the gateway in five minutes, with Docker only.
+- [Integrations](integrations/index.md): LangChain, LlamaIndex, the Vercel AI SDK, the Anthropic SDK, coding agents.
+- [Deploying](guides/deploying.md) and the [production checklist](guides/production.md).
+- [FAQ](guides/faq.md) and [Troubleshooting](guides/troubleshooting.md).
+- [Configuration reference](configuration.md): every environment variable, with its default.
 
-## Reproducing the numbers
-
-Every benchmark result cited anywhere in these docs is real, measured, and reproducible via `make bench` against a real running stack - see [`BENCHMARKS.md`](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/BENCHMARKS.md) in the repository for the full tables and raw data.
-
-## License and contributing
-
-Aether Gateway is released under the [MIT License](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/LICENSE). Contributions are welcome - see [CONTRIBUTING.md](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md) for the development setup, conventions, and PR process, the [Code of Conduct](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CODE_OF_CONDUCT.md) for how the project expects people to treat each other, and the [Security Policy](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/SECURITY.md) for how to report a vulnerability.
+Aether Gateway is MIT licensed. Contributions are welcome; see [CONTRIBUTING.md](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md).

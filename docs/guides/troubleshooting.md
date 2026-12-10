@@ -1,0 +1,102 @@
+---
+title: Troubleshooting
+description: "What the gateway's error responses mean and how to fix them: 401, 403, 400 unknown_route, cache bypasses, 429 quota and budget, 413 payload limits, failover that stops early, provider auth failures and rejected reloads."
+---
+
+Errors on `/v1/*` are RFC 9457 problem details: `type` is `https://aether.dev/problems/<code>`, `title` is a short code, `detail` says what happened. Look up the `title` (or the `type`'s last segment) below. On the [Anthropic Messages API](api.md#anthropic-messages-api) the same failures come back in Anthropic's error shape. The [request log](observability.md) records each refusal with its status and error code.
+
+## 401 `unauthenticated`
+
+```json
+{"type":"https://aether.dev/problems/unauthenticated","title":"unauthenticated","status":401,
+ "detail":"A valid API key is required. Send it as 'Authorization: Bearer <key>'."}
+```
+
+- **No key, or a key the gateway doesn't know.** Both look the same on purpose. Send `Authorization: Bearer aeth_...`; on the Messages API `x-api-key` works too.
+- **A provider key sent to the gateway.** Clients hold a *gateway* key; the gateway holds the provider keys.
+- **Lite mode after a restart.** Without `AETHER_LITE_DATA_DIR`, keys created through the admin API are gone after a restart. The `AETHER_LITE_BOOTSTRAP_API_KEY` key is registered again at every start.
+- **It worked on Compose but not elsewhere.** The Compose stack sets `AETHER_SECURITY_ALLOW_ANONYMOUS=true`; nowhere else does. See [authentication](security.md#authentication).
+
+## 401 on `/admin/*`
+
+The admin API wants `X-Aether-Admin-Key: <AETHER_ADMIN_API_KEY>`. If `AETHER_ADMIN_API_KEY` is empty in full mode, every admin request is refused. In lite mode an unset key is replaced by a generated one that lasts until restart; the startup log line announcing it masks the key, so set `AETHER_ADMIN_API_KEY` yourself.
+
+## 403 `ip_not_allowed` and `policy_denied`
+
+- **`ip_not_allowed`**: the key has an [IP allowlist](security.md#per-key-ip-allowlists) and the caller's address isn't on it. Behind a load balancer, set `AETHER_SECURITY_TRUSTED_PROXIES` so the gateway reads the client address from `X-Forwarded-For` instead of seeing the proxy's.
+- **`policy_denied`**: a [policy rule](security.md#policy-rules) matched; `X-Aether-Policy-Rule` names it.
+
+## 400 `unknown_route`
+
+```json
+{"title":"unknown_route","status":400,"detail":"No route configured for model nope"}
+```
+
+`model` must be a route **alias** from `routing.yaml`, not an upstream model name. List the live aliases with `GET /admin/routes`. In the lite image the aliases are `echo`, `gpt`, `gemini` and `claude`; the Compose stack's are in `routing.docker.yaml`. A route added to the file needs `POST /admin/routes/reload` (or a restart) before it exists.
+
+## `X-Aether-Cache: BYPASS` when you expected a hit
+
+`BYPASS` means the cache was not consulted. The reasons:
+
+- The request sent `X-Aether-No-Cache` (any value).
+- The request has `tools`.
+- `temperature` is above `0.3`.
+- The route has `cache.enabled: false`.
+
+`MISS` means it was consulted and had nothing: the prompt differs (exact match is on the whole request), the entry expired (`cache.ttl`), or, in lite mode, the process restarted. A semantic near-match needs the full stack and `cache.semantic: true`. See [Caching](caching.md) and [response headers](api.md#response-headers).
+
+## 429 refusals
+
+| `title` / `type` | Cause | What to do |
+|---|---|---|
+| `type` `quota_exceeded`, title `rps_exceeded` | Key's requests-per-second limit | Back off, or raise the key's limit |
+| `quota_exceeded` / `concurrency_exceeded` | Key's concurrent-request cap | Fewer parallel calls, or a higher cap |
+| `quota_exceeded` / `budget_exceeded` | Key's monthly token budget is used up (`X-Aether-Quota-Remaining` shows what is left) | Raise the budget with the admin API, or wait for the month to roll over |
+| `quota_exceeded` / `quota_store_unavailable` | Redis is unreachable; quota checks fail closed | Fix Redis (full mode) |
+| `customer_budget_exceeded` | [Per-customer budget](cost.md#per-customer-monthly-budgets) for `X-Aether-Customer-Id` | Raise it, or wait for the month |
+| `ip_rate_limited` | Anonymous request over `AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT` per IP | Send an API key |
+| `key_paused_anomaly` | [Spend anomaly](security.md#spend-anomaly-alerts) block paused the key | Review the spend, then unpause through the admin API |
+| `session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected` | [Agent session and run guards](agents.md#agent-sessions-and-runaway-guards) | Expected for runaway agents; raise the limits if the run is legitimate |
+
+A `429` that comes from the *provider* is not one of these: the gateway retries it and fails over to the next provider in the chain. If every provider is rate limited, you get the last provider's error.
+
+## 413 payload too large
+
+- **Plain `413` with `"error":"Content Too Large"`**: the request body is over `AETHER_MAX_REQUEST_BODY` (default `16MB`). Raise it, or send less.
+- **`attachments_too_large`**: inline images and documents together exceed `AETHER_ATTACHMENTS_MAX_BYTES` (default 10 MiB). Keep `AETHER_MAX_REQUEST_BODY` comfortably above it, since base64 is about a third larger than the decoded bytes. See [images and documents](api.md#images-and-documents).
+- **`tool_result_too_large`, `images_too_large`, `too_many_messages`**: the key's [payload limits](cost.md#payload-limits-for-long-agent-conversations) are in `reject` mode. Switch the key to `trim`, or shorten the conversation.
+
+## A 400 stops the failover chain
+
+The gateway fails over on errors that another provider might not have: `429`, `5xx`, timeouts, an open circuit breaker or an unreachable host. Any other `4xx` is the request's fault and would fail everywhere, so it is returned at once and the remaining providers are not tried. `X-Aether-Failover-Chain` lists what was tried.
+
+Common cases: `content_not_supported` (an attachment the provider can't take), `tool_choice_not_supported` (for example Ollama with a forced tool call), `embeddings_not_supported`, or an `invalid_request` from the provider itself. The [provider support matrix](providers.md) says which features are refused with `400` per provider; route that traffic to an alias whose providers all accept it.
+
+A stream fails over only until its first chunk; after that a failure ends the stream with an `error` event ([routing policy](../design/routing-policy.md)).
+
+## Provider authentication failures
+
+| Response | Cause |
+|---|---|
+| `provider_error` with status `401` and the provider's own message (for example `Invalid API Key`) | The env var named by the provider's `apiKeyEnvVar` is unset or wrong *on the gateway*. Environment changes need a restart; a `routing.yaml` reload does not re-read the environment |
+| `401 provider_credentials_missing` | Bedrock or Vertex found no [cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex) |
+| `502 provider_auth_unavailable` | The credential source failed (metadata endpoint, token URL); retryable, so the chain moves on |
+| `401 provider_auth_failed` | Azure or Vertex token exchange was refused |
+| `502 provider_unreachable` | DNS, connection or TLS failure to the provider's `baseUrl`; retryable |
+
+For [stored credentials](security.md#stored-provider-credentials) (`credentialsRef`), `AETHER_CREDENTIALS_MASTER_KEY` must be set or those providers fail.
+
+## Reload errors
+
+`POST /admin/routes/reload` validates the whole file before switching; on any error the previous policy keeps serving.
+
+- **`400` "base URL resolves to a private/reserved address"**: SSRF protection. A provider's `baseUrl` may not resolve to loopback, RFC 1918, link-local or unique-local addresses, which includes `localhost` and Docker or Kubernetes service names. Only the `mock` and `echo` provider types are exempt. See the [FAQ](faq.md#can-i-use-a-model-running-on-my-own-machine-or-network).
+- **`400` "host could not be resolved"**: a typo in `baseUrl`, or no DNS from the gateway's network.
+- **`401`**: missing or wrong `X-Aether-Admin-Key`.
+- **A change that doesn't show up** in lite mode with `-v ./routing.yaml:/app/config/routing.yaml`: your editor replaced the file rather than writing it in place, so the container still sees the old one. Restart the container, or mount a directory and point `ROUTING_CONFIG_PATH` at the file inside it.
+
+The same validation runs at startup, where a bad file stops the gateway from starting; check `docker logs`.
+
+## Still stuck
+
+Check `GET /actuator/health` and the [metrics and logs](observability.md), then open an issue at [github.com/Ashish-CodeJourney/aether-gateway](https://github.com/Ashish-CodeJourney/aether-gateway/issues) with the request, the full error body and the `X-Aether-*` headers.

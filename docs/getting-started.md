@@ -16,7 +16,7 @@ docker run -p 8080:8080 \
   ashishvaghelaa/aether-gateway-proxy:lite
 ```
 
-`:lite` is published with each release (`:edge-lite` tracks trunk). From a checkout, `make lite` (or `docker compose -f docker-compose.lite.yml up --build`) does the same with the key `aeth_lite_local_dev_key`.
+`:lite` is published with each release (`:edge-lite` tracks trunk). From a checkout, `make lite` (or `docker compose -f docker-compose.lite.yml up --build`) does the same, with the same key and data kept in a volume.
 
 ## 2. Send your first request
 
@@ -34,7 +34,7 @@ Any OpenAI-compatible SDK works the same way: set its base URL to `http://localh
 
 ## 3. Add a real provider
 
-Restart the container with a provider key; the bundled `gpt`, `gemini` and `claude` aliases then route to the real provider:
+The image bundles a routing policy whose `gpt`, `gemini` and `claude` aliases route to OpenAI, Gemini and Anthropic once their key is set. The quickest real request is a restart with one key:
 
 ```bash
 docker run -p 8080:8080 \
@@ -43,23 +43,60 @@ docker run -p 8080:8080 \
   ashishvaghelaa/aether-gateway-proxy:lite
 ```
 
-`GEMINI_API_KEY` and `ANTHROPIC_API_KEY` work the same way. To add your own provider, give it an entry in `routing.yaml` and reference it from a route's `chain:`:
+Then send the step 2 request with `"model":"gpt"`. `GEMINI_API_KEY` (model `gemini`) and `ANTHROPIC_API_KEY` (model `claude`) work the same way. Without the key, the provider's own `401` comes back as `provider_error`.
+
+### Your own providers and routes
+
+To add providers or routes, run with your own `routing.yaml` mounted over the bundled one at `/app/config/routing.yaml` (the image sets `ROUTING_CONFIG_PATH` to that path). Start from the bundled file, [`routing.lite.yaml`](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/aether-gateway/routing.lite.yaml):
+
+```bash
+curl -sSLo routing.yaml https://raw.githubusercontent.com/Ashish-CodeJourney/aether-gateway/trunk/aether-gateway/routing.lite.yaml
+```
+
+Add a provider under `providers:` and a route that uses it under `routes:`:
 
 ```yaml
 providers:
+  # ...the bundled entries stay as they are...
   groq-main:
     baseUrl: https://api.groq.com/openai/v1
     type: groq                    # or: ollama, gemini, openai-compatible, ...
     apiKeyEnvVar: GROQ_API_KEY    # the *name* of an env var, never the key itself
+
+routes:
+  # ...
+  - alias: fast
+    chain:
+      - provider: groq-main
+        model: llama-3.3-70b-versatile
 ```
 
-`routing.yaml` never holds a secret, so it is safe to commit. Set the named variable on the gateway and reload without a restart:
+`routing.yaml` never holds a secret, so it is safe to commit. Run the gateway with the file mounted, the provider's key, and an admin key you choose:
 
 ```bash
-curl -X POST http://localhost:8080/admin/routes/reload -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY"
+docker run -p 8080:8080 \
+  -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_try_me \
+  -e AETHER_ADMIN_API_KEY=my-admin-key \
+  -e GROQ_API_KEY=gsk_... \
+  -v "$PWD/routing.yaml:/app/config/routing.yaml:ro" \
+  ashishvaghelaa/aether-gateway-proxy:lite
 ```
 
-A base URL that resolves to a private address is rejected (`400`) and the previous policy keeps serving. Lite mode prints a generated admin key once at startup if you didn't set `AETHER_ADMIN_API_KEY`. Every provider type is in [Providers](/docs/guides/providers/); Bedrock and Vertex use [cloud credentials](/docs/guides/security/#cloud-credentials-for-bedrock-and-vertex).
+Set `AETHER_ADMIN_API_KEY` yourself: without it, lite mode generates an admin key for that run only, and the startup log line that announces it has the key itself masked by the gateway's secret scrubbing.
+
+`"model":"fast"` now goes to Groq. After editing `routing.yaml`, reload it without a restart:
+
+```bash
+curl -sS -w '%{http_code}\n' -X POST http://localhost:8080/admin/routes/reload \
+  -H "X-Aether-Admin-Key: my-admin-key"
+# 200
+```
+
+- **Edit the file in place.** A single-file bind mount follows the file's inode; an editor that saves by writing a new file and renaming it leaves the container reading the old one. If that happens, restart the container.
+- **A rejected reload changes nothing.** A base URL that resolves to a private or loopback address (`localhost`, `10.x`, `192.168.x`, Docker network names) is refused with `400` and a message naming the provider; the previous policy keeps serving. This blocks a local Ollama or vLLM too; see the [FAQ](guides/faq.md#can-i-use-a-model-running-on-my-own-machine-or-network).
+- A new environment variable (a provider key) needs a container restart; a `routing.yaml` change only needs the reload.
+
+Every provider type is in [Providers](guides/providers.md); Bedrock and Vertex use [cloud credentials](guides/security.md#cloud-credentials-for-bedrock-and-vertex). If something fails, see [Troubleshooting](guides/troubleshooting.md).
 
 ## Lite mode limits
 
