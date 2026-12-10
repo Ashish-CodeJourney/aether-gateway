@@ -30,20 +30,20 @@ const LINKS = {
   conduct: `${BLOB}/CODE_OF_CONDUCT.md`,
 };
 
-const MARQUEE: {label: string; icon?: string; badge?: string; tag?: string}[] = [
-  ...PROVIDERS.map((p) => ('icon' in p ? {label: p.name, icon: p.icon} : {label: p.name, badge: p.badge})),
-  {label: 'Azure OpenAI', badge: 'Az'},
-  {label: 'AWS Bedrock', badge: 'Br'},
-  {label: 'Vertex AI', badge: 'Vx'},
-  {label: 'Mistral', badge: 'Mi'},
-  {label: 'DeepSeek', badge: 'DS'},
-  {label: 'xAI', badge: 'xA'},
-  {label: 'OpenRouter', badge: 'OR'},
-  {label: 'Together', badge: 'To'},
-  {label: 'Cohere', badge: 'Co'},
+const MARQUEE: {label: string; icon?: string; tag?: string}[] = [
+  ...PROVIDERS.map((p) => ('icon' in p ? {label: p.name, icon: p.icon} : {label: p.name})),
+  {label: 'Azure OpenAI'},
+  {label: 'AWS Bedrock'},
+  {label: 'Vertex AI'},
+  {label: 'Mistral'},
+  {label: 'DeepSeek'},
+  {label: 'xAI'},
+  {label: 'OpenRouter'},
+  {label: 'Together'},
+  {label: 'Cohere'},
   {label: 'vLLM', icon: 'vllm', tag: 'OpenAI-compatible'},
   {label: 'Hugging Face TGI', icon: 'huggingface', tag: 'OpenAI-compatible'},
-  {label: 'Any OpenAI-compatible API', badge: '{ }'},
+  {label: 'Any OpenAI-compatible API', tag: 'via base URL'},
 ];
 
 const STATS: {value: number; decimals: number; unit: string; label: string; detail: string}[] = [
@@ -52,6 +52,10 @@ const STATS: {value: number; decimals: number; unit: string; label: string; deta
   {value: 500, decimals: 0, unit: '/500', label: 'Streams survived a rolling update', detail: 'Kubernetes, run twice, zero broken'},
   {value: 7.23, decimals: 2, unit: 'ms', label: 'Prompt embedding for semantic cache', detail: 'mean, all-MiniLM-L6-v2'},
 ];
+
+const LITE_KEY = 'aeth_try_me';
+const ECHO_BODY = `'{"model":"echo","messages":[{"role":"user","content":"hello"}]}'`;
+const LITE_RUN = `docker run -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=${LITE_KEY} ashishvaghelaa/aether-gateway-proxy:lite`;
 
 const guide = (slug: string): string => `${base}/docs/guides/${slug}/`;
 
@@ -332,9 +336,13 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             </a>
           </div>
           <p class="hero-meta reveal">
-            <code class="hero-cmd"><span aria-hidden="true">$ </span>docker compose up -d</code>
-            <span>Java 25 · Spring Boot 4.1 · Docker Compose &amp; Kubernetes</span>
+            <code class="hero-cmd"><span aria-hidden="true">$ </span>{LITE_RUN}</code>
           </p>
+          <p class="hero-lang reveal">
+            Call it from Python, Node, Go, Java or plain <code>curl</code> &ndash; any OpenAI-compatible SDK works over
+            HTTP. The JVM only runs the server.
+          </p>
+          <p class="hero-stack reveal">Server: Java 25 · Spring Boot 4.1 · one container, or Compose &amp; Kubernetes for the full stack</p>
         </div>
         <div class="container hero-flow reveal" id="flow">
           <RequestFlow />
@@ -356,11 +364,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
               <ul class="marquee-track" aria-hidden={copy === 1 ? 'true' : undefined}>
                 {MARQUEE.map((m) => (
                   <li class="marquee-item">
-                    {m.icon ? (
-                      <span class="p-icon" role={copy === 0 ? 'img' : undefined} aria-label={copy === 0 ? `${m.label} logo` : undefined} style={iconStyle(m.icon)} />
-                    ) : (
-                      <span class="p-badge" aria-hidden="true">{m.badge}</span>
-                    )}
+                    {m.icon && <span class="p-icon" aria-hidden="true" style={iconStyle(m.icon)} />}
                     <span>{m.label}</span>
                     {m.tag && <span class="marquee-tag">{m.tag}</span>}
                   </li>
@@ -419,6 +423,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
           <div class="watch-frame reveal">
             <video
               controls
+              muted
               playsinline
               preload="none"
               width="1920"
@@ -430,6 +435,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
               <a href={`${base}/demo/aether-demo.mp4`}>Download the demo video (MP4)</a>
             </video>
           </div>
+          <p class="section-link reveal">
+            <a href={`${base}/demo/aether-demo.mp4`} download>Download the demo video (MP4, 70 s)</a>
+          </p>
         </div>
       </section>
 
@@ -617,8 +625,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <div class="final-copy">
               <h2 id="cta-title" class="final-title">Your first request is a minute away.</h2>
               <p class="final-lede">
-                One command brings up the gateway, Postgres + pgvector, Redis, two mock providers for failover demos,
-                Prometheus and Grafana &ndash; seeded and ready.
+                One container, no provider key: the built-in <code>echo</code> model answers in-process. Want Postgres,
+                Redis, Prometheus and Grafana too? The <a href={LINKS.start}>full stack</a> is one
+                <code>docker compose up -d</code> away.
               </p>
               <div class="cta-row">
                 <a class="button button-primary button-lg" href={LINKS.start}>
@@ -627,10 +636,15 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                 <a class="button button-ghost button-lg" href={LINKS.github}>Star on GitHub</a>
               </div>
             </div>
-            <pre class="final-term" aria-label="Quickstart commands"><code><span class="t-dim">$</span> git clone {REPO}.git
-<span class="t-dim">$</span> cd aether-gateway
-<span class="t-dim">$</span> docker compose up -d
-<span class="t-dim"># gateway on :8080 · Grafana on :3000</span></code></pre>
+            <pre class="final-term" aria-label="Quickstart commands" tabindex="0"><code><span class="t-dim">$</span> docker run -p 8080:8080 \
+    -e AETHER_LITE_BOOTSTRAP_API_KEY={LITE_KEY} \
+    ashishvaghelaa/aether-gateway-proxy:lite
+
+<span class="t-dim">$</span> curl -sS -D - localhost:8080/v1/chat/completions \
+    -H "Authorization: Bearer {LITE_KEY}" \
+    -H "Content-Type: application/json" \
+    -d {ECHO_BODY}
+<span class="t-dim"># "Echo: hello" · X-Aether-Cache: MISS, then EXACT_HIT</span></code></pre>
           </div>
         </div>
       </section>
@@ -1328,6 +1342,20 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         color: var(--ink);
         font-size: 0.84rem;
         user-select: all;
+      }
+      .hero-lang {
+        margin: 1.1rem auto 0;
+        max-width: 38rem;
+        font-size: 0.95rem;
+        color: var(--ink-2);
+      }
+      .hero-stack {
+        margin-top: 0.5rem;
+        font-size: 0.8rem;
+        color: var(--faint);
+      }
+      .hero-meta .hero-cmd {
+        overflow-wrap: anywhere;
       }
       .hero-cmd span {
         color: var(--faint);
