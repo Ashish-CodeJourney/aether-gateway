@@ -98,7 +98,6 @@ export default defineConfig({
         {
           label: 'Guides',
           items: [
-            {label: 'All guides', link: '/docs/usage/'},
             {label: 'Providers', link: '/docs/guides/providers/'},
             {label: 'API', link: '/docs/guides/api/'},
             {label: 'Routing', link: '/docs/guides/routing/'},
@@ -110,6 +109,7 @@ export default defineConfig({
             {label: 'Observability', link: '/docs/guides/observability/'},
             {label: 'Admin API', link: '/docs/guides/admin-api/'},
             {label: 'Deploying', link: '/docs/guides/deploying/'},
+            {label: 'Production checklist', link: '/docs/guides/production/'},
           ],
         },
         {
@@ -128,7 +128,15 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Architecture',
+          label: 'Help',
+          items: [
+            {label: 'FAQ', link: '/docs/guides/faq/'},
+            {label: 'Troubleshooting', link: '/docs/guides/troubleshooting/'},
+          ],
+        },
+        {
+          label: 'Internals',
+          collapsed: true,
           items: [
             {label: 'Decisions (ADRs)', collapsed: true, items: [{autogenerate: {directory: 'docs/adr'}}]},
             {label: 'Design docs', collapsed: true, items: [{autogenerate: {directory: 'docs/design'}}]},
