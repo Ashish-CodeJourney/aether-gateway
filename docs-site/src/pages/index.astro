@@ -32,6 +32,15 @@ const LINKS = {
 
 const MARQUEE: {label: string; icon?: string; badge?: string; tag?: string}[] = [
   ...PROVIDERS.map((p) => ('icon' in p ? {label: p.name, icon: p.icon} : {label: p.name, badge: p.badge})),
+  {label: 'Azure OpenAI', badge: 'Az'},
+  {label: 'AWS Bedrock', badge: 'Br'},
+  {label: 'Vertex AI', badge: 'Vx'},
+  {label: 'Mistral', badge: 'Mi'},
+  {label: 'DeepSeek', badge: 'DS'},
+  {label: 'xAI', badge: 'xA'},
+  {label: 'OpenRouter', badge: 'OR'},
+  {label: 'Together', badge: 'To'},
+  {label: 'Cohere', badge: 'Co'},
   {label: 'vLLM', icon: 'vllm', tag: 'OpenAI-compatible'},
   {label: 'Hugging Face TGI', icon: 'huggingface', tag: 'OpenAI-compatible'},
   {label: 'Any OpenAI-compatible API', badge: '{ }'},
