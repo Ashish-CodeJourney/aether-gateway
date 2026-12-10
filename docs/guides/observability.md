@@ -5,17 +5,21 @@ sidebar:
   order: 9
 ---
 
-Grafana (`http://localhost:3000` under Docker Compose) ships with a pre-provisioned dashboard: request rate by route, p50/p95/p99 latency by provider, cache hit rate over time, cumulative spend vs. spend avoided, circuit breaker state timeline, in-flight streams, top API keys by cost, and error rate by provider. A "GenAI" row adds token usage by model and p50/p95/p99 GenAI operation duration from the `gen_ai_*` histograms. Prometheus (`http://localhost:9090`) scrapes `/actuator/prometheus` directly if you'd rather query the raw metrics yourself.
+Watch the gateway: health checks, Prometheus metrics, OpenTelemetry traces, budget forecasts and a tamper-evident audit export.
+
+Under Docker Compose, Grafana (`http://localhost:3000`) ships a dashboard (request rate, latency percentiles, cache hit rate, spend vs. spend avoided, breaker state, in-flight streams, top keys by cost, errors, and a GenAI row of token usage and operation duration). Prometheus (`http://localhost:9090`) scrapes `/actuator/prometheus`.
 
 ## Health checks
 
-`GET /healthz` answers `200` with the plain-text body `ok` whenever the HTTP server is up. It checks nothing else and needs no API key. The gateway image's Docker `HEALTHCHECK` calls it.
-
-`GET /actuator/health` is Spring Boot's health endpoint. It reports `UP` or `DOWN` from the registered health indicators (in full mode these include the Postgres and Redis connections) with details hidden. Its `/actuator/health/liveness` and `/actuator/health/readiness` groups are what the Kubernetes manifests probe; readiness turns `DOWN` as soon as graceful shutdown starts, so a draining pod leaves the Service before it stops accepting connections. Use `/healthz` for a simple "is the process serving" check and the actuator endpoints when the answer should depend on the gateway's state.
+| Endpoint | Use |
+|---|---|
+| `GET /healthz` | `200 ok` whenever the HTTP server is up. Checks nothing else, needs no key. Used by the image's Docker `HEALTHCHECK` |
+| `GET /actuator/health` | `UP`/`DOWN` from health indicators (Postgres and Redis in full mode), details hidden |
+| `/actuator/health/liveness`, `/actuator/health/readiness` | Kubernetes probes. Readiness turns `DOWN` as soon as graceful shutdown starts, so a draining pod leaves the Service first |
 
 ## Metrics reference
 
-Every metric the gateway registers, as Prometheus names them at `/actuator/prometheus`. Timers are exported in seconds as `_seconds_count`, `_seconds_sum` and `_seconds_max`, plus quantiles or buckets where noted. Spring Boot's own JVM, HTTP server and process metrics are exported too and are not listed here.
+Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `_seconds_sum` and `_seconds_max`, plus quantiles or buckets where noted. Spring Boot's JVM, HTTP and process metrics are not listed.
 
 | Prometheus name | Type | Labels | Meaning |
 |---|---|---|---|
@@ -66,27 +70,30 @@ The audit counters exist only when audit export is enabled.
 
 ## OpenTelemetry GenAI traces
 
-Every chat request produces a client span named `chat {model}` that follows the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): `gen_ai.operation.name`, `gen_ai.provider.name` (and the older `gen_ai.system`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons` and `gen_ai.request.temperature`. Aether adds `aether.cost_usd`, `aether.cache.status`, `aether.failover.attempt_count`, `aether.failover.chain` and `aether.status`. Each provider call the request made gets a child span, `attempt {provider}`, that starts when the call starts and ends when it ends, with `aether.failover.attempt` (1-based, counted across retries and failovers), `aether.upstream.model`, `aether.attempt.outcome` (`served`, `failed_over` or `failed`) and, for a failed attempt, `error.type`. Streamed responses take `gen_ai.response.finish_reasons` from the final chunk. `POST /v1/embeddings` produces an `embeddings {model}` span and input token usage.
+Each chat request produces a client span `chat {model}` following the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), with child spans `attempt {provider}` per provider call. `POST /v1/embeddings` produces an `embeddings {model}` span.
 
-The gateway also records the two GenAI client histograms, `gen_ai.client.token.usage` (tagged `gen_ai.token.type=input|output`) and `gen_ai.client.operation.duration`. Prometheus exposes them as `gen_ai_client_token_usage__token__*` (Micrometer appends the `{token}` unit) and `gen_ai_client_operation_duration_seconds_*`.
+| Span | Attributes |
+|---|---|
+| `chat {model}` | `gen_ai.operation.name`, `gen_ai.provider.name` (and older `gen_ai.system`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons` (from the final chunk when streamed), `gen_ai.request.temperature`, plus `aether.cost_usd`, `aether.cache.status`, `aether.failover.attempt_count`, `aether.failover.chain`, `aether.status` |
+| `attempt {provider}` | `aether.failover.attempt` (1-based, across retries and failovers), `aether.upstream.model`, `aether.attempt.outcome` (`served`, `failed_over`, `failed`), `error.type` on failure |
 
-Spans are exported over OTLP only when you configure an endpoint. Spring Boot reads the standard variables, so no Aether-specific setting is needed:
+The histograms `gen_ai.client.token.usage` (`gen_ai.token.type=input|output`) and `gen_ai.client.operation.duration` appear in Prometheus as `gen_ai_client_token_usage__token__*` and `gen_ai_client_operation_duration_seconds_*`.
+
+Spans are exported over OTLP only when an endpoint is set (standard Spring Boot variables); otherwise nothing leaves the process:
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318   # /v1/traces is appended
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf                # or grpc
 OTEL_EXPORTER_OTLP_HEADERS=x-api-key=secret
 OTEL_TRACES_SAMPLER_ARG=0.1                              # sample 10%
-OTEL_SDK_DISABLED=true                                   # switch tracing off entirely
+OTEL_SDK_DISABLED=true                                   # switch tracing off
 ```
 
-With no endpoint set, no exporter is created and nothing leaves the process.
-
-Prompt and completion text is **not** recorded by default. Set `AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT=true` to add `gen_ai.input.messages` and `gen_ai.output.messages` to the span. Prompts often contain personal data, so only turn this on when your trace backend is cleared to hold it.
+Prompt and completion text is **not** recorded unless `AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT=true` (adds `gen_ai.input.messages` / `gen_ai.output.messages`). Only enable it if your trace backend may hold personal data.
 
 ## Budget forecasts and alerts
 
-For each API key the gateway projects month-end usage from the month-to-date rate: `projected = to_date × (seconds in the month ÷ seconds elapsed)`, in UTC. It does this for tokens and for spend, and compares the projection against the key's `monthly_token_budget` and `monthly_usd_budget`, whichever are set.
+Per key, the gateway projects month-end tokens and spend from the month-to-date rate (`projected = to_date × seconds in month ÷ seconds elapsed`, UTC) and compares them to `monthly_token_budget` and `monthly_usd_budget`.
 
 ```bash
 curl -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" http://localhost:8080/admin/keys/$KEY_ID/forecast
@@ -99,54 +106,34 @@ curl -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" http://localhost:8080/admin/
  "cost_to_date_usd": 3.0, "projected_cost_usd": 6.0, "projected_to_exceed_budget": true}
 ```
 
-Alerts fire when usage crosses a threshold percentage of either budget, and when the projection exceeds a budget. Each alert fires at most once per key per calendar month. In full mode Redis holds that record; in lite mode it is kept in memory, so a restart can repeat an alert. If every delivery attempt fails, the record is released and the next pass tries again. Alerting runs on a background schedule and never touches the request path.
+Alerts fire when usage crosses a threshold (`AETHER_BUDGET_ALERTS_THRESHOLDS`, default `50,80,100`) or the projection exceeds a budget, at most once per key per month (recorded in Redis; in memory in lite mode, so a restart can repeat one). Failed deliveries release the record for the next pass. Alerting runs in the background and is off until a webhook is set:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `AETHER_BUDGET_ALERTS_WEBHOOK_URLS` | *(none)* | Comma-separated URLs that receive a JSON payload (`event`, `alert`, `kind`, `threshold_percent`, `key_id`, `month`, usage and budget figures) |
-| `AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS` | *(none)* | Comma-separated Slack-compatible incoming-webhook URLs (`{"text": …}`) |
-| `AETHER_BUDGET_ALERTS_THRESHOLDS` | `50,80,100` | Percentages of budget that trigger an alert |
-| `AETHER_BUDGET_ALERTS_FORECAST_ALERT` | `true` | Also alert when the month-end projection exceeds a budget |
-| `AETHER_BUDGET_ALERTS_INTERVAL` | `PT5M` | How often thresholds are evaluated |
-| `AETHER_BUDGET_ALERTS_MAX_ATTEMPTS` / `_BACKOFF` | `4` / `PT1S` | Delivery retries per webhook. The backoff doubles each retry |
+```bash
+AETHER_BUDGET_ALERTS_WEBHOOK_URLS=https://hooks.example.com/aether        # JSON payload
+AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS=https://hooks.slack.com/services/... # {"text": ...}
+```
 
-Alerting is off until at least one webhook URL is configured. Webhook URLs go through the same SSRF check as provider base URLs: only `http`/`https` are accepted, a host that resolves to a private, loopback or link-local address stops the gateway at startup, and redirects are never followed.
+Webhook URLs get the provider SSRF check: `http`/`https` only, a private, loopback or link-local host stops startup, redirects are not followed. All settings: [Budget alerts](../configuration.md#budget-alerts).
 
 ## Audit export to object storage or OTLP
 
-The gateway can copy every logged chat and embeddings request to object storage as a tamper-evident audit trail, or send it as OTLP log records. `AETHER_AUDIT_SINK` picks one destination: `s3` (any S3-compatible store: AWS S3, MinIO, Ceph, R2 and similar; the default), `gcs` (Google Cloud Storage), `azure-blob` (Azure Blob Storage) or `otlp` (an OpenTelemetry Collector or any OTLP/HTTP logs endpoint). It works the same in full and lite mode and is off by default. See ADR-013 and ADR-029 for the design.
+Copies every logged chat and embeddings request to object storage as a tamper-evident trail, or sends it as OTLP logs. Off by default; same in full and lite mode (ADR-013, ADR-029).
 
-Each record carries request metadata only: API key id, route, provider, upstream model, input and output tokens, cost and savings, latency, attempt count, failover chain, status and error code (including quota, session and PII-block refusals), session id and cache status. Raw API keys and provider credentials are never exported.
+```bash
+AETHER_AUDIT_ENABLED=true
+AETHER_AUDIT_SINK=s3            # s3 (any S3-compatible, default), gcs, azure-blob or otlp
+AETHER_AUDIT_S3_ENDPOINT=https://s3.eu-west-1.amazonaws.com
+AETHER_AUDIT_S3_BUCKET=my-audit-bucket   # must exist; needs s3:PutObject
+AETHER_AUDIT_S3_ACCESS_KEY_ID=...
+AETHER_AUDIT_S3_SECRET_ACCESS_KEY=...
+```
 
-Records are written as JSON Lines, one file per hour (or sooner once a file reaches the record limit), under `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`. The first line of a file is a header naming the previous file's SHA-256; the last line is a trailer with the record count and the SHA-256 of every byte above it. The same two hashes are set as object metadata: `x-amz-meta-sha256` and `x-amz-meta-previous-sha256` on S3, `sha256` and `previous-sha256` on GCS, `sha256` and `previous_sha256` on Azure Blob. The first file of a chain links to 64 zeros. To verify a chain, list one process-start prefix in key order, recompute each file's hash, compare it with the trailer, and check that each header names the previous file's hash. A missing, edited or reordered file breaks the chain.
+Every sink's settings are in [Audit export](../configuration.md#audit-export).
 
-Prompt and response bodies are left out unless a key is listed in `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS`. For those keys the bodies are always passed through PII redaction with every category enabled before they are written, whatever the key's own PII policy is, so the export holds placeholders such as `[EMAIL_1]` and never the original values. Streamed responses and embeddings inputs are not captured.
-
-Export runs on a background thread with a bounded buffer and never delays or fails a request. Uploads are retried with exponential backoff. If the buffer is full or every attempt fails, the records are dropped and counted: watch `aether_audit_records_failed_total` (`reason="buffer_full"` or `"upload"`) next to `aether_audit_records_exported_total`.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `AETHER_AUDIT_ENABLED` | `false` | Turns audit export on |
-| `AETHER_AUDIT_S3_ENDPOINT` | *(required)* | `http`/`https` endpoint, for example `https://s3.eu-west-1.amazonaws.com` or `http://minio:9000`. Requests are path-style |
-| `AETHER_AUDIT_S3_REGION` | `us-east-1` | SigV4 signing region |
-| `AETHER_AUDIT_S3_BUCKET` | *(required)* | Destination bucket. It must already exist |
-| `AETHER_AUDIT_S3_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | *(required)* | Credentials with `s3:PutObject` on the bucket |
-| `AETHER_AUDIT_S3_SESSION_TOKEN` | *(none)* | For temporary credentials |
-| `AETHER_AUDIT_SINK` | `s3` | `s3`, `gcs`, `azure-blob` or `otlp` |
-| `AETHER_AUDIT_GCS_BUCKET` | *(required for gcs)* | Destination bucket. It must already exist. Needs `storage.objects.create` |
-| `AETHER_AUDIT_GCS_AUTH` / `_ENDPOINT` | `adc` / `https://storage.googleapis.com` | `adc` uses the Google credential chain below; `none` sends no token, for emulators such as fake-gcs-server |
-| `AETHER_AUDIT_AZURE_ACCOUNT` / `_CONTAINER` / `_ACCOUNT_KEY` | *(required for azure-blob)* | Storage account, existing container and base64 account key (Shared Key) |
-| `AETHER_AUDIT_AZURE_ENDPOINT` | `https://<account>.blob.core.windows.net` | Override for Azurite or sovereign clouds |
-| `AETHER_AUDIT_OTLP_ENDPOINT` | *(required for otlp)* | Full logs URL, for example `http://otel-collector:4318/v1/logs` |
-| `AETHER_AUDIT_OTLP_HEADERS` | *(none)* | Comma-separated `name=value` request headers, for example `authorization=Bearer ...`. Values are never logged |
-| `AETHER_AUDIT_OTLP_MAX_BATCH` | `512` | Records per OTLP request |
-| `AETHER_AUDIT_PREFIX` | `audit` | Key prefix |
-| `AETHER_AUDIT_INSTANCE_ID` | host name | Separates the chains of different replicas |
-| `AETHER_AUDIT_MAX_RECORDS_PER_FILE` | `10000` | Seals a file early once it holds this many records |
-| `AETHER_AUDIT_BUFFER_CAPACITY` | `10000` | Records held in memory waiting to be written |
-| `AETHER_AUDIT_MAX_ATTEMPTS` / `_BACKOFF` | `4` / `PT1S` | Upload retries per file. The backoff doubles each retry |
-| `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | *(none)* | Comma-separated API key ids whose redacted prompt and response bodies are exported |
-
-The gateway starts a new chain each time it starts and never deletes exported objects. Set retention with bucket lifecycle rules, and use S3 Object Lock, GCS bucket retention policies or Azure immutable storage if the files must be write-once. Records still in the buffer when the process is killed without a graceful shutdown are lost.
-
-With `AETHER_AUDIT_SINK=otlp`, records are batched (up to `AETHER_AUDIT_OTLP_MAX_BATCH`, or whatever has arrived after a second) and posted as OTLP/HTTP JSON. Each record is one log record with resource attributes `service.name=aether-gateway` and `service.instance.id`, attributes `event.name=aether.audit.request`, `aether.audit.id`, `aether.audit.route`, `aether.audit.provider`, `aether.audit.model` and `aether.audit.status`, and the same JSON line as the object-storage files as its body. OTLP has no files, so there is no checksum chain; retention and tamper evidence are the job of the log store behind the collector. Retries, dropping and the metrics above work the same as for object storage.
+- **Contents.** Metadata only: key id, route, provider, upstream model, tokens, cost and savings, latency, attempts, failover chain, status and error code (including quota, session and PII-block refusals), session id, cache status. Raw keys and provider credentials are never exported.
+- **Bodies.** Only for key ids in `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS`, always redacted with every PII category enabled (whatever the key's own policy). Streamed responses and embeddings inputs are not captured.
+- **Files.** JSON Lines, one per hour (or at `AETHER_AUDIT_MAX_RECORDS_PER_FILE`), at `<prefix>/<instance>/<process start>/yyyy/MM/dd/HH/<sequence>.jsonl`.
+- **Hash chain.** A file's first line names the previous file's SHA-256 (64 zeros for the first); its last line holds the record count and the SHA-256 of everything above. The same hashes are object metadata (`x-amz-meta-sha256`/`x-amz-meta-previous-sha256` on S3, `sha256`/`previous-sha256` on GCS, `sha256`/`previous_sha256` on Azure). To verify, list one process-start prefix in order, recompute each hash, compare with the trailer and the next header. A missing, edited or reordered file breaks the chain. Each start begins a new chain.
+- **OTLP.** Records are batched (`AETHER_AUDIT_OTLP_MAX_BATCH`, or after one second) as OTLP/HTTP JSON log records: resource `service.name=aether-gateway`, `service.instance.id`; attributes `event.name=aether.audit.request`, `aether.audit.id`, `.route`, `.provider`, `.model`, `.status`; body is the JSON line. No checksum chain: tamper evidence is the log store's job.
+- **Delivery.** A background thread with a bounded buffer; never delays or fails a request. Uploads retry with backoff; when the buffer is full or retries run out, records are dropped and counted in `aether_audit_records_failed_total` (`buffer_full`, `upload`). Records still buffered on an ungraceful kill are lost.
+- **Retention.** Exported objects are never deleted. Use lifecycle rules, and S3 Object Lock, GCS retention policies or Azure immutable storage for write-once.
