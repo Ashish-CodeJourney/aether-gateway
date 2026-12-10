@@ -13,7 +13,7 @@ Aether speaks the OpenAI and Anthropic wire formats, so most frameworks and agen
 | API key | A gateway API key (`aeth_...`), never a provider key. The gateway holds the provider keys. |
 | Model | A route alias from `routing.yaml`, such as `echo`, `gpt`, `gemini` or `claude` in the lite image |
 
-Every provider behind a route behaves the same to the client: switching a route from OpenAI to Gemini, Bedrock or Ollama changes nothing in the snippets below. Where a provider cannot honour a request, the gateway answers with a clear 400 rather than silently dropping a field; see the [provider support matrix](/docs/usage/#provider-support-matrix).
+Every provider behind a route behaves the same to the client: switching a route from OpenAI to Gemini, Bedrock or Ollama changes nothing in the snippets below. Where a provider cannot honour a request, the gateway answers with a clear 400 rather than silently dropping a field; see the [provider support matrix](/docs/guides/providers/#provider-support-matrix).
 
 ## Guides
 

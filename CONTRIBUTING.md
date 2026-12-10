@@ -22,7 +22,7 @@ cd aether-gateway
 
 The benchmark experiments in `gateway-bench`, and the threshold sweep in `gateway-cache`, run as part of `integrationTest`. They write their CSV, Markdown and SVG output to each module's `build/bench-results/`, so a normal build leaves the committed files alone. `make bench` sets `AETHER_BENCH_RESULTS_DIR` so the experiments write to `benchmark/results/` instead; only commit those files when you mean to update the published numbers.
 
-Full walkthrough: [Getting Started](https://ashish-codejourney.github.io/aether-gateway/docs/getting-started) / [Usage Guide](https://ashish-codejourney.github.io/aether-gateway/docs/usage).
+Full walkthrough: [Getting Started](https://ashish-codejourney.github.io/aether-gateway/docs/getting-started) / [Guides](https://ashish-codejourney.github.io/aether-gateway/docs/usage).
 
 ## How this codebase is organized
 
@@ -82,7 +82,7 @@ and the in-memory one keep the same behaviour.
 
 A change to what a provider supports (a new feature, a new refusal, a new
 provider type) must update the provider support matrix in both `README.md`
-and [`docs/usage.md`](docs/usage.md#provider-support-matrix) in the same PR.
+and [`docs/guides/providers.md`](docs/guides/providers.md#provider-support-matrix) in the same PR.
 `ProviderSupportMatrixTest` in `gateway-providers` checks the probed cells
 (forced tool choice, structured output, reasoning, attachments, embeddings,
 token counting) against the adapters, and a new provider type needs a row and
@@ -102,7 +102,7 @@ an entry in that test.
 `docs-site/` is Astro + Starlight, pointed directly at the real `docs/` folder (no
 duplicated content) plus a real, non-templated homepage
 (`docs-site/src/pages/index.astro`). If you change something under `docs/adr/`,
-`docs/design/`, `docs/getting-started.md`, or `docs/usage.md`, check it builds:
+`docs/design/`, `docs/guides/`, or `docs/getting-started.md`, check it builds:
 
 ```bash
 cd docs-site

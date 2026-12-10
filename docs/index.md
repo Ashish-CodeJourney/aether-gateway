@@ -13,16 +13,16 @@ sidebar:
 - **Cost accounting** - every request's real (or avoided, on a cache hit) cost is computed from the token usage the provider reports (streams included) and a configurable per-model price sheet, and exposed in response headers, logs, and a Grafana dashboard.
 - **A versioned prompt registry** - name a prompt, version it, and roll a production alias back to a previous version instantly, with no gateway restart.
 - **An operator console** - a small internal UI for API keys, the prompt registry, cache stats, and a request log explorer.
-- **Agent and governance features** - an [MCP gateway](/docs/usage/#mcp-gateway) with per-key tool grants, [policy rules](/docs/usage/#policy-rules), [per-key payload limits](/docs/usage/#payload-limits-for-long-agent-conversations), [tool-result prompt-injection screening](/docs/usage/#tool-result-screening-prompt-injection) and [audit export to object storage or OTLP](/docs/usage/#audit-export-to-object-storage-or-otlp).
-- **Routing and cost controls** - [cost-aware tiered routing](/docs/usage/#cost-aware-tiered-routing), [A/B traffic splits](/docs/usage/#ab-traffic-split-between-routes), the [Batch API](/docs/usage/#batch-api) and a [per-key reasoning budget cap](/docs/usage/#reasoning).
-- **Prompt evaluation** - run a test set against a prompt version and [gate alias promotion](/docs/usage/#evaluating-a-prompt-version-before-promoting-it) on the result.
+- **Agent and governance features** - an [MCP gateway](/docs/guides/agents/#mcp-gateway) with per-key tool grants, [policy rules](/docs/guides/security/#policy-rules), [per-key payload limits](/docs/guides/cost/#payload-limits-for-long-agent-conversations), [tool-result prompt-injection screening](/docs/guides/security/#tool-result-screening-prompt-injection) and [audit export to object storage or OTLP](/docs/guides/observability/#audit-export-to-object-storage-or-otlp).
+- **Routing and cost controls** - [cost-aware tiered routing](/docs/guides/routing/#cost-aware-tiered-routing), [A/B traffic splits](/docs/guides/routing/#ab-traffic-split-between-routes), the [Batch API](/docs/guides/api/#batch-api) and a [per-key reasoning budget cap](/docs/guides/api/#reasoning).
+- **Prompt evaluation** - run a test set against a prompt version and [gate alias promotion](/docs/guides/prompts/#evaluating-a-prompt-version-before-promoting-it) on the result.
 
 The engineering value here isn't in calling models - it's in everything *around* the call: streaming concurrency, distributed state, resilience patterns, cache-correctness tradeoffs, and measured performance under real Kubernetes orchestration.
 
 ## Where to go next
 
 - **[Getting Started](/docs/getting-started)** - bring up the whole stack locally and make your first request in under a minute.
-- **[Usage Guide](/docs/usage)** - the request/response contract, response headers, the prompt registry, the admin API, and the operator console.
+- **[Guides](/docs/usage)** - task-focused pages by topic: [providers](/docs/guides/providers/), the [API](/docs/guides/api/), [routing](/docs/guides/routing/), [caching](/docs/guides/caching/), [cost](/docs/guides/cost/), [security](/docs/guides/security/), [agents](/docs/guides/agents/), [prompts](/docs/guides/prompts/), [observability](/docs/guides/observability/), the [admin API](/docs/guides/admin-api/) and [deploying](/docs/guides/deploying/).
 - **[Configuration reference](/docs/configuration)** - every environment variable and `aether.*` property, with defaults.
 - **[Architecture Decisions](/docs/adr/hexagonal-module-layout)** - the significant, hard-to-reverse technical decisions and the reasoning behind each.
 - **[Design Docs](/docs/design/api-contract)** - narrative documentation of how specific subsystems actually work.

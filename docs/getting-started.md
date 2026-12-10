@@ -63,7 +63,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP", ...}
 ```
 
-`curl http://localhost:8080/healthz` answers a plain `ok` and checks nothing else; see [health checks](/docs/usage/#health-checks).
+`curl http://localhost:8080/healthz` answers a plain `ok` and checks nothing else; see [health checks](/docs/guides/observability/#health-checks).
 
 ## Your first request
 
@@ -73,7 +73,7 @@ curl -X POST http://localhost:8080/v1/chat/completions \
   -d '{"model":"mock","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-No API key needed for this - the Compose stack sets `AETHER_SECURITY_ALLOW_ANONYMOUS=true` so unauthenticated requests are served (unmetered, but rate-limited per source IP). That is a local-demo setting: anywhere else, a request without a valid key gets `401 unauthenticated` - see [Usage](/docs/usage#authentication). Point a real OpenAI-compatible SDK at the gateway by setting its `baseUrl` to `http://localhost:8080/v1`; nothing else about the client changes.
+No API key needed for this - the Compose stack sets `AETHER_SECURITY_ALLOW_ANONYMOUS=true` so unauthenticated requests are served (unmetered, but rate-limited per source IP). That is a local-demo setting: anywhere else, a request without a valid key gets `401 unauthenticated` - see [Usage](/docs/guides/security/#authentication). Point a real OpenAI-compatible SDK at the gateway by setting its `baseUrl` to `http://localhost:8080/v1`; nothing else about the client changes.
 
 ## Configuring a real provider
 
@@ -96,7 +96,7 @@ curl -X POST http://localhost:8080/admin/routes/reload \
 
 A base URL that resolves to a private/internal address is rejected outright (SSRF protection) - the reload call above returns `400` and the previous, already-validated routing policy keeps serving.
 
-For Bedrock and Vertex, `credentials: default` uses the AWS default credential chain or Google Application Default Credentials instead of named variables; see [cloud credentials](/docs/usage/#cloud-credentials-for-bedrock-and-vertex).
+For Bedrock and Vertex, `credentials: default` uses the AWS default credential chain or Google Application Default Credentials instead of named variables; see [cloud credentials](/docs/guides/security/#cloud-credentials-for-bedrock-and-vertex).
 
 ## The admin console
 
@@ -112,6 +112,6 @@ It talks to the gateway's admin API using the same key configured in `docker-com
 
 ## Next
 
-**[Usage Guide](/docs/usage)** - the full request/response contract, response headers, and the admin API. It also covers the [MCP gateway](/docs/usage/#mcp-gateway), the [Batch API](/docs/usage/#batch-api), [tiered routing](/docs/usage/#cost-aware-tiered-routing), [A/B splits](/docs/usage/#ab-traffic-split-between-routes), [policy rules](/docs/usage/#policy-rules) and [prompt evaluation](/docs/usage/#evaluating-a-prompt-version-before-promoting-it).
+**[Guides](/docs/usage)** - the [API](/docs/guides/api/) (request/response contract and response headers), the [admin API](/docs/guides/admin-api/), and every feature by topic, including the [MCP gateway](/docs/guides/agents/#mcp-gateway), the [Batch API](/docs/guides/api/#batch-api), [tiered routing](/docs/guides/routing/#cost-aware-tiered-routing), [A/B splits](/docs/guides/routing/#ab-traffic-split-between-routes), [policy rules](/docs/guides/security/#policy-rules) and [prompt evaluation](/docs/guides/prompts/#evaluating-a-prompt-version-before-promoting-it).
 
 **[Configuration reference](/docs/configuration)** - every environment variable the gateway reads, with its default.

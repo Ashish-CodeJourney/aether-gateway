@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-`aether` is a command-line client for the gateway's [admin API](/docs/usage/#admin-api). It manages API keys, inspects and reloads routing, reports cost, follows the request log, and configures Claude Code to send its traffic through the gateway.
+`aether` is a command-line client for the gateway's [admin API](/docs/guides/admin-api/). It manages API keys, inspects and reloads routing, reports cost, follows the request log, and configures Claude Code to send its traffic through the gateway.
 
 It talks to the gateway over HTTP only and has no dependency on the server modules.
 
@@ -124,7 +124,7 @@ The gateway only shows the raw key once. It can never be retrieved again.
 
 ### credentials
 
-Encrypted provider credentials (see [stored provider credentials](/docs/usage/#stored-provider-credentials)). The secret is read from a file or, with `--secret-file -`, from stdin. There is no option to pass it as an argument, so it never lands in shell history or the process list, and no command prints it.
+Encrypted provider credentials (see [stored provider credentials](/docs/guides/security/#stored-provider-credentials)). The secret is read from a file or, with `--secret-file -`, from stdin. There is no option to pass it as an argument, so it never lands in shell history or the process list, and no command prints it.
 
 ```bash
 aether credentials list                                            # NAME, MASTER KEY, UPDATED
@@ -164,7 +164,7 @@ aether eval run support-reply 3 --model fast --min-score 0.9 --judge-model grade
 aether eval show 6f1c...                                          # a stored run
 ```
 
-Prints one line per case: name, `pass`/`fail`, latency in ms, cost in USD and the failure reason. The summary line (`support-reply@3 failed: score 0.5 (min 1.0), run <id>`) goes to stderr. Exits `1` when the run fails, so `aether eval run ... && deploy` only promotes a passing version. `--json` returns the stored run. See [evaluating a prompt version](usage.md#evaluating-a-prompt-version-before-promoting-it).
+Prints one line per case: name, `pass`/`fail`, latency in ms, cost in USD and the failure reason. The summary line (`support-reply@3 failed: score 0.5 (min 1.0), run <id>`) goes to stderr. Exits `1` when the run fails, so `aether eval run ... && deploy` only promotes a passing version. `--json` returns the stored run. See [evaluating a prompt version](guides/prompts.md#evaluating-a-prompt-version-before-promoting-it).
 
 ### receipt verify
 
@@ -173,7 +173,7 @@ RECEIPT=$(curl -si "$AETHER_URL/v1/chat/completions" ... | awk -F': ' 'tolower($
 aether receipt verify "$RECEIPT"           # the header value, or the decoded receipt JSON
 ```
 
-Checks a [signed receipt](usage.md#signed-cost-and-savings-receipts) against the public keys the gateway publishes at `/.well-known/aether-receipt-keys`. No admin key is needed. Exit `0` when the signature is valid; `1` when any field was altered (`INVALID_SIGNATURE`) or the gateway does not publish the signing key (`UNKNOWN_SIGNING_KEY`); `2` when the input is not a signed receipt (`MALFORMED_RECEIPT`); `75` when the gateway is unreachable. `--json` prints `{"valid":true,"receipt_id":...,"signing_key_id":...}` under `data`.
+Checks a [signed receipt](guides/cost.md#signed-cost-and-savings-receipts) against the public keys the gateway publishes at `/.well-known/aether-receipt-keys`. No admin key is needed. Exit `0` when the signature is valid; `1` when any field was altered (`INVALID_SIGNATURE`) or the gateway does not publish the signing key (`UNKNOWN_SIGNING_KEY`); `2` when the input is not a signed receipt (`MALFORMED_RECEIPT`); `75` when the gateway is unreachable. `--json` prints `{"valid":true,"receipt_id":...,"signing_key_id":...}` under `data`.
 
 ### tail
 

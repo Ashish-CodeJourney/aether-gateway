@@ -7,7 +7,7 @@ This doc covers two features that build on the existing observability and quota 
 1. OpenTelemetry GenAI spans and histograms for every chat and embeddings request.
 2. Month-end budget forecasts per API key, plus threshold alerts delivered by webhook.
 
-Configuration and examples are in [usage](/docs/usage#opentelemetry-genai-traces). This page explains how they are built and why.
+Configuration and examples are in [usage](/docs/guides/observability/#opentelemetry-genai-traces). This page explains how they are built and why.
 
 ## GenAI telemetry
 

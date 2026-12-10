@@ -57,7 +57,7 @@ aether:
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 
-A provider can instead name a stored, encrypted credential with `credentialsRef` (see [stored provider credentials](/docs/usage/#stored-provider-credentials)). Set a master key and store the secret through the `ProviderCredentialVault` bean; the key is read on each call, so `vault.rotate(...)` applies to the next request:
+A provider can instead name a stored, encrypted credential with `credentialsRef` (see [stored provider credentials](/docs/guides/security/#stored-provider-credentials)). Set a master key and store the secret through the `ProviderCredentialVault` bean; the key is read on each call, so `vault.rotate(...)` applies to the next request:
 
 ```yaml
 aether:
