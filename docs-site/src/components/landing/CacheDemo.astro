@@ -93,7 +93,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     padding: 0.6rem 0.8rem;
     border-radius: 11px;
     border: 1px solid var(--border-strong);
-    background: #ffffff;
+    background: var(--surface);
     font: 500 0.92rem/1.3 var(--font-body);
     color: var(--ink);
     box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -116,7 +116,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     font-weight: 500;
     font-size: 0.76rem;
     padding: 0.3rem 0.65rem;
-    background: rgba(255, 255, 255, 0.7);
+    background: var(--glass);
   }
   .ca-switch {
     display: flex;
@@ -139,7 +139,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     width: 2.2rem;
     height: 1.25rem;
     border-radius: 999px;
-    background: #cbd5e1;
+    background: var(--dk-track, #cbd5e1);
     transition: background-color 0.2s ease;
   }
   .ca-switch-ui::after {
@@ -150,7 +150,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     width: calc(1.25rem - 4px);
     height: calc(1.25rem - 4px);
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--surface);
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
     transition: transform 0.2s ease;
   }
@@ -183,7 +183,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     gap: 0.1rem;
     padding: 0.75rem 0.5rem;
     border-radius: 13px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
     text-align: center;
@@ -221,7 +221,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     position: absolute;
     top: 50%;
     height: 2px;
-    background: repeating-linear-gradient(90deg, #9fd8e6 0 5px, transparent 5px 10px);
+    background: repeating-linear-gradient(90deg, var(--dk-dash, #9fd8e6) 0 5px, transparent 5px 10px);
     z-index: 0;
   }
   .ca-wire-1 {
@@ -262,7 +262,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
   .ca-latency-bar {
     height: 8px;
     border-radius: 999px;
-    background: #e2edf7;
+    background: var(--dk-track, #e2edf7);
     overflow: hidden;
   }
   .ca-latency-bar span {
@@ -290,7 +290,7 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     padding: 0.75rem 0.9rem;
     border-radius: 13px;
     border: 1px solid var(--border);
-    background: #ffffff;
+    background: var(--surface);
   }
   .ca-stats dt {
     font-size: 0.74rem;
@@ -305,8 +305,8 @@ const PRESETS = ['What is 2+2?', 'Name three uses for Redis', 'Explain a circuit
     font-variant-numeric: tabular-nums;
   }
   .ca-stats .ca-saved {
-    background: linear-gradient(135deg, #ecfdf5, #f0fbfe);
-    border-color: #b7ebd3;
+    background: var(--dk-ok-wash, linear-gradient(135deg, #ecfdf5, #f0fbfe));
+    border-color: var(--dk-line-ok, #b7ebd3);
   }
   .ca-stats .ca-saved dd {
     color: var(--ok);

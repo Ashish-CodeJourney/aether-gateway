@@ -116,7 +116,7 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     margin-bottom: 0.85rem;
     padding: 0.45rem 0.8rem;
     border-radius: 10px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border-strong);
     font-weight: 600;
     font-size: 0.9rem;
@@ -128,7 +128,7 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--surface);
     border: 2px solid var(--cyan-500);
   }
   .fo-app-sub {
@@ -154,7 +154,7 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     padding: 0.7rem 0.85rem;
     border-radius: 13px;
     border: 1px solid var(--border);
-    background: #ffffff;
+    background: var(--surface);
     color: var(--ink-2);
     font: inherit;
     text-align: left;
@@ -168,7 +168,7 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
       transform 0.2s ease;
   }
   .fo-prov:hover {
-    border-color: #a5e9f5;
+    border-color: var(--dk-line-accent, #a5e9f5);
     transform: translateX(2px);
   }
   .fo-rank {
@@ -206,7 +206,7 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     border-radius: 999px;
     background: var(--ok-soft);
     color: var(--ok);
-    border: 1px solid #b7ebd3;
+    border: 1px solid var(--dk-line-ok, #b7ebd3);
     transition:
       background-color 0.2s ease,
       color 0.2s ease;
@@ -219,25 +219,25 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     font-weight: 700;
   }
   .fo-prov[data-down='true'] {
-    background: repeating-linear-gradient(135deg, #fff7f7 0 8px, #fdeeee 8px 16px);
-    border-color: #f5c2c2;
+    background: var(--dk-danger-wash, repeating-linear-gradient(135deg, #fff7f7 0 8px, #fdeeee 8px 16px));
+    border-color: var(--dk-line-danger, #f5c2c2);
   }
   .fo-prov[data-down='true'] .fo-health {
     color: var(--danger);
   }
   .fo-prov[data-down='true'] .fo-mark {
-    background: #fde4e4;
+    background: var(--dk-danger-fill, #fde4e4);
     color: var(--danger);
   }
   .fo-prov[data-breaker='open'] .fo-breaker {
     background: var(--danger-soft);
     color: var(--danger);
-    border-color: #f5c2c2;
+    border-color: var(--dk-line-danger, #f5c2c2);
   }
   .fo-prov[data-breaker='half'] .fo-breaker {
     background: var(--warn-soft);
     color: var(--warn);
-    border-color: #f3dfa6;
+    border-color: var(--dk-line-warn, #f3dfa6);
   }
   .fo-prov[data-breaker='open'][data-down='true'] {
     opacity: 0.75;

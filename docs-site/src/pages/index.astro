@@ -14,7 +14,7 @@ const SITE = `https://ashish-codejourney.github.io${base}`;
 
 const TITLE = 'Aether Gateway - one OpenAI-compatible endpoint for every LLM provider';
 const DESCRIPTION =
-  'Free, open-source, self-hosted LLM gateway. Point any OpenAI SDK at it and get multi-provider failover, exact and semantic caching, per-key quotas and per-request cost tracking. MIT licensed.';
+  'Free, open-source, self-hosted LLM gateway. Point any OpenAI or Anthropic SDK at it and get provider failover, semantic caching, budgets and signed cost receipts, PII redaction and policies, an MCP gateway, a batch API and prompt evaluations. MIT licensed.';
 
 const LINKS = {
   start: `${base}/docs/getting-started/`,
@@ -32,6 +32,15 @@ const LINKS = {
 
 const MARQUEE: {label: string; icon?: string; badge?: string; tag?: string}[] = [
   ...PROVIDERS.map((p) => ('icon' in p ? {label: p.name, icon: p.icon} : {label: p.name, badge: p.badge})),
+  {label: 'Azure OpenAI', badge: 'Az'},
+  {label: 'AWS Bedrock', badge: 'Br'},
+  {label: 'Vertex AI', badge: 'Vx'},
+  {label: 'Mistral', badge: 'Mi'},
+  {label: 'DeepSeek', badge: 'DS'},
+  {label: 'xAI', badge: 'xA'},
+  {label: 'OpenRouter', badge: 'OR'},
+  {label: 'Together', badge: 'To'},
+  {label: 'Cohere', badge: 'Co'},
   {label: 'vLLM', icon: 'vllm', tag: 'OpenAI-compatible'},
   {label: 'Hugging Face TGI', icon: 'huggingface', tag: 'OpenAI-compatible'},
   {label: 'Any OpenAI-compatible API', badge: '{ }'},
@@ -44,60 +53,131 @@ const STATS: {value: number; decimals: number; unit: string; label: string; deta
   {value: 7.23, decimals: 2, unit: 'ms', label: 'Prompt embedding for semantic cache', detail: 'mean, all-MiniLM-L6-v2'},
 ];
 
-const FEATURES: {title: string; icon: string; body: string}[] = [
+const guide = (slug: string): string => `${base}/docs/guides/${slug}/`;
+
+type FeatureGroup = {id: string; title: string; icon: string; lede: string; items: string[]; links: {label: string; href: string}[]};
+
+const FEATURE_GROUPS: FeatureGroup[] = [
   {
-    title: 'Automatic failover',
+    id: 'reliability',
+    title: 'Reliability',
     icon: 'route',
-    body: 'Circuit breakers, retries and bulkheads move traffic to the next provider in the chain, so a provider outage never becomes your outage.',
+    lede: 'A provider outage should not become your outage.',
+    items: [
+      'Failover along an ordered provider chain per model alias',
+      'Circuit breakers, retries and bulkheads',
+      'SSE streaming; a client disconnect cancels the upstream call',
+      'Graceful stream drain on Kubernetes rolling updates',
+    ],
+    links: [{label: 'Routing', href: guide('routing')}],
   },
   {
-    title: 'Response caching',
-    icon: 'cache',
-    body: 'Identical requests are answered from cache for $0. Semantic matching for near-duplicate prompts is opt-in per route, with an entity and number guard.',
-  },
-  {
-    title: 'Quotas per API key',
-    icon: 'gauge',
-    body: 'Rate limits, concurrency caps and monthly token budgets, reserved atomically in Redis before the call and reconciled to the real count after.',
-  },
-  {
-    title: 'Cost on every response',
+    id: 'cost',
+    title: 'Cost',
     icon: 'ledger',
-    body: '<code>X-Aether-Cost-USD</code>, <code>X-Aether-Provider</code> and <code>X-Aether-Cache</code> tell you what a call cost, who served it and whether it hit cache.',
+    lede: 'Know what every call costs, and pay for fewer of them.',
+    items: [
+      'Exact, semantic, verified and template-aware caching',
+      'Tiered routing: easy prompts to a cheap model',
+      'Batch API at batch prices, budget reserved up front',
+      'Ed25519-signed cost and savings receipts',
+      'Per-key quotas and per-customer budgets',
+      'Output caps and prompt cleanup',
+    ],
+    links: [
+      {label: 'Caching', href: guide('caching')},
+      {label: 'Cost control', href: guide('cost')},
+    ],
   },
   {
-    title: 'Streaming that stops when users leave',
-    icon: 'stream',
-    body: 'SSE relayed token by token. A client disconnect cancels the upstream call, so you stop paying for tokens nobody will read.',
+    id: 'security',
+    title: 'Security & governance',
+    icon: 'shield',
+    lede: 'Control what reaches a provider, and keep a record of it.',
+    items: [
+      'Policy rules with a dry-run mode',
+      'Reversible PII redaction, streaming included',
+      'Tool-result prompt-injection screening',
+      'Canary tokens for system prompt leaks',
+      'Per-key IP allowlists and spend-anomaly alerts',
+      'AES-256-GCM encrypted provider credentials',
+      'Hash-chained audit export to S3, GCS, Azure Blob or OTLP',
+    ],
+    links: [{label: 'Security', href: guide('security')}],
   },
   {
-    title: 'Tool calling and embeddings',
+    id: 'agents',
+    title: 'Agents & tools',
     icon: 'tool',
-    body: 'OpenAI-format <code>tools</code> and <code>tool_calls</code> pass through, streaming included, and <code>/v1/embeddings</code> gets the same auth, failover and cost headers.',
+    lede: 'Guard rails for long-running, tool-calling agents.',
+    items: [
+      'MCP gateway with per-key tool grants and audited calls',
+      'Agent sessions with cost, turn and token caps',
+      'Repeated identical tool calls rejected as a loop',
+      'Payload limits for long agent conversations',
+    ],
+    links: [{label: 'Agents and MCP', href: guide('agents')}],
   },
   {
-    title: 'Observability and console',
+    id: 'quality',
+    title: 'Quality',
+    icon: 'check',
+    lede: 'Change prompts and models with evidence, not hope.',
+    items: [
+      'Versioned prompt registry with aliases',
+      'Evaluation runs that gate alias promotion',
+      'A/B splits between routes or prompt versions',
+      'Shadow traffic with its own budget and judge scoring',
+    ],
+    links: [{label: 'Prompts and evaluations', href: guide('prompts')}],
+  },
+  {
+    id: 'operations',
+    title: 'Operations',
     icon: 'chart',
-    body: 'Prometheus metrics and a ready-made Grafana dashboard, plus an operator console for API keys, versioned prompts, cache stats and the request log.',
+    lede: 'Run it like any other service you own.',
+    items: [
+      'Prometheus metrics and a Grafana dashboard',
+      'OpenTelemetry GenAI tracing',
+      'Operator console, admin API and the aether CLI',
+      'Hot-reloadable routing; Compose and Kubernetes manifests',
+    ],
+    links: [
+      {label: 'Observability', href: guide('observability')},
+      {label: 'Admin API', href: guide('admin-api')},
+      {label: 'Deploying', href: guide('deploying')},
+    ],
   },
-  {
-    title: 'Kubernetes-ready',
-    icon: 'k8s',
-    body: 'Plain manifests with graceful SSE drain, a PodDisruptionBudget and a NetworkPolicy, proven against real zero-downtime rolling updates.',
-  },
+];
+
+const PROVIDER_TYPES: string[] = [
+  'OpenAI',
+  'Azure OpenAI',
+  'Anthropic',
+  'Google Gemini',
+  'Vertex AI',
+  'AWS Bedrock',
+  'Bedrock Converse',
+  'Ollama',
+  'Groq',
+  'OpenRouter',
+  'Mistral',
+  'DeepSeek',
+  'xAI',
+  'Together',
+  'Cohere',
+  'Any OpenAI-compatible API',
 ];
 
 const ICONS: Record<string, string> = {
   route:
     '<path d="M4 6h6a4 4 0 0 1 4 4 4 4 0 0 0 4 4h2"/><circle cx="4" cy="6" r="1.6"/><circle cx="20" cy="14" r="1.6"/><path d="M4 18h4l3-3"/><circle cx="4" cy="18" r="1.6"/>',
-  cache:
-    '<ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/><path d="M5 11.5v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/>',
-  gauge: '<path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15 16 9"/><circle cx="12" cy="15" r="1.3"/>',
   ledger: '<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
-  stream: '<path d="M3 8h10M3 12h14M3 16h7"/><path d="m17 14 4 4m0-4-4 4"/>',
   tool: '<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17v3h3l5.2-5.2a4 4 0 0 0 5.3-5.3L15 12l-3-3Z"/>',
   chart: '<path d="M4 4v16h16"/><path d="m7 15 4-5 3 3 5-6"/>',
-  k8s: '<path d="M12 3.5 19.5 8v8L12 20.5 4.5 16V8Z"/><path d="M12 3.5v17M4.5 8l7.5 4.5M19.5 8 12 12.5M4.5 16l7.5-4.5M19.5 16 12 12.5"/>',
+  shield: '<path d="M12 3 5 6v5.5c0 4.3 3 8 7 9.5 4-1.5 7-5.2 7-9.5V6Z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  check: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12.5 2.5 2.5 4.5-5.5"/>',
+  plug: '<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0Z"/><path d="M12 16v5"/>',
 };
 
 const FLOW: {title: string; body: string; infra: string}[] = [
@@ -140,7 +220,23 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="apple-touch-icon" href={`${base}/apple-touch-icon.png`} />
     <meta name="theme-color" content="#FFFFFF" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline>
+      (() => {
+        let stored = null;
+        try {
+          stored = localStorage.getItem('starlight-theme');
+        } catch {}
+        const theme =
+          stored === 'light' || stored === 'dark'
+            ? stored
+            : matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0A101C' : '#FFFFFF');
+      })();
+    </script>
     <meta property="og:title" content={TITLE} />
     <meta property="og:description" content={DESCRIPTION} />
     <meta property="og:type" content="website" />
@@ -167,8 +263,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
 
     <header class="nav">
       <div class="container nav-inner">
-        <a class="brand" href={`${base}/`}>
-          <img src={`${base}/logo.svg`} alt="Aether Gateway home" width="177" height="30" />
+        <a class="brand" href={`${base}/`} aria-label="Aether Gateway home">
+          <img class="logo-light" src={`${base}/logo.svg`} alt="" width="177" height="30" />
+          <img class="logo-dark" src={`${base}/logo-dark.svg`} alt="" width="177" height="30" />
         </a>
         <nav aria-label="Primary">
           <ul class="nav-links">
@@ -184,6 +281,16 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                   ></path></svg
                 >
               </a>
+            </li>
+            <li>
+              <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark theme">
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                  ><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"></path></svg
+                >
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                  ><circle cx="12" cy="12" r="4"></circle><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"></path></svg
+                >
+              </button>
             </li>
             <li><a class="button button-primary button-sm" href={LINKS.start}>Get started</a></li>
           </ul>
@@ -210,8 +317,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
           </h1>
           <p class="hero-lede reveal">
             Aether is a self-hosted gateway that speaks the OpenAI API. Point the SDK you already use at it and get
-            automatic failover, caching, per-key quotas and the cost of every call &ndash; without touching your
-            application code.
+            failover, caching, budgets, security policies, an MCP gateway and the cost of every call &ndash; without
+            touching your application code.
           </p>
           <div class="cta-row reveal">
             <a class="button button-primary button-lg" href={LINKS.start}>
@@ -365,22 +472,53 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <p class="eyebrow">Features</p>
             <h2 id="features-title" class="section-title">Everything around the model call.</h2>
             <p class="section-lede">
-              Calling a model is one line. Keeping it fast, affordable and up when a provider is not is the hard part
-              &ndash; that is what Aether does.
+              Calling a model is one line. Keeping it reliable, affordable, safe and measurable is the rest &ndash;
+              grouped here by what you need, each linked to its guide.
             </p>
           </div>
           <ul class="feature-grid">
             {
-              FEATURES.map((f, i) => (
-                <li class="feature reveal" style={`--d:${(i % 4) * 70}ms`}>
-                  <span class="feature-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[f.icon]} />
-                  </span>
-                  <h3 class="feature-title">{f.title}</h3>
-                  <p class="feature-body" set:html={f.body} />
+              FEATURE_GROUPS.map((g, i) => (
+                <li class="feature reveal" style={`--d:${(i % 3) * 70}ms`} aria-labelledby={`fg-${g.id}`}>
+                  <div class="feature-head">
+                    <span class="feature-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[g.icon]} />
+                    </span>
+                    <h3 class="feature-title" id={`fg-${g.id}`}>{g.title}</h3>
+                  </div>
+                  <p class="feature-body">{g.lede}</p>
+                  <ul class="feature-list">
+                    {g.items.map((item) => <li>{item}</li>)}
+                  </ul>
+                  <p class="feature-links">
+                    {g.links.map((l) => (
+                      <a href={l.href}>
+                        {l.label} <span aria-hidden="true">&rarr;</span>
+                      </a>
+                    ))}
+                  </p>
                 </li>
               ))
             }
+            <li class="feature feature-wide reveal" aria-labelledby="fg-providers">
+              <div class="feature-head">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS.plug} />
+                </span>
+                <h3 class="feature-title" id="fg-providers">Providers</h3>
+              </div>
+              <p class="feature-body">
+                Native adapters for each platform plus OpenAI-compatible presets. Clients call OpenAI Chat Completions, the Responses
+                API or Anthropic Messages; any provider in the chain can serve any of them.
+              </p>
+              <ul class="provider-chips">
+                {PROVIDER_TYPES.map((p) => <li>{p}</li>)}
+              </ul>
+              <p class="feature-links">
+                <a href={guide('providers')}>Providers <span aria-hidden="true">&rarr;</span></a>
+                <a href={guide('api')}>API compatibility <span aria-hidden="true">&rarr;</span></a>
+              </p>
+            </li>
           </ul>
         </div>
       </section>
@@ -501,8 +639,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <footer class="footer">
       <div class="container footer-grid">
         <div class="footer-brand">
-          <a class="brand" href={`${base}/`}>
-            <img src={`${base}/logo.svg`} alt="Aether Gateway home" width="165" height="28" />
+          <a class="brand" href={`${base}/`} aria-label="Aether Gateway home">
+            <img class="logo-light" src={`${base}/logo.svg`} alt="" width="165" height="28" />
+            <img class="logo-dark" src={`${base}/logo-dark.svg`} alt="" width="165" height="28" />
           </a>
           <p>A free, open-source, self-hosted LLM gateway. Released under the MIT License.</p>
         </div>
@@ -565,6 +704,32 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         }, 0.6);
       });
 
+      const THEME_KEY = 'starlight-theme';
+      const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      const themeToggle = document.querySelector<HTMLButtonElement>('[data-theme-toggle]');
+      const applyTheme = (theme: 'light' | 'dark') => {
+        document.documentElement.dataset.theme = theme;
+        themeMeta?.setAttribute('content', theme === 'dark' ? '#0A101C' : '#FFFFFF');
+        themeToggle?.setAttribute('aria-label', theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+      };
+      const currentTheme = (): 'light' | 'dark' => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+      applyTheme(currentTheme());
+      themeToggle?.addEventListener('click', () => {
+        const next = currentTheme() === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        try {
+          localStorage.setItem(THEME_KEY, next);
+        } catch {}
+      });
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+        let stored: string | null = null;
+        try {
+          stored = localStorage.getItem(THEME_KEY);
+        } catch {}
+        if (stored === 'light' || stored === 'dark') return;
+        applyTheme(e.matches ? 'dark' : 'light');
+      });
+
       const marquee = document.querySelector<HTMLElement>('[data-marquee]');
       const toggle = document.querySelector<HTMLButtonElement>('[data-marquee-toggle]');
       if (marquee && toggle) {
@@ -619,7 +784,78 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         --code-dim: #94a3b8;
         --code-border: #1e293b;
 
+        --surface: #ffffff;
+        --glass: rgba(255, 255, 255, 0.8);
+
         --radius: 16px;
+      }
+
+      /* Dark theme: same structure, slate surfaces, cyan accents. Text pairs stay >= 4.5:1 on --bg and --surface. */
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+
+        --bg: #0a101c;
+        --tint: #0d1524;
+        --tint-2: #13203a;
+        --sky: #0d3a4a;
+        --periwinkle: #172a55;
+        --cyan: #22d3ee;
+        --cyan-500: #22d3ee;
+        --teal: #67e8f9;
+        --teal-800: #a5f3fc;
+        --blue: #60a5fa;
+        --ink: #e8eef7;
+        --ink-2: #cbd5e1;
+        --muted: #a3b1c6;
+        --faint: #8b9ab0;
+        --border: #1f2b40;
+        --border-strong: #2c3b55;
+        --ok: #34d399;
+        --ok-soft: #0f2a24;
+        --danger: #f87171;
+        --danger-soft: #2f161b;
+        --warn: #fbbf24;
+        --warn-soft: #2d2412;
+
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+        --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 32px -14px rgba(34, 211, 238, 0.22);
+        --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.4), 0 30px 70px -28px rgba(37, 99, 235, 0.35), 0 18px 40px -24px rgba(6, 182, 212, 0.25);
+
+        --code-bg: #070c16;
+        --code-bar: #0d1524;
+        --code-border: #24324a;
+
+        --surface: #111a2b;
+        --glass: rgba(13, 21, 36, 0.8);
+
+        --dk-line: #2a3a54;
+        --dk-line-accent: #1f6276;
+        --dk-line-ok: #1d5a45;
+        --dk-line-danger: #6b2a2f;
+        --dk-line-warn: #5c4a1a;
+        --dk-track: #243249;
+        --dk-danger-fill: #3a1d22;
+        --dk-dash: #2b6475;
+        --dk-sky-wash: rgba(13, 58, 74, 0.35);
+        --dk-peri-wash: rgba(23, 42, 85, 0.35);
+        --dk-ok-wash: linear-gradient(135deg, #0f2a24, #0f2230);
+        --dk-accent-wash: linear-gradient(135deg, #0f2230, #141e3a);
+        --dk-danger-wash: repeating-linear-gradient(135deg, #2a1518 0 8px, #321a1e 8px 16px);
+      }
+      :root[data-theme='dark'] .grad-text {
+        background-image: linear-gradient(100deg, #22d3ee 0%, #67e8f9 35%, #93c5fd 75%, #22d3ee 100%);
+      }
+      :root[data-theme='dark'] .blob {
+        opacity: 0.7;
+      }
+      .brand img.logo-dark {
+        display: none;
+      }
+      :root[data-theme='dark'] .brand img.logo-light {
+        display: none;
+      }
+      :root[data-theme='dark'] .brand img.logo-dark {
+        display: block;
       }
 
       *,
@@ -665,7 +901,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.1em 0.38em;
         border-radius: 6px;
         background: var(--tint-2);
-        border: 1px solid #dbe9f7;
+        border: 1px solid var(--dk-line, #dbe9f7);
         color: var(--ink);
       }
       :focus-visible {
@@ -740,6 +976,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         line-height: 1.2;
         text-decoration: none;
         border: 1px solid transparent;
+        white-space: nowrap;
         transition:
           transform 0.18s ease,
           box-shadow 0.18s ease,
@@ -757,7 +994,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         box-shadow: 0 12px 28px -10px rgba(37, 99, 235, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.18);
       }
       .button-ghost {
-        background: rgba(255, 255, 255, 0.85);
+        background: var(--glass);
         border-color: var(--border-strong);
         color: var(--ink);
         box-shadow: var(--shadow-sm);
@@ -788,7 +1025,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.42rem 0.8rem;
         border-radius: 999px;
         border: 1px solid var(--border-strong);
-        background: #ffffff;
+        background: var(--surface);
         color: var(--ink-2);
         font: 600 0.82rem/1.2 var(--font-body);
         cursor: pointer;
@@ -831,7 +1068,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.18rem 0.55rem;
         border-radius: 999px;
         background: var(--tint-2);
-        border: 1px dashed #b9d3ea;
+        border: 1px dashed var(--dk-line, #b9d3ea);
         color: var(--teal-800);
         font-size: 0.72rem;
         font-weight: 600;
@@ -843,10 +1080,10 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         position: sticky;
         top: 0;
         z-index: 50;
-        background: rgba(255, 255, 255, 0.78);
+        background: var(--glass);
         backdrop-filter: saturate(1.5) blur(12px);
         -webkit-backdrop-filter: saturate(1.5) blur(12px);
-        border-bottom: 1px solid rgba(227, 235, 244, 0.9);
+        border-bottom: 1px solid var(--dk-line, rgba(227, 235, 244, 0.9));
       }
       .nav-inner {
         display: flex;
@@ -885,6 +1122,32 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .nav-icon {
         display: inline-flex;
       }
+      .theme-toggle {
+        display: inline-grid;
+        place-items: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        padding: 0;
+        border-radius: 9px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--ink-2);
+        cursor: pointer;
+        transition:
+          border-color 0.15s ease,
+          color 0.15s ease;
+      }
+      .theme-toggle:hover {
+        border-color: var(--cyan-500);
+        color: var(--teal);
+      }
+      .theme-icon-sun,
+      :root[data-theme='dark'] .theme-icon-moon {
+        display: none;
+      }
+      :root[data-theme='dark'] .theme-icon-sun {
+        display: block;
+      }
       @media (max-width: 900px) {
         .nav-hide-md {
           display: none;
@@ -908,7 +1171,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 5rem 0 4.5rem;
         overflow: hidden;
         isolation: isolate;
-        background: linear-gradient(180deg, #f5fbff 0%, #ffffff 70%);
+        background: linear-gradient(180deg, var(--tint) 0%, var(--bg) 70%);
       }
       .hero-bg,
       .final-bg {
@@ -930,7 +1193,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 30rem;
         left: -12rem;
         top: -10rem;
-        background: radial-gradient(closest-side, #cff5fb, rgba(207, 245, 251, 0));
+        background: radial-gradient(closest-side, var(--sky), transparent);
         animation: drift-a 22s ease-in-out infinite alternate;
       }
       .hero .blob-2 {
@@ -938,7 +1201,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 32rem;
         right: -14rem;
         top: -6rem;
-        background: radial-gradient(closest-side, #dce8ff, rgba(220, 232, 255, 0));
+        background: radial-gradient(closest-side, var(--periwinkle), transparent);
         animation: drift-b 26s ease-in-out infinite alternate;
       }
       .hero .blob-3 {
@@ -987,7 +1250,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.3rem 0.85rem 0.3rem 0.3rem;
         border-radius: 999px;
         border: 1px solid var(--border-strong);
-        background: rgba(255, 255, 255, 0.8);
+        background: var(--glass);
         color: var(--ink-2);
         font-size: 0.86rem;
         font-weight: 500;
@@ -1005,7 +1268,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .pill-tag {
         padding: 0.12rem 0.5rem;
         border-radius: 999px;
-        background: linear-gradient(120deg, #cff5fb, #dce8ff);
+        background: linear-gradient(120deg, var(--sky), var(--periwinkle));
         color: var(--teal-800);
         font-weight: 700;
         font-size: 0.74rem;
@@ -1060,7 +1323,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .hero-meta .hero-cmd {
         padding: 0.35rem 0.7rem;
         border-radius: 8px;
-        background: #ffffff;
+        background: var(--surface);
         border: 1px solid var(--border-strong);
         color: var(--ink);
         font-size: 0.84rem;
@@ -1124,7 +1387,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .providers {
         padding: 2.5rem 0 1.75rem;
         border-block: 1px solid var(--border);
-        background: #ffffff;
+        background: var(--surface);
       }
       .providers-head {
         display: flex;
@@ -1178,7 +1441,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.7rem 1.1rem;
         border-radius: 999px;
         border: 1px solid var(--border);
-        background: linear-gradient(180deg, #ffffff, var(--tint));
+        background: linear-gradient(180deg, var(--surface), var(--tint));
         font-family: var(--font-display);
         font-weight: 600;
         font-size: 1rem;
@@ -1225,8 +1488,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .section-tint {
         background:
-          radial-gradient(50rem 24rem at 10% 0%, rgba(207, 245, 251, 0.45), transparent 70%),
-          radial-gradient(50rem 24rem at 90% 100%, rgba(220, 232, 255, 0.5), transparent 70%),
+          radial-gradient(50rem 24rem at 10% 0%, var(--dk-sky-wash, rgba(207, 245, 251, 0.45)), transparent 70%),
+          radial-gradient(50rem 24rem at 90% 100%, var(--dk-peri-wash, rgba(220, 232, 255, 0.5)), transparent 70%),
           var(--tint);
         border-block: 1px solid var(--border);
       }
@@ -1240,7 +1503,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         margin: 0 auto;
         border-radius: 18px;
         overflow: hidden;
-        border: 1px solid #e3ebf4;
+        border: 1px solid var(--dk-line, #e3ebf4);
         background: #0b1220;
         box-shadow: 0 30px 60px -30px rgba(14, 116, 144, 0.35), 0 12px 24px -12px rgba(15, 23, 42, 0.18);
         aspect-ratio: 16 / 9;
@@ -1270,7 +1533,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         margin-bottom: 0.85rem;
         padding: 0.2rem 0.6rem;
         border-radius: 999px;
-        background: rgba(207, 245, 251, 0.6);
+        background: var(--dk-sky-wash, rgba(207, 245, 251, 0.6));
       }
       .section-title {
         font-size: clamp(1.9rem, 4vw, 2.85rem);
@@ -1310,7 +1573,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 1.75rem 1.5rem 1.6rem;
         border-radius: var(--radius);
         border: 1px solid var(--border);
-        background: linear-gradient(180deg, #ffffff, var(--tint));
+        background: linear-gradient(180deg, var(--surface), var(--tint));
         box-shadow: var(--shadow-sm);
         overflow: hidden;
         transition:
@@ -1381,7 +1644,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       /* ---- features ---- */
       .feature-grid {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 1rem;
         list-style: none;
         margin: 0;
@@ -1402,7 +1665,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 1.6rem 1.5rem;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        background: #ffffff;
+        background: var(--surface);
         box-shadow: var(--shadow-sm);
       }
       .js .feature.reveal,
@@ -1416,7 +1679,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .feature:hover,
       .js .feature.reveal.is-in:hover {
         transform: translateY(-4px);
-        border-color: #a5e9f5;
+        border-color: var(--dk-line-accent, #a5e9f5);
         box-shadow: var(--shadow-md);
       }
       .feature-icon {
@@ -1425,7 +1688,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         width: 2.75rem;
         height: 2.75rem;
         border-radius: 12px;
-        background: linear-gradient(135deg, #cff5fb, #dce8ff);
+        background: linear-gradient(135deg, var(--sky), var(--periwinkle));
         color: var(--teal-800);
         margin-bottom: 1.1rem;
         transition: transform 0.25s ease;
@@ -1446,6 +1709,78 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .feature-body code {
         font-size: 0.8em;
+      }
+      .feature {
+        display: flex;
+        flex-direction: column;
+      }
+      .feature-head {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        margin-bottom: 0.7rem;
+      }
+      .feature-head .feature-icon,
+      .feature-head .feature-title {
+        margin-bottom: 0;
+      }
+      .feature-list {
+        list-style: none;
+        margin: 0.9rem 0 1.1rem;
+        padding: 0;
+        display: grid;
+        gap: 0.45rem;
+        font-size: 0.9rem;
+        color: var(--ink-2);
+      }
+      .feature-list li {
+        position: relative;
+        padding-left: 1.1rem;
+        line-height: 1.45;
+      }
+      .feature-list li::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 0.5em;
+        width: 6px;
+        height: 6px;
+        border-radius: 2px;
+        background: var(--cyan-500);
+      }
+      .feature-links {
+        margin-top: auto;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 1.1rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+      }
+      .feature-links a {
+        text-decoration: none;
+      }
+      .feature-links a:hover {
+        text-decoration: underline;
+      }
+      .feature-wide {
+        grid-column: 1 / -1;
+      }
+      .provider-chips {
+        list-style: none;
+        margin: 1rem 0 1.2rem;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      .provider-chips li {
+        padding: 0.3rem 0.7rem;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background: var(--tint);
+        color: var(--ink-2);
+        font-size: 0.84rem;
+        font-weight: 500;
       }
 
       /* ---- how it works ---- */
@@ -1481,14 +1816,14 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         width: 3.1rem;
         height: 3.1rem;
         border-radius: 50%;
-        background: #ffffff;
-        border: 2px solid #a5e9f5;
+        background: var(--surface);
+        border: 2px solid var(--dk-line-accent, #a5e9f5);
         color: var(--teal);
         font-family: var(--font-mono);
         font-size: 0.86rem;
         font-weight: 600;
         margin-bottom: 1rem;
-        box-shadow: 0 0 0 6px #ffffff;
+        box-shadow: 0 0 0 6px var(--surface);
       }
       .pipe-step:nth-child(3) .pipe-num {
         border-color: #34d399;
@@ -1545,7 +1880,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         overflow-x: auto;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        background: #ffffff;
+        background: var(--surface);
         box-shadow: var(--shadow-sm);
       }
       .compare {
@@ -1579,7 +1914,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         color: var(--muted);
       }
       .compare .is-us {
-        background: linear-gradient(180deg, rgba(207, 245, 251, 0.45), rgba(220, 232, 255, 0.35));
+        background: linear-gradient(180deg, var(--dk-sky-wash, rgba(207, 245, 251, 0.45)), var(--dk-peri-wash, rgba(220, 232, 255, 0.35)));
         color: var(--ink);
         width: 28%;
       }
@@ -1601,7 +1936,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 1.5rem;
         border-radius: var(--radius);
         border: 1px solid var(--border);
-        background: #ffffff;
+        background: var(--surface);
         box-shadow: var(--shadow-sm);
       }
       .fit h3 {
@@ -1664,8 +1999,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         align-items: center;
         padding: 3.5rem;
         border-radius: 28px;
-        border: 1px solid #cfe6f3;
-        background: linear-gradient(135deg, #f0fbfe 0%, #eef4ff 100%);
+        border: 1px solid var(--dk-line, #cfe6f3);
+        background: var(--dk-accent-wash, linear-gradient(135deg, #f0fbfe 0%, #eef4ff 100%));
         box-shadow: var(--shadow-lg);
       }
       .final .blob-1 {
@@ -1673,7 +2008,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 22rem;
         left: -8rem;
         bottom: -10rem;
-        background: radial-gradient(closest-side, #b9f0f8, rgba(185, 240, 248, 0));
+        background: radial-gradient(closest-side, var(--sky), transparent);
         animation: drift-a 20s ease-in-out infinite alternate;
       }
       .final .blob-2 {
@@ -1681,7 +2016,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 22rem;
         right: -8rem;
         top: -10rem;
-        background: radial-gradient(closest-side, #d3e1ff, rgba(211, 225, 255, 0));
+        background: radial-gradient(closest-side, var(--periwinkle), transparent);
         animation: drift-b 24s ease-in-out infinite alternate;
       }
       .final-title {

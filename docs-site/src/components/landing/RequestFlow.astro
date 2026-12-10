@@ -93,8 +93,8 @@ const STEPS = [
   .rf {
     position: relative;
     border-radius: 20px;
-    background: rgba(255, 255, 255, 0.78);
-    border: 1px solid rgba(207, 219, 232, 0.9);
+    background: var(--glass);
+    border: 1px solid var(--dk-line, rgba(207, 219, 232, 0.9));
     box-shadow: var(--shadow-lg);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -165,7 +165,7 @@ const STEPS = [
   }
   .rf-wires :global(path) {
     fill: none;
-    stroke: #c9dcef;
+    stroke: var(--dk-line, #c9dcef);
     stroke-width: 1.5;
     stroke-dasharray: 4 5;
     transition: stroke 0.25s ease;
@@ -201,7 +201,7 @@ const STEPS = [
     gap: 0.3rem;
     padding: 1rem 1.1rem;
     border-radius: 14px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
   }
@@ -240,9 +240,9 @@ const STEPS = [
     z-index: 1;
     padding: 1rem;
     border-radius: 18px;
-    background: linear-gradient(180deg, rgba(238, 247, 255, 0.92), rgba(247, 251, 255, 0.92));
+    background: var(--dk-accent-wash, linear-gradient(180deg, rgba(238, 247, 255, 0.92), rgba(247, 251, 255, 0.92)));
     border: 1.5px solid rgba(6, 182, 212, 0.55);
-    box-shadow: 0 0 0 6px rgba(207, 245, 251, 0.45);
+    box-shadow: 0 0 0 6px var(--dk-sky-wash, rgba(207, 245, 251, 0.45));
   }
   .rf-gw-head {
     display: flex;
@@ -262,7 +262,7 @@ const STEPS = [
     color: var(--teal);
     padding: 0.12rem 0.45rem;
     border-radius: 6px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border);
   }
   .rf-steps {
@@ -279,7 +279,7 @@ const STEPS = [
     gap: 0.55rem;
     padding: 0.8rem 0.7rem;
     border-radius: 12px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
     min-height: 7.2rem;
@@ -330,7 +330,7 @@ const STEPS = [
     color: #ffffff;
   }
   .rf-step.is-done .rf-step-icon {
-    background: #e0f7fb;
+    background: var(--dk-track, #e0f7fb);
   }
   .rf-step.is-done .rf-step-status {
     color: var(--teal);
@@ -370,7 +370,7 @@ const STEPS = [
     gap: 0.55rem;
     padding: 0.6rem 0.75rem;
     border-radius: 12px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
     color: var(--ink-2);

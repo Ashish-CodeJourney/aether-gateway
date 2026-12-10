@@ -1,7 +1,7 @@
 /**
  * Aether Gateway docs theme - "light sky", the same palette as the homepage.
- * Light is the default (see src/components/ThemeProvider.astro); a soft slate
- * dark mode stays available from the theme toggle.
+ * Follows prefers-color-scheme until the visitor picks a theme; the choice is
+ * shared with the homepage toggle through Starlight's `starlight-theme` key.
  *
  *   ink         #0F172A   headings and body text
  *   slate       #334155   secondary text
