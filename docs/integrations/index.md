@@ -36,11 +36,11 @@ Claude Code, Codex, Aider and the OpenAI SDK are configured by the CLI: see [`ae
 Start the lite gateway, then run the examples against it:
 
 ```bash
-docker run -d -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_lite_local_dev_key \
+docker run -d -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_try_me \
   ashishvaghelaa/aether-gateway-proxy:lite
 
 export AETHER_BASE_URL=http://localhost:8080
-export AETHER_API_KEY=aeth_lite_local_dev_key
+export AETHER_API_KEY=aeth_try_me
 
 (cd examples/integrations/node && npm ci && npm test)
 pip install -r examples/integrations/python/requirements.txt

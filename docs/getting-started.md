@@ -16,7 +16,7 @@ docker run -p 8080:8080 \
   ashishvaghelaa/aether-gateway-proxy:lite
 ```
 
-`:lite` is published with each release (`:edge-lite` tracks trunk). From a checkout, `make lite` (or `docker compose -f docker-compose.lite.yml up --build`) does the same with the key `aeth_lite_local_dev_key`.
+`:lite` is published with each release (`:edge-lite` tracks trunk). From a checkout, `make lite` (or `docker compose -f docker-compose.lite.yml up --build`) does the same, with the same key and data kept in a volume.
 
 ## 2. Send your first request
 
