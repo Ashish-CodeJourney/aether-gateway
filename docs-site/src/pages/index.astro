@@ -30,20 +30,20 @@ const LINKS = {
   conduct: `${BLOB}/CODE_OF_CONDUCT.md`,
 };
 
-const MARQUEE: {label: string; icon?: string; badge?: string; tag?: string}[] = [
-  ...PROVIDERS.map((p) => ('icon' in p ? {label: p.name, icon: p.icon} : {label: p.name, badge: p.badge})),
-  {label: 'Azure OpenAI', badge: 'Az'},
-  {label: 'AWS Bedrock', badge: 'Br'},
-  {label: 'Vertex AI', badge: 'Vx'},
-  {label: 'Mistral', badge: 'Mi'},
-  {label: 'DeepSeek', badge: 'DS'},
-  {label: 'xAI', badge: 'xA'},
-  {label: 'OpenRouter', badge: 'OR'},
-  {label: 'Together', badge: 'To'},
-  {label: 'Cohere', badge: 'Co'},
+const MARQUEE: {label: string; icon?: string; tag?: string}[] = [
+  ...PROVIDERS.map((p) => ('icon' in p ? {label: p.name, icon: p.icon} : {label: p.name})),
+  {label: 'Azure OpenAI'},
+  {label: 'AWS Bedrock'},
+  {label: 'Vertex AI'},
+  {label: 'Mistral'},
+  {label: 'DeepSeek'},
+  {label: 'xAI'},
+  {label: 'OpenRouter'},
+  {label: 'Together'},
+  {label: 'Cohere'},
   {label: 'vLLM', icon: 'vllm', tag: 'OpenAI-compatible'},
   {label: 'Hugging Face TGI', icon: 'huggingface', tag: 'OpenAI-compatible'},
-  {label: 'Any OpenAI-compatible API', badge: '{ }'},
+  {label: 'Any OpenAI-compatible API', tag: 'via base URL'},
 ];
 
 const STATS: {value: number; decimals: number; unit: string; label: string; detail: string}[] = [
@@ -53,37 +53,53 @@ const STATS: {value: number; decimals: number; unit: string; label: string; deta
   {value: 7.23, decimals: 2, unit: 'ms', label: 'Prompt embedding for semantic cache', detail: 'mean, all-MiniLM-L6-v2'},
 ];
 
+const LITE_KEY = 'aeth_try_me';
+const ECHO_BODY = `'{"model":"echo","messages":[{"role":"user","content":"hello"}]}'`;
+const LITE_RUN = `docker run -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=${LITE_KEY} ashishvaghelaa/aether-gateway-proxy:lite`;
+
 const guide = (slug: string): string => `${base}/docs/guides/${slug}/`;
 
-type FeatureGroup = {id: string; title: string; icon: string; lede: string; items: string[]; links: {label: string; href: string}[]};
+type Outcome = {title: string; body: string; icon: string; href: string; label: string};
+
+const OUTCOMES: Outcome[] = [
+  {
+    title: 'Stay up when a provider fails',
+    body: 'Each model name maps to an ordered list of providers. When one errors or slows down, the next one answers, mid-stream cancellation included.',
+    icon: 'route',
+    href: guide('routing'),
+    label: 'Routing and failover',
+  },
+  {
+    title: 'Cut and control spend',
+    body: 'Repeat questions come back from cache for $0, every response carries its cost, and keys and customers get hard budgets.',
+    icon: 'ledger',
+    href: guide('cost'),
+    label: 'Cost control',
+  },
+  {
+    title: 'Govern what reaches providers',
+    body: 'Personal data is masked before it leaves, policy rules block or rewrite requests, and every call is logged for audit.',
+    icon: 'shield',
+    href: guide('security'),
+    label: 'Security',
+  },
+];
+
+type FeatureGroup = {id: string; title: string; icon: string; items: string[]; links: {label: string; href: string}[]};
 
 const FEATURE_GROUPS: FeatureGroup[] = [
   {
     id: 'reliability',
     title: 'Reliability',
     icon: 'route',
-    lede: 'A provider outage should not become your outage.',
-    items: [
-      'Failover along an ordered provider chain per model alias',
-      'Circuit breakers, retries and bulkheads',
-      'SSE streaming; a client disconnect cancels the upstream call',
-      'Graceful stream drain on Kubernetes rolling updates',
-    ],
+    items: ['Provider failover per model', 'Retries and circuit breakers', 'Streaming that survives redeploys'],
     links: [{label: 'Routing', href: guide('routing')}],
   },
   {
     id: 'cost',
     title: 'Cost',
     icon: 'ledger',
-    lede: 'Know what every call costs, and pay for fewer of them.',
-    items: [
-      'Exact, semantic, verified and template-aware caching',
-      'Tiered routing: easy prompts to a cheap model',
-      'Batch API at batch prices, budget reserved up front',
-      'Ed25519-signed cost and savings receipts',
-      'Per-key quotas and per-customer budgets',
-      'Output caps and prompt cleanup',
-    ],
+    items: ['Exact and meaning-based caching', 'Budgets per key and per customer', 'Batch API and signed cost receipts'],
     links: [
       {label: 'Caching', href: guide('caching')},
       {label: 'Cost control', href: guide('cost')},
@@ -91,60 +107,32 @@ const FEATURE_GROUPS: FeatureGroup[] = [
   },
   {
     id: 'security',
-    title: 'Security & governance',
+    title: 'Security',
     icon: 'shield',
-    lede: 'Control what reaches a provider, and keep a record of it.',
-    items: [
-      'Policy rules with a dry-run mode',
-      'Reversible PII redaction, streaming included',
-      'Tool-result prompt-injection screening',
-      'Canary tokens for system prompt leaks',
-      'Per-key IP allowlists and spend-anomaly alerts',
-      'AES-256-GCM encrypted provider credentials',
-      'Hash-chained audit export to S3, GCS, Azure Blob or OTLP',
-    ],
+    items: ['Masks personal data, then restores it', 'Policy rules with a dry-run mode', 'Encrypted provider keys and an audit log'],
     links: [{label: 'Security', href: guide('security')}],
   },
   {
     id: 'agents',
     title: 'Agents & tools',
     icon: 'tool',
-    lede: 'Guard rails for long-running, tool-calling agents.',
-    items: [
-      'MCP gateway with per-key tool grants and audited calls',
-      'Agent sessions with cost, turn and token caps',
-      'Repeated identical tool calls rejected as a loop',
-      'Payload limits for long agent conversations',
-    ],
+    items: ['MCP gateway with per-key tool access', 'Cost and turn limits per agent session', 'Stops agents stuck in a tool loop'],
     links: [{label: 'Agents and MCP', href: guide('agents')}],
   },
   {
     id: 'quality',
     title: 'Quality',
     icon: 'check',
-    lede: 'Change prompts and models with evidence, not hope.',
-    items: [
-      'Versioned prompt registry with aliases',
-      'Evaluation runs that gate alias promotion',
-      'A/B splits between routes or prompt versions',
-      'Shadow traffic with its own budget and judge scoring',
-    ],
+    items: ['Versioned prompts', 'Evaluations before you promote a change', 'A/B and shadow traffic'],
     links: [{label: 'Prompts and evaluations', href: guide('prompts')}],
   },
   {
     id: 'operations',
     title: 'Operations',
     icon: 'chart',
-    lede: 'Run it like any other service you own.',
-    items: [
-      'Prometheus metrics and a Grafana dashboard',
-      'OpenTelemetry GenAI tracing',
-      'Operator console, admin API and the aether CLI',
-      'Hot-reloadable routing; Compose and Kubernetes manifests',
-    ],
+    items: ['Prometheus, Grafana and OpenTelemetry', 'Console, admin API and CLI', 'Docker, Compose and Kubernetes'],
     links: [
       {label: 'Observability', href: guide('observability')},
-      {label: 'Admin API', href: guide('admin-api')},
       {label: 'Deploying', href: guide('deploying')},
     ],
   },
@@ -189,22 +177,24 @@ const FLOW: {title: string; body: string; infra: string}[] = [
   {title: 'Account', body: 'Tokens, cost, cache write and metrics, off the hot path.', infra: 'Prometheus'},
 ];
 
-const COMPARE_COLUMNS = ['Aether Gateway', 'LiteLLM', 'Portkey Gateway', 'Build your own'];
+const COMPARE_COLUMNS = ['Aether Gateway', 'LiteLLM Proxy', 'Portkey Gateway', 'Kong AI Gateway', 'Cloudflare AI Gateway'];
+const ENT = '<span class="tier">Enterprise</span>';
+const CHECK = '<span class="muted-cell">check docs</span>';
 const COMPARE_ROWS: {label: string; cells: string[]}[] = [
-  {label: 'Runtime', cells: ['Java 25 · Spring Boot 4.1 (JVM)', 'Python', 'TypeScript', 'Your stack']},
+  {label: 'Self-hosted', cells: ['Yes: one container, or Compose / Kubernetes', 'Yes', 'Yes', 'Yes', 'No, managed by Cloudflare']},
   {
     label: 'License',
-    cells: ['MIT, no paid edition', 'MIT core, enterprise features licensed separately', 'MIT gateway, managed platform available', 'Yours'],
-  },
-  {
-    label: 'Self-hosting',
-    cells: [
-      'One <code>docker compose</code> stack: gateway, Postgres + pgvector, Redis, Prometheus, Grafana',
-      'Supported',
-      'Supported',
-      'You design, build and operate it',
-    ],
-  },
+    cells: ['MIT, no paid edition', 'Open-source core; enterprise features need a commercial license', 'MIT; some features hosted or enterprise only', 'Kong Gateway is Apache-2.0; many AI plugins are Enterprise', 'Proprietary service']},
+  {label: 'Runtime', cells: ['JVM (Java 25)', 'Python', 'Node.js (TypeScript)', CHECK, 'Cloudflare network']},
+  {label: 'Provider failover', cells: ['Yes', 'Yes', 'Yes', `Yes ${ENT}`, 'Yes']},
+  {label: 'Semantic cache', cells: ['Yes', 'Yes', `Yes, hosted ${ENT}`, `Yes ${ENT}`, 'No, exact match only']},
+  {label: 'Verified semantic cache', cells: ['Yes: a judge model confirms near-matches', CHECK, CHECK, CHECK, CHECK]},
+  {label: 'Spend budgets', cells: ['Per key and per customer', 'Yes; some budget types Enterprise', `Per virtual key ${ENT}`, 'Yes', 'Yes']},
+  {label: 'Signed cost receipts', cells: ['Yes, Ed25519', CHECK, CHECK, CHECK, CHECK]},
+  {label: 'MCP gateway', cells: ['Yes', 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
+  {label: 'PII redaction', cells: ['Yes, reversible', 'Yes (Presidio)', `Yes ${ENT}`, `Yes ${ENT}`, 'Yes (DLP)']},
+  {label: 'Batch API', cells: ['Yes', 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
+  {label: 'Record / replay testing', cells: ['Not yet', CHECK, CHECK, CHECK, CHECK]},
 ];
 ---
 
@@ -332,9 +322,13 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             </a>
           </div>
           <p class="hero-meta reveal">
-            <code class="hero-cmd"><span aria-hidden="true">$ </span>docker compose up -d</code>
-            <span>Java 25 · Spring Boot 4.1 · Docker Compose &amp; Kubernetes</span>
+            <code class="hero-cmd"><span aria-hidden="true">$ </span>{LITE_RUN}</code>
           </p>
+          <p class="hero-lang reveal">
+            Call it from Python, Node, Go, Java or plain <code>curl</code> &ndash; any OpenAI-compatible SDK works over
+            HTTP. The JVM only runs the server.
+          </p>
+          <p class="hero-stack reveal">Server: Java 25 · Spring Boot 4.1 · one container, or Compose &amp; Kubernetes for the full stack</p>
         </div>
         <div class="container hero-flow reveal" id="flow">
           <RequestFlow />
@@ -356,11 +350,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
               <ul class="marquee-track" aria-hidden={copy === 1 ? 'true' : undefined}>
                 {MARQUEE.map((m) => (
                   <li class="marquee-item">
-                    {m.icon ? (
-                      <span class="p-icon" role={copy === 0 ? 'img' : undefined} aria-label={copy === 0 ? `${m.label} logo` : undefined} style={iconStyle(m.icon)} />
-                    ) : (
-                      <span class="p-badge" aria-hidden="true">{m.badge}</span>
-                    )}
+                    {m.icon && <span class="p-icon" aria-hidden="true" style={iconStyle(m.icon)} />}
                     <span>{m.label}</span>
                     {m.tag && <span class="marquee-tag">{m.tag}</span>}
                   </li>
@@ -419,6 +409,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
           <div class="watch-frame reveal">
             <video
               controls
+              muted
               playsinline
               preload="none"
               width="1920"
@@ -430,6 +421,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
               <a href={`${base}/demo/aether-demo.mp4`}>Download the demo video (MP4)</a>
             </video>
           </div>
+          <p class="section-link reveal">
+            <a href={`${base}/demo/aether-demo.mp4`} download>Download the demo video (MP4, 70 s)</a>
+          </p>
         </div>
       </section>
 
@@ -472,21 +466,39 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <p class="eyebrow">Features</p>
             <h2 id="features-title" class="section-title">Everything around the model call.</h2>
             <p class="section-lede">
-              Calling a model is one line. Keeping it reliable, affordable, safe and measurable is the rest &ndash;
-              grouped here by what you need, each linked to its guide.
+              Calling a model is one line. Keeping it up, affordable and under control is the rest. Three things
+              most teams come for, then everything else, each linked to its guide.
             </p>
           </div>
+          <ul class="outcome-grid">
+            {
+              OUTCOMES.map((o, i) => (
+                <li class="outcome reveal" style={`--d:${i * 80}ms`}>
+                  <span class="feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[o.icon]} />
+                  </span>
+                  <h3 class="outcome-title">{o.title}</h3>
+                  <p class="feature-body">{o.body}</p>
+                  <p class="feature-links">
+                    <a href={o.href}>
+                      {o.label} <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </p>
+                </li>
+              ))
+            }
+          </ul>
+          <h3 class="kicker feature-kicker">Everything else, by area</h3>
           <ul class="feature-grid">
             {
               FEATURE_GROUPS.map((g, i) => (
-                <li class="feature reveal" style={`--d:${(i % 3) * 70}ms`} aria-labelledby={`fg-${g.id}`}>
+                <li class="feature feature-compact reveal" style={`--d:${(i % 3) * 70}ms`} aria-labelledby={`fg-${g.id}`}>
                   <div class="feature-head">
-                    <span class="feature-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[g.icon]} />
+                    <span class="feature-icon feature-icon-sm" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[g.icon]} />
                     </span>
-                    <h3 class="feature-title" id={`fg-${g.id}`}>{g.title}</h3>
+                    <h4 class="feature-title" id={`fg-${g.id}`}>{g.title}</h4>
                   </div>
-                  <p class="feature-body">{g.lede}</p>
                   <ul class="feature-list">
                     {g.items.map((item) => <li>{item}</li>)}
                   </ul>
@@ -505,7 +517,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                 <span class="feature-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS.plug} />
                 </span>
-                <h3 class="feature-title" id="fg-providers">Providers</h3>
+                <h4 class="feature-title" id="fg-providers">Providers</h4>
               </div>
               <p class="feature-body">
                 Native adapters for each platform plus OpenAI-compatible presets. Clients call OpenAI Chat Completions, the Responses
@@ -558,8 +570,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <p class="eyebrow">Compare</p>
             <h2 id="compare-title" class="section-title">Where Aether fits.</h2>
             <p class="section-lede">
-              There are good LLM gateways already. Here is an honest look at how Aether differs, so you can pick the
-              right one.
+              There are good LLM gateways already. Here is how they compare on what their own public docs say, so you
+              can pick the right one. <span class="tier">Enterprise</span> marks a paid tier; &ldquo;check docs&rdquo;
+              means we could not confirm it either way.
             </p>
           </div>
           <div class="table-wrap reveal" role="region" aria-labelledby="compare-title" tabindex="0">
@@ -604,8 +617,10 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             </div>
           </div>
           <p class="footnote">
-            Details about other projects are summarised from their public repositories and may change; check their
-            documentation for current status.
+            Summarised from each project&rsquo;s public docs and repositories in December 2026 (<a href="https://docs.litellm.ai/docs/enterprise">LiteLLM</a>,
+            <a href="https://github.com/Portkey-AI/gateway">Portkey</a>, <a href="https://developer.konghq.com/ai-gateway/">Kong</a>,
+            <a href="https://developers.cloudflare.com/ai-gateway/features/">Cloudflare</a>). Products change; check their documentation
+            before you decide.
           </p>
         </div>
       </section>
@@ -617,8 +632,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <div class="final-copy">
               <h2 id="cta-title" class="final-title">Your first request is a minute away.</h2>
               <p class="final-lede">
-                One command brings up the gateway, Postgres + pgvector, Redis, two mock providers for failover demos,
-                Prometheus and Grafana &ndash; seeded and ready.
+                One container, no provider key: the built-in <code>echo</code> model answers in-process. Want Postgres,
+                Redis, Prometheus and Grafana too? The <a href={LINKS.start}>full stack</a> is one
+                <code>docker compose up -d</code> away.
               </p>
               <div class="cta-row">
                 <a class="button button-primary button-lg" href={LINKS.start}>
@@ -627,10 +643,15 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                 <a class="button button-ghost button-lg" href={LINKS.github}>Star on GitHub</a>
               </div>
             </div>
-            <pre class="final-term" aria-label="Quickstart commands"><code><span class="t-dim">$</span> git clone {REPO}.git
-<span class="t-dim">$</span> cd aether-gateway
-<span class="t-dim">$</span> docker compose up -d
-<span class="t-dim"># gateway on :8080 · Grafana on :3000</span></code></pre>
+            <pre class="final-term" aria-label="Quickstart commands" tabindex="0"><code><span class="t-dim">$</span> docker run -p 8080:8080 \
+    -e AETHER_LITE_BOOTSTRAP_API_KEY={LITE_KEY} \
+    ashishvaghelaa/aether-gateway-proxy:lite
+
+<span class="t-dim">$</span> curl -sS -D - localhost:8080/v1/chat/completions \
+    -H "Authorization: Bearer {LITE_KEY}" \
+    -H "Content-Type: application/json" \
+    -d {ECHO_BODY}
+<span class="t-dim"># "Echo: hello" · X-Aether-Cache: MISS, then EXACT_HIT</span></code></pre>
           </div>
         </div>
       </section>
@@ -1329,6 +1350,20 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         font-size: 0.84rem;
         user-select: all;
       }
+      .hero-lang {
+        margin: 1.1rem auto 0;
+        max-width: 38rem;
+        font-size: 0.95rem;
+        color: var(--ink-2);
+      }
+      .hero-stack {
+        margin-top: 0.5rem;
+        font-size: 0.8rem;
+        color: var(--faint);
+      }
+      .hero-meta .hero-cmd {
+        overflow-wrap: anywhere;
+      }
       .hero-cmd span {
         color: var(--faint);
         user-select: none;
@@ -1762,6 +1797,52 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .feature-links a:hover {
         text-decoration: underline;
       }
+      .outcome-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1rem;
+        list-style: none;
+        margin: 0 0 3rem;
+        padding: 0;
+      }
+      @media (max-width: 900px) {
+        .outcome-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .outcome {
+        display: flex;
+        flex-direction: column;
+        padding: 1.8rem 1.6rem;
+        border: 1px solid var(--dk-line-accent, #a5e9f5);
+        border-radius: var(--radius);
+        background: linear-gradient(180deg, var(--surface), var(--tint));
+        box-shadow: var(--shadow-md);
+      }
+      .outcome-title {
+        font-size: 1.25rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        margin-bottom: 0.6rem;
+      }
+      .outcome .feature-body {
+        margin-bottom: 1.1rem;
+      }
+      .feature-kicker {
+        text-align: center;
+        margin-bottom: 1.1rem;
+      }
+      .feature-compact {
+        padding: 1.2rem 1.25rem;
+      }
+      .feature-compact .feature-list {
+        margin: 0.2rem 0 0.9rem;
+      }
+      .feature-icon-sm {
+        width: 2.1rem;
+        height: 2.1rem;
+        border-radius: 10px;
+      }
       .feature-wide {
         grid-column: 1 / -1;
       }
@@ -1885,7 +1966,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .compare {
         width: 100%;
-        min-width: 720px;
+        min-width: 920px;
         border-collapse: collapse;
         font-size: 0.93rem;
       }
@@ -1916,7 +1997,21 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .compare .is-us {
         background: linear-gradient(180deg, var(--dk-sky-wash, rgba(207, 245, 251, 0.45)), var(--dk-peri-wash, rgba(220, 232, 255, 0.35)));
         color: var(--ink);
-        width: 28%;
+        width: 20%;
+      }
+      .compare .tier {
+        display: inline-block;
+        padding: 0.05rem 0.4rem;
+        border-radius: 6px;
+        background: var(--tint-2);
+        color: var(--ink-2);
+        font-size: 0.72rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .compare .muted-cell {
+        color: var(--faint);
+        font-style: italic;
       }
       .compare thead .is-us {
         color: var(--teal);
@@ -2040,8 +2135,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         color: var(--code-text);
         font-size: 0.86rem;
         line-height: 1.85;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
+        white-space: pre;
+        overflow-x: auto;
         box-shadow: var(--shadow-md);
       }
       .t-dim {

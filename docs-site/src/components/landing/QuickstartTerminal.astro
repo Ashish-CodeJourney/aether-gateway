@@ -7,12 +7,12 @@ const CODE_TABS: {id: string; label: string; html: string}[] = [
 
 client = <span class="t-f">OpenAI</span>(
 <mark>    base_url=<span class="t-s">"http://localhost:8080/v1"</span>,</mark>
-<mark>    api_key=<span class="t-s">"your-aether-key"</span>,</mark>
+<mark>    api_key=<span class="t-s">"aeth_try_me"</span>,</mark>
 )
 
 reply = client.chat.completions.<span class="t-f">create</span>(
-    model=<span class="t-s">"mock"</span>,
-    messages=[{<span class="t-s">"role"</span>: <span class="t-s">"user"</span>, <span class="t-s">"content"</span>: <span class="t-s">"What is 2+2?"</span>}],
+    model=<span class="t-s">"echo"</span>,
+    messages=[{<span class="t-s">"role"</span>: <span class="t-s">"user"</span>, <span class="t-s">"content"</span>: <span class="t-s">"hello"</span>}],
 )`,
   },
   {
@@ -22,38 +22,35 @@ reply = client.chat.completions.<span class="t-f">create</span>(
 
 <span class="t-k">const</span> client = <span class="t-k">new</span> <span class="t-f">OpenAI</span>({
 <mark>  baseURL: <span class="t-s">"http://localhost:8080/v1"</span>,</mark>
-<mark>  apiKey: process.env.AETHER_API_KEY,</mark>
+<mark>  apiKey: <span class="t-s">"aeth_try_me"</span>,</mark>
 });
 
 <span class="t-k">const</span> reply = <span class="t-k">await</span> client.chat.completions.<span class="t-f">create</span>({
-  model: <span class="t-s">"mock"</span>,
-  messages: [{ role: <span class="t-s">"user"</span>, content: <span class="t-s">"What is 2+2?"</span> }],
+  model: <span class="t-s">"echo"</span>,
+  messages: [{ role: <span class="t-s">"user"</span>, content: <span class="t-s">"hello"</span> }],
 });`,
   },
   {
     id: 'curl',
     label: 'curl',
     html: `<span class="t-f">curl</span> http://localhost:8080/v1/chat/completions \\
-<mark>  -H <span class="t-s">"Authorization: Bearer $AETHER_API_KEY"</span> \\</mark>
+<mark>  -H <span class="t-s">"Authorization: Bearer aeth_try_me"</span> \\</mark>
   -H <span class="t-s">"Content-Type: application/json"</span> \\
-  -d <span class="t-s">'{"model":"mock","messages":[
-        {"role":"user","content":"What is 2+2?"}]}'</span>`,
+  -d <span class="t-s">'{"model":"echo","messages":[
+        {"role":"user","content":"hello"}]}'</span>`,
   },
 ];
 
-// Service names from docker-compose.yml (project name "aether-gateway").
-const SERVICES = ['postgres', 'redis', 'mock-primary', 'mock-fallback', 'gateway', 'prometheus', 'grafana'];
-
 type Line = {kind: 'cmd'; text: string} | {kind: 'out'; html: string};
 const LINES: Line[] = [
-  {kind: 'cmd', text: 'docker compose up -d'},
-  ...SERVICES.map((s): Line => ({kind: 'out', html: `<span class="t-ok">✔</span> Container aether-gateway-${s}-1 <span class="t-dim">Started</span>`})),
-  {kind: 'cmd', text: `curl -sS -D - localhost:8080/v1/chat/completions -d '{"model":"mock","messages":[{"role":"user","content":"What is 2+2?"}]}'`},
+  {kind: 'cmd', text: 'docker run -d -p 8080:8080 -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_try_me ashishvaghelaa/aether-gateway-proxy:lite'},
+  {kind: 'out', html: '<span class="t-ok">✔</span> Gateway ready on <span class="t-dim">:8080</span> <span class="t-dim">(lite mode, one container)</span>'},
+  {kind: 'cmd', text: `curl -sS -D - localhost:8080/v1/chat/completions -H "Authorization: Bearer aeth_try_me" -H "Content-Type: application/json" -d '{"model":"echo","messages":[{"role":"user","content":"hello"}]}'`},
   {kind: 'out', html: '<span class="t-dim">HTTP/1.1 200 OK</span>'},
   {kind: 'out', html: '<span class="t-h">X-Aether-Cache:</span> <span class="t-v">MISS</span>'},
-  {kind: 'out', html: '<span class="t-h">X-Aether-Cost-USD:</span> <span class="t-v">0.0000195</span>'},
-  {kind: 'out', html: '<span class="t-h">X-Aether-Attempts:</span> <span class="t-v">1</span>'},
-  {kind: 'out', html: '<span class="t-h">X-Aether-Provider:</span> <span class="t-v">mock-primary</span>'},
+  {kind: 'out', html: '<span class="t-h">X-Aether-Cost-USD:</span> <span class="t-v">0.0</span>'},
+  {kind: 'out', html: '<span class="t-h">X-Aether-Provider:</span> <span class="t-v">echo</span>'},
+  {kind: 'out', html: '<span class="t-dim">{"choices":[{"message":{"content":"Echo: hello"}}], ...}</span>'},
 ];
 ---
 
@@ -75,7 +72,7 @@ const LINES: Line[] = [
   <div class="term" data-term>
     <div class="code-bar term-bar">
       <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="term-title">~/aether-gateway</span>
+      <span class="term-title">~</span>
       <button type="button" class="term-replay" data-term-replay>
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5"></path></svg>
         Replay
