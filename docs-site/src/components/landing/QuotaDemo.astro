@@ -75,7 +75,7 @@ const BUDGET = 20000;
   .qu-block {
     padding: 1rem;
     border-radius: 14px;
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
   }
@@ -106,7 +106,7 @@ const BUDGET = 20000;
   .qu-cell {
     height: 2.1rem;
     border-radius: 9px;
-    border: 1.5px dashed #cbd9e7;
+    border: 1.5px dashed var(--dk-line, #cbd9e7);
     background: transparent;
     transition:
       background-color 0.3s ease,
@@ -131,13 +131,13 @@ const BUDGET = 20000;
     animation: shake 0.4s ease;
   }
   .qu-bucket.is-empty .qu-cell {
-    border-color: #f5b4b4;
+    border-color: var(--dk-line-danger, #f5b4b4);
   }
   .qu-budget {
     display: flex;
     height: 12px;
     border-radius: 999px;
-    background: #e2edf7;
+    background: var(--dk-track, #e2edf7);
     overflow: hidden;
   }
   .qu-budget span {

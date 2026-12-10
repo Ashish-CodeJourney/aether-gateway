@@ -3,16 +3,8 @@ import Default from '@astrojs/starlight/components/ThemeProvider.astro';
 ---
 
 {/*
-  Light-first docs: on a visitor's first page view, store "light" so Starlight
-  starts in the light theme instead of following the OS. Any later choice in
-  the theme toggle (light, dark or auto) is respected.
+  No stored choice means Starlight follows prefers-color-scheme, the same rule
+  the homepage uses. A choice made in either theme toggle is stored under
+  `starlight-theme` and carries between the homepage and the docs.
 */}
-<script is:inline>
-  try {
-    if (!localStorage.getItem('aether-theme-init')) {
-      localStorage.setItem('aether-theme-init', '1');
-      if (!localStorage.getItem('starlight-theme')) localStorage.setItem('starlight-theme', 'light');
-    }
-  } catch {}
-</script>
 <Default />

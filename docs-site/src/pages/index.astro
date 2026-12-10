@@ -140,7 +140,23 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="apple-touch-icon" href={`${base}/apple-touch-icon.png`} />
     <meta name="theme-color" content="#FFFFFF" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline>
+      (() => {
+        let stored = null;
+        try {
+          stored = localStorage.getItem('starlight-theme');
+        } catch {}
+        const theme =
+          stored === 'light' || stored === 'dark'
+            ? stored
+            : matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0A101C' : '#FFFFFF');
+      })();
+    </script>
     <meta property="og:title" content={TITLE} />
     <meta property="og:description" content={DESCRIPTION} />
     <meta property="og:type" content="website" />
@@ -167,8 +183,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
 
     <header class="nav">
       <div class="container nav-inner">
-        <a class="brand" href={`${base}/`}>
-          <img src={`${base}/logo.svg`} alt="Aether Gateway home" width="177" height="30" />
+        <a class="brand" href={`${base}/`} aria-label="Aether Gateway home">
+          <img class="logo-light" src={`${base}/logo.svg`} alt="" width="177" height="30" />
+          <img class="logo-dark" src={`${base}/logo-dark.svg`} alt="" width="177" height="30" />
         </a>
         <nav aria-label="Primary">
           <ul class="nav-links">
@@ -184,6 +201,16 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                   ></path></svg
                 >
               </a>
+            </li>
+            <li>
+              <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark theme">
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                  ><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"></path></svg
+                >
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                  ><circle cx="12" cy="12" r="4"></circle><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"></path></svg
+                >
+              </button>
             </li>
             <li><a class="button button-primary button-sm" href={LINKS.start}>Get started</a></li>
           </ul>
@@ -501,8 +528,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <footer class="footer">
       <div class="container footer-grid">
         <div class="footer-brand">
-          <a class="brand" href={`${base}/`}>
-            <img src={`${base}/logo.svg`} alt="Aether Gateway home" width="165" height="28" />
+          <a class="brand" href={`${base}/`} aria-label="Aether Gateway home">
+            <img class="logo-light" src={`${base}/logo.svg`} alt="" width="165" height="28" />
+            <img class="logo-dark" src={`${base}/logo-dark.svg`} alt="" width="165" height="28" />
           </a>
           <p>A free, open-source, self-hosted LLM gateway. Released under the MIT License.</p>
         </div>
@@ -565,6 +593,32 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         }, 0.6);
       });
 
+      const THEME_KEY = 'starlight-theme';
+      const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      const themeToggle = document.querySelector<HTMLButtonElement>('[data-theme-toggle]');
+      const applyTheme = (theme: 'light' | 'dark') => {
+        document.documentElement.dataset.theme = theme;
+        themeMeta?.setAttribute('content', theme === 'dark' ? '#0A101C' : '#FFFFFF');
+        themeToggle?.setAttribute('aria-label', theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+      };
+      const currentTheme = (): 'light' | 'dark' => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+      applyTheme(currentTheme());
+      themeToggle?.addEventListener('click', () => {
+        const next = currentTheme() === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        try {
+          localStorage.setItem(THEME_KEY, next);
+        } catch {}
+      });
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+        let stored: string | null = null;
+        try {
+          stored = localStorage.getItem(THEME_KEY);
+        } catch {}
+        if (stored === 'light' || stored === 'dark') return;
+        applyTheme(e.matches ? 'dark' : 'light');
+      });
+
       const marquee = document.querySelector<HTMLElement>('[data-marquee]');
       const toggle = document.querySelector<HTMLButtonElement>('[data-marquee-toggle]');
       if (marquee && toggle) {
@@ -619,7 +673,78 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         --code-dim: #94a3b8;
         --code-border: #1e293b;
 
+        --surface: #ffffff;
+        --glass: rgba(255, 255, 255, 0.8);
+
         --radius: 16px;
+      }
+
+      /* Dark theme: same structure, slate surfaces, cyan accents. Text pairs stay >= 4.5:1 on --bg and --surface. */
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+
+        --bg: #0a101c;
+        --tint: #0d1524;
+        --tint-2: #13203a;
+        --sky: #0d3a4a;
+        --periwinkle: #172a55;
+        --cyan: #22d3ee;
+        --cyan-500: #22d3ee;
+        --teal: #67e8f9;
+        --teal-800: #a5f3fc;
+        --blue: #60a5fa;
+        --ink: #e8eef7;
+        --ink-2: #cbd5e1;
+        --muted: #a3b1c6;
+        --faint: #8b9ab0;
+        --border: #1f2b40;
+        --border-strong: #2c3b55;
+        --ok: #34d399;
+        --ok-soft: #0f2a24;
+        --danger: #f87171;
+        --danger-soft: #2f161b;
+        --warn: #fbbf24;
+        --warn-soft: #2d2412;
+
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+        --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 32px -14px rgba(34, 211, 238, 0.22);
+        --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.4), 0 30px 70px -28px rgba(37, 99, 235, 0.35), 0 18px 40px -24px rgba(6, 182, 212, 0.25);
+
+        --code-bg: #070c16;
+        --code-bar: #0d1524;
+        --code-border: #24324a;
+
+        --surface: #111a2b;
+        --glass: rgba(13, 21, 36, 0.8);
+
+        --dk-line: #2a3a54;
+        --dk-line-accent: #1f6276;
+        --dk-line-ok: #1d5a45;
+        --dk-line-danger: #6b2a2f;
+        --dk-line-warn: #5c4a1a;
+        --dk-track: #243249;
+        --dk-danger-fill: #3a1d22;
+        --dk-dash: #2b6475;
+        --dk-sky-wash: rgba(13, 58, 74, 0.35);
+        --dk-peri-wash: rgba(23, 42, 85, 0.35);
+        --dk-ok-wash: linear-gradient(135deg, #0f2a24, #0f2230);
+        --dk-accent-wash: linear-gradient(135deg, #0f2230, #141e3a);
+        --dk-danger-wash: repeating-linear-gradient(135deg, #2a1518 0 8px, #321a1e 8px 16px);
+      }
+      :root[data-theme='dark'] .grad-text {
+        background-image: linear-gradient(100deg, #22d3ee 0%, #67e8f9 35%, #93c5fd 75%, #22d3ee 100%);
+      }
+      :root[data-theme='dark'] .blob {
+        opacity: 0.7;
+      }
+      .brand img.logo-dark {
+        display: none;
+      }
+      :root[data-theme='dark'] .brand img.logo-light {
+        display: none;
+      }
+      :root[data-theme='dark'] .brand img.logo-dark {
+        display: block;
       }
 
       *,
@@ -665,7 +790,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.1em 0.38em;
         border-radius: 6px;
         background: var(--tint-2);
-        border: 1px solid #dbe9f7;
+        border: 1px solid var(--dk-line, #dbe9f7);
         color: var(--ink);
       }
       :focus-visible {
@@ -757,7 +882,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         box-shadow: 0 12px 28px -10px rgba(37, 99, 235, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.18);
       }
       .button-ghost {
-        background: rgba(255, 255, 255, 0.85);
+        background: var(--glass);
         border-color: var(--border-strong);
         color: var(--ink);
         box-shadow: var(--shadow-sm);
@@ -788,7 +913,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.42rem 0.8rem;
         border-radius: 999px;
         border: 1px solid var(--border-strong);
-        background: #ffffff;
+        background: var(--surface);
         color: var(--ink-2);
         font: 600 0.82rem/1.2 var(--font-body);
         cursor: pointer;
@@ -831,7 +956,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.18rem 0.55rem;
         border-radius: 999px;
         background: var(--tint-2);
-        border: 1px dashed #b9d3ea;
+        border: 1px dashed var(--dk-line, #b9d3ea);
         color: var(--teal-800);
         font-size: 0.72rem;
         font-weight: 600;
@@ -843,10 +968,10 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         position: sticky;
         top: 0;
         z-index: 50;
-        background: rgba(255, 255, 255, 0.78);
+        background: var(--glass);
         backdrop-filter: saturate(1.5) blur(12px);
         -webkit-backdrop-filter: saturate(1.5) blur(12px);
-        border-bottom: 1px solid rgba(227, 235, 244, 0.9);
+        border-bottom: 1px solid var(--dk-line, rgba(227, 235, 244, 0.9));
       }
       .nav-inner {
         display: flex;
@@ -885,6 +1010,32 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .nav-icon {
         display: inline-flex;
       }
+      .theme-toggle {
+        display: inline-grid;
+        place-items: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        padding: 0;
+        border-radius: 9px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--ink-2);
+        cursor: pointer;
+        transition:
+          border-color 0.15s ease,
+          color 0.15s ease;
+      }
+      .theme-toggle:hover {
+        border-color: var(--cyan-500);
+        color: var(--teal);
+      }
+      .theme-icon-sun,
+      :root[data-theme='dark'] .theme-icon-moon {
+        display: none;
+      }
+      :root[data-theme='dark'] .theme-icon-sun {
+        display: block;
+      }
       @media (max-width: 900px) {
         .nav-hide-md {
           display: none;
@@ -908,7 +1059,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 5rem 0 4.5rem;
         overflow: hidden;
         isolation: isolate;
-        background: linear-gradient(180deg, #f5fbff 0%, #ffffff 70%);
+        background: linear-gradient(180deg, var(--tint) 0%, var(--bg) 70%);
       }
       .hero-bg,
       .final-bg {
@@ -930,7 +1081,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 30rem;
         left: -12rem;
         top: -10rem;
-        background: radial-gradient(closest-side, #cff5fb, rgba(207, 245, 251, 0));
+        background: radial-gradient(closest-side, var(--sky), transparent);
         animation: drift-a 22s ease-in-out infinite alternate;
       }
       .hero .blob-2 {
@@ -938,7 +1089,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 32rem;
         right: -14rem;
         top: -6rem;
-        background: radial-gradient(closest-side, #dce8ff, rgba(220, 232, 255, 0));
+        background: radial-gradient(closest-side, var(--periwinkle), transparent);
         animation: drift-b 26s ease-in-out infinite alternate;
       }
       .hero .blob-3 {
@@ -987,7 +1138,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.3rem 0.85rem 0.3rem 0.3rem;
         border-radius: 999px;
         border: 1px solid var(--border-strong);
-        background: rgba(255, 255, 255, 0.8);
+        background: var(--glass);
         color: var(--ink-2);
         font-size: 0.86rem;
         font-weight: 500;
@@ -1005,7 +1156,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .pill-tag {
         padding: 0.12rem 0.5rem;
         border-radius: 999px;
-        background: linear-gradient(120deg, #cff5fb, #dce8ff);
+        background: linear-gradient(120deg, var(--sky), var(--periwinkle));
         color: var(--teal-800);
         font-weight: 700;
         font-size: 0.74rem;
@@ -1060,7 +1211,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .hero-meta .hero-cmd {
         padding: 0.35rem 0.7rem;
         border-radius: 8px;
-        background: #ffffff;
+        background: var(--surface);
         border: 1px solid var(--border-strong);
         color: var(--ink);
         font-size: 0.84rem;
@@ -1124,7 +1275,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .providers {
         padding: 2.5rem 0 1.75rem;
         border-block: 1px solid var(--border);
-        background: #ffffff;
+        background: var(--surface);
       }
       .providers-head {
         display: flex;
@@ -1178,7 +1329,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 0.7rem 1.1rem;
         border-radius: 999px;
         border: 1px solid var(--border);
-        background: linear-gradient(180deg, #ffffff, var(--tint));
+        background: linear-gradient(180deg, var(--surface), var(--tint));
         font-family: var(--font-display);
         font-weight: 600;
         font-size: 1rem;
@@ -1225,8 +1376,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .section-tint {
         background:
-          radial-gradient(50rem 24rem at 10% 0%, rgba(207, 245, 251, 0.45), transparent 70%),
-          radial-gradient(50rem 24rem at 90% 100%, rgba(220, 232, 255, 0.5), transparent 70%),
+          radial-gradient(50rem 24rem at 10% 0%, var(--dk-sky-wash, rgba(207, 245, 251, 0.45)), transparent 70%),
+          radial-gradient(50rem 24rem at 90% 100%, var(--dk-peri-wash, rgba(220, 232, 255, 0.5)), transparent 70%),
           var(--tint);
         border-block: 1px solid var(--border);
       }
@@ -1240,7 +1391,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         margin: 0 auto;
         border-radius: 18px;
         overflow: hidden;
-        border: 1px solid #e3ebf4;
+        border: 1px solid var(--dk-line, #e3ebf4);
         background: #0b1220;
         box-shadow: 0 30px 60px -30px rgba(14, 116, 144, 0.35), 0 12px 24px -12px rgba(15, 23, 42, 0.18);
         aspect-ratio: 16 / 9;
@@ -1270,7 +1421,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         margin-bottom: 0.85rem;
         padding: 0.2rem 0.6rem;
         border-radius: 999px;
-        background: rgba(207, 245, 251, 0.6);
+        background: var(--dk-sky-wash, rgba(207, 245, 251, 0.6));
       }
       .section-title {
         font-size: clamp(1.9rem, 4vw, 2.85rem);
@@ -1310,7 +1461,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 1.75rem 1.5rem 1.6rem;
         border-radius: var(--radius);
         border: 1px solid var(--border);
-        background: linear-gradient(180deg, #ffffff, var(--tint));
+        background: linear-gradient(180deg, var(--surface), var(--tint));
         box-shadow: var(--shadow-sm);
         overflow: hidden;
         transition:
@@ -1402,7 +1553,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 1.6rem 1.5rem;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        background: #ffffff;
+        background: var(--surface);
         box-shadow: var(--shadow-sm);
       }
       .js .feature.reveal,
@@ -1416,7 +1567,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .feature:hover,
       .js .feature.reveal.is-in:hover {
         transform: translateY(-4px);
-        border-color: #a5e9f5;
+        border-color: var(--dk-line-accent, #a5e9f5);
         box-shadow: var(--shadow-md);
       }
       .feature-icon {
@@ -1425,7 +1576,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         width: 2.75rem;
         height: 2.75rem;
         border-radius: 12px;
-        background: linear-gradient(135deg, #cff5fb, #dce8ff);
+        background: linear-gradient(135deg, var(--sky), var(--periwinkle));
         color: var(--teal-800);
         margin-bottom: 1.1rem;
         transition: transform 0.25s ease;
@@ -1481,14 +1632,14 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         width: 3.1rem;
         height: 3.1rem;
         border-radius: 50%;
-        background: #ffffff;
-        border: 2px solid #a5e9f5;
+        background: var(--surface);
+        border: 2px solid var(--dk-line-accent, #a5e9f5);
         color: var(--teal);
         font-family: var(--font-mono);
         font-size: 0.86rem;
         font-weight: 600;
         margin-bottom: 1rem;
-        box-shadow: 0 0 0 6px #ffffff;
+        box-shadow: 0 0 0 6px var(--surface);
       }
       .pipe-step:nth-child(3) .pipe-num {
         border-color: #34d399;
@@ -1545,7 +1696,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         overflow-x: auto;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        background: #ffffff;
+        background: var(--surface);
         box-shadow: var(--shadow-sm);
       }
       .compare {
@@ -1579,7 +1730,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         color: var(--muted);
       }
       .compare .is-us {
-        background: linear-gradient(180deg, rgba(207, 245, 251, 0.45), rgba(220, 232, 255, 0.35));
+        background: linear-gradient(180deg, var(--dk-sky-wash, rgba(207, 245, 251, 0.45)), var(--dk-peri-wash, rgba(220, 232, 255, 0.35)));
         color: var(--ink);
         width: 28%;
       }
@@ -1601,7 +1752,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         padding: 1.5rem;
         border-radius: var(--radius);
         border: 1px solid var(--border);
-        background: #ffffff;
+        background: var(--surface);
         box-shadow: var(--shadow-sm);
       }
       .fit h3 {
@@ -1664,8 +1815,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         align-items: center;
         padding: 3.5rem;
         border-radius: 28px;
-        border: 1px solid #cfe6f3;
-        background: linear-gradient(135deg, #f0fbfe 0%, #eef4ff 100%);
+        border: 1px solid var(--dk-line, #cfe6f3);
+        background: var(--dk-accent-wash, linear-gradient(135deg, #f0fbfe 0%, #eef4ff 100%));
         box-shadow: var(--shadow-lg);
       }
       .final .blob-1 {
@@ -1673,7 +1824,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 22rem;
         left: -8rem;
         bottom: -10rem;
-        background: radial-gradient(closest-side, #b9f0f8, rgba(185, 240, 248, 0));
+        background: radial-gradient(closest-side, var(--sky), transparent);
         animation: drift-a 20s ease-in-out infinite alternate;
       }
       .final .blob-2 {
@@ -1681,7 +1832,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         height: 22rem;
         right: -8rem;
         top: -10rem;
-        background: radial-gradient(closest-side, #d3e1ff, rgba(211, 225, 255, 0));
+        background: radial-gradient(closest-side, var(--periwinkle), transparent);
         animation: drift-b 24s ease-in-out infinite alternate;
       }
       .final-title {
