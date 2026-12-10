@@ -163,7 +163,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **Spring Boot starter.** Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`; see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
 
   ```kotlin
-  implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.5.0")
+  implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")
   ```
 - **MCP gateway.** Register remote MCP servers once; clients reach them through `/mcp/{server}` with their Aether key, with per-key tool grants, credentials kept out of clients, and every tool call audited. See [MCP gateway](docs/usage.md#mcp-gateway).
 - **Batch API.** OpenAI's file and batch endpoints and Anthropic's Message Batches endpoints for offline work at batch prices, on every provider with a batch API (OpenAI-compatible, Anthropic, Gemini, Vertex, Bedrock), with the budget reserved up front, settled when the batch ends, and the same keys, request log and admin view. See [Batch API](docs/usage.md#batch-api).
