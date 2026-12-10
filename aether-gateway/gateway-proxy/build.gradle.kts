@@ -41,7 +41,7 @@ dependencies {
 
 tasks.test {
     inputs.files(
-        rootProject.file("../docs/usage.md"),
+        rootProject.file("../docs/guides/observability.md"),
         rootProject.file("../docs/configuration.md"),
         rootProject.file("../docs-site/astro.config.mjs"),
     )
