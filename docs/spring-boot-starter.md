@@ -14,7 +14,7 @@ Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.5.0")
+    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")
 }
 ```
 
@@ -24,7 +24,7 @@ Maven:
 <dependency>
     <groupId>io.github.ashish-codejourney</groupId>
     <artifactId>aether-spring-boot-starter</artifactId>
-    <version>1.5.0</version>
+    <version>1.6.0</version>
 </dependency>
 ```
 
