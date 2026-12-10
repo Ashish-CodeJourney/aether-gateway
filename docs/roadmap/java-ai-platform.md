@@ -2,7 +2,8 @@
 title: "Java AI platform roadmap and Phase 0 baseline"
 ---
 
-Status: Phase 0 (audit and baseline), 2026-12-10, against `trunk` at `ad05fed2`.
+Status: Phase 0 (audit and baseline), 2026-12-10, against `trunk` at `4a51db87`
+(baseline build run at `ad05fed2`; the commits since then touch docs only). Owner decisions in section 11.
 Direction: make Aether the production infrastructure for Java AI applications,
 with **Aether TestKit** (deterministic testing for AI apps in Java) as the flagship.
 This document is an audit plus a plan. It changes no code.
@@ -147,7 +148,7 @@ Existing test helpers that seed TestKit:
 - `AetherProperties` has no `@Validated` constraints; bad values fail late.
 - `ProviderAdapters` reads `System.getenv()` and `user.home` directly: a seam TestKit must bypass for hermetic tests.
 - Local `integrationTest` for cache and bench need the ONNX model download (offline machines fail).
-- Java 25-only toolchain limits adoption (most enterprise Java apps run 17/21).
+- Java 25-only toolchain limits adoption (most enterprise Java apps run 17/21); decided fix: Phase 1.2.
 
 ## 7. Compatibility risks
 
@@ -252,8 +253,8 @@ providers hit, cassette hits/misses, simulated failures, token and cost totals.
 
 ## 10. Phased plan
 
-Phases: 0 audit (this) · 1 Spring Boot experience · 2 TestKit · 3 observability ·
-4 governance · 5 model migration · 6 release readiness. Every PR: TDD, existing suites green,
+Phases: 0 audit (this) · 1 Spring Boot experience · 2 TestKit (then `aether-spring-ai`) ·
+2P pipeline extraction · 3 observability · 4 governance · 5 model migration · 6 release readiness. Every PR: TDD, existing suites green,
 no public API removals, `./gradlew build` and `acceptanceTestLite` pass.
 
 ### Phase 1 — Spring Boot experience
@@ -261,19 +262,19 @@ no public API removals, `./gradlew build` and `acceptanceTestLite` pass.
 | # | PR | Module | API sketch | Compat / security | Tests |
 |---|---|---|---|---|---|
 | 1.1 | Provider adapter SPI; single built-in factory shared by starter and proxy | router, starter, proxy | `ProviderAdapterFactory` interface; `BuiltInProviderAdapters` | removes duplicated switch; same types and names | parity test: every type in old switches resolves identically; proxy + starter tests |
-| 1.2 | Validated starter properties + config metadata | starter | `@Validated` on `AetherProperties`; `spring-boot-configuration-processor` | new failures only for already-invalid values; master key stays out of `toString` | context-runner tests for each invalid value |
-| 1.3 | Configurable resilience | starter | `aether.resilience.max-retries-per-provider`, `attempt-timeout` (defaults = current constants) | defaults unchanged | context-runner + failover sample |
-| 1.4 | Actuator health/info | starter | `AetherHealthIndicator` (breaker states, route load) `@ConditionalOnClass(HealthIndicator)` | Actuator stays optional; no secrets in details | context runner with/without actuator |
-| 1.5 | In-process metrics | starter, observability | Micrometer `gen_ai.client.*` via `ProviderAttemptObserver` when `MeterRegistry` present | bounded tags (provider, model, outcome) | `SimpleMeterRegistry` assertions |
-| 1.6 | Composed use case (cache + quota + cost around the router) | router, starter | `AetherClient` facade: `chat(...)`, `stream(...)`, opt-in per property | off by default to keep 1.6 behaviour | unit + sample app |
-| 1.7 | Optional Redis/JDBC adapters | starter | `@ConditionalOnBean(RedisConnectionFactory)` etc. | must keep excludes; ADR on starter persistence | Testcontainers IT |
-| 1.8 | (owner decision) `aether-spring-ai` module | new | `AetherChatModel implements ChatModel` | supersedes ADR-007; separate artifact so starter stays Spring-AI-free | contract tests vs Spring AI TCK-style tests |
+| 1.2 | Java 21 bytecode for client libraries | build (starter, core, router, providers, cache, quota, observability, sqlite; later testkit, spring-ai) | `options.release = 21` for published modules; server modules stay on 25 | consumers on Java 21+; any Java 22+ API or preview use in published modules must move behind the server side or be replaced (ADR-008) | CI task reads every published jar and fails unless all classes are major version 65; starter sample test on a JDK 21 toolchain |
+| 1.3 | Validated starter properties + config metadata | starter | `@Validated` on `AetherProperties`; `spring-boot-configuration-processor` | new failures only for already-invalid values; master key stays out of `toString` | context-runner tests for each invalid value |
+| 1.4 | Configurable resilience | starter | `aether.resilience.max-retries-per-provider`, `attempt-timeout` (defaults = current constants) | defaults unchanged | context-runner + failover sample |
+| 1.5 | Actuator health/info | starter | `AetherHealthIndicator` (breaker states, route load) `@ConditionalOnClass(HealthIndicator)` | Actuator stays optional; no secrets in details | context runner with/without actuator |
+| 1.6 | In-process metrics | starter, observability | Micrometer `gen_ai.client.*` via `ProviderAttemptObserver` when `MeterRegistry` present | bounded tags (provider, model, outcome) | `SimpleMeterRegistry` assertions |
+| 1.7 | Composed use case (cache + quota + cost around the router) | router, starter | `AetherClient` facade: `chat(...)`, `stream(...)`, opt-in per property | off by default to keep starter 1.6.0 behaviour; stages added in Phase 2P | unit + sample app |
+| 1.8 | Optional Redis/JDBC adapters | starter | `@ConditionalOnBean(RedisConnectionFactory)` etc. | must keep excludes; ADR on starter persistence | Testcontainers IT |
 
 ### Phase 2 — TestKit
 
 | # | PR | Module | API sketch | Compat / security | Tests |
 |---|---|---|---|---|---|
-| 2.1 | ADR + module skeleton, ArchUnit rule "starter/proxy never depend on testkit", POM check | `aether-testkit` | empty public package `io.aether.testkit` (name TBD) | published only after 2.5 | ArchUnit, build check |
+| 2.1 | ADR + module skeleton, ArchUnit rule "starter/proxy never depend on testkit", POM check | `aether-testkit` | package `com.aether.gateway.testkit` (root to confirm in the ADR); core ports declared stable API in the same ADR | published only after 2.5; `--release 21` | ArchUnit, build check |
 | 2.2 | `MockLlm` scripted adapter: replies, usage, tool calls | testkit | `MockLlm`, `RequestMatchers`, `Reply` | none | unit through `ProviderAdapter` |
 | 2.3 | Failure + latency + streaming simulation (429/500/503/timeout/malformed/partial stream) with virtual clock | testkit | `Failure.*`, `Streaming.*` | reuse `MockFailure` vocabulary | `ResilientRouter` failover/breaker tests using `MockLlm` |
 | 2.4 | In-process harness: router + registries + quota from `routing.yaml` | testkit | `AetherHarness.fromRouting("routing.yaml").provider("primary", llm)` | via 1.1 SPI | circuit-open, budget-exhausted scenarios |
@@ -284,17 +285,54 @@ no public API removals, `./gradlew build` and `acceptanceTestLite` pass.
 | 2.9 | Record/replay modes + `@AetherReplay` | testkit | `mode = REPLAY|RECORD|RECORD_MISSING`, system property override | default never calls network | replay test without network (assert no sockets) |
 | 2.10 | Spring integration `@AetherTest` slice | `aether-testkit-spring` | swaps starter adapters | test scope only | sample app test |
 | 2.11 | Test report (JSON + Markdown) | testkit | `TestExecutionListener` | — | report snapshot test |
-| 2.12 | Docs, sample project, publish | docs, build | add to `publishedModules` | first release behind version bump | docs build |
+| 2.12 | Docs, sample project, publish | docs, build | add to `publishedModules` | version in lockstep with the starter | docs build |
+| 2.13 | ADR superseding ADR-007 (Spring AI chat scope) | docs/adr | decision record; `StarterArchitectureTest` keeps the starter Spring-AI-free | ADR-007 marked superseded | — |
+| 2.14 | `aether-spring-ai` optional artifact | new `aether-spring-ai` | `AetherChatModel implements ChatModel` (+ streaming), auto-config when Spring AI present | separate artifact, `--release 21`; document fields Spring AI cannot carry | contract tests driven by TestKit `MockLlm` |
+
+TestKit v1 is in-process only: no mode against a running gateway (HTTP/mock-provider) in v1.
+
+### Phase 2P — request-pipeline extraction
+
+Goal: move pipeline stages out of `ChatCompletionController` into reusable domain services
+(core ports + router/module implementations) so the starter and `AetherClient` can compose them.
+Rules for every PR: one stage per PR; characterisation tests pinned through the proxy HTTP
+surface (and acceptance suite) before the move; proxy behaviour and responses unchanged;
+no new public starter wiring until the stage is extracted.
+
+| # | PR | Module | API sketch | Notes | Tests |
+|---|---|---|---|---|---|
+| P.0 | Characterisation suite for the chat pipeline order and error envelopes | proxy tests | — | locks current behaviour (incl. streaming) | MockMvc/WebTestClient + `acceptanceTestLite` |
+| P.1 | Pipeline stage contract | core | `PipelineStage` / `RequestContext` (immutable) | no behaviour change | unit |
+| P.2 | Request admission + payload limits | core/router | `AdmissionStage` | | characterisation green |
+| P.3 | Policies (ADR-016) | router | `PolicyStage` | | characterisation green |
+| P.4 | PII redaction/restoration (ADR-012) | core/router | `PiiStage` | reversible mapping stays request-scoped | characterisation green |
+| P.5 | Injection screening + canaries | router | `ScreeningStage` | | characterisation green |
+| P.6 | Quota/budget reservation + settlement (ADR-006/021) | router + quota | `QuotaStage` | fail-closed preserved (ADR-005) | characterisation + quota ITs |
+| P.7 | Cache lookup/store (ADR-030/031) | router + cache | `CacheStage` | fail-open preserved | characterisation + cache tests |
+| P.8 | Receipts (ADR-019) and request log | router + observability | `ReceiptStage` | | characterisation green |
+| P.9 | Starter composition | starter | `AetherClient` gains opt-in stages | off by default | context-runner + TestKit scenarios |
+
+Phase 2P runs after TestKit core (2.1-2.9), which gives the extracted stages a fast in-process
+test harness, and must finish before Phase 4 (governance builds on the policy stage).
 
 Phases 3-6 to be broken down after Phase 2 lands; their scope is in section 8.
 
-## 11. Decisions for the owner
+## 11. Decisions (2026-12-10)
 
-1. Artifact names: `aether-testkit` + `aether-testkit-spring`? Java package root (`com.aether.gateway.testkit` vs `io.github...`)?
-2. TestKit scope: in-process only (recommended for v1), or also a mode against a running gateway (HTTP, using mock-provider)?
-3. Spring AI: supersede ADR-007 with a separate `aether-spring-ai` module? Which Spring AI versions (2.0.x only)?
-4. Java baseline: keep 25-only or publish TestKit/starter with `--release 21` (or 17) for adoption?
-5. Should core ports (`ProviderAdapter`, request/response records) become a declared stable API, given TestKit exposes them?
-6. Should the composed in-process pipeline (1.6) include PII/policy, i.e. move pipeline stages out of `ChatCompletionController` into router use cases?
-7. Cassette format: JSON (recommended) or YAML; one file per test or per class?
-8. Versioning: TestKit in lockstep with the starter (1.7.0) or independent?
+Decided by the owner; the plan above reflects them.
+
+1. **TestKit scope**: v1 is in-process only. No remote-gateway mode in v1.
+2. **Java baseline**: client libraries (starter, `aether-testkit`, `aether-testkit-spring`,
+   `aether-spring-ai` and the published modules they depend on) compile with `--release 21`; the
+   gateway server stays on Java 25. Increment 1.2, with a CI check that published jars are
+   class-file version 65.
+3. **Spring AI**: a new ADR supersedes ADR-007; a separate optional `aether-spring-ai`
+   artifact ships after TestKit core (2.13, 2.14). The starter stays Spring-AI-free.
+4. **Pipeline**: request-pipeline stages are extracted from `ChatCompletionController` into
+   reusable domain services, one stage per PR, behind characterisation tests, proxy behaviour
+   unchanged (Phase 2P, before Phase 4).
+5. **Artifacts**: `aether-testkit` and `aether-testkit-spring`.
+6. **Cassettes**: JSON, one file per test.
+7. **Versioning**: TestKit versions move in lockstep with the starter.
+8. **Stable API**: core ports (`ProviderAdapter`, request/response records) are declared a
+   stable API once TestKit depends on them (recorded in the 2.1 ADR).
