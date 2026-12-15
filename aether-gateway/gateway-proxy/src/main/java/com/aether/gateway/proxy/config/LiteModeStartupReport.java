@@ -6,6 +6,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 
+import java.io.PrintStream;
 import java.util.Map;
 
 /**
@@ -28,9 +29,17 @@ public class LiteModeStartupReport {
 
     @EventListener(ApplicationReadyEvent.class)
     public void report() {
+        report(System.out);
+    }
+
+    void report(PrintStream out) {
         log.warn(unsupportedFeaturesWarning(processEnvironment, environment.getProperty(LiteDataDirCondition.PROPERTY, "")));
         if (environment.getProperty(LiteAdminKeyEnvironmentPostProcessor.GENERATED_MARKER, Boolean.class, false)) {
-            log.warn(generatedAdminKeyAnnouncement(environment.getProperty("aether.admin.api-key")));
+            log.warn(generatedAdminKeyAnnouncement());
+            String generatedAdminKey = environment.getProperty("aether.admin.api-key");
+            if (generatedAdminKey != null && !generatedAdminKey.isBlank()) {
+                out.println(generatedAdminKeyLine(generatedAdminKey));
+            }
         }
     }
 
@@ -70,8 +79,15 @@ public class LiteModeStartupReport {
                 (5) migrating lite data to full mode.""".formatted(dataDir);
     }
 
-    static String generatedAdminKeyAnnouncement(String adminKey) {
-        return "No AETHER_ADMIN_API_KEY was set, so this run generated an admin key (shown once, valid until restart): "
-                + adminKey + " - set AETHER_ADMIN_API_KEY to choose a stable one.";
+    static String generatedAdminKeyAnnouncement() {
+        return "No AETHER_ADMIN_API_KEY was set, so this run generated an admin key. "
+                + "It is printed once below, on the unscrubbed \"AETHER ADMIN KEY\" line (valid until restart); "
+                + "set AETHER_ADMIN_API_KEY to choose a stable one.";
+    }
+
+    /** The one startup line that carries the generated key verbatim; the log scrubber never sees it. */
+    static String generatedAdminKeyLine(String adminKey) {
+        return "AETHER ADMIN KEY: " + adminKey
+                + " - generated for this run because AETHER_ADMIN_API_KEY was not set; valid until restart.";
     }
 }

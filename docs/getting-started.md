@@ -82,7 +82,7 @@ docker run -p 8080:8080 \
   ashishvaghelaa/aether-gateway-proxy:lite
 ```
 
-Set `AETHER_ADMIN_API_KEY` yourself: without it, lite mode generates an admin key for that run only, and the startup log line that announces it has the key itself masked by the gateway's secret scrubbing.
+Set `AETHER_ADMIN_API_KEY` yourself to keep one key across restarts. Without it, lite mode generates an admin key for that run only and prints it once at startup, on the `AETHER ADMIN KEY: ...` line, which is written straight to stdout and is not scrubbed, so you can copy it from the container logs.
 
 `"model":"fast"` now goes to Groq. After editing `routing.yaml`, reload it without a restart:
 

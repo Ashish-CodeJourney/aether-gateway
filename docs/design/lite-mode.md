@@ -113,7 +113,7 @@ created through the admin API survive restarts too):
 | Variable | Effect |
 |---|---|
 | `AETHER_LITE_BOOTSTRAP_API_KEY` | Registered as a working gateway API key at every start, with no limits. Use it to call `/v1/*` without creating a key first. |
-| `AETHER_ADMIN_API_KEY` | The admin key, as in full mode. **If it is not set, lite mode generates one for that run.** A WARN line containing `generated an admin key` announces it, but the log secret scrubber masks the key itself as `[REDACTED]`, so in practice set it yourself. Set it to keep the same key across restarts. |
+| `AETHER_ADMIN_API_KEY` | The admin key, as in full mode. **If it is not set, lite mode generates one for that run.** A WARN line containing `generated an admin key` announces it, and the key itself is printed once on the `AETHER ADMIN KEY: ...` line right after it. That one line is written straight to stdout, so the log secret scrubber leaves it alone; every other line, including anything that logs the key by mistake, is still redacted. Set the variable to keep the same key across restarts. |
 | `AETHER_LITE_DATA_DIR` | Unset or empty: every store in memory. A directory: durable lite mode (created if missing). |
 
 Anonymous access stays off by default, exactly as in full mode.

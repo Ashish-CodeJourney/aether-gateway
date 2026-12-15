@@ -3,6 +3,7 @@ package com.aether.gateway.proxy.logging;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.joran.JoranConfigurator;
+import com.aether.gateway.core.domain.credentials.SecretScrubber;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -27,6 +28,7 @@ class SecretScrubbingLogTest {
             Logger logger = context.getLogger("test");
             logger.warn("calling upstream with key {}", "sk-proj-abcdefghijklmnopqrstuvwxyz012345",
                     new IllegalStateException("401 for Bearer abcdefghijklmnop0123456789"));
+            logger.warn("logging an admin key by mistake {}", "aeth_admin_abcdefghijklmnop0123456789");
             context.stop();
         } finally {
             System.setOut(original);
@@ -37,6 +39,8 @@ class SecretScrubbingLogTest {
                 .contains("calling upstream with key [REDACTED]")
                 .contains("401 for Bearer [REDACTED]")
                 .doesNotContain("sk-proj-abcdefghijklmnopqrstuvwxyz012345")
-                .doesNotContain("abcdefghijklmnop0123456789");
+                .doesNotContain("abcdefghijklmnop0123456789")
+                .contains("logging an admin key by mistake " + SecretScrubber.REDACTED)
+                .doesNotContain("aeth_admin_abcdefghijklmnop0123456789");
     }
 }

@@ -19,7 +19,7 @@ Errors on `/v1/*` are RFC 9457 problem details: `type` is `https://aether.dev/pr
 
 ## 401 on `/admin/*`
 
-The admin API wants `X-Aether-Admin-Key: <AETHER_ADMIN_API_KEY>`. If `AETHER_ADMIN_API_KEY` is empty in full mode, every admin request is refused. In lite mode an unset key is replaced by a generated one that lasts until restart; the startup log line announcing it masks the key, so set `AETHER_ADMIN_API_KEY` yourself.
+The admin API wants `X-Aether-Admin-Key: <AETHER_ADMIN_API_KEY>`. If `AETHER_ADMIN_API_KEY` is empty in full mode, every admin request is refused. In lite mode an unset key is replaced by a generated one that lasts until restart; it is printed once at startup on the unscrubbed `AETHER ADMIN KEY: ...` line, so you can copy it from the logs. Set `AETHER_ADMIN_API_KEY` yourself to keep the same key across restarts.
 
 ## 403 `ip_not_allowed` and `policy_denied`
 

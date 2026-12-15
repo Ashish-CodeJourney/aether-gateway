@@ -13,8 +13,10 @@ import java.util.Map;
 /**
  * ADR-010: a lite gateway started with no {@code AETHER_ADMIN_API_KEY}
  * gets a freshly generated one, so its admin API is usable out of the
- * box without ever being open; {@link LiteModeStartupReport} logs it
- * once. Full mode is left alone and stays fail-closed with no key (F8.5).
+ * box without ever being open; {@link LiteModeStartupReport} prints it
+ * once on a dedicated startup line that is not written through the log
+ * scrubber, so the operator can actually use it. Full mode is left alone
+ * and stays fail-closed with no key (F8.5).
  * Runs after config data is loaded, so the lite profile's
  * {@code aether.mode} is already visible.
  */
