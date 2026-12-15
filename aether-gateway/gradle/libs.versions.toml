@@ -5,6 +5,8 @@ springAi = "2.0.0"
 springDependencyManagement = "1.1.7"
 archunit = "1.4.2"
 cucumber = "7.34.5"
+cucumberMessages = "30.1.0"
+cucumberQuery = "14.7.0"
 testcontainers = "2.0.5"
 resilience4j = "2.4.0"
 assertj = "3.26.3"
@@ -18,6 +20,8 @@ assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 cucumber-java = { module = "io.cucumber:cucumber-java", version.ref = "cucumber" }
 cucumber-junit-platform-engine = { module = "io.cucumber:cucumber-junit-platform-engine", version.ref = "cucumber" }
+cucumber-messages = { module = "io.cucumber:messages", version.ref = "cucumberMessages" }
+cucumber-query = { module = "io.cucumber:query", version.ref = "cucumberQuery" }
 junit-platform-suite = { module = "org.junit.platform:junit-platform-suite", version = "1.11.4" }
 testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "testcontainers" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }

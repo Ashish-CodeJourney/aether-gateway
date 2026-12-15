@@ -38,6 +38,15 @@ dependencies {
     // not a dependency on any internal module or on gateway wire DTOs.
     testImplementation("tools.jackson.core:jackson-databind")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // Cucumber's formatters declare io.cucumber:messages and io.cucumber:query
+    // as version ranges, so every resolution had to list versions from Maven
+    // Central; one failed maven-metadata.xml fetch disabled the repository
+    // and failed CI. Pinning them to the versions the ranges resolve to keeps
+    // resolution on fixed coordinates. Bump these together with cucumber.
+    constraints {
+        testImplementation(libs.cucumber.messages)
+        testImplementation(libs.cucumber.query)
+    }
 }
 
 fun Test.againstTheBuiltJars() {
