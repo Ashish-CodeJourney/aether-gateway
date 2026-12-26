@@ -8,6 +8,8 @@ sidebar:
 
 It talks to the gateway over HTTP only and has no dependency on the server modules.
 
+[Beta](guides/feature-status.md#beta) · Unit-tested against a stub admin API; it is not run against a gateway in CI.
+
 ## Install
 
 ### From a release

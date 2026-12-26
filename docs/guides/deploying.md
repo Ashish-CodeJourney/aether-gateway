@@ -30,6 +30,8 @@ Pin an exact version in anything you deploy.
 
 ## A single lite container
 
+[Stable](feature-status.md#stable)
+
 ```bash
 docker run -d --name aether -p 8080:8080 \
   -e AETHER_ADMIN_API_KEY="$(openssl rand -hex 32)" \
@@ -47,6 +49,8 @@ See [Lite mode](../design/lite-mode.md) for the support matrix and [Getting star
 
 ## Docker Compose on one host
 
+[Stable](feature-status.md#stable)
+
 `docker-compose.yml` runs the gateway with Postgres + pgvector, Redis, two mock providers, Prometheus and Grafana:
 
 ```bash
@@ -63,6 +67,8 @@ It is set up as a local demo. To run it for real on one host:
 - Back up the Postgres volume.
 
 ## Kubernetes
+
+[Beta](feature-status.md#beta) · Rolling updates were measured on a single-node kind cluster, not in CI or on a managed cluster.
 
 The manifests in [`k8s/`](https://github.com/Ashish-CodeJourney/aether-gateway/tree/trunk/k8s) deploy the gateway into the `aether-gateway` namespace:
 
@@ -90,5 +96,7 @@ Provider keys go into the Secret and are exposed as env vars of the same name as
 Why the drain, probes, memory settings and autoscaling signal are set as they are: [Kubernetes deployment](../design/kubernetes-deployment.md).
 
 ## Embedding in a Spring Boot application
+
+[Beta](feature-status.md#beta) · Routing, failover and resilience only.
 
 To use routing, failover and resilience in-process instead of over HTTP, add `aether-spring-boot-starter`. See [Spring Boot starter](../spring-boot-starter.md). The starter supports the same provider types as the gateway, including `bedrock-converse` and Vertex with `publisher: google`.
