@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.router.routing.CloudSettings;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.ProviderConfig;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -119,7 +120,7 @@ class ProviderAdaptersTest {
             server.enqueue(json(OPENAI_REPLY));
             server.enqueue(json(OPENAI_REPLY));
             var stored = new java.util.concurrent.atomic.AtomicReference<>("sk-stored-one");
-            var adapters = new ProviderAdapters(new AetherProperties.Anthropic(4096, 0), Map.of(), home,
+            var adapters = adapters(Map.of(),
                     name -> "team-a-key".equals(name) ? java.util.Optional.of(stored.get()) : java.util.Optional.empty());
             var adapter = adapters.apply(new ProviderConfig("team-a", baseUrl(server), "openai-compatible", null,
                     CloudSettings.NONE, "team-a-key"));
@@ -139,8 +140,14 @@ class ProviderAdaptersTest {
              "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
             """;
 
-    private ProviderAdapters adapters(Map<String, String> env) {
-        return new ProviderAdapters(new AetherProperties.Anthropic(4096, 0), env, home);
+    private ProviderAdapterResolver adapters(Map<String, String> env) {
+        return adapters(env, name -> java.util.Optional.empty());
+    }
+
+    private ProviderAdapterResolver adapters(Map<String, String> env,
+                                             java.util.function.Function<String, java.util.Optional<String>> storedCredentials) {
+        return ProviderAdapters.resolver(new AetherProperties.Anthropic(4096, 0), List.of(),
+                ProviderAdapterResolver.systemContext().withEnvironment(env).withUserHome(home), storedCredentials);
     }
 
     private static Map<String, String> metadataHost(MockWebServer server) {

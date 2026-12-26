@@ -16,6 +16,7 @@ import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
 import com.aether.gateway.providers.vertex.VertexAdapter;
 import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
 import com.aether.gateway.router.routing.CloudSettings;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.ProviderConfig;
 import com.aether.gateway.router.routing.RoutingYamlParser;
 import com.aether.gateway.router.routing.SsrfProtectionException;
@@ -143,7 +144,13 @@ class ProviderAdapterWiringCharacterisationTest {
     }
 
     private Function<ProviderConfig, ProviderAdapter> wiring(Map<String, String> env, Function<String, Optional<String>> storedCredentials) {
-        return new ProviderAdapters(new AetherProperties.Anthropic(1234, 0), env, home, storedCredentials);
+        return wiring(new AetherProperties.Anthropic(1234, 0), env, storedCredentials);
+    }
+
+    private Function<ProviderConfig, ProviderAdapter> wiring(AetherProperties.Anthropic anthropic, Map<String, String> env,
+                                                             Function<String, Optional<String>> storedCredentials) {
+        return ProviderAdapters.resolver(anthropic, List.of(),
+                ProviderAdapterResolver.systemContext().withEnvironment(env).withUserHome(home), storedCredentials);
     }
 
     static Stream<Arguments> adapterForEveryProvider() {
@@ -238,7 +245,7 @@ class ProviderAdapterWiringCharacterisationTest {
     void anAnthropicProviderMarksALongSystemPromptForCachingWhenConfiguredTo() throws IOException, InterruptedException {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(json(CLAUDE_REPLY));
-            var cachingFromTenChars = new ProviderAdapters(new AetherProperties.Anthropic(1234, 10), Map.of(), home);
+            var cachingFromTenChars = wiring(new AetherProperties.Anthropic(1234, 10), Map.of(), name -> Optional.empty());
             var request = new ChatCompletionRequest("m1",
                     List.of(new ChatMessage("system", "a system prompt well past ten characters"), new ChatMessage("user", "hello")), false);
 

@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * to the gateway, and a request over HTTP is routed to it.
  */
 @SpringBootTest(
-        classes = AetherGatewayApplication.class,
+        classes = {AetherGatewayApplication.class, CustomProviderTypeTest.FakeProviderType.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "aether.routing.config-path=src/test/resources/custom-provider-type-routing.yaml",
