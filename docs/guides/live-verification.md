@@ -9,11 +9,11 @@ A provider is **verified live** when that workflow can reach it and its last nig
 
 ## Status
 
-**Only `ollama` is verified live today.** The repository has no provider secrets yet, so every nightly run skips the fifteen hosted providers; each one turns on by itself as soon as its secrets are added, and nothing else needs to change.
+**`ollama` is the only provider the nightly run verifies today.** The repository has no provider secrets yet, so every nightly run skips the fifteen hosted providers; each one turns on by itself as soon as its secrets are added, and nothing else needs to change.
 
 | Provider type | Verified live |
 |---|---|
-| `ollama` | yes, every night, with no secrets ([how](#ollama-no-secrets)). Every check passed against Ollama `0.40.25` when run by hand on 2026-12-26, before the job's first scheduled run |
+| `ollama` | every night, with no secrets ([how](#ollama-no-secrets)). The job had not yet had a scheduled run when this was written: every check passed against Ollama `0.40.25` when the suite was run by hand on 2026-12-26. Replace this note with `yes` after the first green nightly run |
 | `openai` | no (secrets not configured) |
 | `anthropic` | no (secrets not configured) |
 | `gemini` | no (secrets not configured) |
