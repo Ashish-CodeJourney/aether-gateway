@@ -187,7 +187,7 @@ ok "chat completion from ollama-local: \"${text}\" (${completion_tokens} complet
 
 status="$(chat local true "${WORK}/stream.txt")" || true
 [ "$status" = "200" ] || fail streaming "a streamed completion through the gateway answered HTTP ${status}: $(head -c 300 "${WORK}/stream.txt")" "$ALLOWED"
-grep '^data:' "${WORK}/stream.txt" | sed 's/^data: *//' | tr -d '\r' > "${WORK}/stream.data"
+sed -n 's/^data: *//p' "${WORK}/stream.txt" | tr -d '\r' > "${WORK}/stream.data"
 [ "$(tail -n 1 "${WORK}/stream.data")" = "[DONE]" ] || fail streaming "the stream did not end with [DONE]: $(tail -c 300 "${WORK}/stream.txt")" "$ALLOWED"
 streamed="$(python3 -I -c '
 import json, sys
