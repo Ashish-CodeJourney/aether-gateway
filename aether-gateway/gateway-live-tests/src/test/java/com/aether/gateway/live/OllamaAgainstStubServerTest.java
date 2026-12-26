@@ -123,9 +123,9 @@ class OllamaAgainstStubServerTest {
     void the_requests_name_the_pinned_models_and_cap_the_output() {
         runAll(suite(Map.of()));
 
-        assertThat(seen.get(0).body().path("model").asString()).isEqualTo("qwen2.5:0.5b");
+        assertThat(seen.get(0).body().path("model").asString()).isEqualTo("qwen2.5:0.5b-instruct-q4_K_M");
         assertThat(seen.get(0).body().path("options").path("num_predict").asInt()).isEqualTo(LiveChecks.MAX_OUTPUT_TOKENS);
-        assertThat(seen.get(4).body().path("model").asString()).isEqualTo("all-minilm:22m");
+        assertThat(seen.get(4).body().path("model").asString()).isEqualTo("all-minilm:22m-l6-v2-fp16");
     }
 
     @Test

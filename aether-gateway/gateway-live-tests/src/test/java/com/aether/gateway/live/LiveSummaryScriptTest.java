@@ -86,6 +86,20 @@ class LiveSummaryScriptTest {
     }
 
     @Test
+    void a_row_that_reports_only_some_checks_shows_a_dash_for_the_rest_and_counts_only_what_ran(@TempDir Path directory) throws Exception {
+        Path results = Files.createDirectory(directory.resolve("results"));
+        Files.writeString(results.resolve("ollama-gateway.tsv"), String.join("\n",
+                "ollama-gateway\tchat\tpass\t", "ollama-gateway\tstreaming\tpass\t",
+                "ollama-gateway\terror\tfail\tthe gateway answered HTTP 200 for a model Ollama does not have", ""));
+
+        Rendered rendered = render(results, directory);
+
+        assertThat(rendered.markdown().lines()).contains("| `ollama-gateway` | pass | pass | - | **FAIL** | - | - | - |");
+        assertThat(rendered.markdown()).contains("ollama-gateway / error: the gateway answered HTTP 200 for a model Ollama does not have");
+        assertThat(rendered.outputs().lines()).containsExactlyInAnyOrder("passed=2", "failed=1", "skipped=0");
+    }
+
+    @Test
     void with_no_result_files_it_says_so_and_reports_nothing_failed(@TempDir Path directory) throws Exception {
         Path results = Files.createDirectory(directory.resolve("results"));
 

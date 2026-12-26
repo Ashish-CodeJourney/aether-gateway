@@ -27,9 +27,12 @@ class LiveWorkflowAndGuideTest {
     private static final String WORKFLOW = read(REPO_ROOT.resolve(".github/workflows/live-providers.yml"));
     private static final String GUIDE = read(REPO_ROOT.resolve("docs/guides/live-verification.md"));
     private static final Pattern MATRIX_ENTRY = Pattern.compile("- provider: (\\S+)\\s*\\n\\s*requires: ([A-Z0-9_ ]+)");
+    private static final String OLLAMA_JOB = between(WORKFLOW, "\n  ollama:\n", "\n  summary:\n");
+    private static final Path GATEWAY_SCRIPT = REPO_ROOT.resolve(".github/scripts/ollama-gateway-e2e.sh");
+    private static final LiveProvider OLLAMA = LiveProviders.byId("ollama");
 
     @Test
-    void the_workflow_has_a_matrix_job_per_provider_gated_on_exactly_the_variables_the_suite_requires() {
+    void the_workflow_has_a_matrix_job_per_provider_that_needs_secrets_gated_on_exactly_the_variables_the_suite_requires() {
         Map<String, List<String>> gates = new LinkedHashMap<>();
         Matcher entry = MATRIX_ENTRY.matcher(WORKFLOW);
         while (entry.find()) {
@@ -37,7 +40,79 @@ class LiveWorkflowAndGuideTest {
         }
 
         assertThat(gates).isEqualTo(LiveProviders.all().stream()
+                .filter(provider -> !provider.secretEnv().isEmpty())
                 .collect(Collectors.toMap(LiveProvider::id, LiveProvider::requiredEnv, (a, b) -> a, LinkedHashMap::new)));
+    }
+
+    @Test
+    void every_provider_without_a_secret_has_a_job_of_its_own_and_ollama_is_the_only_one() {
+        assertThat(LiveProviders.all()).filteredOn(provider -> provider.secretEnv().isEmpty())
+                .extracting(LiveProvider::id).containsExactly("ollama");
+        assertThat(OLLAMA_JOB).contains("AETHER_LIVE_PROVIDERS: ollama");
+    }
+
+    @Test
+    void the_ollama_job_uses_no_secret_and_is_not_gated_on_one() {
+        assertThat(OLLAMA_JOB).doesNotContain("secrets").doesNotContain("requires").doesNotContain("REQUIRES");
+        assertThat(OLLAMA_JOB).contains("AETHER_LIVE_OLLAMA_BASE_URL: http://localhost:11434");
+        assertThat(OLLAMA.requiredEnv()).containsExactly("AETHER_LIVE_OLLAMA_BASE_URL");
+    }
+
+    @Test
+    void the_ollama_job_pins_the_ollama_version_and_never_runs_whatever_is_latest() {
+        assertThat(pinnedOllamaVersion()).matches("\\d+\\.\\d+\\.\\d+");
+        assertThat(OLLAMA_JOB).contains("\"ollama/ollama:$OLLAMA_VERSION\"").doesNotContain("latest").doesNotContain("install.sh");
+    }
+
+    @Test
+    void the_ollama_job_pulls_exactly_the_pinned_models_the_suite_asks_for() {
+        assertThat(OLLAMA_JOB)
+                .contains("AETHER_LIVE_OLLAMA_MODEL: ${{ vars.AETHER_LIVE_OLLAMA_MODEL || '" + OLLAMA.defaultModel() + "' }}")
+                .contains("AETHER_LIVE_OLLAMA_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_OLLAMA_EMBEDDING_MODEL || '" + OLLAMA.defaultEmbeddingModel() + "' }}")
+                .contains("for model in \"$AETHER_LIVE_OLLAMA_MODEL\" \"$AETHER_LIVE_OLLAMA_EMBEDDING_MODEL\"; do")
+                .contains("ollama pull \"$model\"");
+        assertThat(List.of(OLLAMA.defaultModel(), OLLAMA.defaultEmbeddingModel()))
+                .as("a pinned tag names the size and the quantisation, not just the family")
+                .allSatisfy(tag -> assertThat(tag).matches("[a-z0-9.-]+:[a-z0-9.]+-[A-Za-z0-9_.-]+"));
+    }
+
+    @Test
+    void the_ollama_job_caches_the_pulled_models_keyed_on_their_tags() {
+        assertThat(OLLAMA_JOB).contains("uses: actions/cache@v4").containsPattern(
+                "key: ollama-models-\\$\\{\\{ env\\.AETHER_LIVE_OLLAMA_MODEL }}-\\$\\{\\{ env\\.AETHER_LIVE_OLLAMA_EMBEDDING_MODEL }}\\n");
+    }
+
+    @Test
+    void the_ollama_job_puts_the_lite_image_built_from_the_commit_in_front_of_ollama() {
+        assertThat(OLLAMA_JOB)
+                .contains("file: aether-gateway/gateway-proxy/Dockerfile")
+                .contains("target: lite")
+                .contains(".github/scripts/ollama-gateway-e2e.sh aether-gateway-proxy:live-ollama");
+        assertThat(GATEWAY_SCRIPT).isExecutable();
+        assertThat(read(GATEWAY_SCRIPT))
+                .contains("AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS")
+                .contains("host.docker.internal")
+                .contains("${AETHER_LIVE_OLLAMA_MODEL:-" + OLLAMA.defaultModel() + "}")
+                .contains(LiveChecks.UNKNOWN_MODEL);
+    }
+
+    @Test
+    void the_ollama_job_fits_its_time_limit_and_the_summary_waits_for_it() {
+        Matcher limit = Pattern.compile("timeout-minutes: (\\d+)").matcher(OLLAMA_JOB);
+
+        assertThat(limit.find()).isTrue();
+        assertThat(Integer.parseInt(limit.group(1))).isBetween(15, 30);
+        assertThat(WORKFLOW).contains("\n    needs: [verify, ollama]\n");
+    }
+
+    @Test
+    void the_guide_says_which_ollama_version_and_models_the_nightly_run_uses() {
+        assertThat(GUIDE)
+                .contains("Ollama `" + pinnedOllamaVersion() + "`")
+                .contains("`" + OLLAMA.defaultModel() + "`")
+                .contains("`" + OLLAMA.defaultEmbeddingModel() + "`")
+                .contains("`ollama-gateway`")
+                .contains("`ollama_version`");
     }
 
     @Test
@@ -66,12 +141,15 @@ class LiveWorkflowAndGuideTest {
 
     @Test
     void every_model_override_can_be_set_as_a_repository_variable() {
-        assertThat(LiveProviders.all()).allSatisfy(provider -> {
+        assertThat(LiveProviders.all()).filteredOn(provider -> provider != OLLAMA).allSatisfy(provider -> {
             assertThat(WORKFLOW).contains(provider.modelEnv() + ": ${{ vars." + provider.modelEnv() + " }}");
             if (provider.embeddings()) {
                 assertThat(WORKFLOW).contains(provider.embeddingModelEnv() + ": ${{ vars." + provider.embeddingModelEnv() + " }}");
             }
         });
+        assertThat(OLLAMA_JOB).as("Ollama's models have to be pulled, so its variables fall back to the pinned tags in the workflow itself")
+                .contains(OLLAMA.modelEnv() + ": ${{ vars." + OLLAMA.modelEnv() + " || '")
+                .contains(OLLAMA.embeddingModelEnv() + ": ${{ vars." + OLLAMA.embeddingModelEnv() + " || '");
     }
 
     @Test
@@ -101,6 +179,7 @@ class LiveWorkflowAndGuideTest {
         assertThat(LiveProviders.all()).allSatisfy(provider -> {
             assertThat(GUIDE).as(provider.id()).contains("`" + provider.id() + "`");
             assertThat(provider.secretEnv()).allSatisfy(name -> assertThat(GUIDE).contains("`" + name + "`"));
+            assertThat(provider.requiredEnv()).allSatisfy(name -> assertThat(GUIDE).contains("`" + name + "`"));
             assertThat(GUIDE).contains("`" + provider.modelEnv() + "`").contains("`" + provider.defaultModel() + "`");
             if (provider.embeddings()) {
                 assertThat(GUIDE).contains("`" + provider.embeddingModelEnv() + "`");
@@ -142,6 +221,18 @@ class LiveWorkflowAndGuideTest {
         Matcher prefix = Pattern.compile("^startsWith\\(matrix\\.provider, '([a-z-]+)'\\)$").matcher(condition);
         assertThat(prefix.matches()).as("unrecognised secret guard: " + condition).isTrue();
         return providerId.startsWith(prefix.group(1));
+    }
+
+    private static String pinnedOllamaVersion() {
+        Matcher version = Pattern.compile("OLLAMA_VERSION: \\$\\{\\{ inputs\\.ollama_version \\|\\| '([^']+)' }}").matcher(OLLAMA_JOB);
+        assertThat(version.find()).as("the Ollama job sets OLLAMA_VERSION from the ollama_version input or a pinned default").isTrue();
+        return version.group(1);
+    }
+
+    private static String between(String text, String start, String end) {
+        int from = text.indexOf(start);
+        int to = text.indexOf(end, Math.max(from, 0));
+        return from < 0 || to < 0 ? "" : text.substring(from, to);
     }
 
     private static String read(Path path) {

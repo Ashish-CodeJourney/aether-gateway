@@ -46,8 +46,8 @@ class LiveProviderCatalogueTest {
 
         assertThat(target).isInstanceOfSatisfying(LiveTarget.Ready.class, ready -> {
             assertThat(ready.adapter().providerName()).isEqualTo("live-ollama");
-            assertThat(ready.model()).isEqualTo("qwen2.5:0.5b");
-            assertThat(ready.embeddingModel()).contains("all-minilm:22m");
+            assertThat(ready.model()).isEqualTo("qwen2.5:0.5b-instruct-q4_K_M");
+            assertThat(ready.embeddingModel()).contains("all-minilm:22m-l6-v2-fp16");
         });
     }
 

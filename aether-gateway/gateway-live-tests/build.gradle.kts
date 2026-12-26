@@ -40,6 +40,7 @@ tasks.named<Test>("test") {
     inputs.files(
         rootProject.file("../.github/workflows/live-providers.yml"),
         rootProject.file("../.github/scripts/live-summary.sh"),
+        rootProject.file("../.github/scripts/ollama-gateway-e2e.sh"),
         rootProject.file("../docs/guides/live-verification.md"),
         rootProject.file("../docs/guides/providers.md"),
     ).withPropertyName("liveVerificationFiles").withPathSensitivity(PathSensitivity.RELATIVE)
