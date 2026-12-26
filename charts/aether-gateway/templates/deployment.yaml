@@ -76,7 +76,7 @@ spec:
             - name: POLICIES_CONFIG_PATH
               value: /config/policies.yaml
             {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "AETHER_ADMIN_API_KEY" "existingSecret" .Values.adminKey.existingSecret "key" .Values.adminKey.key "value" .Values.adminKey.value) }}
-            {{- . | nindent 12 }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
             {{- if $lite }}
             - name: SPRING_PROFILES_ACTIVE
@@ -86,7 +86,7 @@ spec:
               value: {{ .Values.lite.persistence.mountPath | quote }}
             {{- end }}
             {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "AETHER_LITE_BOOTSTRAP_API_KEY" "existingSecret" .Values.lite.bootstrapApiKey.existingSecret "key" .Values.lite.bootstrapApiKey.key "value" .Values.lite.bootstrapApiKey.value) }}
-            {{- . | nindent 12 }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
             {{- else }}
             {{- if and .Values.postgres.existingSecret .Values.postgres.urlKey }}
@@ -110,7 +110,7 @@ spec:
               value: {{ .Values.postgres.username | quote }}
             {{- end }}
             {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "GATEWAY_DB_PASSWORD" "existingSecret" .Values.postgres.existingSecret "key" .Values.postgres.passwordKey "value" .Values.postgres.password) }}
-            {{- . | nindent 12 }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
             - name: SPRING_DATA_REDIS_HOST
               value: {{ .Values.redis.host | quote }}
@@ -125,7 +125,7 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "SPRING_DATA_REDIS_PASSWORD" "existingSecret" .Values.redis.existingSecret "key" .Values.redis.passwordKey "value" .Values.redis.password) }}
-            {{- . | nindent 12 }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
             - name: AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR
               value: /onnx-cache
