@@ -52,6 +52,7 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 - **Maturity:** a type is Stable only when a live test against the real API covers plain chat, streaming, errors and tool calling. A type tested against a stub server, or with a live test for one feature only, is Beta. [Feature status](feature-status.md#provider-types) lists the evidence and what is not yet verified for each type.
 - **Verified against:** every adapter has a contract test against a stub server replaying the provider's wire format. "opt-in live test" means a real-API test runs when its key or local server is available; nothing else hits a live provider in CI.
 - **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated), and that the maturity labels here, in the README and on the feature status page agree. A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
+- **Verified live:** a nightly workflow can run every hosted provider type against its real API once its secrets are added. No provider has that today; see [Live verification](live-verification.md).
 
 ## OpenAI-compatible presets
 

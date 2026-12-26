@@ -1,0 +1,306 @@
+name: Live provider verification
+
+# Runs the live suite (aether-gateway/gateway-live-tests, issue #173) against
+# the real provider APIs every night, so a provider changing its API is
+# noticed here and not by a user. Every other test in the repository talks
+# to a stub server.
+#
+# It costs real money, so:
+# - it never runs for a pull request or a push, only on this schedule or when
+#   someone with write access starts it by hand;
+# - each provider has its own job, which receives only that provider's
+#   secrets and does nothing at all until those secrets exist;
+# - each job is limited to AETHER_LIVE_MAX_REQUESTS requests, each capped at
+#   64 output tokens by the suite.
+#
+# With no secrets configured every provider is skipped and the run succeeds.
+# docs/guides/live-verification.md lists the secrets and variables by name.
+# LiveWorkflowAndGuideTest keeps the matrix and the env block below in step
+# with the suite's provider catalogue.
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: "Provider ids to verify, comma-separated (for example openai,anthropic). 'all' runs every provider whose secrets are set"
+        type: string
+        required: false
+        default: all
+      batch:
+        description: "Also run the batch smoke check (submits a one-line batch and cancels it)."
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time, and a run that has started spending is left to finish.
+concurrency:
+  group: live-providers
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: ${{ matrix.provider }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # `requires` names the secrets a provider cannot run without. The
+        # gate step skips the job's work while any of them is empty.
+        include:
+          - provider: openai
+            requires: AETHER_LIVE_OPENAI_API_KEY
+          - provider: anthropic
+            requires: AETHER_LIVE_ANTHROPIC_API_KEY
+          - provider: gemini
+            requires: AETHER_LIVE_GEMINI_API_KEY
+          - provider: vertex
+            requires: AETHER_LIVE_VERTEX_SERVICE_ACCOUNT AETHER_LIVE_VERTEX_PROJECT
+          - provider: vertex-google
+            requires: AETHER_LIVE_VERTEX_SERVICE_ACCOUNT AETHER_LIVE_VERTEX_PROJECT
+          - provider: bedrock
+            requires: AETHER_LIVE_AWS_ACCESS_KEY_ID AETHER_LIVE_AWS_SECRET_ACCESS_KEY
+          - provider: bedrock-converse
+            requires: AETHER_LIVE_AWS_ACCESS_KEY_ID AETHER_LIVE_AWS_SECRET_ACCESS_KEY
+          - provider: azure-openai
+            requires: AETHER_LIVE_AZURE_OPENAI_ENDPOINT AETHER_LIVE_AZURE_OPENAI_API_KEY
+          - provider: groq
+            requires: AETHER_LIVE_GROQ_API_KEY
+          - provider: mistral
+            requires: AETHER_LIVE_MISTRAL_API_KEY
+          - provider: openrouter
+            requires: AETHER_LIVE_OPENROUTER_API_KEY
+          - provider: deepseek
+            requires: AETHER_LIVE_DEEPSEEK_API_KEY
+          - provider: xai
+            requires: AETHER_LIVE_XAI_API_KEY
+          - provider: together
+            requires: AETHER_LIVE_TOGETHER_API_KEY
+          - provider: cohere
+            requires: AETHER_LIVE_COHERE_API_KEY
+    env:
+      AETHER_LIVE_PROVIDERS: ${{ matrix.provider }}
+      # A full run of one provider is 5 requests, 9 with the batch smoke and
+      # one more for Vertex's token exchange.
+      AETHER_LIVE_MAX_REQUESTS: "12"
+      AETHER_LIVE_BATCH: ${{ (inputs.batch || vars.AETHER_LIVE_BATCH == '1') && '1' || '' }}
+
+      # Secrets. Each is empty in every job except its own provider's, and
+      # an unset secret is empty too, which the suite treats as "not
+      # configured". The secrets context is used nowhere else in this file.
+      AETHER_LIVE_OPENAI_API_KEY: ${{ matrix.provider == 'openai' && secrets.AETHER_LIVE_OPENAI_API_KEY || '' }}
+      AETHER_LIVE_ANTHROPIC_API_KEY: ${{ matrix.provider == 'anthropic' && secrets.AETHER_LIVE_ANTHROPIC_API_KEY || '' }}
+      AETHER_LIVE_GEMINI_API_KEY: ${{ matrix.provider == 'gemini' && secrets.AETHER_LIVE_GEMINI_API_KEY || '' }}
+      AETHER_LIVE_VERTEX_SERVICE_ACCOUNT: ${{ startsWith(matrix.provider, 'vertex') && secrets.AETHER_LIVE_VERTEX_SERVICE_ACCOUNT || '' }}
+      AETHER_LIVE_VERTEX_PROJECT: ${{ startsWith(matrix.provider, 'vertex') && secrets.AETHER_LIVE_VERTEX_PROJECT || '' }}
+      AETHER_LIVE_AWS_ACCESS_KEY_ID: ${{ startsWith(matrix.provider, 'bedrock') && secrets.AETHER_LIVE_AWS_ACCESS_KEY_ID || '' }}
+      AETHER_LIVE_AWS_SECRET_ACCESS_KEY: ${{ startsWith(matrix.provider, 'bedrock') && secrets.AETHER_LIVE_AWS_SECRET_ACCESS_KEY || '' }}
+      AETHER_LIVE_AWS_SESSION_TOKEN: ${{ startsWith(matrix.provider, 'bedrock') && secrets.AETHER_LIVE_AWS_SESSION_TOKEN || '' }}
+      AETHER_LIVE_AZURE_OPENAI_ENDPOINT: ${{ matrix.provider == 'azure-openai' && secrets.AETHER_LIVE_AZURE_OPENAI_ENDPOINT || '' }}
+      AETHER_LIVE_AZURE_OPENAI_API_KEY: ${{ matrix.provider == 'azure-openai' && secrets.AETHER_LIVE_AZURE_OPENAI_API_KEY || '' }}
+      AETHER_LIVE_GROQ_API_KEY: ${{ matrix.provider == 'groq' && secrets.AETHER_LIVE_GROQ_API_KEY || '' }}
+      AETHER_LIVE_MISTRAL_API_KEY: ${{ matrix.provider == 'mistral' && secrets.AETHER_LIVE_MISTRAL_API_KEY || '' }}
+      AETHER_LIVE_OPENROUTER_API_KEY: ${{ matrix.provider == 'openrouter' && secrets.AETHER_LIVE_OPENROUTER_API_KEY || '' }}
+      AETHER_LIVE_DEEPSEEK_API_KEY: ${{ matrix.provider == 'deepseek' && secrets.AETHER_LIVE_DEEPSEEK_API_KEY || '' }}
+      AETHER_LIVE_XAI_API_KEY: ${{ matrix.provider == 'xai' && secrets.AETHER_LIVE_XAI_API_KEY || '' }}
+      AETHER_LIVE_TOGETHER_API_KEY: ${{ matrix.provider == 'together' && secrets.AETHER_LIVE_TOGETHER_API_KEY || '' }}
+      AETHER_LIVE_COHERE_API_KEY: ${{ matrix.provider == 'cohere' && secrets.AETHER_LIVE_COHERE_API_KEY || '' }}
+
+      # Optional overrides, from repository variables (not secrets). An unset
+      # variable is empty and the suite falls back to its default.
+      AETHER_LIVE_OPENAI_MODEL: ${{ vars.AETHER_LIVE_OPENAI_MODEL }}
+      AETHER_LIVE_OPENAI_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_OPENAI_EMBEDDING_MODEL }}
+      AETHER_LIVE_ANTHROPIC_MODEL: ${{ vars.AETHER_LIVE_ANTHROPIC_MODEL }}
+      AETHER_LIVE_GEMINI_MODEL: ${{ vars.AETHER_LIVE_GEMINI_MODEL }}
+      AETHER_LIVE_GEMINI_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_GEMINI_EMBEDDING_MODEL }}
+      AETHER_LIVE_VERTEX_MODEL: ${{ vars.AETHER_LIVE_VERTEX_MODEL }}
+      AETHER_LIVE_VERTEX_GOOGLE_MODEL: ${{ vars.AETHER_LIVE_VERTEX_GOOGLE_MODEL }}
+      AETHER_LIVE_VERTEX_REGION: ${{ vars.AETHER_LIVE_VERTEX_REGION }}
+      AETHER_LIVE_BEDROCK_MODEL: ${{ vars.AETHER_LIVE_BEDROCK_MODEL }}
+      AETHER_LIVE_BEDROCK_CONVERSE_MODEL: ${{ vars.AETHER_LIVE_BEDROCK_CONVERSE_MODEL }}
+      AETHER_LIVE_AWS_REGION: ${{ vars.AETHER_LIVE_AWS_REGION }}
+      AETHER_LIVE_AZURE_OPENAI_MODEL: ${{ vars.AETHER_LIVE_AZURE_OPENAI_MODEL }}
+      AETHER_LIVE_AZURE_OPENAI_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_AZURE_OPENAI_EMBEDDING_MODEL }}
+      AETHER_LIVE_AZURE_OPENAI_API_VERSION: ${{ vars.AETHER_LIVE_AZURE_OPENAI_API_VERSION }}
+      AETHER_LIVE_GROQ_MODEL: ${{ vars.AETHER_LIVE_GROQ_MODEL }}
+      AETHER_LIVE_MISTRAL_MODEL: ${{ vars.AETHER_LIVE_MISTRAL_MODEL }}
+      AETHER_LIVE_MISTRAL_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_MISTRAL_EMBEDDING_MODEL }}
+      AETHER_LIVE_OPENROUTER_MODEL: ${{ vars.AETHER_LIVE_OPENROUTER_MODEL }}
+      AETHER_LIVE_OPENROUTER_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_OPENROUTER_EMBEDDING_MODEL }}
+      AETHER_LIVE_DEEPSEEK_MODEL: ${{ vars.AETHER_LIVE_DEEPSEEK_MODEL }}
+      AETHER_LIVE_XAI_MODEL: ${{ vars.AETHER_LIVE_XAI_MODEL }}
+      AETHER_LIVE_TOGETHER_MODEL: ${{ vars.AETHER_LIVE_TOGETHER_MODEL }}
+      AETHER_LIVE_TOGETHER_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_TOGETHER_EMBEDDING_MODEL }}
+      AETHER_LIVE_COHERE_MODEL: ${{ vars.AETHER_LIVE_COHERE_MODEL }}
+      AETHER_LIVE_COHERE_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_COHERE_EMBEDDING_MODEL }}
+    steps:
+      # Secrets cannot be tested in an `if:`, so this step looks at the
+      # environment they were mapped into and tells the later steps whether
+      # there is anything to do. It always writes a result line for the
+      # summary: skipped, or a provisional failure that the suite overwrites
+      # with its real results once it has run. The file lives outside the
+      # workspace because the checkout below empties the workspace.
+      - name: Check the provider is selected and has its secrets
+        id: gate
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          REQUIRES: ${{ matrix.requires }}
+          SELECTED: ${{ inputs.providers }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-results"
+          results="$RUNNER_TEMP/live-results/$PROVIDER.tsv"
+
+          selection=",$(printf '%s' "${SELECTED:-all}" | tr -d '[:space:]'),"
+          case "$selection" in
+            ",,"|*",all,"*|*",$PROVIDER,"*) ;;
+            *)
+              printf '%s\t*\tskipped\tnot selected for this run\n' "$PROVIDER" > "$results"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice title=$PROVIDER::Not selected for this run."
+              exit 0
+              ;;
+          esac
+
+          missing=""
+          for name in $REQUIRES; do
+            if [ -z "${!name:-}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            printf '%s\t*\tskipped\tnot configured: set%s\n' "$PROVIDER" "$missing" > "$results"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=$PROVIDER::Skipped, these repository secrets are not set:$missing"
+            exit 0
+          fi
+
+          printf '%s\t*\tfail\tthe suite did not report results (see the job log)\n' "$PROVIDER" > "$results"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.gate.outputs.run == 'true'
+
+      - name: Live suite
+        if: steps.gate.outputs.run == 'true'
+        working-directory: aether-gateway
+        env:
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          export AETHER_LIVE_RESULTS_FILE="$RUNNER_TEMP/live-results/$PROVIDER.tsv"
+          ./gradlew :gateway-live-tests:liveTest
+
+      # Only the suite's own results file is uploaded. It is scrubbed of
+      # secrets by the suite; Gradle's raw test reports are not uploaded,
+      # because artifacts are not masked the way logs are.
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-results-${{ matrix.provider }}
+          path: ${{ runner.temp }}/live-results/${{ matrix.provider }}.tsv
+          if-no-files-found: ignore
+          retention-days: 14
+
+  summary:
+    name: Summary
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download results
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: live-results-*
+          path: live-results
+          merge-multiple: true
+
+      - name: Provider by check table
+        id: table
+        run: |
+          mkdir -p live-results
+          {
+            echo "## Live provider verification"
+            echo
+            .github/scripts/live-summary.sh live-results
+          } | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      # A provider id nobody recognises would otherwise look like a clean
+      # run in which everything happened to be skipped.
+      - name: Reject unknown provider ids
+        env:
+          SELECTED: ${{ inputs.providers }}
+        run: |
+          unknown=""
+          for id in $(printf '%s' "${SELECTED:-all}" | tr ',' ' '); do
+            if [ "$id" != "all" ] && [ ! -f "live-results/$id.tsv" ]; then
+              unknown="$unknown $id"
+            fi
+          done
+          if [ -n "$unknown" ]; then
+            echo "::error::Unknown provider id(s):$unknown. See docs/guides/live-verification.md for the list."
+            exit 1
+          fi
+
+      # One issue, found by its exact title: opened by the first failing
+      # run, rewritten in place by later ones (no comment per night), and
+      # closed by the first full run in which nothing failed.
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Live provider verification is failing
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FAILED: ${{ steps.table.outputs.failed }}
+          PASSED: ${{ steps.table.outputs.passed }}
+          SELECTED: ${{ inputs.providers }}
+        run: |
+          if [ "${FAILED:-0}" -eq 0 ] && [ "${PASSED:-0}" -eq 0 ]; then
+            echo "Nothing was verified in this run, so the tracking issue is left alone."
+            exit 0
+          fi
+
+          number="$(gh issue list --state open --limit 500 --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")"
+
+          if [ "${FAILED:-0}" -gt 0 ]; then
+            {
+              echo "[This run]($RUN_URL) of the live provider verification workflow had $FAILED failing check(s)."
+              echo
+              tail -n +3 summary.md
+              echo
+              echo "This issue is rewritten by every failing run and closed by the next full run with no failures."
+              echo "What the checks mean: docs/guides/live-verification.md."
+            } > issue.md
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --body-file issue.md
+            else
+              gh issue create --title "$TITLE" --body-file issue.md
+            fi
+            exit 0
+          fi
+
+          full_run="$(printf '%s' "${SELECTED:-all}" | tr -d '[:space:]')"
+          if [ -n "$number" ] && [ "${PASSED:-0}" -gt 0 ] && { [ -z "$full_run" ] || [ "$full_run" = "all" ]; }; then
+            gh issue close "$number" --comment "No failing checks in [this run]($RUN_URL)."
+          fi

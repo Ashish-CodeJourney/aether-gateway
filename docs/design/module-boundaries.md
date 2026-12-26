@@ -19,7 +19,8 @@ aether-gateway/
 ├── gateway-bench/          driving adapter: load generator, eval harness (see BENCHMARKS.md). Depends on: gateway-core (request/response shapes only, for building realistic load).
 ├── aether-spring-boot-starter/  auto-configuration for embedding the gateway in-process. Depends on: gateway-core, gateway-router, gateway-providers, gateway-cache, gateway-quota, gateway-observability. MUST NOT depend on gateway-proxy or gateway-admin (StarterArchitectureTest).
 ├── mock-provider/          standalone Spring Boot app, NOT part of the hexagon. Depends on: nothing internal.
-└── gateway-acceptance-tests/  Cucumber-JVM suite, driving adapter. Depends on: an HTTP test client only. MUST NOT depend on gateway-core or any other internal module.
+├── gateway-acceptance-tests/  Cucumber-JVM suite, driving adapter. Depends on: an HTTP test client only. MUST NOT depend on gateway-core or any other internal module.
+└── gateway-live-tests/     test-only, never published: the live provider verification suite. Depends on: gateway-core, gateway-providers (test scope); starts mock-provider's boot jar for its dry run.
 ```
 
 ## Dependency direction rule
@@ -48,6 +49,13 @@ convenience (one `docker compose up` brings both up), but shares no
 gateway-* module dependency. `gateway-providers`' `MockProviderAdapter`
 talks to it exclusively over HTTP, the same way it will later talk to a
 real provider.
+
+`gateway-live-tests` has no main source set. Its tests call the real
+provider adapters in `gateway-providers` directly, the way
+`gateway-router` does through the `ProviderAdapter` port, against the
+providers' real APIs (`liveTest`, never part of `build`) or against
+`mock-provider` started as a separate process (the dry run in `test`).
+See [Live verification](../guides/live-verification.md).
 
 `gateway-acceptance-tests` depends only on an HTTP test client and
 Cucumber/JUnit test infrastructure. It drives the running system
