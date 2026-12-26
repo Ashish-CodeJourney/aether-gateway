@@ -219,7 +219,7 @@ What each provider type supports today. `400` means the gateway refuses the requ
 | `vertex` (publisher `anthropic`) | Beta | yes | yes | yes | yes | no | no; yes with `batchBucket` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
 | `bedrock` | Beta | yes | yes | yes | yes | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes (not with tools or thinking) | yes | markers, reads and writes | inline only | no | stub only |
 | `bedrock-converse` | Beta | yes | yes | yes | yes (not `none`) | no | no; yes with `batchStorageUri` and `batchRoleArn` | 400 | 400 | reads and writes | inline only | no | stub only |
-| `ollama` | Beta | yes | yes | yes | 400 | yes | no | yes | ignored | no | inline images only | no | stub; opt-in live |
+| `ollama` | Stable | yes | yes | yes | 400 | yes | no | yes | ignored | no | inline images only | no | stub; nightly live |
 | `azure-openai` | Beta | yes | yes | yes | yes | yes | no | yes | yes (`reasoning_effort`) | reads cached tokens | inline and URL | yes (by model ID) | stub only |
 
 ### Semantic cache (experimental)
