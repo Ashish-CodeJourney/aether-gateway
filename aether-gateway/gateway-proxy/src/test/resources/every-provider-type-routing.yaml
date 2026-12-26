@@ -1,0 +1,89 @@
+providers:
+  untyped:
+    baseUrl: https://8.8.8.8
+  mock:
+    type: mock
+    baseUrl: https://8.8.8.8
+  echo:
+    type: echo
+  ollama:
+    type: ollama
+    baseUrl: https://8.8.8.8
+  gemini:
+    type: gemini
+    baseUrl: https://8.8.8.8
+  anthropic:
+    type: anthropic
+    baseUrl: https://8.8.8.8
+  openai:
+    type: openai
+    baseUrl: https://8.8.8.8
+  openai-compatible:
+    type: openai-compatible
+    baseUrl: https://8.8.8.8
+  azure-api-key:
+    type: azure-openai
+    endpoint: https://8.8.8.8
+  azure-managed-identity:
+    type: azure-openai
+    endpoint: https://8.8.8.8
+    credentials: managed-identity
+  bedrock-static:
+    type: bedrock
+    region: us-east-1
+    baseUrl: https://8.8.8.8
+  bedrock-default-chain:
+    type: bedrock
+    region: us-east-1
+    credentials: default
+    baseUrl: https://8.8.8.8
+  bedrock-converse:
+    type: bedrock-converse
+    region: us-east-1
+    baseUrl: https://8.8.8.8
+  vertex-claude:
+    type: vertex
+    region: us-central1
+    project: p1
+    baseUrl: https://8.8.8.8
+  vertex-gemini:
+    type: vertex
+    region: us-central1
+    project: p1
+    publisher: google
+    credentials: default
+    baseUrl: https://8.8.8.8
+  openrouter:
+    type: openrouter
+    baseUrl: https://8.8.8.8
+  mistral:
+    type: mistral
+    baseUrl: https://8.8.8.8
+  deepseek:
+    type: deepseek
+    baseUrl: https://8.8.8.8
+  xai:
+    type: xai
+    baseUrl: https://8.8.8.8
+  together:
+    type: together
+    baseUrl: https://8.8.8.8
+  groq:
+    type: groq
+    baseUrl: https://8.8.8.8
+  cohere:
+    type: cohere
+    baseUrl: https://8.8.8.8
+  stored:
+    type: openai
+    baseUrl: https://8.8.8.8
+    credentialsRef: team-key
+  unknown:
+    type: no-such-type
+    baseUrl: https://8.8.8.8
+
+routes:
+  - alias: echo
+    chain:
+      - provider: echo
+        model: echo-1
