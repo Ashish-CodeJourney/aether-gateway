@@ -34,6 +34,15 @@ class SecretScrubberTest {
     }
 
     @Test
+    void replaces_the_values_inside_a_service_account_key_stored_on_one_line() {
+        String serviceAccount = "{\"private_key_id\":\"0123456789abcdef0123\",\"private_key\":\"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n-----END PRIVATE KEY-----\\n\"}";
+        var scrubber = SecretScrubber.of(List.of(serviceAccount));
+
+        assertThat(scrubber.scrub("key id 0123456789abcdef0123 rejected; key body MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"))
+                .isEqualTo("key id *** rejected; key body ***");
+    }
+
+    @Test
     void masks_bearer_tokens_and_key_query_parameters_it_was_never_told_about() {
         var scrubber = SecretScrubber.of(List.of());
 
