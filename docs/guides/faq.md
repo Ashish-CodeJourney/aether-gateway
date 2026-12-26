@@ -64,7 +64,7 @@ Those have broader provider coverage and larger communities. Aether is a smaller
 
 ## Is it production ready?
 
-It ships Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget, and is tested against stub providers in CI. Work through the [production checklist](production.md) before exposing it.
+It ships a Helm chart and Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget, and is tested against stub providers in CI. Work through the [production checklist](production.md) before exposing it.
 
 ## Something isn't working
 
