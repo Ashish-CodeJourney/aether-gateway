@@ -195,11 +195,13 @@ public class GatewayConfig {
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath,
+            @Value("${aether.security.allowed-provider-hosts:}") String allowedProviderHosts,
             com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
             com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings) {
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
                 providerConfig -> bringYourOwnKey(providerConfig, buildProviderAdapter(providerConfig, providerCredentialVault),
-                        providerCredentialVault, providerKeyMappings));
+                        providerCredentialVault, providerKeyMappings),
+                com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts));
     }
 
     // Issue #115: an API key mapped to a stored credential for this

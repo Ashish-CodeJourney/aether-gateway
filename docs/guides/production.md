@@ -24,7 +24,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 - [ ] **Terminate TLS in front of the gateway** (load balancer, ingress controller or reverse proxy). The gateway serves plain HTTP on `GATEWAY_PORT` (default `8080`).
 - [ ] **Set `AETHER_SECURITY_TRUSTED_PROXIES`** to your proxies' addresses or CIDR blocks so per-IP limits and allowlists see the real client address from `X-Forwarded-For`. Leave it empty if nothing proxies the gateway.
 - [ ] **Restrict network access.** With a CNI that enforces NetworkPolicy, set `networkPolicy.enabled` in the Helm chart and scope `networkPolicy.ingress.from` to your ingress controller.
-- [ ] **Allow egress** from the gateway to your providers' HTTPS endpoints. Provider base URLs that resolve to private addresses are refused ([FAQ](faq.md#can-i-use-a-model-running-on-my-own-machine-or-network)).
+- [ ] **Allow egress** from the gateway to your providers' HTTPS endpoints. Provider base URLs that resolve to private addresses are refused unless the host is in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`; list only the [self-hosted models](providers.md#self-hosted-models-ollama-vllm-and-others) you run, as narrowly as you can.
 - [ ] **Size `AETHER_MAX_REQUEST_BODY`** (default `16MB`) and your proxy's body limit for your largest attachments.
 - [ ] **Allow long requests** in your proxy: streams and slow models can run for minutes. Set idle and read timeouts accordingly.
 

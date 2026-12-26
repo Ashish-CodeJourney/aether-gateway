@@ -104,6 +104,7 @@ Every request passes through these, and every acceptance scenario exercises them
 | API keys and authentication | [Stable](#stable) | See [core request path](#core-request-path) |
 | [PII redaction](security.md#pii-redaction) | [Stable](#stable) | Acceptance `m11_pii_redaction`; policy store integration on real Postgres; since 1.3.0. Pattern-based: it finds the listed categories only |
 | [Per-key IP allowlists](security.md#per-key-ip-allowlists) | [Beta](#beta) | Acceptance `m14_ip_allowlist`; allowlist store integration on real Postgres; since 1.5.0 |
+| [Provider host allow-list](providers.md#self-hosted-models-ollama-vllm-and-others) for self-hosted models on private addresses | [Beta](#beta) | Acceptance `m9_ssrf_protection`; unit; a lite gateway run by hand against a stub Ollama server, directly and in Docker. Not run against a real Ollama or vLLM server; new after 1.6.0 |
 | [Spend anomaly alerts](security.md#spend-anomaly-alerts) | [Beta](#beta) | Acceptance `m14_spend_anomaly`; integration on real Postgres and Redis; completed in 1.6.0 |
 | [Stored provider credentials](security.md#stored-provider-credentials) and bring-your-own-key | [Beta](#beta) | Acceptance `m16_provider_credentials`; credential store integration on real Postgres; completed in 1.6.0. The AWS KMS master-key source is tested against a stub only |
 | [Tool-result screening](security.md#tool-result-screening-prompt-injection) | [Beta](#beta) | Acceptance `m14_tool_result_screening`; rule-based, with an optional model classifier tested against a stub; completed in 1.6.0 |

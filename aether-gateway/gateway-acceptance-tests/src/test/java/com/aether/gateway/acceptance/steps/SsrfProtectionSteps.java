@@ -7,6 +7,7 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import java.net.URI;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,6 +43,25 @@ public class SsrfProtectionSteps {
         Files.writeString(path, withPrivateProvider);
     }
 
+    /**
+     * Issue #166: the gateway under test allow-lists the host name
+     * "localhost" only (AcceptanceEnvironment), so the same mock-provider
+     * process is an accepted self-hosted provider when addressed by that
+     * name and a rejected one when addressed as 127.0.0.1.
+     */
+    @Given("an operator configures a self-hosted {string} provider at host {string}")
+    public void anOperatorConfiguresASelfHostedProviderAtHost(String type, String host) throws Exception {
+        Path path = AcceptanceEnvironment.routingConfigPath();
+        originalRoutingYaml = Files.readString(path);
+        int port = URI.create(AcceptanceEnvironment.mockPrimaryBaseUrl()).getPort();
+        String withSelfHostedProvider = originalRoutingYaml
+                .replaceFirst("(?m)^providers:$",
+                        "providers:\n  self-hosted:\n    baseUrl: http://" + host + ":" + port + "/v1\n    type: " + type)
+                .replaceFirst("(?m)^routes:$",
+                        "routes:\n  - alias: self-hosted\n    chain:\n      - provider: self-hosted\n        model: mock");
+        Files.writeString(path, withSelfHostedProvider);
+    }
+
     @When("the routing policy is reloaded with that configuration")
     public void theRoutingPolicyIsReloadedWithThatConfiguration() throws Exception {
         reloadResponse = client.postJson(
@@ -52,6 +72,24 @@ public class SsrfProtectionSteps {
     @Then("the configuration is rejected")
     public void theConfigurationIsRejected() {
         assertThat(reloadResponse.statusCode()).isEqualTo(400);
+    }
+
+    @Then("the configuration is accepted")
+    public void theConfigurationIsAccepted() {
+        assertThat(reloadResponse.statusCode()).as(reloadResponse.body()).isEqualTo(200);
+    }
+
+    @Then("the rejection names the setting that would allow the host")
+    public void theRejectionNamesTheSettingThatWouldAllowTheHost() {
+        assertThat(reloadResponse.body()).contains("AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS");
+    }
+
+    @Then("a chat completion request through the {string} route is served by the {string} provider")
+    public void aChatCompletionRequestThroughTheRouteIsServedByTheProvider(String model, String provider) throws Exception {
+        String body = "{\"model\": \"" + model + "\", \"messages\": [{\"role\": \"user\", \"content\": \"anyone home?\"}]}";
+        HttpResponse<String> response = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", body);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().firstValue("X-Aether-Provider")).hasValue(provider);
     }
 
     @Then("a subsequent chat completion request through the {string} route still succeeds")
