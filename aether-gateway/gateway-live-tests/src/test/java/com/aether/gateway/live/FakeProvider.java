@@ -55,6 +55,7 @@ final class FakeProvider {
     private RuntimeException batchFailure;
     private boolean embeddings = true;
     private String defaultEmbeddingModel = "fake-embed";
+    private boolean forcedToolChoice = true;
 
     static ProviderResponse healthyCompletion(ChatCompletionRequest request) {
         if (LiveChecks.UNKNOWN_MODEL.equals(request.model())) {
@@ -106,13 +107,18 @@ final class FakeProvider {
         return this;
     }
 
+    FakeProvider withoutForcedToolChoice() {
+        this.forcedToolChoice = false;
+        return this;
+    }
+
     FakeProvider withoutDefaultEmbeddingModel() {
         this.defaultEmbeddingModel = null;
         return this;
     }
 
     LiveProvider provider() {
-        return new LiveProvider(ID, List.of(API_KEY_ENV), List.of(), "fake-model", embeddings, defaultEmbeddingModel, true,
+        return new LiveProvider(ID, List.of(API_KEY_ENV), List.of(API_KEY_ENV), "fake-model", embeddings, defaultEmbeddingModel, true, forcedToolChoice,
                 (env, http) -> {
                     adaptersBuilt++;
                     return adapter(http.guard());

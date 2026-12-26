@@ -93,11 +93,13 @@ class DryRunAgainstMockProviderTest {
 
     @Test
     void providers_mock_provider_cannot_stand_in_for_are_skipped_with_that_reason() {
-        var suite = LiveSuite.dryRun(mock.baseUrl(), Map.of("AETHER_LIVE_PROVIDERS", "anthropic,bedrock,vertex,gemini,azure-openai"));
+        var suite = LiveSuite.dryRun(mock.baseUrl(), Map.of(
+                "AETHER_LIVE_PROVIDERS", "anthropic,bedrock,vertex,gemini,azure-openai,ollama",
+                "AETHER_LIVE_OLLAMA_BASE_URL", "http://localhost:11434"));
 
         List<LiveResult> results = runAll(suite);
 
-        assertThat(results).hasSize(5 * LiveCheck.values().length).allSatisfy(result -> {
+        assertThat(results).hasSize(6 * LiveCheck.values().length).allSatisfy(result -> {
             assertThat(result.status()).isEqualTo(SKIPPED);
             assertThat(result.detail()).isEqualTo("dry run: mock-provider does not speak this provider's wire format");
         });

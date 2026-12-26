@@ -114,6 +114,45 @@ class LiveSuiteTest {
     }
 
     @Test
+    void the_tool_call_check_asks_for_the_tool_without_forcing_it_on_a_provider_that_cannot_force_one() {
+        var fake = new FakeProvider().withoutForcedToolChoice();
+
+        LiveResult result = verify(fake, LiveCheck.TOOL_CALL);
+
+        assertThat(result.status()).as(result.detail()).isEqualTo(PASS);
+        assertThat(fake.chatRequests()).singleElement().satisfies(request -> {
+            assertThat(request.tools()).hasSize(1);
+            assertThat(request.toolChoice()).isNull();
+            assertThat(request.messages().getFirst().content()).contains("get_weather");
+        });
+    }
+
+    @Test
+    void a_reply_without_a_tool_call_fails_the_tool_call_check_and_says_when_the_tool_was_not_forced() {
+        var fake = new FakeProvider().withoutForcedToolChoice().answering(request ->
+                FakeProvider.completion(new ChatMessage("assistant", "It is sunny."), "stop", Usage.of(9, 4)));
+
+        LiveResult result = verify(fake, LiveCheck.TOOL_CALL);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo(
+                "the reply carries no tool call although the prompt asked for one; this provider cannot force a tool choice (finish_reason stop)");
+    }
+
+    @Test
+    void a_required_variable_that_is_not_a_secret_is_left_readable_in_a_failure() {
+        var unreachable = new LiveProvider("fake", List.of("AETHER_LIVE_FAKE_BASE_URL"), List.of(), "fake-model", false, null, false, true,
+                (env, http) -> {
+                    throw new IllegalStateException("connection refused: " + env.get("AETHER_LIVE_FAKE_BASE_URL").orElseThrow());
+                });
+        var suite = new LiveSuite(LiveEnv.of(Map.of("AETHER_LIVE_FAKE_BASE_URL", "http://localhost:11434")), List.of(unreachable));
+
+        LiveResult result = suite.verify(unreachable, LiveCheck.CHAT);
+
+        assertThat(result.detail()).isEqualTo("IllegalStateException: connection refused: http://localhost:11434");
+    }
+
+    @Test
     void the_batch_smoke_is_skipped_unless_it_is_opted_into() {
         var fake = new FakeProvider().withBatchApi();
 
@@ -300,7 +339,7 @@ class LiveSuiteTest {
 
     @Test
     void credentials_the_adapter_cannot_be_built_from_fail_the_check_instead_of_crashing_the_run() {
-        var broken = new LiveProvider("fake", List.of(FakeProvider.API_KEY_ENV), List.of(), "fake-model", false, null, true,
+        var broken = new LiveProvider("fake", List.of(FakeProvider.API_KEY_ENV), List.of(FakeProvider.API_KEY_ENV), "fake-model", false, null, true, true,
                 (env, http) -> {
                     throw new IllegalArgumentException("Service account private_key is not a PKCS#8 RSA key");
                 });

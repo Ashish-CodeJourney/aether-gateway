@@ -18,6 +18,7 @@ dependencies {
     testImplementation("tools.jackson.core:jackson-databind")
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
+    testImplementation(libs.mockwebserver)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
