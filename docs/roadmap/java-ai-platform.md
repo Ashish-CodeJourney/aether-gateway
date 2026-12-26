@@ -70,6 +70,7 @@ Boundary rules enforced by ArchUnit: `CoreHasNoFrameworkDependenciesTest`,
 - **CLI** `aether`: keys, routes, costs, credentials, eval, receipts, setup, tail, Claude Code / Codex config.
 - **Supported versions**: Java 25 only (toolchain; no lower `--release`), Spring Boot 4.1.x,
   Spring AI 2.0.0 (embeddings only, ADR-007).
+  Note, 2026-12-26: since ADR-033 (increment 1.2) the published libraries target Java 21; the server stays on Java 25.
 
 ## 3. Test infrastructure and baseline
 

@@ -88,6 +88,7 @@ sets `aether.mode=lite`:
 - `ProviderBaseUrlValidator` still rejects loopback and private provider
   addresses in lite mode, so an Ollama on the same host is blocked.
   Loosening that is a security decision left open, not part of this ADR.
+  (Since decided: ADR-032 adds an operator allow-list.)
 
 ## Addendum (2026-11): optional durable lite mode
 

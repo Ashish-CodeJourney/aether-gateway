@@ -6,9 +6,18 @@ sidebar:
 
 `aether-spring-boot-starter` runs the gateway's routing, failover, circuit breakers, bulkheads and retries inside your own Spring Boot application, with no separate gateway process and no HTTP hop. It has no dependency on `gateway-proxy` or `gateway-admin`, so it adds no web endpoints to your application.
 
+[Beta](guides/feature-status.md#beta) · Routing, failover and resilience are tested in-process against stub providers; [what it does not do yet](#what-this-first-version-does-not-do) is listed below.
+
 ## Adding the starter
 
-The starter is published to Maven Central from release 1.4.1 onwards, under the group `io.github.ashish-codejourney`. It needs Spring Boot 4.1 and Java 25.
+The starter is published to Maven Central from release 1.4.1 onwards, under the group `io.github.ashish-codejourney`. It needs Spring Boot 4.1 and Java 21 or newer.
+
+| | Java |
+|---|---|
+| The starter and the modules it brings in from Maven Central | 21 or newer |
+| The gateway server (jars, Docker images, the `aether` CLI) | 25 |
+
+Releases up to 1.6.0 were compiled for Java 25 only, so on Java 21 use a later release. Every class in the published jars is checked to be Java 21 bytecode, and the starter's tests run on a Java 21 runtime in CI ([ADR-033](adr/033-java-21-baseline-for-published-libraries.md)).
 
 Gradle (Kotlin DSL):
 
@@ -53,7 +62,11 @@ aether:
     anthropic:
       default-max-tokens: 4096
       auto-cache-system-min-chars: 0
+  security:
+    allowed-provider-hosts: []   # e.g. [localhost, 10.20.0.0/16] for a local Ollama or vLLM
 ```
+
+A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others).
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 

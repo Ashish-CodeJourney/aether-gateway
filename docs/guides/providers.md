@@ -1,6 +1,6 @@
 ---
 title: Providers
-description: "Which provider types the gateway supports, what each one does with every feature, OpenAI-compatible presets and Azure OpenAI."
+description: "Which provider types the gateway supports, what each one does with every feature, OpenAI-compatible presets, self-hosted models and Azure OpenAI."
 sidebar:
   order: 1
 ---
@@ -9,28 +9,28 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 
 ## Provider support matrix
 
-`yes`: the gateway translates the feature for that provider. `400`: refused before calling the provider (no failover; a 400 ends the chain walk). `no`: not available there; the request is answered without it.
+`yes`: the gateway translates the feature for that provider. `400`: refused before calling the provider (no failover; a 400 ends the chain walk). `no`: not available there; the request is answered without it. **Maturity** is how well the adapter itself is proven, defined in [Feature status](feature-status.md#provider-types).
 
 <!-- provider-support-matrix -->
-| Provider type | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Batch API | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `openai-compatible`[^aliases] | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
-| `openrouter` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `mistral` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `deepseek` | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `xai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
-| `together` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `groq` | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
-| `cohere` | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
-| `gemini` | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes (inline requests) | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
-| `vertex` (publisher `google`) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
-| `anthropic` | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes (Message Batches) | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
-| `vertex` (publisher `anthropic`)[^vertex-default] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | no (gateway estimate) | `cache_control` markers; reads and writes | no[^platform-ids] | service account or ADC | stub server only |
-| `bedrock`[^bedrock-models] | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
-| `bedrock-converse` | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
-| `ollama` | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no | no (gateway estimate) | no | no (local) | optional API key | stub server; opt-in live test |
-| `echo`, `mock` | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | in-process / test fixture |
-| `azure-openai` | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no[^azure-batch] | no (gateway estimate) | reads `cached_tokens` | yes[^azure-pricing] | API key, Entra ID client secret or managed identity | stub server only |
+| Provider type | Maturity | Chat | Streaming | Tool calling | Forced tool choice | Structured output | Reasoning | Inline images | Image URLs | Inline documents | Document URLs | Embeddings | Batch API | Token counting | Prompt-cache accounting | Built-in pricing | Credentials | Verified against |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai-compatible`[^aliases] | [Stable](feature-status.md#stable) | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | yes | no (gateway estimate) | reads `cached_tokens` | yes[^pricing] | API key env var | stub server; opt-in live test |
+| `openrouter` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `mistral` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `deepseek` | [Beta](feature-status.md#beta) | yes | yes | yes | yes[^preset-quirks] | 400[^preset-quirks] | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `xai` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | no | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server only |
+| `together` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | yes (dedicated endpoints) | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `groq` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`) | yes | yes | yes | 400 | no | yes | no (gateway estimate) | reads `cached_tokens` | yes | API key env var | stub server; opt-in live test |
+| `cohere` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | 400 unless `high`[^preset-quirks] | yes | yes | yes | 400 | yes | no | no (gateway estimate) | reads `cached_tokens` | no[^per-route-pricing] | API key env var | stub server only |
+| `gemini` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | yes (`fileData`) | yes | yes | yes | yes (inline requests) | yes | reads `cachedContentTokenCount` | yes | API key env var | stub server; opt-in live test |
+| `vertex` (publisher `google`) | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^gemini-schema] | yes (thinking budget) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | yes | reads `cachedContentTokenCount` | no[^platform-ids] | service account or ADC | stub server only |
+| `anthropic` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | yes | yes | yes | no | yes (Message Batches) | yes | `cache_control` markers; reads and writes | yes | API key env var | stub server only |
+| `vertex` (publisher `anthropic`)[^vertex-default] | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | no (gateway estimate) | `cache_control` markers; reads and writes | no[^platform-ids] | service account or ADC | stub server only |
+| `bedrock`[^bedrock-models] | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
+| `bedrock-converse` | [Beta](feature-status.md#beta) | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
+| `ollama` | [Beta](feature-status.md#beta) | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no | no (gateway estimate) | no | no (local) | optional API key | stub server; opt-in live test |
+| `echo`, `mock` | [Stable](feature-status.md#stable) | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | in-process / test fixture |
+| `azure-openai` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no[^azure-batch] | no (gateway estimate) | reads `cached_tokens` | yes[^azure-pricing] | API key, Entra ID client secret or managed identity | stub server only |
 
 [^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
 [^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Everything else (for example `seed`, documents, image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
@@ -49,10 +49,13 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 
 - **Token counting** is the provider's own count, used by `/v1/messages/count_tokens` and the quota estimate; otherwise the gateway estimates.
 - **Embeddings:** providers without an embeddings API are skipped in the chain.
+- **Maturity:** a type is Stable only when a live test against the real API covers plain chat, streaming, errors and tool calling. A type tested against a stub server, or with a live test for one feature only, is Beta. [Feature status](feature-status.md#provider-types) lists the evidence and what is not yet verified for each type.
 - **Verified against:** every adapter has a contract test against a stub server replaying the provider's wire format. "opt-in live test" means a real-API test runs when its key or local server is available; nothing else hits a live provider in CI.
-- **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated). A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
+- **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated), and that the maturity labels here, in the README and on the feature status page agree. A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
 
 ## OpenAI-compatible presets
+
+[Beta](feature-status.md#beta): each preset is tested against a stub server, not the provider's real API.
 
 A preset is the OpenAI-compatible adapter with the provider's base URL and API key variable filled in. It refuses (400) only what the provider's docs explicitly rule out; anything else is sent and the provider's answer returned. Override with `baseUrl` / `apiKeyEnvVar`.
 
@@ -84,7 +87,98 @@ routes:
 
 Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistral](https://docs.mistral.ai/api/endpoint/chat), [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/), [xAI](https://docs.x.ai/docs/api-reference), [Together](https://docs.together.ai/docs/openai-api-compatibility), [Groq](https://console.groq.com/docs/openai), [Cohere](https://docs.cohere.com/docs/compatibility-api).
 
+## Self-hosted models (Ollama, vLLM and others)
+
+Use `type: ollama` for Ollama's own API and `type: openai-compatible` for vLLM, TGI, LiteLLM or anything else that serves `/v1/chat/completions`.
+
+A self-hosted model usually sits on a private address: `localhost`, `host.docker.internal`, a Compose or Kubernetes service name. The gateway refuses those by default, at startup and on reload, so that a change to `routing.yaml` cannot point it at your internal network (SSRF). To use one, list its host in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` (property `aether.security.allowed-provider-hosts`), comma-separated:
+
+| Entry | Example | What it allows |
+|---|---|---|
+| Host name | `ollama`, `host.docker.internal` | A `baseUrl` with exactly that host (case-insensitive), whatever private address it resolves to |
+| IP address | `10.0.0.5`, `::1` | A `baseUrl` whose host is, or resolves to, that address |
+| CIDR range | `10.20.0.0/16` | A `baseUrl` whose private addresses all fall inside the range |
+
+- **Hosts only:** no scheme, port, path or wildcard. A malformed entry stops the gateway at startup with a message naming it.
+- **Everything else is still refused.** The default is empty, and a host that is not listed is rejected exactly as before, with a message naming the provider and this setting.
+- **Metadata addresses are never allowed.** Link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the AWS IPv6 metadata addresses (`fd00:ec2::254`, `fd00:ec2::23`) are refused whatever the list says: `0.0.0.0/0` or `169.254.0.0/16` does not open them, and a listed host name that resolves to one is rejected.
+- **Set at startup.** The list comes from the environment, not from `routing.yaml`, and a reload does not change it. Restart to change it.
+- **Provider base URLs only.** MCP servers have [their own list](agents.md#mcp-gateway); Azure and Vertex token endpoints and alert webhooks are checked as before.
+- **Version.** The setting was added after 1.6.0. Until the next release, use the `:edge-lite` or `:edge` image.
+
+### Ollama on the same machine as a Docker gateway
+
+```yaml
+providers:
+  ollama-local:
+    baseUrl: http://host.docker.internal:11434
+    type: ollama                  # no apiKeyEnvVar: Ollama has no auth by default
+
+routes:
+  - alias: local
+    chain:
+      - provider: ollama-local
+        model: llama3.2
+```
+
+```bash
+docker run -p 8080:8080 \
+  --add-host=host.docker.internal:host-gateway \
+  -e AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS=host.docker.internal \
+  -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_try_me \
+  -v "$PWD/routing.yaml:/app/config/routing.yaml:ro" \
+  ashishvaghelaa/aether-gateway-proxy:lite
+```
+
+`--add-host` is needed on Linux; Docker Desktop already provides the name. Ollama listens on `127.0.0.1` only by default, which a container cannot reach: start it with `OLLAMA_HOST=0.0.0.0` (and keep port 11434 closed to other machines).
+
+Running the gateway outside Docker, use `baseUrl: http://localhost:11434` and `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS=localhost`. The entry must match the host as written in `baseUrl`: `localhost` does not allow `127.0.0.1`.
+
+### Docker Compose
+
+Service names are host names on the Compose network, so list them:
+
+```yaml
+services:
+  gateway:
+    image: ashishvaghelaa/aether-gateway-proxy:lite
+    ports: ["8080:8080"]
+    environment:
+      AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS: ollama
+      AETHER_LITE_BOOTSTRAP_API_KEY: aeth_try_me
+    volumes:
+      - ./routing.yaml:/app/config/routing.yaml:ro
+  ollama:
+    image: ollama/ollama
+    volumes: ["ollama:/root/.ollama"]
+
+volumes:
+  ollama:
+```
+
+```yaml
+providers:
+  ollama:
+    baseUrl: http://ollama:11434
+    type: ollama
+
+routes:
+  - alias: local
+    chain:
+      - { provider: ollama, model: llama3.2 }
+```
+
+A vLLM (or other OpenAI-compatible) service works the same way: list its service name, and give the provider `type: openai-compatible` and a `baseUrl` that includes the version segment, such as `http://vllm:8000/v1`.
+
+In Kubernetes, list the service host exactly as `baseUrl` spells it, for example `vllm.models.svc.cluster.local`.
+
+### Host name or range?
+
+A host name entry trusts the name: whichever private address it resolves to is accepted, so whoever controls that name's DNS answer controls where requests go. That is fine for names your own Docker network or cluster DNS serves. The name does not have to resolve when the gateway starts, so the gateway can come up before the model container; when it does resolve, the only check is that none of its addresses is a link-local or metadata address. When you want a guarantee about the addresses instead, list an address or a range: the host is then resolved when the routing policy loads, and it is refused if any private address it resolves to is outside the list. List the narrowest thing that works. The reasoning is in [ADR-032](../adr/032-provider-host-allow-list.md).
+
 ## Azure OpenAI
+
+[Beta](feature-status.md#beta): tested against stub servers, Entra ID token flows included; it has not called a real Azure resource.
 
 `type: azure-openai` calls an Azure OpenAI (or Azure AI Foundry) resource. Bodies are OpenAI's, so every feature behaves as for `openai`; only the URL and authentication differ.
 

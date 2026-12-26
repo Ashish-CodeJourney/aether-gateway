@@ -20,6 +20,7 @@ import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.routing.AllowedProviderHosts;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
@@ -99,7 +100,8 @@ public class AetherAutoConfiguration {
         return new RoutingPolicyRepository(
                 ResourcePaths.resolve(resourceLoader, properties.routing().location()),
                 ProviderAdapters.resolver(properties.providers().anthropic(), providerAdapterFactories.orderedStream().toList(),
-                        providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext), vault::reveal));
+                        providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext), vault::reveal),
+                AllowedProviderHosts.of(properties.security().allowedProviderHosts()));
     }
 
     @Bean

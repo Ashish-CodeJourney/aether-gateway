@@ -11,6 +11,8 @@ Under Docker Compose, Grafana (`http://localhost:3000`) ships a dashboard (reque
 
 ## Health checks
 
+[Stable](feature-status.md#stable)
+
 | Endpoint | Use |
 |---|---|
 | `GET /healthz` | `200 ok` whenever the HTTP server is up. Checks nothing else, needs no key. Used by the image's Docker `HEALTHCHECK` |
@@ -18,6 +20,8 @@ Under Docker Compose, Grafana (`http://localhost:3000`) ships a dashboard (reque
 | `/actuator/health/liveness`, `/actuator/health/readiness` | Kubernetes probes. Readiness turns `DOWN` as soon as graceful shutdown starts, so a draining pod leaves the Service first |
 
 ## Metrics reference
+
+[Stable](feature-status.md#stable)
 
 Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `_seconds_sum` and `_seconds_max`, plus quantiles or buckets where noted. Spring Boot's JVM, HTTP and process metrics are not listed.
 
@@ -70,6 +74,8 @@ The audit counters exist only when audit export is enabled.
 
 ## OpenTelemetry GenAI traces
 
+[Beta](feature-status.md#beta) · OTLP export is not tested against a collector.
+
 Each chat request produces a client span `chat {model}` following the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), with child spans `attempt {provider}` per provider call. `POST /v1/embeddings` produces an `embeddings {model}` span.
 
 | Span | Attributes |
@@ -92,6 +98,8 @@ OTEL_SDK_DISABLED=true                                   # switch tracing off
 Prompt and completion text is **not** recorded unless `AETHER_TELEMETRY_GENAI_CAPTURE_CONTENT=true` (adds `gen_ai.input.messages` / `gen_ai.output.messages`). Only enable it if your trace backend may hold personal data.
 
 ## Budget forecasts and alerts
+
+[Stable](feature-status.md#stable) for forecasts · [Beta](feature-status.md#beta) for alerts: delivery is tested against a stub webhook.
 
 Per key, the gateway projects month-end tokens and spend from the month-to-date rate (`projected = to_date × seconds in month ÷ seconds elapsed`, UTC) and compares them to `monthly_token_budget` and `monthly_usd_budget`.
 
@@ -116,6 +124,8 @@ AETHER_BUDGET_ALERTS_SLACK_WEBHOOK_URLS=https://hooks.slack.com/services/... # {
 Webhook URLs get the provider SSRF check: `http`/`https` only, a private, loopback or link-local host stops startup, redirects are not followed. All settings: [Budget alerts](../configuration.md#budget-alerts).
 
 ## Audit export to object storage or OTLP
+
+[Beta](feature-status.md#beta) · S3 is tested against MinIO; Google Cloud Storage and Azure Blob against emulators.
 
 Copies every logged chat and embeddings request to object storage as a tamper-evident trail, or sends it as OTLP logs. Off by default; same in full and lite mode (ADR-013, ADR-029).
 

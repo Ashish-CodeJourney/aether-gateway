@@ -142,6 +142,12 @@ aether:
     # succession - a production concern, not something the suite itself
     # is testing.
     anonymous-ip-rps-limit: ${AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT:5}
+    # Issue #166: provider hosts that may sit on a private or reserved
+    # address - a local Ollama, vLLM behind a Compose or Kubernetes
+    # service name. Comma-separated host names, IP addresses and CIDR
+    # ranges. Empty rejects every private provider address (F9.3).
+    # Link-local and cloud metadata addresses are refused regardless.
+    allowed-provider-hosts: ${AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS:}
   admin:
     # F8.5: blank means every /admin/** request is rejected (fail
     # closed) - there is no implicit dev bypass.
