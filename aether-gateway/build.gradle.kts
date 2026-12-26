@@ -118,7 +118,7 @@ val libraryJavaVersion = 21
 // Published modules whose tests are also compiled for Java 21 and run a
 // second time on a Java 21 runtime (testJava21). Only possible where the
 // tests depend on nothing but other published modules.
-val modulesTestedOnLibraryJava = setOf("aether-spring-boot-starter")
+val modulesTestedOnLibraryJava = setOf("aether-spring-boot-starter", "aether-testkit")
 
 abstract class VerifyClassFileVersion : DefaultTask() {
 

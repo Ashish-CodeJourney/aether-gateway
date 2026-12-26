@@ -33,7 +33,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-tasks.test {
+tasks.withType<Test>().matching { it.name == "test" || it.name == "testJava21" }.configureEach {
     val pom = layout.buildDirectory.file("publications/maven/pom-default.xml")
     dependsOn(tasks.matching { it.name == "generatePomFileForMavenPublication" })
     inputs.file(pom).withPropertyName("publishedPom").withPathSensitivity(PathSensitivity.RELATIVE)

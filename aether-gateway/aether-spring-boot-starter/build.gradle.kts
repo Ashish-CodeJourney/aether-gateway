@@ -43,7 +43,7 @@ val writeRuntimeClasspath = tasks.register("writeRuntimeClasspath") {
     }
 }
 
-tasks.test {
+tasks.withType<Test>().matching { it.name == "test" || it.name == "testJava21" }.configureEach {
     val pom = layout.buildDirectory.file("publications/maven/pom-default.xml")
     dependsOn(tasks.matching { it.name == "generatePomFileForMavenPublication" }, writeRuntimeClasspath)
     inputs.file(pom).withPropertyName("publishedPom").withPathSensitivity(PathSensitivity.RELATIVE)
