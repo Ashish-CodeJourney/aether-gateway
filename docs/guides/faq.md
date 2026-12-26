@@ -13,7 +13,7 @@ Two, depending on what you run. The gateway server (its jars, the Docker images 
 
 ## Which providers does it support?
 
-OpenAI and any OpenAI-compatible API (vLLM, LiteLLM, TGI and others), presets for OpenRouter, Mistral, DeepSeek, xAI, Together, Groq and Cohere, Anthropic, Google Gemini, Vertex AI (Gemini and Anthropic models), AWS Bedrock (InvokeModel and Converse), Azure OpenAI and Ollama. What each one supports is in the [provider matrix](providers.md).
+OpenAI and any OpenAI-compatible API (vLLM, LiteLLM, TGI and others), presets for OpenRouter, Mistral, DeepSeek, xAI, Together, Groq and Cohere, Anthropic, Google Gemini, Vertex AI (Gemini and Anthropic models), AWS Bedrock (InvokeModel and Converse), Azure OpenAI and Ollama. What each one supports, and how mature each adapter is, is in the [provider matrix](providers.md).
 
 ## Which API do my clients speak?
 
@@ -68,7 +68,7 @@ Those have broader provider coverage and larger communities. Aether is a smaller
 
 ## Is it production ready?
 
-It ships Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget, and is tested against stub providers in CI. Work through the [production checklist](production.md) before exposing it.
+Parts of it. The core request path (proxying, streaming, failover, the exact-match cache, quotas and cost) is [Stable](feature-status.md#stable): tested at every layer against real Postgres and Redis, and benchmarked. Most opt-in features, and every provider type except the OpenAI-compatible one, are [Beta](feature-status.md#beta): complete and tested, but against stub servers or emulators, since nothing in CI calls a live provider. [Feature status](feature-status.md) lists every label with its evidence. It ships Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget; work through the [production checklist](production.md) before exposing it.
 
 ## Something isn't working
 

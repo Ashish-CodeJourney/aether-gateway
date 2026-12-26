@@ -6,6 +6,8 @@ sidebar:
 
 `aether-spring-boot-starter` runs the gateway's routing, failover, circuit breakers, bulkheads and retries inside your own Spring Boot application, with no separate gateway process and no HTTP hop. It has no dependency on `gateway-proxy` or `gateway-admin`, so it adds no web endpoints to your application.
 
+[Beta](guides/feature-status.md#beta) · Routing, failover and resilience are tested in-process against stub providers; [what it does not do yet](#what-this-first-version-does-not-do) is listed below.
+
 ## Adding the starter
 
 The starter is published to Maven Central from release 1.4.1 onwards, under the group `io.github.ashish-codejourney`. It needs Spring Boot 4.1 and Java 21 or newer.
