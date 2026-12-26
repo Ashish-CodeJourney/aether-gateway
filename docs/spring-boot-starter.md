@@ -33,7 +33,7 @@ Use the latest version listed on [Maven Central](https://central.sonatype.com/ar
 A few things to know:
 
 - **The starter's API may still change within 1.x.** Configuration properties and bean types can change in a minor release; the release notes say when they do.
-- **Only depend on the starter.** It pulls in `aether-gateway-core`, `aether-gateway-router`, `aether-gateway-providers`, `aether-gateway-cache`, `aether-gateway-quota`, `aether-gateway-observability` and `aether-gateway-sqlite` from the same group. Those are internal modules, published only because the starter needs them, and are not a stable API.
+- **Only depend on the starter.** It pulls in `aether-gateway-core`, `aether-gateway-router`, `aether-gateway-providers`, `aether-gateway-cache`, `aether-gateway-quota`, `aether-gateway-observability` and `aether-gateway-sqlite` from the same group. Those are internal modules, published only because the starter needs them, and are not a stable API, with one exception: the port interfaces and domain types in `aether-gateway-core` that the [TestKit](/docs/guides/testkit/) exposes are held stable ([ADR-035](/docs/adr/testkit-in-process-testing-library/)).
 - **Local builds.** To try unreleased changes, run `./gradlew publishToMavenLocal` in `aether-gateway/` (it publishes version `0.0.0-SNAPSHOT`, or pass `-PreleaseVersion=<version>`) and add `mavenLocal()` to your repositories.
 
 ## Configuration
