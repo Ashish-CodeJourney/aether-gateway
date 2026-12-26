@@ -31,7 +31,9 @@ public final class AllowedProviderHosts {
     public static final String ENV_VAR = "AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS";
     public static final AllowedProviderHosts NONE = new AllowedProviderHosts(Set.of(), IpAllowlist.NONE);
 
-    private static final Pattern HOST_NAME = Pattern.compile("[a-z0-9]([a-z0-9._-]*[a-z0-9])?");
+    // No underscore: java.net.URI reports no host for such a name, so the
+    // entry could never match and the provider would stay rejected.
+    private static final Pattern HOST_NAME = Pattern.compile("[a-z0-9]([a-z0-9.-]*[a-z0-9])?");
     private static final Pattern IPV4_SHAPED = Pattern.compile("[0-9.]+");
     private static final Pattern DOTTED_QUAD = Pattern.compile("[0-9]{1,3}(\\.[0-9]{1,3}){3}");
 
@@ -70,7 +72,7 @@ public final class AllowedProviderHosts {
     boolean permits(InetAddress address) {
         // An empty IpAllowlist permits every address; an empty provider
         // allow-list must permit none.
-        return !ranges.entries().isEmpty() && ranges.permits(withoutScope(address.getHostAddress()));
+        return !ranges.entries().isEmpty() && ranges.permits(address.getHostAddress());
     }
 
     private static boolean isAddressOrRange(String entry) {
@@ -98,11 +100,6 @@ public final class AllowedProviderHosts {
             throw invalid(entry, e);
         }
         return unbracketed;
-    }
-
-    private static String withoutScope(String hostAddress) {
-        int scope = hostAddress.indexOf('%');
-        return scope < 0 ? hostAddress : hostAddress.substring(0, scope);
     }
 
     private static IllegalArgumentException invalid(String entry, Exception cause) {
