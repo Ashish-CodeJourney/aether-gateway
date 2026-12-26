@@ -9,7 +9,7 @@ sidebar:
 Your code sends OpenAI- or Anthropic-format requests to one endpoint; the gateway routes each one to a provider, fails over when that provider is down, and adds caching, quotas, PII redaction and per-request cost on the way.
 
 - **Any language can use it.** Clients talk to it over HTTP with the OpenAI or Anthropic SDK they already have, or plain `curl`. The server runs on the JVM (Java 25, Spring Boot 4.1); your applications don't need to.
-- **Java teams get more.** The gateway is a Spring Boot application you can read, debug, extend and operate with tooling you already know, and the [Spring Boot starter](spring-boot-starter.md) runs its routing and failover inside your own application.
+- **Java teams get more.** The gateway is a Spring Boot application you can read, debug, extend and operate with tooling you already know, and the [Spring Boot starter](spring-boot-starter.md) runs its routing and failover inside your own application, on Java 21 or newer.
 
 ## What it does
 

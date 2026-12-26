@@ -13,7 +13,7 @@
 
 **The LLM gateway for Java teams.** Self-hosted, OpenAI-compatible and MIT licensed. Any language can call it over HTTP, and Spring Boot applications can also embed it with the starter.
 
-One endpoint in front of all your LLM providers, speaking both the OpenAI and the Anthropic API, with failover, caching, quotas, PII redaction and per-request cost tracking built in. The server runs on Java 25 / Spring Boot 4.1; your applications don't have to.
+One endpoint in front of all your LLM providers, speaking both the OpenAI and the Anthropic API, with failover, caching, quotas, PII redaction and per-request cost tracking built in. The server runs on Java 25 / Spring Boot 4.1; your applications don't have to. The Spring Boot starter runs inside your own application on Java 21 or newer.
 
 <p align="center">
   <a href="https://ashish-codejourney.github.io/aether-gateway/#watch">
@@ -174,7 +174,7 @@ Not every feature is equally proven, so each one carries a maturity label:
 - **OpenTelemetry GenAI tracing.** `Beta` Spans and histograms that follow the OpenTelemetry GenAI semantic conventions, exported over OTLP when configured, with per-attempt child spans.
 - **Budget forecasts and alerts.** `Stable` (forecasts) `Beta` (alerts) Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
 - **Command-line client.** `Beta` The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
-- **Spring Boot starter.** `Beta` Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`; see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
+- **Spring Boot starter.** `Beta` Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`, for Spring Boot 4.1 on Java 21 or newer (releases after 1.6.0; earlier ones need Java 25); see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
 
   ```kotlin
   implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")
