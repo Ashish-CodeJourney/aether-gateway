@@ -154,7 +154,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 Supplier<ProviderResponse> decorated = Bulkhead.decorateSupplier(
                         bulkhead, () -> breaker.executeSupplier(() -> {
                             ProviderResponse r = adapter.invoke(downstreamRequest);
-                            if (r instanceof ProviderResponse.ProviderError error && shouldFailOver(error)) {
+                            if (r instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                                 throw new ProviderCallFailedException(error);
                             }
                             return r;
@@ -179,7 +179,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
             budget.spend(elapsedSince(start));
 
-            if (response instanceof ProviderResponse.ProviderError error && shouldFailOver(error)) {
+            if (response instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                 attempt++;
                 boolean memberExhausted = attempt > maxRetriesPerProvider || budget.isExhausted();
                 inFlight.ended(memberExhausted ? context.movedOn(error.errorCode(), budget.isExhausted()) : AttemptOutcome.failedOver(error.errorCode()));
@@ -237,11 +237,13 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     /**
      * Streaming counterpart of {@link #complete}: the same chain walk,
      * breakers, bulkheads, retries and timeout budget, applied only up to
-     * a stream's first chunk. A retryable {@link ProviderStreamException}
-     * before that moves on exactly as a retryable {@code ProviderError}
-     * would; once a chunk has reached the caller the stream is committed
-     * to that provider, because switching mid-stream would duplicate or
-     * corrupt output already sent to the client.
+     * a stream's first chunk. A {@link ProviderStreamException} before
+     * that fails over by the same rule as a {@code ProviderError}
+     * ({@link FailureClassifier#failsOver}); once a chunk has reached the
+     * caller the stream is committed to that provider, because switching
+     * mid-stream would duplicate or corrupt output already sent to the
+     * client. A later failure that is the provider's fault still counts
+     * against its breaker.
      *
      * <p>The first attempt is started eagerly so an adapter refusing the
      * request outright (e.g. {@code ToolsNotSupportedException}) still
@@ -366,6 +368,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     .doOnError(failure -> {
                         if (streamAttempt.sawChunk()) {
                             streamAttempt.ended(AttemptOutcome.failed(errorTypeOf(failure)));
+                            if (failure instanceof ProviderStreamException providerFailure && FailureClassifier.failsOver(providerFailure)) {
+                                streamAttempt.failedAfterFirstChunk(providerFailure);
+                            }
                         }
                     })
                     .doOnTerminate(streamAttempt::releaseBulkhead)
@@ -387,7 +392,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 settle(null, attemptNumber);
                 return Flux.error(failure);
             }
-            if (!providerFailure.retryable()) {
+            if (!FailureClassifier.failsOver(providerFailure)) {
                 // Not the provider's fault: counts as a breaker success,
                 // as a terminal ProviderError does in complete().
                 streamAttempt.ended(AttemptOutcome.failed(providerFailure.errorCode()));
@@ -472,6 +477,18 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
         }
 
+        /**
+         * The first chunk already told the breaker this provider was
+         * answering, and that is not taken back: it is what lets a
+         * half-open breaker close without waiting for a whole stream.
+         * A stream the provider then loses is recorded as a failure of
+         * its own, so a provider whose streams keep dying still trips
+         * the breaker.
+         */
+        void failedAfterFirstChunk(Throwable failure) {
+            breaker.onError(elapsed().toNanos(), TimeUnit.NANOSECONDS, failure);
+        }
+
         void abandon() {
             if (breakerSettled.compareAndSet(false, true)) {
                 breaker.releasePermission();
@@ -530,16 +547,6 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
     private Duration elapsedSince(long startNanos) {
         return Duration.ofNanos(System.nanoTime() - startNanos);
-    }
-
-    /**
-     * A provider failure worth retrying elsewhere: one of the statuses
-     * every provider uses for "try again" (429/503/504), or one the
-     * adapter itself knows is transient for its provider - an
-     * unreachable host (502) or Anthropic's 529 overloaded.
-     */
-    private static boolean shouldFailOver(ProviderResponse.ProviderError error) {
-        return FailureClassifier.isRetryable(error.httpStatus()) || error.retryable();
     }
 
     private void sleepUninterruptibly(long millis) {
