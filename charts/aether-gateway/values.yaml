@@ -243,14 +243,17 @@ resources:
 terminationGracePeriodSeconds: 50
 preStopSleepSeconds: 10
 
-# readiness and liveness are suspended until the startup probe succeeds;
-# a cold start in full mode downloads the embedding model first.
+# readiness and liveness are suspended until the startup probe succeeds.
+# A cold start in full mode downloads the embedding model first, so the
+# startup budget is 5 minutes (k8s/ allows 200s, with one cache shared by
+# every replica; here each pod has its own unless modelCache.existingClaim
+# is set).
 startupProbe:
   httpGet:
     path: /actuator/health/readiness
     port: http
   periodSeconds: 5
-  failureThreshold: 40
+  failureThreshold: 60
 readinessProbe:
   httpGet:
     path: /actuator/health/readiness

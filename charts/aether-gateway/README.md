@@ -5,7 +5,8 @@ Installs [Aether Gateway](https://ashish-codejourney.github.io/aether-gateway/) 
 The chart installs the gateway only. It does not install Postgres or Redis.
 
 - Chart version `0.1.0`, gateway version (`appVersion`) `1.6.0`
-- Kubernetes 1.25 or newer, Helm 3.8 or newer
+- Kubernetes 1.25 or newer
+- Helm 3 or Helm 4 (CI checks the chart with 3.19 and 4.3)
 
 The chart is not published to a chart repository yet. Install it from a checkout of this repository.
 
@@ -186,7 +187,7 @@ To manage the ConfigMap yourself, set `existingConfigMap` to its name. It needs 
 | `redis.passwordKey` | `SPRING_DATA_REDIS_PASSWORD` | Key of the password in the Secret |
 | `redis.password` | `""` | Inline password, rendered into a release-owned Secret. Prefer `existingSecret` |
 | `modelCache.existingClaim` | `""` | PersistentVolumeClaim for the embedding model cache. ReadWriteMany lets replicas on different nodes share it |
-| `modelCache.emptyDir` | `{}` | Used when no claim is set. Each pod downloads the model (about 90MB, plus a 440MB native library) on a cold start |
+| `modelCache.emptyDir` | `{}` | Used when no claim is set. Every new pod, including each pod of a rolling update, downloads the model and its native library (about 530MB) before it is ready |
 
 ### Keys
 
@@ -261,7 +262,7 @@ To manage the ConfigMap yourself, set `existingConfigMap` to its name. It needs 
 | `podDisruptionBudget.maxUnavailable` | `1` | Pods that may be down during a voluntary disruption |
 | `terminationGracePeriodSeconds` | `50` | Must cover `preStopSleepSeconds` + the gateway's 30s shutdown phase |
 | `preStopSleepSeconds` | `10` | Wait before SIGTERM, so the Service stops routing to the pod first |
-| `startupProbe`, `readinessProbe`, `livenessProbe` | see `values.yaml` | Probes on `/actuator/health/readiness` and `/actuator/health/liveness` |
+| `startupProbe`, `readinessProbe`, `livenessProbe` | see `values.yaml` | Probes on `/actuator/health/readiness` and `/actuator/health/liveness`. The startup probe allows 5 minutes, for the model download on a cold start |
 | `topologySpreadConstraints`, `affinity`, `nodeSelector`, `tolerations`, `priorityClassName` | empty | Scheduling |
 
 ### Observability
@@ -294,4 +295,4 @@ Without the Prometheus Operator, scrape `/actuator/prometheus` on the Service po
 .github/scripts/chart-validate.sh
 ```
 
-runs `helm lint`, renders the chart with the default values and each file in [`ci/`](ci), validates the output with [kubeconform](https://github.com/yannh/kubeconform), and checks what was rendered. It needs `helm`, `kubeconform` and `yq` on your `PATH`. CI runs it on every change to `charts/` or `k8s/`, then installs the chart in lite mode on a kind cluster and sends a request through it.
+runs `helm lint`, renders the chart with the default values and each file in [`ci/`](ci), validates the output with [kubeconform](https://github.com/yannh/kubeconform), and checks what was rendered. It needs `helm`, `kubeconform` and `yq` on your `PATH`. CI runs it with Helm 3 and Helm 4 on every change to `charts/` or `k8s/`, then installs the chart in lite mode on a kind cluster and sends a request through it.
