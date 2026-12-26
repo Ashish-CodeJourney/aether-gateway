@@ -1,5 +1,8 @@
 package com.aether.gateway.live;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -60,6 +63,11 @@ final class LiveSuite {
      * so a dry run can neither reach a real provider nor send a real key.
      */
     static LiveSuite dryRun(String mockBaseUrl, Map<String, String> environment) {
+        LiveEnv env = dryRunEnvironment(mockBaseUrl, environment);
+        return new LiveSuite(env, selected(env), true);
+    }
+
+    static LiveEnv dryRunEnvironment(String mockBaseUrl, Map<String, String> environment) {
         LiveEnv real = LiveEnv.of(environment);
         var synthetic = new HashMap<String, String>();
         real.get(PROVIDERS_SETTING).ifPresent(value -> synthetic.put(PROVIDERS_SETTING, value));
@@ -69,8 +77,7 @@ final class LiveSuite {
             synthetic.put(provider.envPrefix() + "_API_KEY", DRY_RUN_API_KEY);
             synthetic.put(provider.envPrefix() + "_BASE_URL", mockBaseUrl + "/v1");
         });
-        LiveEnv env = LiveEnv.of(synthetic);
-        return new LiveSuite(env, selected(env), true);
+        return LiveEnv.of(synthetic);
     }
 
     private static List<LiveProvider> selected(LiveEnv env) {
@@ -102,6 +109,11 @@ final class LiveSuite {
     /** One {@code provider<TAB>check<TAB>status<TAB>detail} line per result, the format the workflow summary reads. */
     String report() {
         return results.stream().map(LiveResult::tsvLine).collect(Collectors.joining("\n", "", "\n"));
+    }
+
+    void writeReport(Path file) throws IOException {
+        Files.createDirectories(file.toAbsolutePath().getParent());
+        Files.writeString(file, report());
     }
 
     int requestsSent() {
