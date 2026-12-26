@@ -176,6 +176,25 @@ class AetherTestGatewayTest {
     }
 
     @Test
+    void oneFailureAmongSuccessesDoesNotOpenTheCircuitByDefaultOnlyTwoInARowDo() {
+        MockLlm primary = MockLlm.named("primary");
+        primary.when(anyRequest())
+                .thenReply("ok").thenFail(Failure.serviceUnavailable()).thenReply("ok").thenFail(Failure.serviceUnavailable());
+        AetherTestGateway gateway = AetherTestGateway.of(primary, replying("fallback", "from fallback"));
+
+        gateway.chat("gpt-4o", "1");
+        gateway.chat("gpt-4o", "2");
+        assertThat(gateway.circuitState("primary", "gpt-4o")).isEqualTo(BreakerState.CLOSED);
+        gateway.chat("gpt-4o", "3");
+        gateway.chat("gpt-4o", "4");
+        assertThat(gateway.circuitState("primary", "gpt-4o")).isEqualTo(BreakerState.CLOSED);
+
+        gateway.chat("gpt-4o", "5");
+
+        assertThat(gateway.circuitState("primary", "gpt-4o")).isEqualTo(BreakerState.OPEN);
+    }
+
+    @Test
     void circuitSettingsCanBeChanged() {
         MockLlm primary = down("primary");
         AetherTestGateway gateway = AetherTestGateway.builder()
