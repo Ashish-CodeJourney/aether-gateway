@@ -99,6 +99,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             {label: 'Providers', link: '/docs/guides/providers/'},
+            {label: 'Live verification', link: '/docs/guides/live-verification/'},
             {label: 'API', link: '/docs/guides/api/'},
             {label: 'Routing', link: '/docs/guides/routing/'},
             {label: 'Caching', link: '/docs/guides/caching/'},

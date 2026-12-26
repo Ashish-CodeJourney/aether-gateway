@@ -34,7 +34,7 @@ Labels come from what is in the repository, not from intent:
 
 - When the evidence is mixed, the lower label wins.
 - A label describes the gateway's own testing, not the quality of the provider behind it.
-- Nothing in CI calls a live LLM provider. Live tests are opt-in and run only when their credentials are set.
+- Nothing in CI calls a live LLM provider. Live tests are opt-in and run only when their credentials are set. A nightly workflow runs a live suite per provider type once that provider's secrets are added; none are yet ([Live verification](live-verification.md)).
 - A feature that translates requests per provider (tool calling, images, reasoning) is as mature as the provider type serving it; see [provider types](#provider-types).
 
 ## Core request path

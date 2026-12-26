@@ -27,6 +27,7 @@ include(
     "gateway-bench",
     "mock-provider",
     "gateway-acceptance-tests",
+    "gateway-live-tests",
     "gateway-cli",
     "aether-spring-boot-starter",
     "aether-testkit",
