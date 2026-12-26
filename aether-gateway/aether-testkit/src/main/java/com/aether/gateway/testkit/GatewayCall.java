@@ -6,8 +6,6 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 /**
  * One call through an {@link AetherTestGateway}: which providers the
@@ -37,18 +35,5 @@ public record GatewayCall(int number, Operation operation, String model, List<At
     /** The provider of every attempt, in order, repeats included. */
     public List<String> attemptedProviders() {
         return attempts.stream().map(Attempt::provider).toList();
-    }
-
-    String describe() {
-        return "call #" + number + " (" + operation.name().toLowerCase() + " " + model + ")";
-    }
-
-    String describeAttempts() {
-        if (attempts.isEmpty()) {
-            return "  (no provider was attempted)";
-        }
-        return IntStream.range(0, attempts.size())
-                .mapToObj(index -> "  " + (index + 1) + ". " + attempts.get(index).describe())
-                .collect(Collectors.joining("\n"));
     }
 }

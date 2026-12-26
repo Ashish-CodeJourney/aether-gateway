@@ -20,13 +20,4 @@ public record Attempt(int number, String provider, String model, Outcome outcome
         /** The try failed and the call ended with it. */
         FAILED
     }
-
-    String describe() {
-        String result = switch (outcome) {
-            case SERVED -> "served";
-            case FAILED_OVER -> "failed over";
-            case FAILED -> "failed";
-        };
-        return provider + "/" + model + " -> " + result + errorType.map(type -> " (" + type + ")").orElse("");
-    }
 }
