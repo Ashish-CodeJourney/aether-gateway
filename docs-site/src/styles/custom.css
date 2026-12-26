@@ -180,3 +180,50 @@ starlight-aside.note,
 .right-sidebar a {
   transition: color 0.12s ease;
 }
+
+/*
+ * Maturity badges. A docs link to a level's definition on the feature
+ * status page (`feature-status.md#stable|beta|experimental`) renders as a
+ * badge, so the Markdown stays a plain link on GitHub. Text pairs are
+ * >= 4.5:1 in both themes.
+ */
+.sl-markdown-content a:is([href$='#stable'], [href$='#beta'], [href$='#experimental']):not(.sl-anchor-link) {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  text-decoration: none;
+  white-space: nowrap;
+  vertical-align: 0.08em;
+}
+.sl-markdown-content a:is([href$='#stable'], [href$='#beta'], [href$='#experimental']):not(.sl-anchor-link):hover {
+  border-color: currentColor;
+}
+.sl-markdown-content a[href$='#stable']:not(.sl-anchor-link) {
+  background: #0f2a24;
+  color: #34d399;
+}
+.sl-markdown-content a[href$='#beta']:not(.sl-anchor-link) {
+  background: #172a55;
+  color: #93c5fd;
+}
+.sl-markdown-content a[href$='#experimental']:not(.sl-anchor-link) {
+  background: #2d2412;
+  color: #fbbf24;
+}
+:root[data-theme='light'] .sl-markdown-content a[href$='#stable']:not(.sl-anchor-link) {
+  background: #e7f8f0;
+  color: #047857;
+}
+:root[data-theme='light'] .sl-markdown-content a[href$='#beta']:not(.sl-anchor-link) {
+  background: #e4ecff;
+  color: #1d4ed8;
+}
+:root[data-theme='light'] .sl-markdown-content a[href$='#experimental']:not(.sl-anchor-link) {
+  background: #fef3d6;
+  color: #8a5300;
+}

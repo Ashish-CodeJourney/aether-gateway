@@ -9,6 +9,8 @@ Guard multi-call agent runs with session caps and per-run budgets, and give agen
 
 ## Agent sessions and runaway guards
 
+[Stable](feature-status.md#stable)
+
 Mark every call of one task with the same session id:
 
 ```bash
@@ -56,6 +58,8 @@ curl http://localhost:8080/v1/chat/completions \
 - Same for every provider and for `/v1/messages` and `/v1/responses`.
 
 ## MCP gateway
+
+[Beta](feature-status.md#beta) · Tested against a stub MCP server, not third-party servers.
 
 Register a remote MCP server once, then point MCP clients at `/mcp/{server}` with `Authorization: Bearer <aether key>`. Streamable HTTP transport (MCP 2025-06-18): `POST` JSON-RPC, reply as JSON or SSE; `DELETE` ends a session; `GET` is 405. `Mcp-Session-Id` and `MCP-Protocol-Version` pass through. The console's **MCP** tab registers and removes servers, edits each key's grants and rate limit, and shows the recent tool-call audit. Design: ADR-014.
 
