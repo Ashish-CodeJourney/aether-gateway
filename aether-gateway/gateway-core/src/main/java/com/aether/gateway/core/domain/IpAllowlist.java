@@ -2,8 +2,11 @@ package com.aether.gateway.core.domain;
 
 import java.math.BigInteger;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Issue #116: the addresses a key may be used from, as single IPv4/IPv6
@@ -13,6 +16,9 @@ import java.util.Optional;
 public record IpAllowlist(List<String> entries) {
 
     public static final IpAllowlist NONE = new IpAllowlist(List.of());
+
+    private static final Pattern IPV4_SHAPE = Pattern.compile("[0-9]+(\\.[0-9]+){0,3}");
+    private static final int IPV4_MAX_LENGTH = 15;
 
     private record Block(byte[] network, int prefixLength) {
 
@@ -70,10 +76,38 @@ public record IpAllowlist(List<String> entries) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
-        try {
-            return Optional.of(InetAddress.ofLiteral(text.trim()).getAddress());
-        } catch (IllegalArgumentException e) {
+        String candidate = text.trim();
+        if (!isAddressLiteral(candidate)) {
             return Optional.empty();
         }
+        try {
+            return Optional.of(InetAddress.getByName(candidate).getAddress());
+        } catch (UnknownHostException e) {
+            return Optional.empty();
+        }
+    }
+
+    // InetAddress.ofLiteral is Java 22; published modules target Java 21
+    // (ADR-033). InetAddress.getByName reads the same address forms but
+    // sends anything else to DNS, so it is only handed a text it cannot
+    // take for a host name: a complete IPv4 literal, or a text with a
+    // colon that starts the way an IPv6 literal does.
+    private static boolean isAddressLiteral(String text) {
+        return text.indexOf(':') >= 0 ? startsLikeIpv6(text) : isIpv4(text);
+    }
+
+    private static boolean startsLikeIpv6(String text) {
+        char first = text.charAt(0);
+        return first == ':' || first == '[' || first < 128 && Character.digit(first, 16) >= 0;
+    }
+
+    private static boolean isIpv4(String text) {
+        if (text.length() > IPV4_MAX_LENGTH || !IPV4_SHAPE.matcher(text).matches()) {
+            return false;
+        }
+        long[] parts = Arrays.stream(text.split("\\.")).mapToLong(Long::parseLong).toArray();
+        int last = parts.length - 1;
+        return Arrays.stream(parts, 0, last).allMatch(part -> part <= 0xFF)
+                && parts[last] < 1L << (4 - last) * 8;
     }
 }

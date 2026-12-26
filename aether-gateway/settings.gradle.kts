@@ -5,6 +5,12 @@ pluginManagement {
     }
 }
 
+// Lets Gradle download a JDK it needs and cannot find locally: 25 for
+// the build, 21 for the starter's testJava21 run (ADR-033).
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
 rootProject.name = "aether-gateway"
 
 include(

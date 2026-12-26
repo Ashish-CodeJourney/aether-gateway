@@ -40,10 +40,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ADR-033: the build runs on Java 25, listed last so it is the
+      # default; Java 21 is the runtime the starter's tests run on a
+      # second time below.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: |
+            21
+            25
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -52,6 +57,12 @@ jobs:
       # not as a separate stage.
       - name: Unit tests (incl. ArchUnit boundary checks)
         run: ./gradlew test
+
+      # ADR-033: every class in the jars published to Maven Central must
+      # be Java 21 bytecode (major version 65), and the starter must
+      # start and pass its tests on a Java 21 runtime.
+      - name: Published libraries run on Java 21
+        run: ./gradlew verifyJava21Bytecode testJava21
 
       - name: Upload test reports
         if: always()
@@ -62,6 +73,8 @@ jobs:
           path: |
             aether-gateway/**/build/reports/tests/test/**
             aether-gateway/**/build/test-results/test/**
+            aether-gateway/**/build/reports/tests/testJava21/**
+            aether-gateway/**/build/test-results/testJava21/**
 
   integration-tests:
     name: Integration tests

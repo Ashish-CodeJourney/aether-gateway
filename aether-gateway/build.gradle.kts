@@ -1,3 +1,6 @@
+import java.io.DataInputStream
+import java.util.zip.ZipFile
+
 plugins {
     id("java")
     alias(libs.plugins.springDependencyManagement) apply false
@@ -105,6 +108,121 @@ val publishedModules = mapOf(
     "gateway-observability" to "observability",
     "gateway-sqlite" to "sqlite",
 )
+
+// ADR-033: what goes to Maven Central is loaded by other people's
+// applications, so every module in publishedModules targets Java 21
+// while the server apps stay on the Java 25 toolchain. A module added to
+// publishedModules gets this with no further configuration.
+val libraryJavaVersion = 21
+
+// Published modules whose tests are also compiled for Java 21 and run a
+// second time on a Java 21 runtime (testJava21). Only possible where the
+// tests depend on nothing but other published modules.
+val modulesTestedOnLibraryJava = setOf("aether-spring-boot-starter")
+
+abstract class VerifyClassFileVersion : DefaultTask() {
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val publishedJars: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val runtimeDependencies: ConfigurableFileCollection
+
+    @get:Input
+    abstract val javaVersion: Property<Int>
+
+    @get:OutputFile
+    abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val expectedMajor = javaVersion.get() + 44
+        val wrongInPublished = publishedJars.files.flatMap { jar ->
+            classFileMajors(jar).filter { (_, major) -> major != expectedMajor }
+        }
+        // Multi-release jars keep classes for newer runtimes under
+        // META-INF/versions; a Java 21 runtime never loads those.
+        val tooNewInDependencies = runtimeDependencies.files.flatMap { jar ->
+            classFileMajors(jar).filter { (name, major) -> major > expectedMajor && "!/META-INF/versions/" !in name }
+        }
+        val problems = wrongInPublished.map { (name, major) -> "$name is class-file major version $major, expected $expectedMajor" } +
+            tooNewInDependencies.map { (name, major) -> "$name is class-file major version $major, newer than $expectedMajor" }
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                "Published libraries must run on Java ${javaVersion.get()} (ADR-033):\n" +
+                    problems.take(20).joinToString("\n") { "  $it" } +
+                    if (problems.size > 20) "\n  ... and ${problems.size - 20} more" else ""
+            )
+        }
+        report.get().asFile.writeText(
+            "Java ${javaVersion.get()} (class-file major version $expectedMajor): " +
+                "${publishedJars.files.joinToString { it.name }}\n"
+        )
+    }
+
+    private fun classFileMajors(jar: File): List<Pair<String, Int>> = ZipFile(jar).use { zip ->
+        zip.entries().asSequence()
+            .filter { it.name.endsWith(".class") }
+            .map { entry ->
+                val major = DataInputStream(zip.getInputStream(entry)).use { input ->
+                    input.skipBytes(6)
+                    input.readUnsignedShort()
+                }
+                "${jar.name}!/${entry.name}" to major
+            }
+            .toList()
+    }
+}
+
+publishedModules.keys.forEach { moduleName ->
+    project(":$moduleName") {
+        val compiledForLibraryJava = if (moduleName in modulesTestedOnLibraryJava) setOf("compileJava", "compileTestJava") else setOf("compileJava")
+        tasks.withType<JavaCompile>().matching { it.name in compiledForLibraryJava }.configureEach {
+            options.release.set(libraryJavaVersion)
+        }
+
+        val verifyJava21Bytecode = tasks.register<VerifyClassFileVersion>("verifyJava${libraryJavaVersion}Bytecode") {
+            description = "Fails unless every class in the published jar is Java $libraryJavaVersion bytecode and no runtime dependency needs a newer Java."
+            group = "verification"
+            publishedJars.from(tasks.named("jar"))
+            runtimeDependencies.from(configurations.named("runtimeClasspath").map { classpath ->
+                classpath.incoming.artifactView {
+                    componentFilter { it !is ProjectComponentIdentifier }
+                }.files
+            })
+            javaVersion.set(libraryJavaVersion)
+            report.set(layout.buildDirectory.file("reports/java$libraryJavaVersion-bytecode.txt"))
+        }
+        tasks.named("check") {
+            dependsOn(verifyJava21Bytecode)
+        }
+        tasks.withType<AbstractPublishToMaven>().configureEach {
+            dependsOn(verifyJava21Bytecode)
+        }
+
+        if (moduleName in modulesTestedOnLibraryJava) {
+            val testSourceSet = the<JavaPluginExtension>().sourceSets["test"]
+            val libraryJavaLauncher = the<JavaToolchainService>().launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(libraryJavaVersion))
+            }
+            val testOnLibraryJava = tasks.register<Test>("testJava$libraryJavaVersion") {
+                description = "Runs the unit tests on a Java $libraryJavaVersion runtime."
+                group = "verification"
+                testClassesDirs = testSourceSet.output.classesDirs
+                classpath = testSourceSet.runtimeClasspath
+                javaLauncher.set(libraryJavaLauncher)
+                // Coverage is measured once, by the Java 25 run.
+                extensions.configure<JacocoTaskExtension> { isEnabled = false }
+                shouldRunAfter(tasks.named("test"))
+            }
+            tasks.named("check") {
+                dependsOn(testOnLibraryJava)
+            }
+        }
+    }
+}
 
 val releaseVersion: String = providers.gradleProperty("releaseVersion")
     .orElse(providers.environmentVariable("GITHUB_REF_NAME")

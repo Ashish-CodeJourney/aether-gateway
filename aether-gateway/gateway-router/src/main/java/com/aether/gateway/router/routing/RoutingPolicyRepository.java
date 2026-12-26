@@ -35,13 +35,25 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     private final Path configPath;
     private final Function<ProviderConfig, ProviderAdapter> adapterFactory;
     private final RoutingYamlParser parser = new RoutingYamlParser();
-    private final ProviderBaseUrlValidator baseUrlValidator = new ProviderBaseUrlValidator();
+    private final ProviderBaseUrlValidator baseUrlValidator;
     private final AtomicReference<LoadedRoutingConfig> config = new AtomicReference<>();
     private final AtomicReference<Map<String, ProviderAdapter>> adapters = new AtomicReference<>(Map.of());
 
     public RoutingPolicyRepository(Path configPath, Function<ProviderConfig, ProviderAdapter> adapterFactory) {
+        this(configPath, adapterFactory, AllowedProviderHosts.NONE);
+    }
+
+    /**
+     * Issue #166: {@code allowedProviderHosts} is fixed for the life of
+     * the process on purpose - it comes from the operator's deployment
+     * configuration, not from the routing file a reload re-reads, so a
+     * change to routing.yaml can never widen its own allow-list.
+     */
+    public RoutingPolicyRepository(Path configPath, Function<ProviderConfig, ProviderAdapter> adapterFactory,
+                                   AllowedProviderHosts allowedProviderHosts) {
         this.configPath = configPath;
         this.adapterFactory = adapterFactory;
+        this.baseUrlValidator = new ProviderBaseUrlValidator(allowedProviderHosts);
         reload();
     }
 
@@ -61,6 +73,8 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
             // dev/test/docker-compose/kind setup this project has, and
             // that is not the SSRF risk F9.3 exists for (an operator
             // pointing a *real* provider at their own internal network).
+            // A self-hosted provider that is meant to be internal is
+            // let through by the operator's allow-list (issue #166).
             // "echo" answers in-process and never opens a connection, so
             // it has no address to validate.
             for (ProviderConfig providerConfig : loaded.providers().values()) {

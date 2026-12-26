@@ -93,7 +93,8 @@ curl -sS -w '%{http_code}\n' -X POST http://localhost:8080/admin/routes/reload \
 ```
 
 - **Edit the file in place.** A single-file bind mount follows the file's inode; an editor that saves by writing a new file and renaming it leaves the container reading the old one. If that happens, restart the container.
-- **A rejected reload changes nothing.** A base URL that resolves to a private or loopback address (`localhost`, `10.x`, `192.168.x`, Docker network names) is refused with `400` and a message naming the provider; the previous policy keeps serving. This blocks a local Ollama or vLLM too; see the [FAQ](guides/faq.md#can-i-use-a-model-running-on-my-own-machine-or-network).
+- **A rejected reload changes nothing.** A base URL that resolves to a private or loopback address (`localhost`, `10.x`, `192.168.x`, Docker network names) is refused with `400` and a message naming the provider; the previous policy keeps serving.
+- **A local Ollama or vLLM needs its host allow-listed.** Add `-e AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS=host.docker.internal` (or whichever host your `baseUrl` uses) to the `docker run` above; see [self-hosted models](guides/providers.md#self-hosted-models-ollama-vllm-and-others).
 - A new environment variable (a provider key) needs a container restart; a `routing.yaml` change only needs the reload.
 
 Every provider type is in [Providers](guides/providers.md); Bedrock and Vertex use [cloud credentials](guides/security.md#cloud-credentials-for-bedrock-and-vertex). If something fails, see [Troubleshooting](guides/troubleshooting.md).

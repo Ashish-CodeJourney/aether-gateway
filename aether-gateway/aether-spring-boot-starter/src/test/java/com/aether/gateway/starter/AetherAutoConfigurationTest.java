@@ -13,6 +13,7 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
+import com.aether.gateway.router.routing.SsrfProtectionException;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.Test;
@@ -93,6 +94,50 @@ class AetherAutoConfigurationTest {
             assertThat(response).isInstanceOf(ProviderResponse.Completion.class);
             assertThat(context).hasSingleBean(ChatStreamUseCase.class).hasSingleBean(EmbeddingUseCase.class);
         });
+    }
+
+    @Test
+    void aSelfHostedProviderOnAnAllowListedHostServesRequests() throws IOException {
+        try (MockWebServer selfHosted = new MockWebServer()) {
+            selfHosted.enqueue(completion("served by the local model"));
+            Path routing = writeSelfHostedRouting(selfHosted);
+
+            runner.withPropertyValues("aether.routing.location=file:" + routing,
+                            "aether.security.allowed-provider-hosts=localhost,10.20.0.0/16")
+                    .run(context -> {
+                        ProviderResponse response = context.getBean(ChatCompletionUseCase.class).complete(chat("local"));
+
+                        assertThat(response).isInstanceOfSatisfying(ProviderResponse.Completion.class, completion ->
+                                assertThat(completion.response().choices().getFirst().message().content())
+                                        .isEqualTo("served by the local model"));
+                    });
+        }
+    }
+
+    @Test
+    void aSelfHostedProviderOnAPrivateAddressIsRejectedUnlessItsHostIsAllowListed() throws IOException {
+        try (MockWebServer selfHosted = new MockWebServer()) {
+            Path routing = writeSelfHostedRouting(selfHosted);
+
+            runner.withPropertyValues("aether.routing.location=file:" + routing)
+                    .run(context -> assertThat(context).hasFailed().getFailure()
+                            .hasRootCauseInstanceOf(SsrfProtectionException.class)
+                            .rootCause().hasMessageContaining("aether.security.allowed-provider-hosts"));
+        }
+    }
+
+    private Path writeSelfHostedRouting(MockWebServer selfHosted) throws IOException {
+        return Files.writeString(tempDir.resolve("self-hosted-routing.yaml"), """
+                providers:
+                  vllm:
+                    baseUrl: http://localhost:%d/v1
+                    type: openai-compatible
+                routes:
+                  - alias: local
+                    chain:
+                      - provider: vllm
+                        model: m1
+                """.formatted(selfHosted.getPort()));
     }
 
     @Test
