@@ -97,4 +97,88 @@ class RoutingPolicyRepositoryTest {
 
         assertThat(repository.adapterFor("echo")).isPresent();
     }
+
+    @Test
+    void aProviderOfACustomTypeThatAnswersInProcessNeedsNoBaseUrl() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  in-process:
+                    type: fake-test
+                routes: []
+                """);
+
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(path, cfg -> STUB_ADAPTER);
+
+        assertThat(repository.adapterFor("in-process")).isPresent();
+    }
+
+    @Test
+    void aProviderOfACustomTypeThatNamesABaseUrlIsStillCheckedForPrivateAddresses() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  custom:
+                    type: fake-test
+                    baseUrl: http://10.0.0.5:8080
+                routes: []
+                """);
+
+        assertThatThrownBy(() -> new RoutingPolicyRepository(path, cfg -> STUB_ADAPTER))
+                .isInstanceOf(SsrfProtectionException.class);
+    }
+
+    @Test
+    void aBuiltInNetworkProviderWithNoBaseUrlIsStillRefusedBeforeAnyAdapterIsBuilt() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  openai:
+                    type: openai
+                routes: []
+                """);
+        java.util.List<String> built = new java.util.ArrayList<>();
+
+        assertThatThrownBy(() -> new RoutingPolicyRepository(path, cfg -> {
+            built.add(cfg.name());
+            return STUB_ADAPTER;
+        })).isInstanceOf(RuntimeException.class);
+        assertThat(built).isEmpty();
+    }
+
+    @Test
+    void aReloadWhoseAdapterCannotBeBuiltLeavesThePreviousRoutesAndAdaptersServing() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  good:
+                    type: echo
+                routes:
+                  - alias: before
+                    chain:
+                      - provider: good
+                        model: m1
+                """);
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(path, cfg -> {
+            if ("unbuildable".equals(cfg.name())) {
+                throw new IllegalArgumentException("Provider 'unbuildable' has unknown type 'fake-tset'");
+            }
+            return STUB_ADAPTER;
+        });
+
+        Files.writeString(path, """
+                providers:
+                  good:
+                    type: echo
+                  unbuildable:
+                    type: fake-tset
+                routes:
+                  - alias: after
+                    chain:
+                      - provider: unbuildable
+                        model: m1
+                """);
+
+        assertThatThrownBy(repository::reload).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("fake-tset");
+        assertThat(repository.routeFor("before")).isPresent();
+        assertThat(repository.routeFor("after")).isEmpty();
+        assertThat(repository.adapterFor("good")).isPresent();
+        assertThat(repository.adapterFor("unbuildable")).isEmpty();
+    }
 }
