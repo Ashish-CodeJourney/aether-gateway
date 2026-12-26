@@ -1,0 +1,17 @@
+{{- if not .Values.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aether-gateway.configMapName" . }}
+  labels:
+    {{- include "aether-gateway.labels" . | nindent 4 }}
+data:
+  routing.yaml: |
+    {{- include "aether-gateway.routingYaml" . | nindent 4 }}
+  cost-model.yaml: |
+    {{- include "aether-gateway.costModelYaml" . | nindent 4 }}
+  {{- with .Values.policies.config }}
+  policies.yaml: |
+    {{- include "aether-gateway.yamlText" . | nindent 4 }}
+  {{- end }}
+{{- end }}

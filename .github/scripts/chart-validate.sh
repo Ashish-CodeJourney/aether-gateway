@@ -109,8 +109,8 @@ if cmp -s "$CHART/files/cost-model.yaml" "$ROOT/aether-gateway/cost-model.yaml";
 else
   fail "charts/aether-gateway/files/cost-model.yaml differs from aether-gateway/cost-model.yaml; copy the file into the chart"
 fi
-query default 'select(.kind == "ConfigMap") | .data["cost-model.yaml"]' > "$WORK/rendered-cost-model"
-if diff -q "$WORK/rendered-cost-model" "$ROOT/aether-gateway/cost-model.yaml" > /dev/null; then
+rendered_cost_model=$(query default 'select(.kind == "ConfigMap") | .data["cost-model.yaml"]')
+if [ "$rendered_cost_model" = "$(cat "$ROOT/aether-gateway/cost-model.yaml")" ]; then
   echo "ok: the default ConfigMap carries aether-gateway/cost-model.yaml unchanged"
 else
   fail "the cost-model.yaml rendered into the ConfigMap differs from aether-gateway/cost-model.yaml"

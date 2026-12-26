@@ -1,0 +1,298 @@
+# Values for the aether-gateway chart. Every value is described in
+# README.md next to this file.
+
+# full: Postgres + Redis, any number of replicas, semantic cache.
+# lite: one pod with no external services. State is kept in memory, or in
+#       one SQLite file when lite.persistence.enabled is true.
+mode: full
+
+image:
+  repository: ashishvaghelaa/aether-gateway-proxy
+  # Empty: the chart's appVersion, with a -lite suffix in lite mode.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Full mode only, and ignored when autoscaling.enabled is true. Lite mode
+# always runs exactly one replica.
+replicaCount: 3
+
+# Full mode only. Lite mode always uses Recreate, so two pods never share
+# one data directory.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 1
+
+# Postgres with the pgvector extension (full mode). The chart installs no
+# database: point it at one you run or rent. The defaults match the
+# Service created by k8s/01-postgres.yaml, a throwaway dev instance.
+postgres:
+  host: postgres
+  port: 5432
+  database: aether
+  # Full JDBC URL. Overrides host, port and database when set.
+  url: ""
+  username: postgres
+  # A Secret you manage. passwordKey is required when it is set; usernameKey
+  # and urlKey are optional and override `username` and the URL above.
+  existingSecret: ""
+  passwordKey: GATEWAY_DB_PASSWORD
+  usernameKey: ""
+  urlKey: ""
+  # Renders the password into a Secret owned by this release. Prefer
+  # existingSecret; this is for throwaway installs.
+  password: ""
+
+# Redis (full mode). The chart installs no Redis. The defaults match the
+# Service created by k8s/02-redis.yaml.
+redis:
+  host: redis
+  port: 6379
+  tls: false
+  username: ""
+  existingSecret: ""
+  passwordKey: SPRING_DATA_REDIS_PASSWORD
+  # Renders the password into a Secret owned by this release. Prefer
+  # existingSecret.
+  password: ""
+
+# The key for /admin/**. Without one, full mode rejects every admin
+# request and lite mode generates a key on each start and logs it once.
+adminKey:
+  existingSecret: ""
+  key: AETHER_ADMIN_API_KEY
+  # Renders the key into a Secret owned by this release. Prefer
+  # existingSecret.
+  value: ""
+
+# Provider API keys. Every key of the Secret becomes an environment
+# variable of the same name, so name them after each provider's
+# apiKeyEnvVar in the routing policy (OPENAI_API_KEY, GEMINI_API_KEY, ...).
+providerKeys:
+  existingSecret: ""
+  # Renders the keys into a Secret owned by this release. Prefer
+  # existingSecret.
+  values: {}
+
+lite:
+  # Keeps API keys, prompts, the request log, budgets and the exact-match
+  # cache in one SQLite file (AETHER_LITE_DATA_DIR) on a volume. Without
+  # it everything is lost when the pod restarts.
+  persistence:
+    enabled: false
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+    annotations: {}
+    mountPath: /data
+  # A gateway API key registered at startup with no limits, so /v1/* can
+  # be called without creating a key first. For trying the gateway out.
+  bootstrapApiKey:
+    existingSecret: ""
+    key: AETHER_LITE_BOOTSTRAP_API_KEY
+    value: ""
+
+# routing.yaml, as a YAML map or a string. Unset: the chart's
+# files/routing.yaml (one in-process `echo` route).
+routing:
+  config: ~
+
+# cost-model.yaml, as a YAML map or a string. Unset: the chart's copy of
+# aether-gateway/cost-model.yaml (files/cost-model.yaml).
+costModel:
+  config: ~
+
+# policies.yaml (organisation-wide allow/deny/force rules), as a YAML map
+# or a string. Unset: no rules.
+policies:
+  config: ~
+
+# A ConfigMap you manage, with the keys routing.yaml and cost-model.yaml
+# (and optionally policies.yaml). When set, the chart renders no ConfigMap
+# and ignores the three `config` values above.
+existingConfigMap: ""
+
+# Adds a checksum of the rendered ConfigMap to the pod template, so
+# `helm upgrade` with a changed routing policy or cost model rolls the
+# pods. Set to false to apply changes without a restart instead: wait for
+# the kubelet to refresh the mounted files, then call
+# POST /admin/routes/reload and POST /admin/cost-model/reload on each pod.
+rollOnConfigChange: true
+
+# Extra environment variables for the gateway container, e.g.
+#   - name: AETHER_SECURITY_TRUSTED_PROXIES
+#     value: 10.0.0.0/8
+#   - name: OTEL_EXPORTER_OTLP_ENDPOINT
+#     value: http://otel-collector.observability:4318
+extraEnv: []
+# Extra envFrom sources (secretRef / configMapRef).
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+# Where the ONNX embedding model and its native library are cached (full
+# mode). They are downloaded on a cold start (~90MB and ~440MB). The
+# default emptyDir survives container restarts but not rescheduling. A
+# claim keeps the download across rescheduling; a ReadWriteMany claim
+# lets replicas on different nodes share one copy.
+modelCache:
+  existingClaim: ""
+  emptyDir: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# The port the gateway listens on inside the pod (GATEWAY_PORT).
+containerPort: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  # For ingress-nginx, streams need buffering off and a long read timeout:
+  #   nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+  #   nginx.ingress.kubernetes.io/proxy-body-size: 16m
+  annotations: {}
+  # Expose /v1 (and /mcp if you use the MCP gateway). Keep /admin and
+  # /actuator off the public internet.
+  hosts:
+    - host: aether.example.com
+      paths:
+        - path: /v1
+          pathType: Prefix
+  tls: []
+
+# Needs the Prometheus Operator CRDs.
+serviceMonitor:
+  enabled: false
+  interval: 15s
+  scrapeTimeout: ""
+  path: /actuator/prometheus
+  labels: {}
+
+# Enforced only by a CNI that implements NetworkPolicy (Calico, Cilium).
+networkPolicy:
+  enabled: false
+  ingress:
+    # NetworkPolicy peers allowed to reach the gateway port, e.g. your
+    # ingress controller's pods. Empty: any source.
+    from: []
+  egress:
+    # false: only ingress is restricted.
+    enabled: true
+    # Peers for the Postgres and Redis ports (full mode). Empty: any
+    # destination on that port.
+    postgres:
+      to: []
+    redis:
+      to: []
+    # Provider APIs. Empty `to`: any destination on these ports.
+    providers:
+      to: []
+      ports:
+        - 443
+    # Extra NetworkPolicy egress rules, e.g. an OTLP collector or a
+    # provider on a non-standard port.
+    extra: []
+
+# Full mode only. Scales on in-flight streams, not CPU: the pods are
+# I/O-bound and sit near idle CPU while saturated. Needs Prometheus
+# Adapter serving aether_gateway_in_flight_streams through
+# custom.metrics.k8s.io.
+autoscaling:
+  enabled: false
+  minReplicas: 3
+  maxReplicas: 10
+  inFlightStreamsPerPod: 50
+  # Replaces the in-flight-streams metric with your own list of
+  # autoscaling/v2 metrics.
+  metrics: []
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 120
+
+# Full mode only. Set minAvailable or maxUnavailable, not both.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: ""
+  maxUnavailable: 1
+
+# Sized for full mode: the JVM heap is 75% of the memory limit, and the
+# embedding model needs native memory on top (a 2Gi limit was OOMKilled).
+# Lite mode loads no model and runs comfortably in a 1Gi limit.
+resources:
+  requests:
+    cpu: 500m
+    memory: 1.5Gi
+  limits:
+    memory: 3Gi
+
+# Graceful drain, so a rolling update does not cut in-flight streams:
+# readiness fails first, preStop waits for the endpoint to be removed,
+# then the gateway has 30s (its shutdown phase timeout) to finish streams.
+# terminationGracePeriodSeconds must cover preStop + 30s with a margin.
+terminationGracePeriodSeconds: 50
+preStopSleepSeconds: 10
+
+# readiness and liveness are suspended until the startup probe succeeds;
+# a cold start in full mode downloads the embedding model first.
+startupProbe:
+  httpGet:
+    path: /actuator/health/readiness
+    port: http
+  periodSeconds: 5
+  failureThreshold: 40
+readinessProbe:
+  httpGet:
+    path: /actuator/health/readiness
+    port: http
+  periodSeconds: 5
+  failureThreshold: 2
+livenessProbe:
+  httpGet:
+    path: /actuator/health/liveness
+    port: http
+  periodSeconds: 10
+  failureThreshold: 3
+
+# The image runs as the non-root user `aether` (uid and gid 999).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 999
+  runAsGroup: 999
+  fsGroup: 999
+  seccompProfile:
+    type: RuntimeDefault
+
+# The root filesystem is read-only; the chart mounts an emptyDir at /tmp
+# for the JVM and for native libraries unpacked at startup.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+serviceAccount:
+  create: true
+  name: ""
+  # e.g. a workload identity annotation for Bedrock or Vertex AI.
+  annotations: {}
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""

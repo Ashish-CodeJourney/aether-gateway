@@ -1,0 +1,231 @@
+{{- include "aether-gateway.validate" . }}
+{{- $lite := include "aether-gateway.lite" . }}
+{{- $fullname := include "aether-gateway.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "aether-gateway.labels" . | nindent 4 }}
+spec:
+  {{- if $lite }}
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "aether-gateway.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- if and .Values.rollOnConfigChange (not .Values.existingConfigMap) }}
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if or (include "aether-gateway.secretData" . | trim) (and .Values.providerKeys.values (not .Values.providerKeys.existingSecret)) }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "aether-gateway.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "aether-gateway.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "aether-gateway.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+              protocol: TCP
+          env:
+            - name: GATEWAY_PORT
+              value: {{ .Values.containerPort | quote }}
+            - name: ROUTING_CONFIG_PATH
+              value: /config/routing.yaml
+            - name: COST_MODEL_CONFIG_PATH
+              value: /config/cost-model.yaml
+            - name: POLICIES_CONFIG_PATH
+              value: /config/policies.yaml
+            {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "AETHER_ADMIN_API_KEY" "existingSecret" .Values.adminKey.existingSecret "key" .Values.adminKey.key "value" .Values.adminKey.value) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- if $lite }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: lite
+            {{- if .Values.lite.persistence.enabled }}
+            - name: AETHER_LITE_DATA_DIR
+              value: {{ .Values.lite.persistence.mountPath | quote }}
+            {{- end }}
+            {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "AETHER_LITE_BOOTSTRAP_API_KEY" "existingSecret" .Values.lite.bootstrapApiKey.existingSecret "key" .Values.lite.bootstrapApiKey.key "value" .Values.lite.bootstrapApiKey.value) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- else }}
+            {{- if and .Values.postgres.existingSecret .Values.postgres.urlKey }}
+            - name: GATEWAY_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.existingSecret }}
+                  key: {{ .Values.postgres.urlKey }}
+            {{- else }}
+            - name: GATEWAY_DB_URL
+              value: {{ include "aether-gateway.databaseUrl" . | quote }}
+            {{- end }}
+            {{- if and .Values.postgres.existingSecret .Values.postgres.usernameKey }}
+            - name: GATEWAY_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.existingSecret }}
+                  key: {{ .Values.postgres.usernameKey }}
+            {{- else }}
+            - name: GATEWAY_DB_USER
+              value: {{ .Values.postgres.username | quote }}
+            {{- end }}
+            {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "GATEWAY_DB_PASSWORD" "existingSecret" .Values.postgres.existingSecret "key" .Values.postgres.passwordKey "value" .Values.postgres.password) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            - name: SPRING_DATA_REDIS_HOST
+              value: {{ .Values.redis.host | quote }}
+            - name: SPRING_DATA_REDIS_PORT
+              value: {{ .Values.redis.port | quote }}
+            {{- if .Values.redis.tls }}
+            - name: SPRING_DATA_REDIS_SSL_ENABLED
+              value: "true"
+            {{- end }}
+            {{- with .Values.redis.username }}
+            - name: SPRING_DATA_REDIS_USERNAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "SPRING_DATA_REDIS_PASSWORD" "existingSecret" .Values.redis.existingSecret "key" .Values.redis.passwordKey "value" .Values.redis.password) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            - name: AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR
+              value: /onnx-cache
+            - name: DJL_CACHE_DIR
+              value: /onnx-cache/djl-cache
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.providerKeys.existingSecret .Values.providerKeys.values .Values.extraEnvFrom }}
+          envFrom:
+            {{- if .Values.providerKeys.existingSecret }}
+            - secretRef:
+                name: {{ .Values.providerKeys.existingSecret }}
+            {{- else if .Values.providerKeys.values }}
+            - secretRef:
+                name: {{ include "aether-gateway.providerKeysSecretName" . }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if $lite }}
+            {{- if .Values.lite.persistence.enabled }}
+            - name: data
+              mountPath: {{ .Values.lite.persistence.mountPath }}
+            {{- end }}
+            {{- else }}
+            - name: model-cache
+              mountPath: /onnx-cache
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.preStopSleepSeconds }}"]
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "aether-gateway.configMapName" . }}
+        - name: tmp
+          emptyDir: {}
+        {{- if $lite }}
+        {{- if .Values.lite.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" $fullname) .Values.lite.persistence.existingClaim }}
+        {{- end }}
+        {{- else }}
+        - name: model-cache
+          {{- if .Values.modelCache.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.modelCache.existingClaim }}
+          {{- else if .Values.modelCache.emptyDir }}
+          emptyDir:
+            {{- toYaml .Values.modelCache.emptyDir | nindent 12 }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

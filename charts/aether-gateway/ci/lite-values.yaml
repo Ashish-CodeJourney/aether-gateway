@@ -1,0 +1,22 @@
+# Durable lite mode: one pod, no Postgres or Redis, state in one SQLite
+# file on a PersistentVolumeClaim.
+mode: lite
+
+lite:
+  persistence:
+    enabled: true
+    size: 2Gi
+  bootstrapApiKey:
+    existingSecret: aether-lite
+    key: bootstrap-api-key
+
+adminKey:
+  existingSecret: aether-lite
+  key: admin-api-key
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
