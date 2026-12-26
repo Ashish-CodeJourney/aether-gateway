@@ -1,6 +1,7 @@
 package com.aether.gateway.router.routing;
 
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.RoutingReloadUseCase;
 
@@ -24,7 +25,8 @@ import java.util.function.Function;
  * <p>Takes an {@code adapterFactory} rather than constructing a concrete
  * {@code ProviderAdapter} implementation itself: gateway-router depends
  * only on the port (ADR-001), never on gateway-providers directly. The
- * factory is supplied by gateway-proxy's wiring config, the one module
+ * factory is supplied by the wiring of gateway-proxy or the Spring Boot
+ * starter - normally a {@link ProviderAdapterResolver} - the modules
  * allowed to know about concrete adapters (see
  * docs/design/module-boundaries.md).
  */
@@ -64,21 +66,37 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
             // "echo" answers in-process and never opens a connection, so
             // it has no address to validate.
             for (ProviderConfig providerConfig : loaded.providers().values()) {
-                if (!NETWORKLESS_OR_LOCAL_TEST_TYPES.contains(providerConfig.type())) {
+                if (hasAnAddressToValidate(providerConfig)) {
                     baseUrlValidator.validate(providerConfig.name(), providerConfig.baseUrl());
                 }
             }
 
-            config.set(loaded);
-
+            // Issue #170: adapters are built before anything is
+            // committed, so a provider no factory can build (an unknown
+            // type, say) rejects the reload as a whole, like a rejected
+            // base URL does.
             Map<String, ProviderAdapter> newAdapters = new HashMap<>();
             for (ProviderConfig providerConfig : loaded.providers().values()) {
                 newAdapters.put(providerConfig.name(), adapterFactory.apply(providerConfig));
             }
+
+            config.set(loaded);
             adapters.set(Map.copyOf(newAdapters));
         } catch (IOException e) {
             throw new IllegalStateException("Failed to load routing policy from " + configPath, e);
         }
+    }
+
+    // Issue #170: a provider of a custom type (one a registered
+    // ProviderAdapterFactory builds) that names no base URL answers
+    // in-process, so there is no address to check. A built-in network
+    // type always needs one, and a custom type that does name one is
+    // checked like any other.
+    private static boolean hasAnAddressToValidate(ProviderConfig providerConfig) {
+        if (NETWORKLESS_OR_LOCAL_TEST_TYPES.contains(providerConfig.type())) {
+            return false;
+        }
+        return providerConfig.baseUrl() != null || BuiltInProviderTypes.contains(providerConfig.type());
     }
 
     public Optional<RouteConfig> routeFor(String alias) {

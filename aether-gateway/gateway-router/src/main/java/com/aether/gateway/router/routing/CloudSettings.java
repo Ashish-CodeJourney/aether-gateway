@@ -1,5 +1,7 @@
 package com.aether.gateway.router.routing;
 
+import com.aether.gateway.core.domain.provider.ProviderDefinition;
+
 public record CloudSettings(
         String region,
         String project,
@@ -11,7 +13,7 @@ public record CloudSettings(
         String credentials,
         String batchStorageUri,
         String batchRoleArn,
-        String batchBucket) {
+        String batchBucket) implements ProviderDefinition.Cloud {
 
     public static final String STATIC = "static";
     public static final String DEFAULT_CHAIN = "default";
@@ -51,6 +53,7 @@ public record CloudSettings(
                 publisher, STATIC);
     }
 
+    @Override
     public boolean usesDefaultChain() {
         return DEFAULT_CHAIN.equals(credentials);
     }

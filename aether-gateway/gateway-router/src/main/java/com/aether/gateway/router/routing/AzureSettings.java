@@ -1,5 +1,7 @@
 package com.aether.gateway.router.routing;
 
+import com.aether.gateway.core.domain.provider.ProviderDefinition;
+
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -14,7 +16,8 @@ import java.util.regex.Pattern;
  * {@code managed-identity}.
  */
 public record AzureSettings(String apiVersion, Map<String, String> deployments, String credentials,
-                            String tenantIdEnvVar, String clientIdEnvVar, String clientSecretEnvVar) {
+                            String tenantIdEnvVar, String clientIdEnvVar, String clientSecretEnvVar)
+        implements ProviderDefinition.Azure {
 
     public static final String TYPE = "azure-openai";
     public static final String API_KEY = "api-key";
