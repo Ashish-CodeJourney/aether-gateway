@@ -1,5 +1,8 @@
 package com.aether.gateway.live;
 
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.batch.BatchProviderException;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -170,8 +173,12 @@ final class LiveSuite {
     }
 
     private static String describe(Throwable problem) {
-        return problem instanceof AssertionError
-                ? String.valueOf(problem.getMessage())
-                : problem.getClass().getSimpleName() + ": " + problem.getMessage();
+        return switch (problem) {
+            case AssertionError failed -> String.valueOf(failed.getMessage());
+            case ProviderStreamException rejected ->
+                    "provider error " + rejected.errorCode() + " (HTTP " + rejected.httpStatus() + "): " + rejected.getMessage();
+            case BatchProviderException rejected -> "batch error (HTTP " + rejected.status() + "): " + rejected.getMessage();
+            default -> problem.getClass().getSimpleName() + ": " + problem.getMessage();
+        };
     }
 }
