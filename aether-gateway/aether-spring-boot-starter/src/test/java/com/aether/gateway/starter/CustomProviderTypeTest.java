@@ -11,6 +11,7 @@ import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
+import com.aether.gateway.router.routing.SsrfProtectionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -163,6 +164,52 @@ class CustomProviderTypeTest {
                 .withBean(ProviderAdapterFactory.class, () -> reportingWhatItWasGiven)
                 .run(context -> assertThat(contentOf(context.getBean(ChatCompletionUseCase.class).complete(chat("fake"))))
                         .isEqualTo("sk-from-the-test eu " + tempDir));
+    }
+
+    @Test
+    void aCustomTypeProviderOnAPrivateAddressNeedsItsHostOnTheOperatorAllowList() throws IOException {
+        String onLoopback = """
+                providers:
+                  fake:
+                    type: fake-test
+                    baseUrl: http://127.0.0.1:9
+                routes:
+                  - alias: fake
+                    chain:
+                      - provider: fake
+                        model: fake-1
+                """;
+        var withTheFactory = runner.withPropertyValues("aether.routing.location=file:" + routing(onLoopback))
+                .withBean(ProviderAdapterFactory.class, () -> answering("fake-test", "answered on loopback"));
+
+        withTheFactory.run(context -> assertThat(context).getFailure().rootCause()
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("aether.security.allowed-provider-hosts"));
+        withTheFactory.withPropertyValues("aether.security.allowed-provider-hosts=127.0.0.1")
+                .run(context -> assertThat(contentOf(context.getBean(ChatCompletionUseCase.class).complete(chat("fake"))))
+                        .isEqualTo("answered on loopback"));
+    }
+
+    @Test
+    void theOperatorAllowListCoversProviderBaseUrlsButNeverATokenEndpoint() throws IOException {
+        String azureOnAnAllowListedHost = """
+                providers:
+                  azure:
+                    type: azure-openai
+                    endpoint: https://127.0.0.1
+                    credentials: client-secret
+                routes: []
+                """;
+        ProviderAdapterContext tokenEndpointOnTheSameHost = ProviderAdapterResolver.systemContext().withEnvironment(Map.of(
+                "AZURE_TENANT_ID", "tenant", "AZURE_CLIENT_ID", "client", "AZURE_CLIENT_SECRET", "secret",
+                "AZURE_AUTHORITY_HOST", "https://127.0.0.1", "AETHER_AZURE_TOKEN_HOSTS", "127.0.0.1"));
+
+        runner.withPropertyValues("aether.routing.location=file:" + routing(azureOnAnAllowListedHost),
+                        "aether.security.allowed-provider-hosts=127.0.0.1")
+                .withBean(ProviderAdapterContext.class, () -> tokenEndpointOnTheSameHost)
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .isInstanceOf(SsrfProtectionException.class)
+                        .hasMessageContaining("azure token endpoint"));
     }
 
     private Path routing(String yaml) throws IOException {

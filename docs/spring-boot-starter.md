@@ -133,11 +133,11 @@ How factories are consulted:
 
 - **Your factories come first.** Every `ProviderAdapterFactory` bean is asked in order (`@Order` or `Ordered`), then the built-in factory. The first adapter returned wins, so a factory that accepts a built-in type such as `openai` replaces the built-in adapter for it. That is how a test swaps real providers for fakes.
 - **Routes, failover, breakers and retries work unchanged.** A custom provider is a chain member like any other.
-- **A `baseUrl`, when there is one, is still checked.** It must not resolve to a private or reserved address, the same rule as for built-in types. A custom provider with no `baseUrl` is not checked, because it has no address.
+- **A `baseUrl`, when there is one, is still checked.** The same rule applies as for built-in types: it must not resolve to a private or reserved address unless its host is in `aether.security.allowed-provider-hosts`, and a link-local or cloud metadata address is refused whatever the allow-list says. A custom provider with no `baseUrl` is not checked, because it has no address.
 - **`credentialsRef` is not available to custom types.** Stored credentials only apply to the built-in types that authenticate with a single API key. Use `apiKeyEnvVar`.
 - **Only the standard provider settings are passed.** `ProviderDefinition` carries `name`, `type`, `baseUrl`, `apiKeyEnvVar` and the Bedrock, Vertex and Azure settings. Other keys you add under a provider in `routing.yaml` are ignored; read your own settings from Spring configuration.
 
-`ProviderAdapterContext` is how a factory reads anything outside `routing.yaml`: `environmentVariable(name)`, `userHome()`, `clock()`, the already resolved `apiKey()`, and `endpoints().validate(description, url)` for any extra URL (a token endpoint, say) that should pass the private-address check. By default it reads the real process environment. Define your own `ProviderAdapterContext` bean to replace it, which keeps a test off the machine's environment variables and home directory:
+`ProviderAdapterContext` is how a factory reads anything outside `routing.yaml`: `environmentVariable(name)`, `userHome()`, `clock()`, the already resolved `apiKey()`, and `endpoints().validate(description, url)` for any extra URL (a token endpoint, say) that should pass the private-address check. That check is the strict one: `aether.security.allowed-provider-hosts` applies to provider base URLs only and never lets a token endpoint through. By default it reads the real process environment. Define your own `ProviderAdapterContext` bean to replace it, which keeps a test off the machine's environment variables and home directory:
 
 ```java
 @TestConfiguration

@@ -70,8 +70,16 @@ Two constraints shaped the design:
    the release notes.
 8. **A custom provider with no `baseUrl` is not address-checked.** It
    answers in-process and has no address. A custom provider that does name
-   a `baseUrl` is checked for private addresses like a built-in one.
-9. **A reload builds every adapter before it commits anything.**
+   a `baseUrl` goes through the same validator as a built-in one: the
+   operator's allow-list of provider hosts (issue #166) applies to it, and
+   so does the hard refusal of link-local and metadata addresses.
+9. **The allow-list stops at base URLs.** The context's endpoint check,
+   which Azure and Vertex token endpoints go through, is the strict
+   validator with no allow-list. `ProviderAdapterResolver.systemContext()`
+   builds it, and neither wiring passes the operator's allow-list to it, so
+   allow-listing a host for a self-hosted model never lets the gateway
+   fetch credentials from that host.
+10. **A reload builds every adapter before it commits anything.**
    `RoutingPolicyRepository` used to publish the new routes and then build
    adapters, so a provider that could not be built left new routes pointing
    at old adapters. Unknown types now fail in that step, so the order had

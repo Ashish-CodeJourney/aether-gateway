@@ -270,4 +270,45 @@ class RoutingPolicyRepositoryTest {
         assertThat(repository.adapterFor("good")).isPresent();
         assertThat(repository.adapterFor("unbuildable")).isEmpty();
     }
+
+    private static final String CUSTOM_TYPE_ON_A_PRIVATE_ADDRESS = """
+            providers:
+              in-house:
+                type: fake-test
+                baseUrl: http://10.20.3.4:8000
+            routes: []
+            """;
+
+    @Test
+    void aCustomTypeProviderOnAPrivateAddressLoadsOnlyWhenTheOperatorAllowListedItsHost() throws IOException {
+        Path path = writeRoutingYaml(CUSTOM_TYPE_ON_A_PRIVATE_ADDRESS);
+
+        RoutingPolicyRepository allowed = new RoutingPolicyRepository(
+                path, cfg -> STUB_ADAPTER, AllowedProviderHosts.parse("10.20.0.0/16"));
+
+        assertThat(allowed.adapterFor("in-house")).isPresent();
+        assertThatThrownBy(() -> new RoutingPolicyRepository(path, cfg -> STUB_ADAPTER, AllowedProviderHosts.parse("localhost")))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("in-house");
+    }
+
+    @Test
+    void noAllowListLetsACustomTypeProviderPointAtACloudMetadataAddress() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  in-house:
+                    type: fake-test
+                    baseUrl: http://169.254.169.254/latest
+                routes: []
+                """);
+        java.util.List<String> built = new java.util.ArrayList<>();
+
+        assertThatThrownBy(() -> new RoutingPolicyRepository(path, cfg -> {
+            built.add(cfg.name());
+            return STUB_ADAPTER;
+        }, AllowedProviderHosts.parse("0.0.0.0/0,169.254.169.254")))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("cannot be allow-listed");
+        assertThat(built).isEmpty();
+    }
 }

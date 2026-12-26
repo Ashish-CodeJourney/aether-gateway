@@ -145,6 +145,7 @@ Every request passes through these, and every acceptance scenario exercises them
 | [Admin API](admin-api.md) | [Stable](#stable) | Keys, prompts, cache stats, the request log and reloads: acceptance `m7_prompt_registry` and the scenarios that set up keys. An endpoint for a Beta feature is Beta |
 | [Kubernetes manifests](deploying.md#kubernetes) (`k8s/`) | [Beta](#beta) | Two rolling updates measured on a single-node kind cluster (1,000 streams, 0 broken). Not exercised in CI or on a managed cluster |
 | [Spring Boot starter](../spring-boot-starter.md) | [Beta](#beta) | Unit and auto-configuration tests; a sample application that fails over between two stub providers. Routing, failover and resilience only; see [what it does not do](../spring-boot-starter.md#what-this-first-version-does-not-do) |
+| [Custom provider types](../spring-boot-starter.md#custom-provider-types) (`ProviderAdapterFactory` beans) | [Experimental](#experimental) | Unit tests of the factory port, the built-in factory and the resolver; an auto-configuration test in the starter and a test that starts a lite gateway, each registering a factory bean for a made-up type and routing a request to it. New after 1.6.0, so the interface may change; the published gateway image cannot load a plug-in jar |
 | [`aether` CLI](../cli.md) | [Beta](#beta) | Unit tests against a stub admin API; not run against a gateway in CI |
 | Operator console | [Beta](#beta) | One component test; otherwise checked by hand against a running gateway |
 
