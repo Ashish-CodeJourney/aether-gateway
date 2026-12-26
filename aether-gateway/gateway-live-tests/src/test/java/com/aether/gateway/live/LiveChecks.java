@@ -69,11 +69,11 @@ final class LiveChecks {
         };
     }
 
-    static void run(LiveCheck check, LiveTarget.Ready target) {
+    static void run(LiveCheck check, LiveProvider provider, LiveTarget.Ready target) {
         switch (check) {
             case CHAT -> chat(target.adapter(), target.model());
             case STREAMING -> streaming(target.adapter(), target.model());
-            case TOOL_CALL -> toolCall(target.adapter(), target.model());
+            case TOOL_CALL -> toolCall(target.adapter(), target.model(), provider.forcedToolChoice());
             case ERROR -> error(target.adapter());
             case EMBEDDINGS -> embeddings(target.adapter(), target.embeddingModel().orElseThrow());
             case USAGE -> usage(target.adapter(), target.model());
@@ -99,11 +99,19 @@ final class LiveChecks {
         require(!text.isBlank() || truncated, "the stream carried no text");
     }
 
-    private static void toolCall(ProviderAdapter adapter, String model) {
+    /**
+     * The tool is forced wherever the provider can be made to call one.
+     * Where it cannot (the adapter refuses a forced choice with a 400),
+     * the prompt asks for the tool by name and the model has to pick it.
+     */
+    private static void toolCall(ProviderAdapter adapter, String model, boolean forced) {
         ChatCompletionChoice choice = firstChoice(completion(
-                adapter.invoke(request(model, false, TOOL_PROMPT, List.of(WEATHER_TOOL), FORCED))));
+                adapter.invoke(request(model, false, TOOL_PROMPT, List.of(WEATHER_TOOL), forced ? FORCED : null))));
         List<ToolCall> calls = choice.message().toolCalls();
-        require(!calls.isEmpty(), "the reply carries no tool call although one was forced (finish_reason " + choice.finishReason() + ")");
+        require(!calls.isEmpty(), (forced
+                ? "the reply carries no tool call although one was forced"
+                : "the reply carries no tool call although the prompt asked for one; this provider cannot force a tool choice")
+                + " (finish_reason " + choice.finishReason() + ")");
         require("get_weather".equals(calls.getFirst().functionName()),
                 "the tool call names '" + calls.getFirst().functionName() + "', not get_weather");
         require(isJsonObject(calls.getFirst().argumentsJson()), "the tool call arguments are not a JSON object");
