@@ -1,0 +1,148 @@
+name: Helm chart
+
+# Checks charts/aether-gateway whenever the chart, the raw manifests it
+# mirrors, or the cost model it bundles changes:
+#   validate: helm lint, helm template with the default values and every
+#             values file in ci/, kubeconform, and assertions on the
+#             rendered output (.github/scripts/chart-validate.sh), on
+#             Helm 3 and Helm 4.
+#   install:  the chart installed in lite mode on a kind cluster, with an
+#             image built from this commit, serving a request.
+# The chart is not published anywhere by this workflow.
+
+on:
+  push:
+    branches: [trunk, main]
+    paths:
+      - "charts/**"
+      - "k8s/**"
+      - "aether-gateway/cost-model.yaml"
+      - ".github/scripts/chart-validate.sh"
+      - ".github/workflows/chart.yml"
+  pull_request:
+    branches: [trunk, main]
+    paths:
+      - "charts/**"
+      - "k8s/**"
+      - "aether-gateway/cost-model.yaml"
+      - ".github/scripts/chart-validate.sh"
+      - ".github/workflows/chart.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KUBECONFORM_VERSION: v0.7.0
+  KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+  YQ_VERSION: v4.44.6
+  YQ_SHA256: 0c2b24e645b57d8e7c0566d18643a6d4f5580feeea3878127354a46f2a1e4598
+
+jobs:
+  validate:
+    name: Lint and validate (Helm ${{ matrix.helm }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        helm: [v3.19.0, v4.3.3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ matrix.helm }}
+
+      - name: Install kubeconform and yq (pinned, checksum-verified)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          curl -fsSL -o "$RUNNER_TEMP/dl/kubeconform.tar.gz" \
+            "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz"
+          echo "$KUBECONFORM_SHA256  $RUNNER_TEMP/dl/kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/dl/kubeconform.tar.gz" -C "$RUNNER_TEMP/bin" kubeconform
+          curl -fsSL -o "$RUNNER_TEMP/bin/yq" \
+            "https://github.com/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64"
+          echo "$YQ_SHA256  $RUNNER_TEMP/bin/yq" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/yq"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Lint, render and validate the chart
+        run: .github/scripts/chart-validate.sh
+
+  install:
+    name: Install on kind (lite mode)
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Built from this commit rather than pulled, so the job does not
+      # depend on the chart's appVersion already being on Docker Hub (it
+      # is bumped before the release tag is pushed). Reuses the layer
+      # cache the CI workflow's image build writes.
+      - name: Build the lite image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: aether-gateway/gateway-proxy/Dockerfile
+          target: lite
+          tags: aether-gateway-proxy:chart-ci
+          load: true
+          cache-from: type=gha,scope=gateway-proxy-lite
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: chart
+
+      - name: Load the image into the cluster
+        run: kind load docker-image aether-gateway-proxy:chart-ci --name chart
+
+      - name: Install the chart
+        run: |
+          kubectl create namespace aether-gateway
+          kubectl -n aether-gateway create secret generic aether-lite \
+            --from-literal=admin-api-key=ci-admin-key \
+            --from-literal=bootstrap-api-key=aeth_ci_chart_key
+          helm install aether charts/aether-gateway -n aether-gateway \
+            -f charts/aether-gateway/ci/lite-values.yaml \
+            --set image.repository=aether-gateway-proxy --set image.tag=chart-ci \
+            --wait --timeout 5m
+
+      - name: helm test
+        run: helm test aether -n aether-gateway
+
+      - name: Send a chat completion and its cached repeat through the Service
+        run: |
+          kubectl -n aether-gateway port-forward svc/aether-aether-gateway 8080:8080 > /tmp/port-forward.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          request() {
+            curl -sf -D - -o /tmp/body.json -X POST http://localhost:8080/v1/chat/completions \
+              -H "Content-Type: application/json" -H "Authorization: Bearer aeth_ci_chart_key" \
+              -d '{"model": "echo", "messages": [{"role": "user", "content": "hi"}]}'
+          }
+          request | tee /tmp/first.headers
+          grep -q '"Echo: hi"' /tmp/body.json
+          grep -qi '^x-aether-cache: MISS' /tmp/first.headers
+          request | tee /tmp/second.headers
+          grep -qi '^x-aether-cache: EXACT_HIT' /tmp/second.headers
+          curl -sf http://localhost:8080/actuator/info | grep -q '"mode":"lite"'
+
+      - name: Cluster state and gateway logs (on failure)
+        if: failure()
+        run: |
+          kubectl -n aether-gateway get all,pvc
+          kubectl -n aether-gateway describe pods
+          kubectl -n aether-gateway logs deploy/aether-aether-gateway --tail 300
