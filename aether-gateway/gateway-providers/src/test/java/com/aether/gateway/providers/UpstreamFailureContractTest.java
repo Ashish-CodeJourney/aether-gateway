@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
@@ -52,7 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * type's real adapter in front of a stub server that fails in one way
  * and records what the adapter reports: {@code retryable} (the router
  * moves on to the next provider), {@code terminal} (the error goes back
- * to the caller), or {@code raw} (an untyped exception escaped).
+ * to the caller), or {@code raw} (an untyped exception escaped, which
+ * the rule never allows).
  *
  * <p>A provider type added to {@link BuiltInProviderTypes} fails this
  * test until it has a fixture in {@link UpstreamFailureFixtures}.
@@ -70,173 +72,40 @@ class UpstreamFailureContractTest {
     private static final String EVERY_PROVIDER_TYPE = "every provider type";
 
     /**
-     * What each provider type does today, before the failure rule is
-     * unified. Rows are upstream failures, columns are the three calls.
-     * Provider types that behave identically share a section; the
-     * embeddings column is not read for a type without an embeddings API.
+     * The rule, the same for every provider type. Rows are upstream
+     * failures, columns are the three calls. {@code retryable} means the
+     * router retries and then fails over to the next provider;
+     * {@code terminal} means the error is returned to the caller. A type
+     * without an embeddings API answers "not supported" whatever the
+     * embeddings column says.
      */
     private static final String EXPECTED = """
-            == mock, openai, openai-compatible, openrouter, mistral, deepseek, xai, together, groq, cohere, azure-openai ==
-            failure                                           | chat                               | stream                                    | embeddings
-            HTTP 408                                          | terminal 408 provider_error        | terminal 408 provider_error               | terminal 408 provider_error
-            HTTP 429                                          | retryable 429 provider_error       | retryable 429 provider_error              | retryable 429 provider_error
-            HTTP 500                                          | terminal 500 provider_error        | retryable 500 provider_error              | terminal 500 provider_error
-            HTTP 501                                          | terminal 501 provider_error        | retryable 501 provider_error              | terminal 501 provider_error
-            HTTP 502                                          | terminal 502 provider_error        | retryable 502 provider_error              | terminal 502 provider_error
-            HTTP 503                                          | retryable 503 provider_error       | retryable 503 provider_error              | retryable 503 provider_error
-            HTTP 504                                          | retryable 504 provider_error       | retryable 504 provider_error              | retryable 504 provider_error
-            HTTP 524                                          | terminal 524 provider_error        | retryable 524 provider_error              | terminal 524 provider_error
-            HTTP 529                                          | terminal 529 provider_error        | retryable 529 provider_error              | terminal 529 provider_error
-            HTTP 400                                          | terminal 400 provider_error        | terminal 400 provider_error               | terminal 400 provider_error
-            HTTP 401                                          | terminal 401 provider_error        | terminal 401 provider_error               | terminal 401 provider_error
-            HTTP 403                                          | terminal 403 provider_error        | terminal 403 provider_error               | terminal 403 provider_error
-            HTTP 404                                          | terminal 404 provider_error        | terminal 404 provider_error               | terminal 404 provider_error
-            HTTP 422                                          | terminal 422 provider_error        | terminal 422 provider_error               | terminal 422 provider_error
-            connection refused                                | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            connection reset before the response              | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            read timeout                                      | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            200 with an empty body                            | raw NullPointerException           | ok, no chunks                             | raw NullPointerException
-            200 with malformed JSON                           | retryable 502 provider_unreachable | -                                         | retryable 502 provider_unreachable
-            200 with JSON of an unexpected shape              | retryable 502 provider_unreachable | -                                         | raw NullPointerException
-            stream: malformed first chunk                     | -                                  | raw StreamReadException                   | -
-            stream: malformed chunk after the first           | -                                  | 1 chunk, then raw StreamReadException     | -
-            stream: connection dropped before the first chunk | -                                  | terminal 200 provider_error               | -
-            stream: connection dropped after the first chunk  | -                                  | 1 chunk, then terminal 200 provider_error | -
-
-            == ollama ==
-            failure                                           | chat                               | stream                                    | embeddings
-            HTTP 408                                          | terminal 408 provider_error        | terminal 408 provider_error               | terminal 408 provider_error
-            HTTP 429                                          | retryable 429 provider_error       | retryable 429 provider_error              | retryable 429 provider_error
-            HTTP 500                                          | terminal 500 provider_error        | retryable 500 provider_error              | terminal 500 provider_error
-            HTTP 501                                          | terminal 501 provider_error        | retryable 501 provider_error              | terminal 501 provider_error
-            HTTP 502                                          | terminal 502 provider_error        | retryable 502 provider_error              | terminal 502 provider_error
-            HTTP 503                                          | retryable 503 provider_error       | retryable 503 provider_error              | retryable 503 provider_error
-            HTTP 504                                          | retryable 504 provider_error       | retryable 504 provider_error              | retryable 504 provider_error
-            HTTP 524                                          | terminal 524 provider_error        | retryable 524 provider_error              | terminal 524 provider_error
-            HTTP 529                                          | terminal 529 provider_error        | retryable 529 provider_error              | terminal 529 provider_error
-            HTTP 400                                          | terminal 400 provider_error        | terminal 400 provider_error               | terminal 400 provider_error
-            HTTP 401                                          | terminal 401 provider_error        | terminal 401 provider_error               | terminal 401 provider_error
-            HTTP 403                                          | terminal 403 provider_error        | terminal 403 provider_error               | terminal 403 provider_error
-            HTTP 404                                          | terminal 404 provider_error        | terminal 404 provider_error               | terminal 404 provider_error
-            HTTP 422                                          | terminal 422 provider_error        | terminal 422 provider_error               | terminal 422 provider_error
-            connection refused                                | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            connection reset before the response              | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            read timeout                                      | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            200 with an empty body                            | raw NullPointerException           | ok, no chunks                             | raw NullPointerException
-            200 with malformed JSON                           | retryable 502 provider_unreachable | -                                         | retryable 502 provider_unreachable
-            200 with JSON of an unexpected shape              | retryable 502 provider_unreachable | -                                         | raw NullPointerException
-            stream: malformed first chunk                     | -                                  | raw DecodingException                     | -
-            stream: malformed chunk after the first           | -                                  | 1 chunk, then raw DecodingException       | -
-            stream: connection dropped before the first chunk | -                                  | terminal 200 provider_error               | -
-            stream: connection dropped after the first chunk  | -                                  | 1 chunk, then terminal 200 provider_error | -
-
-            == gemini ==
-            failure                                           | chat                               | stream                                    | embeddings
-            HTTP 408                                          | terminal 408 provider_error        | terminal 408 provider_error               | terminal 408 provider_error
-            HTTP 429                                          | retryable 429 provider_error       | retryable 429 provider_error              | retryable 429 provider_error
-            HTTP 500                                          | terminal 500 provider_error        | retryable 500 provider_error              | terminal 500 provider_error
-            HTTP 501                                          | terminal 501 provider_error        | retryable 501 provider_error              | terminal 501 provider_error
-            HTTP 502                                          | terminal 502 provider_error        | retryable 502 provider_error              | terminal 502 provider_error
-            HTTP 503                                          | retryable 503 provider_error       | retryable 503 provider_error              | retryable 503 provider_error
-            HTTP 504                                          | retryable 504 provider_error       | retryable 504 provider_error              | retryable 504 provider_error
-            HTTP 524                                          | terminal 524 provider_error        | retryable 524 provider_error              | terminal 524 provider_error
-            HTTP 529                                          | terminal 529 provider_error        | retryable 529 provider_error              | terminal 529 provider_error
-            HTTP 400                                          | terminal 400 provider_error        | terminal 400 provider_error               | terminal 400 provider_error
-            HTTP 401                                          | terminal 401 provider_error        | terminal 401 provider_error               | terminal 401 provider_error
-            HTTP 403                                          | terminal 403 provider_error        | terminal 403 provider_error               | terminal 403 provider_error
-            HTTP 404                                          | terminal 404 provider_error        | terminal 404 provider_error               | terminal 404 provider_error
-            HTTP 422                                          | terminal 422 provider_error        | terminal 422 provider_error               | terminal 422 provider_error
-            connection refused                                | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            connection reset before the response              | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            read timeout                                      | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | retryable 502 provider_unreachable
-            200 with an empty body                            | raw NullPointerException           | ok, no chunks                             | raw NullPointerException
-            200 with malformed JSON                           | retryable 502 provider_unreachable | -                                         | retryable 502 provider_unreachable
-            200 with JSON of an unexpected shape              | raw NullPointerException           | -                                         | raw NullPointerException
-            stream: malformed first chunk                     | -                                  | raw StreamReadException                   | -
-            stream: malformed chunk after the first           | -                                  | 1 chunk, then raw StreamReadException     | -
-            stream: connection dropped before the first chunk | -                                  | terminal 200 provider_error               | -
-            stream: connection dropped after the first chunk  | -                                  | 1 chunk, then terminal 200 provider_error | -
-
-            == anthropic ==
-            failure                                           | chat                               | stream                                    | embeddings
-            HTTP 408                                          | terminal 408 provider_error        | terminal 408 provider_error               | not supported
-            HTTP 429                                          | retryable 429 provider_error       | retryable 429 provider_error              | not supported
-            HTTP 500                                          | retryable 500 provider_error       | retryable 500 provider_error              | not supported
-            HTTP 501                                          | retryable 501 provider_error       | retryable 501 provider_error              | not supported
-            HTTP 502                                          | retryable 502 provider_error       | retryable 502 provider_error              | not supported
-            HTTP 503                                          | retryable 503 provider_error       | retryable 503 provider_error              | not supported
-            HTTP 504                                          | retryable 504 provider_error       | retryable 504 provider_error              | not supported
-            HTTP 524                                          | retryable 524 provider_error       | retryable 524 provider_error              | not supported
-            HTTP 529                                          | retryable 529 provider_error       | retryable 529 provider_error              | not supported
-            HTTP 400                                          | terminal 400 provider_error        | terminal 400 provider_error               | not supported
-            HTTP 401                                          | terminal 401 provider_error        | terminal 401 provider_error               | not supported
-            HTTP 403                                          | terminal 403 provider_error        | terminal 403 provider_error               | not supported
-            HTTP 404                                          | terminal 404 provider_error        | terminal 404 provider_error               | not supported
-            HTTP 422                                          | terminal 422 provider_error        | terminal 422 provider_error               | not supported
-            connection refused                                | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            connection reset before the response              | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            read timeout                                      | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            200 with an empty body                            | raw NullPointerException           | ok, no chunks                             | not supported
-            200 with malformed JSON                           | retryable 502 provider_unreachable | -                                         | not supported
-            200 with JSON of an unexpected shape              | ok                                 | -                                         | not supported
-            stream: malformed first chunk                     | -                                  | raw StreamReadException                   | -
-            stream: malformed chunk after the first           | -                                  | 1 chunk, then raw StreamReadException     | -
-            stream: connection dropped before the first chunk | -                                  | terminal 200 provider_error               | -
-            stream: connection dropped after the first chunk  | -                                  | 1 chunk, then terminal 200 provider_error | -
-
-            == bedrock, bedrock-converse, vertex ==
-            failure                                           | chat                               | stream                                    | embeddings
-            HTTP 408                                          | terminal 408 provider_error        | terminal 408 provider_error               | not supported
-            HTTP 429                                          | retryable 429 provider_error       | retryable 429 provider_error              | not supported
-            HTTP 500                                          | retryable 500 provider_error       | retryable 500 provider_error              | not supported
-            HTTP 501                                          | retryable 501 provider_error       | retryable 501 provider_error              | not supported
-            HTTP 502                                          | retryable 502 provider_error       | retryable 502 provider_error              | not supported
-            HTTP 503                                          | retryable 503 provider_error       | retryable 503 provider_error              | not supported
-            HTTP 504                                          | retryable 504 provider_error       | retryable 504 provider_error              | not supported
-            HTTP 524                                          | retryable 524 provider_error       | retryable 524 provider_error              | not supported
-            HTTP 529                                          | retryable 529 provider_error       | retryable 529 provider_error              | not supported
-            HTTP 400                                          | terminal 400 provider_error        | terminal 400 provider_error               | not supported
-            HTTP 401                                          | terminal 401 provider_error        | terminal 401 provider_error               | not supported
-            HTTP 403                                          | terminal 403 provider_error        | terminal 403 provider_error               | not supported
-            HTTP 404                                          | terminal 404 provider_error        | terminal 404 provider_error               | not supported
-            HTTP 422                                          | terminal 422 provider_error        | terminal 422 provider_error               | not supported
-            connection refused                                | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            connection reset before the response              | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            read timeout                                      | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            200 with an empty body                            | raw IllegalArgumentException       | ok, no chunks                             | not supported
-            200 with malformed JSON                           | raw UnexpectedEndOfInputException  | -                                         | not supported
-            200 with JSON of an unexpected shape              | ok                                 | -                                         | not supported
-            stream: malformed first chunk                     | -                                  | raw StreamReadException                   | -
-            stream: malformed chunk after the first           | -                                  | 1 chunk, then raw StreamReadException     | -
-            stream: connection dropped before the first chunk | -                                  | terminal 200 provider_error               | -
-            stream: connection dropped after the first chunk  | -                                  | 1 chunk, then terminal 200 provider_error | -
-
-            == vertex (publisher: google) ==
-            failure                                           | chat                               | stream                                    | embeddings
-            HTTP 408                                          | terminal 408 provider_error        | terminal 408 provider_error               | not supported
-            HTTP 429                                          | retryable 429 provider_error       | retryable 429 provider_error              | not supported
-            HTTP 500                                          | terminal 500 provider_error        | retryable 500 provider_error              | not supported
-            HTTP 501                                          | terminal 501 provider_error        | retryable 501 provider_error              | not supported
-            HTTP 502                                          | terminal 502 provider_error        | retryable 502 provider_error              | not supported
-            HTTP 503                                          | retryable 503 provider_error       | retryable 503 provider_error              | not supported
-            HTTP 504                                          | retryable 504 provider_error       | retryable 504 provider_error              | not supported
-            HTTP 524                                          | terminal 524 provider_error        | retryable 524 provider_error              | not supported
-            HTTP 529                                          | terminal 529 provider_error        | retryable 529 provider_error              | not supported
-            HTTP 400                                          | terminal 400 provider_error        | terminal 400 provider_error               | not supported
-            HTTP 401                                          | terminal 401 provider_error        | terminal 401 provider_error               | not supported
-            HTTP 403                                          | terminal 403 provider_error        | terminal 403 provider_error               | not supported
-            HTTP 404                                          | terminal 404 provider_error        | terminal 404 provider_error               | not supported
-            HTTP 422                                          | terminal 422 provider_error        | terminal 422 provider_error               | not supported
-            connection refused                                | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            connection reset before the response              | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            read timeout                                      | retryable 502 provider_unreachable | retryable 502 provider_unreachable        | not supported
-            200 with an empty body                            | raw IllegalArgumentException       | ok, no chunks                             | not supported
-            200 with malformed JSON                           | raw UnexpectedEndOfInputException  | -                                         | not supported
-            200 with JSON of an unexpected shape              | raw NullPointerException           | -                                         | not supported
-            stream: malformed first chunk                     | -                                  | raw StreamReadException                   | -
-            stream: malformed chunk after the first           | -                                  | 1 chunk, then raw StreamReadException     | -
-            stream: connection dropped before the first chunk | -                                  | terminal 200 provider_error               | -
-            stream: connection dropped after the first chunk  | -                                  | 1 chunk, then terminal 200 provider_error | -
+            == every provider type ==
+            failure                                           | chat                                    | stream                                                | embeddings
+            HTTP 408                                          | retryable 408 provider_error            | retryable 408 provider_error                          | retryable 408 provider_error
+            HTTP 429                                          | retryable 429 provider_error            | retryable 429 provider_error                          | retryable 429 provider_error
+            HTTP 500                                          | retryable 500 provider_error            | retryable 500 provider_error                          | retryable 500 provider_error
+            HTTP 501                                          | retryable 501 provider_error            | retryable 501 provider_error                          | retryable 501 provider_error
+            HTTP 502                                          | retryable 502 provider_error            | retryable 502 provider_error                          | retryable 502 provider_error
+            HTTP 503                                          | retryable 503 provider_error            | retryable 503 provider_error                          | retryable 503 provider_error
+            HTTP 504                                          | retryable 504 provider_error            | retryable 504 provider_error                          | retryable 504 provider_error
+            HTTP 524                                          | retryable 524 provider_error            | retryable 524 provider_error                          | retryable 524 provider_error
+            HTTP 529                                          | retryable 529 provider_error            | retryable 529 provider_error                          | retryable 529 provider_error
+            HTTP 400                                          | terminal 400 provider_error             | terminal 400 provider_error                           | terminal 400 provider_error
+            HTTP 401                                          | terminal 401 provider_error             | terminal 401 provider_error                           | terminal 401 provider_error
+            HTTP 403                                          | terminal 403 provider_error             | terminal 403 provider_error                           | terminal 403 provider_error
+            HTTP 404                                          | terminal 404 provider_error             | terminal 404 provider_error                           | terminal 404 provider_error
+            HTTP 422                                          | terminal 422 provider_error             | terminal 422 provider_error                           | terminal 422 provider_error
+            connection refused                                | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
+            connection reset before the response              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
+            read timeout                                      | retryable 504 provider_timeout          | retryable 504 provider_timeout                        | retryable 504 provider_timeout
+            200 with an empty body                            | retryable 502 provider_invalid_response | retryable 502 provider_invalid_response               | retryable 502 provider_invalid_response
+            200 with malformed JSON                           | retryable 502 provider_invalid_response | -                                                     | retryable 502 provider_invalid_response
+            200 with JSON of an unexpected shape              | retryable 502 provider_invalid_response | -                                                     | retryable 502 provider_invalid_response
+            stream: malformed first chunk                     | -                                       | retryable 502 provider_invalid_response               | -
+            stream: malformed chunk after the first           | -                                       | 1 chunk, then retryable 502 provider_invalid_response | -
+            stream: connection dropped before the first chunk | -                                       | retryable 502 provider_connection_lost                | -
+            stream: connection dropped after the first chunk  | -                                       | 1 chunk, then retryable 502 provider_connection_lost  | -
             """;
 
     private interface Arrangement {
@@ -352,6 +221,11 @@ class UpstreamFailureContractTest {
         });
     }
 
+    @Test
+    void theRuleIsOneTableForEveryProviderTypeWithNoPerProviderExceptions() {
+        assertThat(parse(EXPECTED)).containsOnlyKeys(EVERY_PROVIDER_TYPE);
+    }
+
     @TestFactory
     Stream<DynamicNode> everyProviderTypeClassifiesEachUpstreamFailureAsTheTableSays() {
         Map<String, Map<String, Map<Call, String>>> expected = parse(EXPECTED);
@@ -445,13 +319,21 @@ class UpstreamFailureContractTest {
     }
 
     private static String describe(ProviderResponse.ProviderError error) {
-        return (error.retryable() ? "retryable " : "terminal ") + error.httpStatus() + " " + error.errorCode();
+        return describe(error.retryable(), FailureClassifier.failsOver(error), error.httpStatus(), error.errorCode());
     }
 
     private static String describe(Throwable failure) {
         return failure instanceof ProviderStreamException typed
-                ? (typed.retryable() ? "retryable " : "terminal ") + typed.httpStatus() + " " + typed.errorCode()
+                ? describe(typed.retryable(), FailureClassifier.failsOver(typed), typed.httpStatus(), typed.errorCode())
                 : raw(failure);
+    }
+
+    /** The adapter's own flag has to say what the router will do, so nothing downstream is misled by it. */
+    private static String describe(boolean flaggedRetryable, boolean routerFailsOver, int status, String code) {
+        String decision = flaggedRetryable != routerFailsOver
+                ? "flagged " + (flaggedRetryable ? "retryable" : "terminal") + " but the router " + (routerFailsOver ? "fails over" : "does not fail over") + " on "
+                : flaggedRetryable ? "retryable " : "terminal ";
+        return decision + status + " " + code;
     }
 
     private static String raw(Throwable failure) {
