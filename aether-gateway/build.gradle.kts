@@ -176,6 +176,11 @@ abstract class VerifyClassFileVersion : DefaultTask() {
 
 publishedModules.keys.forEach { moduleName ->
     project(":$moduleName") {
+        val compiledForLibraryJava = if (moduleName in modulesTestedOnLibraryJava) setOf("compileJava", "compileTestJava") else setOf("compileJava")
+        tasks.withType<JavaCompile>().matching { it.name in compiledForLibraryJava }.configureEach {
+            options.release.set(libraryJavaVersion)
+        }
+
         val verifyJava21Bytecode = tasks.register<VerifyClassFileVersion>("verifyJava${libraryJavaVersion}Bytecode") {
             description = "Fails unless every class in the published jar is Java $libraryJavaVersion bytecode and no runtime dependency needs a newer Java."
             group = "verification"
