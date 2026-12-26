@@ -25,3 +25,29 @@ dependencies {
     testImplementation(libs.mockwebserver)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+// ADR-035: StarterPublishedDependenciesTest reads the POM the starter
+// publishes and the runtime classpath it resolves to, and fails if either
+// holds a test library.
+val runtimeClasspathReport = layout.buildDirectory.file("reports/runtime-classpath.txt")
+val writeRuntimeClasspath = tasks.register("writeRuntimeClasspath") {
+    val components = configurations.runtimeClasspath.flatMap { classpath ->
+        classpath.incoming.artifacts.resolvedArtifacts.map { artifacts ->
+            artifacts.map { it.id.componentIdentifier.displayName }.distinct().sorted()
+        }
+    }
+    inputs.property("components", components)
+    outputs.file(runtimeClasspathReport)
+    doLast {
+        outputs.files.singleFile.writeText(components.get().joinToString("\n"))
+    }
+}
+
+tasks.test {
+    val pom = layout.buildDirectory.file("publications/maven/pom-default.xml")
+    dependsOn(tasks.matching { it.name == "generatePomFileForMavenPublication" }, writeRuntimeClasspath)
+    inputs.file(pom).withPropertyName("publishedPom").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(runtimeClasspathReport).withPropertyName("runtimeClasspathReport").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("aether.starter.pom", pom.get().asFile.absolutePath)
+    systemProperty("aether.starter.runtimeClasspath", runtimeClasspathReport.get().asFile.absolutePath)
+}
