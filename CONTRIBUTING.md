@@ -20,6 +20,8 @@ cd aether-gateway
 ./gradlew :gateway-acceptance-tests:test  # full Cucumber acceptance suite
 ```
 
+The build runs on Java 25. `./gradlew check` also runs the starter's tests on Java 21 (`testJava21`); Gradle uses an installed JDK 21 or downloads one.
+
 The benchmark experiments in `gateway-bench`, and the threshold sweep in `gateway-cache`, run as part of `integrationTest`. They write their CSV, Markdown and SVG output to each module's `build/bench-results/`, so a normal build leaves the committed files alone. `make bench` sets `AETHER_BENCH_RESULTS_DIR` so the experiments write to `benchmark/results/` instead; only commit those files when you mean to update the published numbers.
 
 Full walkthrough: [Getting Started](https://ashish-codejourney.github.io/aether-gateway/docs/getting-started) / [Guides](https://ashish-codejourney.github.io/aether-gateway/docs/usage).
@@ -41,6 +43,39 @@ just convention:
   validate, delegate to a use case, map the result back.
 
 See [Module boundaries](https://ashish-codejourney.github.io/aether-gateway/docs/design/module-boundaries) and [ADR-001](https://ashish-codejourney.github.io/aether-gateway/docs/adr/hexagonal-module-layout) before adding a new module or moving code between existing ones.
+
+## Java versions and published modules
+
+Two Java baselines, recorded in [ADR-033](docs/adr/033-java-21-baseline-for-published-libraries.md):
+
+- **Published libraries: Java 21.** The Spring Boot starter and every module
+  published with it to Maven Central compile with `--release 21`, so
+  applications on Java 21 can load them. In these modules, do not use a
+  Java 22+ language feature or API (unnamed variables `_`, stream gatherers,
+  `ScopedValue`, `StructuredTaskScope`, statements before `super(...)`) or
+  any preview feature. The compiler rejects them; code that needs them
+  belongs in a server module.
+- **Server apps: Java 25.** `gateway-proxy`, `gateway-admin`,
+  `gateway-registry`, `gateway-cli`, `mock-provider`, `gateway-bench` and the
+  acceptance tests.
+
+The list of published modules is the `publishedModules` map in
+`aether-gateway/build.gradle.kts`. To publish a new module, add it to
+`settings.gradle.kts` and add one entry to that map. That entry alone gives
+it the Maven Central publication, the Java 21 compile target and
+`verifyJava21Bytecode`, which is part of `check` and fails unless every
+class in the module's jar is class-file major version 65 and no runtime
+dependency needs a newer Java. A published module can only depend on other
+published modules; Gradle fails the build otherwise.
+
+If the new module's tests depend only on published modules, also add its
+name to `modulesTestedOnLibraryJava` in the same file. Its tests are then
+compiled for Java 21 too and run a second time on a Java 21 runtime by
+`testJava21`.
+
+```bash
+./gradlew verifyJava21Bytecode testJava21
+```
 
 ## Testing expectations
 

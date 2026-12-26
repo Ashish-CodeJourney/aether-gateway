@@ -13,7 +13,7 @@
 
 **One self-hosted endpoint in front of all your LLM providers, speaking both the OpenAI and the Anthropic API, with failover, caching, quotas, PII redaction and per-request cost tracking built in.**
 
-Free and open source (MIT). The server runs on Java 25 / Spring Boot 4.1; your applications can be in any language, since they talk to it over plain HTTP.
+Free and open source (MIT). The server runs on Java 25 / Spring Boot 4.1; your applications can be in any language, since they talk to it over plain HTTP. The optional Spring Boot starter runs inside your own application on Java 21 or newer.
 
 <p align="center">
   <a href="https://ashish-codejourney.github.io/aether-gateway/#watch">
@@ -164,7 +164,7 @@ aether setup claude-code --key "$KEY" --dry-run   # optional: send Claude Code (
 - **OpenTelemetry GenAI tracing.** Spans and histograms that follow the OpenTelemetry GenAI semantic conventions, exported over OTLP when configured, with per-attempt child spans.
 - **Budget forecasts and alerts.** Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
 - **Command-line client.** The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
-- **Spring Boot starter.** Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`; see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
+- **Spring Boot starter.** Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`, for Spring Boot 4.1 on Java 21 or newer (releases after 1.6.0; earlier ones need Java 25); see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
 
   ```kotlin
   implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")

@@ -6,7 +6,7 @@ sidebar:
 
 **Aether Gateway is a self-hosted gateway between your applications and LLM providers.** Your code sends OpenAI- or Anthropic-format requests to one endpoint; the gateway routes each one to a provider, fails over when that provider is down, and adds caching, quotas, PII redaction and per-request cost on the way.
 
-**Any language can use it.** Clients talk to it over HTTP with the OpenAI or Anthropic SDK they already have, or plain `curl`. The server runs on the JVM (Java 25, Spring Boot 4.1); your applications don't need to.
+**Any language can use it.** Clients talk to it over HTTP with the OpenAI or Anthropic SDK they already have, or plain `curl`. The server runs on the JVM (Java 25, Spring Boot 4.1); your applications don't need to. The optional [Spring Boot starter](spring-boot-starter.md) is a library for JVM applications on Java 21 or newer.
 
 ## What it does
 

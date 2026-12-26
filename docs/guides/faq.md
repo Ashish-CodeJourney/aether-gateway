@@ -7,6 +7,10 @@ description: "Common questions: languages, providers, local models, lite vs full
 
 No. The gateway is a server you run as a container; your applications talk to it over HTTP in the OpenAI or Anthropic API format, so any language with an HTTP client or an OpenAI/Anthropic SDK can call it (Python, TypeScript, Go, Ruby, C#, curl). Java 25 and Spring Boot are only what the server is built with. The [Spring Boot starter](../spring-boot-starter.md) is an optional extra for JVM apps that want the routing in-process instead.
 
+## Which Java versions are supported?
+
+Two, depending on what you run. The gateway server (its jars, the Docker images and the `aether` CLI) needs Java 25; the images bring their own, so this only matters when you run a jar yourself. The [Spring Boot starter](../spring-boot-starter.md) and the modules published with it to Maven Central run on Java 21 or newer with Spring Boot 4.1, in releases after 1.6.0. Releases up to 1.6.0 need Java 25. Java 17 is not supported. The reasoning is in [ADR-033](../adr/033-java-21-baseline-for-published-libraries.md).
+
 ## Which providers does it support?
 
 OpenAI and any OpenAI-compatible API (vLLM, LiteLLM, TGI and others), presets for OpenRouter, Mistral, DeepSeek, xAI, Together, Groq and Cohere, Anthropic, Google Gemini, Vertex AI (Gemini and Anthropic models), AWS Bedrock (InvokeModel and Converse), Azure OpenAI and Ollama. What each one supports is in the [provider matrix](providers.md).

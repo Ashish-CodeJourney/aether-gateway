@@ -8,7 +8,14 @@ sidebar:
 
 ## Adding the starter
 
-The starter is published to Maven Central from release 1.4.1 onwards, under the group `io.github.ashish-codejourney`. It needs Spring Boot 4.1 and Java 25.
+The starter is published to Maven Central from release 1.4.1 onwards, under the group `io.github.ashish-codejourney`. It needs Spring Boot 4.1 and Java 21 or newer.
+
+| | Java |
+|---|---|
+| The starter and the modules it brings in from Maven Central | 21 or newer |
+| The gateway server (jars, Docker images, the `aether` CLI) | 25 |
+
+Releases up to 1.6.0 were compiled for Java 25 only, so on Java 21 use a later release. Every class in the published jars is checked to be Java 21 bytecode, and the starter's tests run on a Java 21 runtime in CI ([ADR-033](adr/033-java-21-baseline-for-published-libraries.md)).
 
 Gradle (Kotlin DSL):
 
