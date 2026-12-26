@@ -36,7 +36,8 @@ shipped `routing.yaml`: the mock route caches exact matches only
 whose API keys are read from environment variables, never from the
 ConfigMap itself. The ConfigMap's `cost-model.yaml` is a verbatim copy
 of `aether-gateway/cost-model.yaml`; `KubernetesCostModelSyncTest` fails
-the build when they drift, so change both together. Admin and database credentials come from the
+the build when they drift, so change both together. The same test covers
+the Helm chart's copy, `charts/aether-gateway/files/cost-model.yaml`. Admin and database credentials come from the
 `gateway-secrets` Secret (`k8s/05-secret.yaml`), which holds dev values
 only; replace it with one managed by your secrets tooling. Anonymous
 access stays off (`AETHER_SECURITY_ALLOW_ANONYMOUS` is not set), so

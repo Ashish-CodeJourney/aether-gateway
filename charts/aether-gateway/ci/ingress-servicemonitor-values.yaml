@@ -1,0 +1,31 @@
+# Full mode behind an Ingress with TLS, scraped by the Prometheus Operator.
+adminKey:
+  existingSecret: aether-admin
+
+postgres:
+  existingSecret: aether-postgres
+  urlKey: jdbc-url
+  usernameKey: username
+  passwordKey: password
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 16m
+  hosts:
+    - host: llm.example.com
+      paths:
+        - path: /v1
+          pathType: Prefix
+  tls:
+    - secretName: llm-example-com-tls
+      hosts:
+        - llm.example.com
+
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

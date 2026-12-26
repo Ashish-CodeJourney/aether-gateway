@@ -102,7 +102,57 @@ The starter builds the same adapters as the gateway for every provider `type` in
 | `vertex` | Vertex AI; `publisher: anthropic` (default) for Claude, `publisher: google` for Gemini | `credentials: static` (`serviceAccountEnvVar`) or `credentials: default` (Google Application Default Credentials) |
 | `echo` | in-process echo, for tests | none |
 
-Any other type falls back to the mock adapter. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
+The OpenAI-compatible presets (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `cohere`) and `azure-openai` are built the same way; see [Providers](/docs/guides/providers/). The gateway and the starter share one built-in factory for all of them, so a type means the same thing in both.
+
+A provider with no `type` is a `mock` provider. A `type` that neither the built-in factory nor one of your own factories recognises is a configuration error: the application fails to start (and `RoutingPolicyRepository.reload()` throws, leaving the previous routing in place), and the error lists the built-in types. Earlier versions built such a provider as the mock adapter, so a typo like `antropic` only showed up as failing requests. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
+
+### Custom provider types
+
+To add a provider type of your own, register a `ProviderAdapterFactory` bean. It is given each provider from `routing.yaml` and returns an adapter for the types it knows, or an empty result to decline:
+
+```java
+@Bean
+ProviderAdapterFactory inHouseModels() {
+    return (provider, context) -> "in-house".equals(provider.type())
+            ? Optional.of(new InHouseAdapter(provider.name(), provider.baseUrl(), context.apiKey()))
+            : Optional.empty();
+}
+```
+
+```yaml
+providers:
+  house:
+    type: in-house
+    baseUrl: https://models.example.com   # optional: leave it out for an adapter that answers in-process
+    apiKeyEnvVar: IN_HOUSE_API_KEY         # optional: resolved for you and passed as context.apiKey()
+```
+
+`InHouseAdapter` is your own implementation of `ProviderAdapter` (`providerName()`, `invoke(...)`, `invokeStreaming(...)`). `ProviderAdapterFactory`, `ProviderAdapter`, `ProviderDefinition` and `ProviderAdapterContext` are all in `aether-gateway-core`, which the starter already puts on your compile classpath.
+
+How factories are consulted:
+
+- **Your factories come first.** Every `ProviderAdapterFactory` bean is asked in order (`@Order` or `Ordered`), then the built-in factory. The first adapter returned wins, so a factory that accepts a built-in type such as `openai` replaces the built-in adapter for it. That is how a test swaps real providers for fakes.
+- **Routes, failover, breakers and retries work unchanged.** A custom provider is a chain member like any other.
+- **A `baseUrl`, when there is one, is still checked.** The same rule applies as for built-in types: it must not resolve to a private or reserved address unless its host is in `aether.security.allowed-provider-hosts`, and a link-local or cloud metadata address is refused whatever the allow-list says. A custom provider with no `baseUrl` is not checked, because it has no address.
+- **`credentialsRef` is not available to custom types.** Stored credentials only apply to the built-in types that authenticate with a single API key. Use `apiKeyEnvVar`.
+- **Only the standard provider settings are passed.** `ProviderDefinition` carries `name`, `type`, `baseUrl`, `apiKeyEnvVar` and the Bedrock, Vertex and Azure settings. Other keys you add under a provider in `routing.yaml` are ignored; read your own settings from Spring configuration.
+
+`ProviderAdapterContext` is how a factory reads anything outside `routing.yaml`: `environmentVariable(name)`, `userHome()`, `clock()`, the already resolved `apiKey()`, and `endpoints().validate(description, url)` for any extra URL (a token endpoint, say) that should pass the private-address check. That check is the strict one: `aether.security.allowed-provider-hosts` applies to provider base URLs only and never lets a token endpoint through. By default it reads the real process environment. Define your own `ProviderAdapterContext` bean to replace it, which keeps a test off the machine's environment variables and home directory:
+
+```java
+@TestConfiguration
+class HermeticProviders {
+
+    @Bean
+    ProviderAdapterContext providerAdapterContext() {
+        return ProviderAdapterResolver.systemContext()
+                .withEnvironment(Map.of("IN_HOUSE_API_KEY", "test-key"))
+                .withUserHome(Path.of("build/empty-home"));
+    }
+}
+```
+
+The built-in factory reads through the same context, so this also controls the variables the built-in types see (`OPENAI_API_KEY`, the AWS and Google credential chains, and so on). `ProviderAdapterResolver` is in `aether-gateway-router`; add that module to your test dependencies to use `systemContext()`, or construct a `ProviderAdapterContext` directly.
 
 ## Beans
 
@@ -142,4 +192,3 @@ A runnable sample, `SampleApplication`, lives in the starter's tests (`aether-sp
 - **No Spring AI `ChatModel`.** [ADR-007](/docs/adr/spring-ai-scope-embeddings-only/) limits Spring AI to in-process embeddings because its chat abstraction normalises requests and drops fields the gateway must pass through. Wrapping the gateway in a `ChatModel` would reintroduce that loss, so the starter does not provide one; an ArchUnit test keeps Spring AI out of the starter.
 - **No Maven Central publishing.** Signing and Central publishing are a follow-up.
 - **No hot reload endpoint.** `RoutingPolicyRepository.reload()` can be called from your own code; there is no admin API.
-- **Provider adapter wiring is duplicated** between the starter and `gateway-proxy`'s `GatewayConfig`; moving it into one shared place is a follow-up.

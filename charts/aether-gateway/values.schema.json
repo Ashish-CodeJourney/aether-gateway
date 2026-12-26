@@ -1,0 +1,243 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "aether-gateway chart values",
+  "type": "object",
+  "definitions": {
+    "configDocument": {
+      "description": "A YAML document, as a map or as a string. null uses the chart's default.",
+      "type": ["object", "string", "null"]
+    },
+    "intOrString": {
+      "type": ["integer", "string"]
+    }
+  },
+  "properties": {
+    "mode": {
+      "enum": ["full", "lite"]
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "replicaCount": { "type": "integer", "minimum": 1 },
+    "postgres": {
+      "type": "object",
+      "properties": {
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "database": { "type": "string" },
+        "url": { "type": "string" },
+        "username": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "passwordKey": { "type": "string", "minLength": 1 },
+        "usernameKey": { "type": "string" },
+        "urlKey": { "type": "string" },
+        "password": { "type": ["string", "number"] }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "properties": {
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "tls": { "type": "boolean" },
+        "username": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "passwordKey": { "type": "string", "minLength": 1 },
+        "password": { "type": ["string", "number"] }
+      }
+    },
+    "adminKey": {
+      "type": "object",
+      "properties": {
+        "existingSecret": { "type": "string" },
+        "key": { "type": "string", "minLength": 1 },
+        "value": { "type": ["string", "number"] }
+      }
+    },
+    "providerKeys": {
+      "type": "object",
+      "properties": {
+        "existingSecret": { "type": "string" },
+        "values": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "number"] }
+        }
+      }
+    },
+    "lite": {
+      "type": "object",
+      "properties": {
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "existingClaim": { "type": "string" },
+            "storageClass": { "type": "string" },
+            "accessModes": { "type": "array", "items": { "type": "string" } },
+            "size": { "type": "string" },
+            "annotations": { "type": "object" },
+            "mountPath": { "type": "string", "minLength": 1 }
+          }
+        },
+        "bootstrapApiKey": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "key": { "type": "string", "minLength": 1 },
+            "value": { "type": ["string", "number"] }
+          }
+        }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "properties": { "config": { "$ref": "#/definitions/configDocument" } }
+    },
+    "costModel": {
+      "type": "object",
+      "properties": { "config": { "$ref": "#/definitions/configDocument" } }
+    },
+    "policies": {
+      "type": "object",
+      "properties": { "config": { "$ref": "#/definitions/configDocument" } }
+    },
+    "security": {
+      "type": "object",
+      "properties": {
+        "allowedProviderHosts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "existingConfigMap": { "type": "string" },
+    "rollOnConfigChange": { "type": "boolean" },
+    "extraEnv": { "type": "array" },
+    "extraEnvFrom": { "type": "array" },
+    "extraVolumes": { "type": "array" },
+    "extraVolumeMounts": { "type": "array" },
+    "modelCache": {
+      "type": "object",
+      "properties": {
+        "existingClaim": { "type": "string" },
+        "emptyDir": { "type": "object" }
+      }
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "port": { "type": "integer" },
+        "annotations": { "type": "object" }
+      }
+    },
+    "containerPort": { "type": "integer" },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object" },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["paths"],
+            "properties": {
+              "host": { "type": "string" },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path"],
+                  "properties": {
+                    "path": { "type": "string" },
+                    "pathType": { "enum": ["Prefix", "Exact", "ImplementationSpecific"] }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tls": { "type": "array" }
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "interval": { "type": "string" },
+        "scrapeTimeout": { "type": "string" },
+        "path": { "type": "string" },
+        "labels": { "type": "object" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingress": {
+          "type": "object",
+          "properties": { "from": { "type": "array" } }
+        },
+        "egress": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "postgres": { "type": "object", "properties": { "to": { "type": "array" } } },
+            "redis": { "type": "object", "properties": { "to": { "type": "array" } } },
+            "providers": {
+              "type": "object",
+              "properties": {
+                "to": { "type": "array" },
+                "ports": { "type": "array", "items": { "type": "integer" } }
+              }
+            },
+            "extra": { "type": "array" }
+          }
+        }
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minReplicas": { "type": "integer", "minimum": 1 },
+        "maxReplicas": { "type": "integer", "minimum": 1 },
+        "inFlightStreamsPerPod": { "$ref": "#/definitions/intOrString" },
+        "metrics": { "type": "array" },
+        "behavior": { "type": "object" }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minAvailable": { "$ref": "#/definitions/intOrString" },
+        "maxUnavailable": { "$ref": "#/definitions/intOrString" }
+      }
+    },
+    "resources": { "type": "object" },
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+    "preStopSleepSeconds": { "type": "integer", "minimum": 0 },
+    "startupProbe": { "type": "object" },
+    "readinessProbe": { "type": "object" },
+    "livenessProbe": { "type": "object" },
+    "podSecurityContext": { "type": "object" },
+    "securityContext": { "type": "object" },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" },
+        "annotations": { "type": "object" },
+        "automountServiceAccountToken": { "type": "boolean" }
+      }
+    }
+  }
+}

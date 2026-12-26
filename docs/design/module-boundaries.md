@@ -66,6 +66,31 @@ its public HTTP/SSE surface and must never import a class from
 behavioral test assert on internals instead of client-observable
 behavior, defeating its purpose as a driving adapter.
 
+## Provider adapter factory (ADR-034)
+
+Which adapter a routing.yaml provider `type` gets is decided in one place,
+behind a port, so `gateway-proxy` and `aether-spring-boot-starter` cannot
+drift apart:
+
+- `gateway-core` holds the port, `ProviderAdapterFactory`, and the types
+  it speaks: `ProviderDefinition` (what routing.yaml says about one
+  provider), `ProviderAdapterContext` (environment, home directory, clock,
+  endpoint check, resolved API key) and `BuiltInProviderTypes`. They are in
+  the core because `gateway-providers` may depend on nothing else, and
+  because the starter exposes only `gateway-core` to applications.
+- `gateway-providers` holds the built-in implementation,
+  `BuiltInProviderAdapters`. It still does not depend on `gateway-router`:
+  it reads a provider through the `ProviderDefinition` interface.
+- `gateway-router` holds `ProviderAdapterResolver`, which resolves the
+  provider's API key and asks the factories in order. Its routing records
+  (`ProviderConfig`, `CloudSettings`, `AzureSettings`) implement
+  `ProviderDefinition`. It still depends only on `gateway-core`.
+- `gateway-proxy` and the starter each construct the resolver with the
+  `ProviderAdapterFactory` beans they find plus the built-in factory. This
+  is the only wiring left in them.
+
+No module gained a dependency on another module.
+
 ## Verification
 
 Every item in this list was checked line by line against the original
