@@ -74,7 +74,7 @@ import java.util.stream.Stream;
  *
  * <p>Differences from production, on purpose: providers are tried once
  * unless {@link Builder#maxRetriesPerProvider} says otherwise, retries
- * never wait, the circuit breaker opens sooner ({@link CircuitSettings#forTests()}),
+ * never wait, a circuit opens after two failures in a row ({@link CircuitSettings#forTests()}),
  * and time only passes when a mock simulates latency or the test advances
  * {@link #clock()}.
  *

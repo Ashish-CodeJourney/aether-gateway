@@ -23,9 +23,14 @@ public record CircuitSettings(int slidingWindowSize, int minimumNumberOfCalls, i
         Durations.requireNotNegative(openFor, "the open duration");
     }
 
-    /** The default: opens once 2 calls were made and half of the last 4 failed, stays open 5 seconds, closes after 1 good probe. */
+    /**
+     * The default: opens after 2 failures in a row, stays open 5 seconds,
+     * closes after 1 good probe. A failure rate over a window, as the
+     * starter uses, would also open on one success and one failure, which
+     * surprises a test that scripts a single failure.
+     */
     public static CircuitSettings forTests() {
-        return new CircuitSettings(4, 2, 50, Duration.ofSeconds(5), 1);
+        return opensAfter(2);
     }
 
     /** What the Spring Boot starter uses: window of 5, at least 3 calls, 50 percent, open 5 seconds, 2 probes. */
