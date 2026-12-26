@@ -179,6 +179,29 @@ class LiveSuiteTest {
     }
 
     @Test
+    void a_stream_the_provider_rejects_fails_the_check_with_its_code_status_and_message() {
+        var fake = new FakeProvider().streamFailingWith(
+                new com.aether.gateway.core.domain.ProviderStreamException(401, "invalid_api_key", "The key was rejected", false));
+
+        LiveResult result = verify(fake, LiveCheck.STREAMING);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo("provider error invalid_api_key (HTTP 401): The key was rejected");
+    }
+
+    @Test
+    void a_batch_the_provider_rejects_fails_the_check_with_its_status_and_message() {
+        var fake = new FakeProvider().withBatchApi().batchFailingWith(
+                new com.aether.gateway.core.domain.batch.BatchProviderException(403, "Batch API is not enabled for this key"));
+        var suite = suiteFor(fake, configuredWith("AETHER_LIVE_BATCH", "1"));
+
+        LiveResult result = suite.verify(suite.providers().getFirst(), LiveCheck.BATCH);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo("batch error (HTTP 403): Batch API is not enabled for this key");
+    }
+
+    @Test
     void a_secret_in_a_provider_error_never_reaches_the_result() {
         var fake = new FakeProvider().answering(request -> new ProviderResponse.ProviderError(
                 "invalid_api_key", "Incorrect API key provided: " + FakeProvider.API_KEY, 401, false));

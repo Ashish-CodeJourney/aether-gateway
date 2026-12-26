@@ -46,12 +46,13 @@ final class FakeProvider {
     private int adaptersBuilt;
 
     private Function<ChatCompletionRequest, ProviderResponse> onInvoke = FakeProvider::healthyCompletion;
-    private Function<ChatCompletionRequest, List<ProviderResponse.StreamChunk>> onStream = request -> List.of(
+    private Flux<ProviderResponse.StreamChunk> stream = Flux.just(
             new ProviderResponse.StreamChunk("s1", 0, "po", false),
             new ProviderResponse.StreamChunk("s1", 0, "ng", true));
     private Function<EmbeddingRequest, EmbeddingOutcome> onEmbed = request -> new EmbeddingOutcome.Success(
             new EmbeddingResponse(request.model(), List.of(new Embedding(0, List.of(0.1f, 0.2f))), 2));
     private boolean batchApi;
+    private RuntimeException batchFailure;
     private boolean embeddings = true;
     private String defaultEmbeddingModel = "fake-embed";
 
@@ -73,12 +74,22 @@ final class FakeProvider {
     }
 
     FakeProvider streaming(List<ProviderResponse.StreamChunk> chunks) {
-        this.onStream = request -> chunks;
+        this.stream = Flux.fromIterable(chunks);
+        return this;
+    }
+
+    FakeProvider streamFailingWith(RuntimeException failure) {
+        this.stream = Flux.error(failure);
         return this;
     }
 
     FakeProvider embedding(Function<EmbeddingRequest, EmbeddingOutcome> answer) {
         this.onEmbed = answer;
+        return this;
+    }
+
+    FakeProvider batchFailingWith(RuntimeException failure) {
+        this.batchFailure = failure;
         return this;
     }
 
@@ -139,7 +150,7 @@ final class FakeProvider {
             public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
                 guard.admit();
                 chatRequests.add(request);
-                return JdkFlowAdapter.publisherToFlowPublisher(Flux.fromIterable(onStream.apply(request)));
+                return JdkFlowAdapter.publisherToFlowPublisher(stream);
             }
 
             @Override
@@ -167,6 +178,9 @@ final class FakeProvider {
             public ProviderBatch create(BatchSubmission submission, String endpoint, String completionWindow) {
                 guard.admit();
                 batchCalls.add("create");
+                if (batchFailure != null) {
+                    throw batchFailure;
+                }
                 submission.requests().forEach(line -> chatRequests.add(line.request()));
                 return new ProviderBatch("batch_1", "validating", null, BatchCounts.NONE);
             }
