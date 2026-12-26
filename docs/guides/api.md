@@ -9,6 +9,8 @@ The gateway speaks the OpenAI chat, Responses, embeddings and batch APIs and Ant
 
 ## Making a request
 
+[Stable](feature-status.md#stable)
+
 `POST /v1/chat/completions` takes the standard OpenAI chat completions shape:
 
 ```bash
@@ -27,6 +29,8 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 - Headers go out before usage exists, so a streamed response has no `X-Aether-Cost-USD`; the cost arrives in a [final chunk](#cost-and-cache-usage-of-a-streamed-response).
 
 ## Tool calling
+
+[Stable](feature-status.md#stable) · Translation for a provider is as mature as that [provider type](feature-status.md#provider-types).
 
 Send OpenAI-format `tools` and `tool_choice` and replay `tool_calls` / `role: "tool"` results as you would to OpenAI. Replies carry `tool_calls` with `finish_reason: "tool_calls"`; streams carry `delta.tool_calls`. Requests with tools are never cached.
 
@@ -49,6 +53,8 @@ Send OpenAI-format `tools` and `tool_choice` and replay `tool_calls` / `role: "t
 **Ollama notes.** Older versions that return no call id get `call_<n>_<function name>`. Tool calling needs a model that supports it, such as `llama3.1` or `qwen3`.
 
 ## Images and documents
+
+[Beta](feature-status.md#beta) · Per-provider translation is tested against stub servers only.
 
 Messages can carry images and PDFs next to their text:
 
@@ -76,6 +82,8 @@ What each provider accepts:
 
 ## Sampling and output length
 
+[Beta](feature-status.md#beta) · Per-provider translation is tested against stub servers only.
+
 Chat requests can set `temperature`, `max_tokens` (or `max_completion_tokens`, which wins), `stop`, `top_p`, `top_k` and `seed`. Each provider gets them in its own form, so settings survive failover; omitted settings are not sent.
 
 | Setting | OpenAI-compatible | Gemini, Vertex `publisher: google` | Anthropic, Bedrock, Vertex | Ollama (`options`) |
@@ -90,6 +98,8 @@ Chat requests can set `temperature`, `max_tokens` (or `max_completion_tokens`, w
 `max_tokens` (plus any reasoning budget) is also what the gateway reserves against the key's monthly budget; without it, a fixed worst case is reserved. Requests that differ in any of these settings don't share an exact-match cache entry.
 
 ## Structured output
+
+[Beta](feature-status.md#beta) · Per-provider translation is tested against stub servers only.
 
 Ask for JSON the OpenAI way, on any provider:
 
@@ -112,6 +122,8 @@ On Anthropic-family providers, a JSON format combined with thinking or with `too
 
 ## Reasoning
 
+[Beta](feature-status.md#beta) · Per-provider translation is tested against stub servers only.
+
 Ask for reasoning either way, on any provider:
 
 - `"thinking": {"type": "enabled", "budget_tokens": 4000}` (Anthropic style, minimum 1024), or
@@ -131,6 +143,8 @@ Reasoning text comes back as `message.reasoning_content` and `message.thinking_b
 
 ## OpenAI Responses API
 
+[Beta](feature-status.md#beta) · Since 1.4.0; three acceptance scenarios, no SDK run in CI.
+
 `POST /v1/responses` serves OpenAI's Responses API, so `client.responses.create(...)` and the Agents SDK work against the gateway:
 
 ```bash
@@ -147,6 +161,8 @@ curl http://localhost:8080/v1/responses \
 - **Errors** use OpenAI's `{"error": {"message", "type", "code", "param"}}` shape.
 
 ## Anthropic Messages API
+
+[Stable](feature-status.md#stable) · Provider-native token counting is [Beta](feature-status.md#beta): tested against stub servers only.
 
 `POST /v1/messages` (streaming and not) and `POST /v1/messages/count_tokens` speak Anthropic's API, so the Anthropic SDKs and Claude Code work unchanged:
 
@@ -174,6 +190,8 @@ curl -X POST http://localhost:8080/v1/messages \
 
 ## Embeddings
 
+[Stable](feature-status.md#stable)
+
 `POST /v1/embeddings` is OpenAI's embeddings shape:
 
 ```bash
@@ -190,6 +208,8 @@ curl -X POST http://localhost:8080/v1/embeddings \
 - Errors carry RFC 9457 fields plus OpenAI's `error` object.
 
 ## Batch API
+
+[Beta](feature-status.md#beta) · No batch has run on a real provider. On Vertex and Bedrock, where it needs a bucket, it is [Experimental](feature-status.md#experimental).
 
 Offline work can go through a provider's batch API at about half price, with the same keys, budgets and request log. Both OpenAI's batch API (`client.batches.create`) and Anthropic's Message Batches (`client.messages.batches.create`) are served, and either can run on any provider with a batch API.
 
@@ -232,6 +252,8 @@ providers:
 - **Operators:** `GET /admin/api-keys/{id}/batches` and the console's **Batches** tab; metrics in the [metrics reference](observability.md#metrics-reference).
 
 ## Response headers
+
+[Stable](feature-status.md#stable)
 
 | Header | Meaning |
 |---|---|

@@ -55,10 +55,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code 400} must be refused locally with a 400 before any upstream
  * call; a cell that says {@code yes} for embeddings or token counting
  * must reach the provider, and {@code no} must not.
+ *
+ * <p>The matrix also carries a maturity label per provider type (Stable,
+ * Beta or Experimental, defined in docs/guides/feature-status.md). The
+ * README, the providers guide and the feature status page must agree on
+ * it, and a provider is Stable only when its row names a live test
+ * against the real API.
  */
 class ProviderSupportMatrixTest {
 
     private static final String MARKER = "<!-- provider-support-matrix -->";
+    private static final String MATURITY_MARKER = "<!-- provider-maturity -->";
+    private static final String FEATURE_STATUS = "docs/guides/feature-status.md";
+    private static final List<String> MATURITY_LEVELS = List.of("stable", "beta", "experimental");
     private static final Path REPO_ROOT = Path.of("..", "..");
     private static final String TOOL =
             "{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}";
@@ -141,6 +150,46 @@ class ProviderSupportMatrixTest {
         }
     }
 
+    @Test
+    void every_provider_type_carries_a_maturity_label_in_both_matrices() {
+        for (String file : List.of("README.md", "docs/guides/providers.md")) {
+            Table table = table(file);
+            PROVIDERS.keySet().forEach(provider ->
+                    assertThat(MATURITY_LEVELS).as(file + ": maturity of " + provider).contains(maturity(table, provider)));
+        }
+    }
+
+    @Test
+    void readme_providers_guide_and_feature_status_page_agree_on_every_provider_maturity() {
+        Table guide = table("docs/guides/providers.md");
+        Table readme = table("README.md");
+        Table status = table(FEATURE_STATUS, MATURITY_MARKER);
+        PROVIDERS.keySet().forEach(provider -> {
+            assertThat(maturity(readme, provider)).as("README.md: maturity of " + provider).isEqualTo(maturity(guide, provider));
+            assertThat(status.rows()).as(FEATURE_STATUS + " has a row for " + provider).containsKey(provider);
+            assertThat(maturity(status, provider)).as(FEATURE_STATUS + ": maturity of " + provider).isEqualTo(maturity(guide, provider));
+        });
+    }
+
+    @Test
+    void a_provider_type_is_stable_only_when_its_row_names_a_live_test() {
+        for (String file : List.of("README.md", "docs/guides/providers.md")) {
+            Table table = table(file);
+            int verified = column(table, "verified against").orElseThrow();
+            PROVIDERS.keySet().stream()
+                    .filter(provider -> maturity(table, provider).equals("stable"))
+                    .forEach(provider -> assertThat(table.rows().get(provider).get(verified).toLowerCase(Locale.ROOT))
+                            .as(file + ": " + provider + " is Stable, so it must be verified against a live test")
+                            .contains("live"));
+        }
+    }
+
+    private static String maturity(Table table, String provider) {
+        int index = column(table, "maturity")
+                .orElseThrow(() -> new AssertionError(table.file() + " has no Maturity column in its provider table"));
+        return table.rows().get(provider).get(index).replaceAll("\\[([^]]+)]\\([^)]*\\)", "$1").trim().toLowerCase(Locale.ROOT);
+    }
+
     private static Optional<Integer> column(Table table, String name) {
         for (int i = 0; i < table.headers().size(); i++) {
             if (table.headers().get(i).toLowerCase(Locale.ROOT).startsWith(name)) {
@@ -151,9 +200,13 @@ class ProviderSupportMatrixTest {
     }
 
     private static Table table(String file) {
+        return table(file, MARKER);
+    }
+
+    private static Table table(String file, String marker) {
         List<String> lines = read(REPO_ROOT.resolve(file));
-        int start = lines.indexOf(MARKER);
-        assertThat(start).as(file + " has a " + MARKER + " line before its provider support matrix").isGreaterThanOrEqualTo(0);
+        int start = lines.indexOf(marker);
+        assertThat(start).as(file + " has a " + marker + " line before its provider table").isGreaterThanOrEqualTo(0);
         List<String> tableLines = lines.subList(start + 1, lines.size()).stream()
                 .dropWhile(String::isBlank)
                 .takeWhile(line -> line.startsWith("|"))

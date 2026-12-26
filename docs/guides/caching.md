@@ -11,6 +11,8 @@ Caching is configured per route in `routing.yaml` (`cache.semantic: false` makes
 
 ## Controlling the cache per request
 
+[Stable](feature-status.md#stable) for exact-match caching · [Experimental](feature-status.md#experimental) for semantic matching, which misses its accuracy targets ([cache correctness](../design/cache-correctness.md)).
+
 | Header | Effect |
 |---|---|
 | `X-Aether-No-Cache: true` | Not answered from the cache and not written to it. Presence counts, whatever the value |
@@ -19,6 +21,8 @@ Caching is configured per route in `routing.yaml` (`cache.semantic: false` makes
 When the cache was skipped, and why, shows in `X-Aether-Cache` (see [response headers](api.md#response-headers)).
 
 ### Caching a stable template with variable slots
+
+[Beta](feature-status.md#beta) · New in 1.6.0.
 
 When requests share a long template and differ only in a few values, the cache keys on the template plus the values:
 
@@ -30,6 +34,8 @@ When requests share a long template and differ only in a few values, the cache k
 Same for every provider. Details: [template-aware keys](../design/cache-correctness.md#template-aware-keys-issue-112).
 
 ## Verified semantic cache
+
+[Experimental](feature-status.md#experimental) · New in 1.6.0, unit-tested with a stub judge, and built on the semantic cache.
 
 A semantic match only says two questions are close: "capital of Austria?" and "capital of Australia?" can score above the threshold. A route can name a judge route that must confirm each near-match before it is served:
 
@@ -58,6 +64,8 @@ routes:
 - **Receipts** include the judge in `cost_usd`. A verified hit's `cost_saved_usd` is the saving minus the judge's cost; a rejected near-match is a `miss` with `cost_saved_usd` reduced by the judge's cost (can be negative).
 
 ## Provider prompt caching
+
+[Beta](feature-status.md#beta) · Tested against stub servers only.
 
 | Provider type | Behaviour |
 |---|---|
