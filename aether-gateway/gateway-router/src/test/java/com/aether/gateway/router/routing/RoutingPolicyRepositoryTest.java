@@ -170,4 +170,20 @@ class RoutingPolicyRepositoryTest {
         assertThat(repository.adapterFor("local-ollama")).isPresent();
         assertThat(repository.adapterFor("unlisted")).isEmpty();
     }
+
+    @Test
+    void noAllowListLetsAProviderPointAtACloudMetadataAddress() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  metadata:
+                    baseUrl: http://169.254.169.254/latest
+                    type: openai-compatible
+                routes: []
+                """);
+
+        assertThatThrownBy(() -> new RoutingPolicyRepository(
+                path, cfg -> STUB_ADAPTER, AllowedProviderHosts.parse("0.0.0.0/0,169.254.169.254")))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("cannot be allow-listed");
+    }
 }

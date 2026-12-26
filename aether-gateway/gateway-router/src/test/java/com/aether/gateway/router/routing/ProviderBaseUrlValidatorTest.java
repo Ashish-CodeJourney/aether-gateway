@@ -53,13 +53,80 @@ class ProviderBaseUrlValidatorTest {
     }
 
     @Test
-    void aListedHostNameIsTrustedWithoutBeingResolved() {
+    void aListedHostNameIsAcceptedEvenWhenItDoesNotResolveYet() {
         ProviderBaseUrlValidator validator = new ProviderBaseUrlValidator(
                 AllowedProviderHosts.parse("ollama"), host -> {
                     throw new UnknownHostException(host);
                 });
 
         assertThatCode(() -> validator.validate("local", "http://ollama:11434")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aListedHostNameIsAcceptedWhateverPrivateAddressItResolvesTo() {
+        ProviderBaseUrlValidator validator = new ProviderBaseUrlValidator(
+                AllowedProviderHosts.parse("ollama"),
+                resolving(Map.of("ollama", new String[] {"172.18.0.4", "fd12:3456::4"})));
+
+        assertThatCode(() -> validator.validate("local", "http://ollama:11434")).doesNotThrowAnyException();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"169.254.169.254", "169.254.170.2", "fe80::1", "fd00:ec2::254"})
+    void aListedHostNameThatResolvesToALinkLocalOrMetadataAddressIsRejected(String metadataAddress) {
+        ProviderBaseUrlValidator validator = new ProviderBaseUrlValidator(
+                AllowedProviderHosts.parse("ollama"),
+                resolving(Map.of("ollama", new String[] {"172.18.0.4", metadataAddress})));
+
+        assertThatThrownBy(() -> validator.validate("local", "http://ollama:11434"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("local")
+                .hasMessageContaining(literal(metadataAddress).getHostAddress())
+                .hasMessageContaining("cannot be allow-listed");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "0.0.0.0/0,        http://169.254.169.254/latest/meta-data/",
+            "169.254.0.0/16,   http://169.254.169.254/latest/meta-data/",
+            "169.254.169.254,  http://169.254.169.254/latest/meta-data/",
+            "169.254.0.0/16,   http://169.254.170.2/v2/credentials/abc",
+            "::/0,             http://[fd00:ec2::254]/latest/meta-data/",
+            "fd00:ec2::254,    http://[fd00:ec2::254]/latest/meta-data/",
+            "fd00::/8,         http://[fd00:ec2::23]/v1/credentials",
+            "fe80::/10,        http://[fe80::1]:11434"})
+    void noListedAddressOrRangeOpensALinkLocalOrMetadataAddress(String entry, String url) {
+        assertThatThrownBy(() -> new ProviderBaseUrlValidator(AllowedProviderHosts.parse(entry)).validate("metadata", url))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("cannot be allow-listed")
+                .hasMessageNotContaining("list its host");
+    }
+
+    @Test
+    void aRangeThatCoversEverythingStillOpensOrdinaryPrivateAddresses() {
+        ProviderBaseUrlValidator validator = new ProviderBaseUrlValidator(AllowedProviderHosts.parse("0.0.0.0/0,::/0"));
+
+        assertThatCode(() -> validator.validate("local", "http://10.0.0.5:8000/v1")).doesNotThrowAnyException();
+        assertThatCode(() -> validator.validate("local", "http://[::1]:11434")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aHostResolvingToAnAllowedAddressAndAMetadataAddressIsRejected() {
+        ProviderBaseUrlValidator validator = new ProviderBaseUrlValidator(
+                AllowedProviderHosts.parse("10.0.0.0/8,169.254.0.0/16"),
+                resolving(Map.of("vllm.internal", new String[] {"10.0.0.5", "169.254.169.254"})));
+
+        assertThatThrownBy(() -> validator.validate("local", "http://vllm.internal:8000/v1"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("169.254.169.254")
+                .hasMessageContaining("cannot be allow-listed");
+    }
+
+    @Test
+    void aMetadataAddressRejectedWithNoProviderAllowListSaysNothingAboutAllowListing() {
+        assertThatThrownBy(() -> validator.validate("vertex token endpoint", "http://169.254.169.254/token"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageNotContaining("allow-list");
     }
 
     @Test
