@@ -1,0 +1,166 @@
+package com.aether.gateway.proxy.config;
+
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.credentials.CredentialStorageDisabledException;
+import com.aether.gateway.core.domain.ResponseFormat;
+import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.providers.anthropic.AnthropicAdapter;
+import com.aether.gateway.providers.azure.AzureOpenAiAdapter;
+import com.aether.gateway.providers.bedrock.BedrockAdapter;
+import com.aether.gateway.providers.bedrock.BedrockConverseAdapter;
+import com.aether.gateway.providers.bedrock.BedrockSettings;
+import com.aether.gateway.providers.echo.EchoProviderAdapter;
+import com.aether.gateway.providers.gemini.GeminiAdapter;
+import com.aether.gateway.providers.mock.MockProviderAdapter;
+import com.aether.gateway.providers.ollama.OllamaAdapter;
+import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
+import com.aether.gateway.providers.vertex.VertexAdapter;
+import com.aether.gateway.providers.vertex.VertexPublisher;
+import com.aether.gateway.providers.vertex.VertexSettings;
+import com.aether.gateway.proxy.AetherGatewayApplication;
+import com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter;
+import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
+import com.aether.gateway.router.routing.RoutingPolicyRepository;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Issue #170: pins which adapter the gateway builds for every provider
+ * type in routing.yaml, which ones a key can bring its own credential
+ * to, and where the Anthropic defaults reach, so the wiring can move
+ * without changing what a routing file means. Base URLs are public IP
+ * literals because the gateway refuses private addresses at load, so
+ * nothing here opens a connection. The one deliberate change since: an
+ * unrecognised type used to be built as the mock adapter and now stops
+ * the gateway from loading the file (see {@link UnknownProviderTypeTest}).
+ */
+@SpringBootTest(
+        classes = AetherGatewayApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+                "aether.routing.config-path=src/test/resources/every-provider-type-routing.yaml",
+                "aether.cost-model.config-path=../cost-model.yaml",
+                "aether.providers.anthropic.default-max-tokens=1234",
+                "aether.providers.anthropic.auto-cache-system-min-chars=77",
+        })
+@ActiveProfiles("lite")
+class ProviderAdapterWiringCharacterisationTest {
+
+    private static final boolean BRINGS_OWN_KEY = true;
+    private static final boolean GATEWAY_KEY_ONLY = false;
+
+    @Autowired
+    private RoutingPolicyRepository routing;
+
+    static Stream<Arguments> adapterForEveryProvider() {
+        return Stream.of(
+                Arguments.of("untyped", MockProviderAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("mock", MockProviderAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("echo", EchoProviderAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("ollama", OllamaAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("gemini", GeminiAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("anthropic", AnthropicAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("openai", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("openai-compatible", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("azure-api-key", AzureOpenAiAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("azure-managed-identity", AzureOpenAiAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("bedrock-static", BedrockAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("bedrock-default-chain", BedrockAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("bedrock-converse", BedrockConverseAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("vertex-claude", VertexAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("vertex-gemini", VertexAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("openrouter", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("mistral", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("deepseek", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("xai", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("together", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("groq", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("cohere", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
+                Arguments.of("stored", StoredCredentialProviderAdapter.class, BRINGS_OWN_KEY));
+    }
+
+    @ParameterizedTest
+    @MethodSource("adapterForEveryProvider")
+    void everyProviderInARoutingFileGetsTheAdapterOfItsType(String provider, Class<? extends ProviderAdapter> adapterType,
+                                                            boolean bringsOwnKey) {
+        ProviderAdapter registered = routing.adapterFor(provider).orElseThrow();
+
+        assertThat(registered.providerName()).isEqualTo(provider);
+        assertThat(registered instanceof BringYourOwnKeyProviderAdapter).isEqualTo(bringsOwnKey);
+        assertThat(providerDefault(registered)).isExactlyInstanceOf(adapterType);
+    }
+
+    @Test
+    void theAnthropicDefaultsReachEveryAdapterThatSpeaksClaude() {
+        AnthropicAdapter anthropic = (AnthropicAdapter) adapter("anthropic");
+        assertThat(ReflectionTestUtils.getField(anthropic, "defaultMaxTokens")).isEqualTo(1234);
+        assertThat(ReflectionTestUtils.getField(anthropic, "autoCacheSystemMinChars")).isEqualTo(77);
+
+        assertThat(List.of("bedrock-static", "bedrock-default-chain", "bedrock-converse"))
+                .allSatisfy(provider -> assertThat(((BedrockSettings) ReflectionTestUtils.getField(adapter(provider), "settings"))
+                        .defaultMaxTokens()).isEqualTo(1234));
+        assertThat(List.of("vertex-claude", "vertex-gemini"))
+                .allSatisfy(provider -> assertThat(vertexSettings(provider).defaultMaxTokens()).isEqualTo(1234));
+    }
+
+    @Test
+    void aVertexProviderServesThePublisherItNames() {
+        assertThat(vertexSettings("vertex-claude").publisher()).isEqualTo(VertexPublisher.ANTHROPIC);
+        assertThat(vertexSettings("vertex-gemini").publisher()).isEqualTo(VertexPublisher.GOOGLE);
+    }
+
+    @Test
+    void aPresetCarriesItsProvidersRefusals() {
+        var structuredOutput = new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false, null, List.of(), null,
+                null, null, new ResponseFormat.JsonSchema("answer", "{\"type\":\"object\"}", true));
+
+        assertThat(routing.adapterFor("deepseek").orElseThrow().invoke(structuredOutput))
+                .isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> assertThat(error.httpStatus()).isEqualTo(400));
+    }
+
+    @Test
+    void aProviderNamingAStoredCredentialReadsItFromTheVaultOnEachCall() {
+        ProviderAdapter stored = routing.adapterFor("stored").orElseThrow();
+
+        assertThatThrownBy(() -> stored.invoke(chat()))
+                .isInstanceOf(CredentialStorageDisabledException.class)
+                .hasMessageContaining("AETHER_CREDENTIALS_MASTER_KEY");
+    }
+
+    @Test
+    void anEchoProviderAnswersInProcess() {
+        assertThat(routing.adapterFor("echo").orElseThrow().invoke(chat())).isInstanceOf(ProviderResponse.Completion.class);
+    }
+
+    private VertexSettings vertexSettings(String provider) {
+        return (VertexSettings) ReflectionTestUtils.getField(adapter(provider), "settings");
+    }
+
+    private ProviderAdapter adapter(String provider) {
+        return providerDefault(routing.adapterFor(provider).orElseThrow());
+    }
+
+    private static ProviderAdapter providerDefault(ProviderAdapter registered) {
+        return registered instanceof BringYourOwnKeyProviderAdapter
+                ? (ProviderAdapter) ReflectionTestUtils.getField(registered, "providerDefault")
+                : registered;
+    }
+
+    private static ChatCompletionRequest chat() {
+        return new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false);
+    }
+}

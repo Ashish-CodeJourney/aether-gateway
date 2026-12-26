@@ -1,5 +1,7 @@
 package com.aether.gateway.router.routing;
 
+import com.aether.gateway.core.domain.provider.ProviderDefinition;
+
 /**
  * {@code type} selects which {@link com.aether.gateway.core.port.ProviderAdapter}
  * implementation is wired up (Phase 12/M9: "mock", "ollama", "groq",
@@ -14,7 +16,7 @@ package com.aether.gateway.router.routing;
  * credential stored through the admin API; at most one of the two is set.
  */
 public record ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
-                             String credentialsRef, AzureSettings azure) {
+                             String credentialsRef, AzureSettings azure) implements ProviderDefinition {
 
     public ProviderConfig {
         azure = azure == null ? AzureSettings.NONE : azure;
