@@ -19,10 +19,10 @@ import java.util.stream.Stream;
  * (issue #115) - then asks each custom factory in order, and the
  * built-in one last, for the adapter.
  *
- * <p>A type nobody recognises keeps its long-standing meaning when the
- * provider has a base URL: it is built as the {@code mock} type. Without
- * a base URL there is nothing a mock could call, so the provider is
- * refused, naming the types that exist.
+ * <p>A type that no factory accepts is a configuration error: the
+ * provider is refused, naming the built-in types, so a typo stops the
+ * load or reload instead of becoming a provider that fails every call.
+ * Before this resolver such a type was silently built as {@code mock}.
  */
 public final class ProviderAdapterResolver implements Function<ProviderConfig, ProviderAdapter> {
 
@@ -72,23 +72,13 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
     /** The provider's adapter calling upstream with {@code apiKey} instead of the provider's own key. */
     public ProviderAdapter withApiKey(ProviderConfig provider, String apiKey) {
         ProviderAdapterContext forThisProvider = context.withApiKey(apiKey);
-        return firstToAccept(provider, forThisProvider)
-                .or(() -> provider.baseUrl() == null ? Optional.empty() : firstToAccept(asMock(provider), forThisProvider))
-                .orElseThrow(() -> new IllegalArgumentException("Provider '" + provider.name() + "' has unknown type '"
-                        + provider.type() + "'. Built-in types: " + String.join(", ", BuiltInProviderTypes.sorted())
-                        + ". A custom type needs a ProviderAdapterFactory bean that accepts it."));
-    }
-
-    private Optional<ProviderAdapter> firstToAccept(ProviderConfig provider, ProviderAdapterContext forThisProvider) {
         return factories.stream()
                 .map(factory -> factory.create(provider, forThisProvider))
                 .flatMap(Optional::stream)
-                .findFirst();
-    }
-
-    private static ProviderConfig asMock(ProviderConfig provider) {
-        return new ProviderConfig(provider.name(), provider.baseUrl(), "mock", provider.apiKeyEnvVar(), provider.cloud(),
-                provider.credentialsRef(), provider.azure());
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Provider '" + provider.name() + "' has unknown type '"
+                        + provider.type() + "'. Built-in types: " + String.join(", ", BuiltInProviderTypes.sorted())
+                        + ". A custom type needs a ProviderAdapterFactory bean that accepts it."));
     }
 
     private String apiKeyFromEnvironment(ProviderConfig provider) {

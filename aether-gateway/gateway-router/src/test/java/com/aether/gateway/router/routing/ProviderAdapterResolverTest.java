@@ -132,6 +132,7 @@ class ProviderAdapterResolverTest {
         ProviderAdapterResolver resolver = resolver(Map.of(), accepting("custom", "fake-test"));
 
         assertThatThrownBy(() -> resolver.apply(new ProviderConfig("in-process", null, "fake-tset", null)))
+                .isInstanceOf(UnknownProviderTypeException.class)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Provider 'in-process' has unknown type 'fake-tset'")
                 .hasMessageContaining("anthropic, azure-openai, bedrock")
