@@ -36,35 +36,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class BuiltInProviderAdaptersTest {
 
-    private record Cloud(String region, String project, String awsAccessKeyIdEnvVar, String awsSecretAccessKeyEnvVar,
+    private record CloudFixture(String region, String project, String awsAccessKeyIdEnvVar, String awsSecretAccessKeyEnvVar,
                          String awsSessionTokenEnvVar, String serviceAccountEnvVar, String publisher, boolean usesDefaultChain,
                          String batchStorageUri, String batchRoleArn, String batchBucket) implements ProviderDefinition.Cloud {
 
-        static final Cloud NONE = new Cloud(null, null, null, null, null, null, null, false, null, null, null);
-        static final Cloud AWS = new Cloud("us-east-1", null, "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        static final CloudFixture NONE = new CloudFixture(null, null, null, null, null, null, null, false, null, null, null);
+        static final CloudFixture AWS = new CloudFixture("us-east-1", null, "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
                 null, null, false, null, null, null);
-        static final Cloud GOOGLE = new Cloud("us-central1", "p1", null, null, null, null, "anthropic", false, null, null, null);
+        static final CloudFixture GOOGLE = new CloudFixture("us-central1", "p1", null, null, null, null, "anthropic", false, null, null, null);
     }
 
-    private record Azure(String apiVersion, Map<String, String> deployments, String credentials, String tenantIdEnvVar,
+    private record AzureFixture(String apiVersion, Map<String, String> deployments, String credentials, String tenantIdEnvVar,
                          String clientIdEnvVar, String clientSecretEnvVar) implements ProviderDefinition.Azure {
 
-        static final Azure NONE = new Azure(null, Map.of(), null, null, null, null);
-        static final Azure API_KEY = new Azure(null, Map.of(), "api-key", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET");
+        static final AzureFixture NONE = new AzureFixture(null, Map.of(), null, null, null, null);
+        static final AzureFixture API_KEY = new AzureFixture(null, Map.of(), "api-key", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET");
     }
 
     private record Provider(String name, String type, String baseUrl, String apiKeyEnvVar, String credentialsRef,
-                            Cloud cloud, Azure azure) implements ProviderDefinition {
+                            CloudFixture cloud, AzureFixture azure) implements ProviderDefinition {
 
         static Provider ofType(String type) {
-            return new Provider("p", type, "https://8.8.8.8", null, null, cloudFor(type), "azure-openai".equals(type) ? Azure.API_KEY : Azure.NONE);
+            return new Provider("p", type, "https://8.8.8.8", null, null, cloudFor(type), "azure-openai".equals(type) ? AzureFixture.API_KEY : AzureFixture.NONE);
         }
 
-        private static Cloud cloudFor(String type) {
+        private static CloudFixture cloudFor(String type) {
             return switch (type) {
-                case "bedrock", "bedrock-converse" -> Cloud.AWS;
-                case "vertex" -> Cloud.GOOGLE;
-                default -> Cloud.NONE;
+                case "bedrock", "bedrock-converse" -> CloudFixture.AWS;
+                case "vertex" -> CloudFixture.GOOGLE;
+                default -> CloudFixture.NONE;
             };
         }
 
