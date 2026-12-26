@@ -192,9 +192,10 @@ canary %, rollback) on routes.
   optional-feature deps so plain-JUnit and Spring users both work.
 - `aether-testkit-spring` (new, published, optional): `@AetherTest` slice that swaps the starter's
   adapters for TestKit ones, via a `@TestConfiguration` and the provider SPI.
-- Starter gains a small SPI in `gateway-router`: `ProviderAdapterFactory { boolean supports(String type); ProviderAdapter create(ProviderConfig c); }`
-  discovered as beans (starter) and by `ServiceLoader` (proxy), with the built-in switch as the
-  fallback factory. TestKit registers type `aether-mock`.
+- The provider SPI lives in `gateway-core` (done, ADR-034): `ProviderAdapterFactory { Optional<ProviderAdapter> create(ProviderDefinition p, ProviderAdapterContext c); }`,
+  discovered as beans in both the starter and the proxy and asked before the built-in factory
+  (`BuiltInProviderAdapters` in `gateway-providers`). It is in the core, not `gateway-router`, because
+  `gateway-providers` may not depend on the router and the starter exposes only the core. TestKit registers type `aether-mock`.
 
 **Mock provider (in-process).** `MockLlm implements ProviderAdapter`:
 ```java
@@ -261,7 +262,7 @@ no public API removals, `./gradlew build` and `acceptanceTestLite` pass.
 
 | # | PR | Module | API sketch | Compat / security | Tests |
 |---|---|---|---|---|---|
-| 1.1 | Provider adapter SPI; single built-in factory shared by starter and proxy | router, starter, proxy | `ProviderAdapterFactory` interface; `BuiltInProviderAdapters` | removes duplicated switch; same types and names | parity test: every type in old switches resolves identically; proxy + starter tests |
+| 1.1 | Provider adapter SPI; single built-in factory shared by starter and proxy (done, ADR-034) | core, providers, router, starter, proxy | `ProviderAdapterFactory` port, `ProviderDefinition`, `ProviderAdapterContext` in `gateway-core`; `BuiltInProviderAdapters` in `gateway-providers`; `ProviderAdapterResolver` in `gateway-router` | removes duplicated switch; same types and names; an unrecognised type is now refused at load instead of becoming `mock` | parity test: every type in old switches resolves identically; proxy + starter tests |
 | 1.2 | Java 21 bytecode for client libraries | build (starter, core, router, providers, cache, quota, observability, sqlite; later testkit, spring-ai) | `options.release = 21` for published modules; server modules stay on 25 | consumers on Java 21+; any Java 22+ API or preview use in published modules must move behind the server side or be replaced (ADR-008) | CI task reads every published jar and fails unless all classes are major version 65; starter sample test on a JDK 21 toolchain |
 | 1.3 | Validated starter properties + config metadata | starter | `@Validated` on `AetherProperties`; `spring-boot-configuration-processor` | new failures only for already-invalid values; master key stays out of `toString` | context-runner tests for each invalid value |
 | 1.4 | Configurable resilience | starter | `aether.resilience.max-retries-per-provider`, `attempt-timeout` (defaults = current constants) | defaults unchanged | context-runner + failover sample |

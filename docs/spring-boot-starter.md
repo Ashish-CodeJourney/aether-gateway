@@ -91,7 +91,7 @@ The starter builds the same adapters as the gateway for every provider `type` in
 
 The OpenAI-compatible presets (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `cohere`) and `azure-openai` are built the same way; see [Providers](/docs/guides/providers/). The gateway and the starter share one built-in factory for all of them, so a type means the same thing in both.
 
-A type that nothing recognises is built as the mock adapter when the provider has a `baseUrl`, as it always has been. Without a `baseUrl` the application fails to start, and the error lists the built-in types. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
+A provider with no `type` is a `mock` provider. A `type` that neither the built-in factory nor one of your own factories recognises is a configuration error: the application fails to start (and `RoutingPolicyRepository.reload()` throws, leaving the previous routing in place), and the error lists the built-in types. Earlier versions built such a provider as the mock adapter, so a typo like `antropic` only showed up as failing requests. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
 
 ### Custom provider types
 

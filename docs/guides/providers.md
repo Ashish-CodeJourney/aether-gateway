@@ -128,4 +128,6 @@ routes:
 
 A `type` that is not in the matrix above belongs to a `ProviderAdapterFactory` you register as a Spring bean. The [Spring Boot starter](../spring-boot-starter.md#custom-provider-types) page shows how; the gateway consults factory beans the same way, before its built-in types.
 
-The published gateway image does not load plug-in jars, so in the gateway this is for builds that add their own configuration class to the application. A type nobody recognises is treated as `mock` when the provider has a `baseUrl`; without one, the routing file is refused and the error lists the built-in types.
+The published gateway image does not load plug-in jars, so in the gateway this is for builds that add their own configuration class to the application.
+
+A `type` that neither a factory nor the gateway recognises is refused: the gateway does not start on that routing file, and `POST /admin/routes/reload` answers `400` and keeps the previous routing. The error names the provider and lists the built-in types. Up to 1.6.0 such a provider was silently treated as `mock`, so check for typos in `type` before upgrading. A provider with no `type` at all is still `mock`.

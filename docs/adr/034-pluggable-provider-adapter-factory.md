@@ -55,12 +55,19 @@ Two constraints shaped the design:
    `ObjectProvider.orderedStream()`. A custom factory can therefore replace
    a built-in type, which is what a test slice needs to swap real providers
    for fakes. The built-in factory is not a bean, so it is always last.
-7. **Unknown types keep their meaning where they had one.** Before this
-   change a type nothing recognised was built as the mock adapter, and the
-   starter's documentation says so. That stays true when the provider has
-   a `baseUrl`. With no `baseUrl` the old code died on a
-   `NullPointerException` in the base URL check; it now fails at the same
-   point in loading with a message that lists the built-in types.
+7. **An unknown type is refused at load.** Before this change a type
+   nothing recognised was silently built as the mock adapter (or, with no
+   `baseUrl`, died on a `NullPointerException` in the base URL check). A
+   typo such as `antropic` therefore loaded and failed every request. Now
+   a type that no custom factory and no built-in claims stops the load or
+   reload, with or without a `baseUrl`, and the message names the provider,
+   lists the built-in types and says a custom type needs a
+   `ProviderAdapterFactory` bean. `POST /admin/routes/reload` reports it as
+   a `400` carrying that message, like a rejected base URL, not a `500`.
+   `mock` and `echo` stay explicit types,
+   and a provider with no `type` is still `mock`. This is a deliberate
+   behaviour change, decided in review of the pull request, and belongs in
+   the release notes.
 8. **A custom provider with no `baseUrl` is not address-checked.** It
    answers in-process and has no address. A custom provider that does name
    a `baseUrl` is checked for private addresses like a built-in one.
@@ -98,6 +105,6 @@ Two constraints shaped the design:
   `BuiltInProviderAdapters` when something needs it.
 - The gateway finds factory beans, but the published image has no way to
   load a plug-in jar. Custom types in the gateway need a custom build.
-- A typo in `type` on a provider that has a `baseUrl` is still silently
-  the mock adapter. Refusing it would be clearer but breaks routing files
-  that load today, so it is not part of this change.
+- A routing file that named an unrecognised type and loaded before no
+  longer loads. No shipped example, manifest or test fixture did; an
+  operator who relied on the fallback sets `type: mock`.

@@ -76,9 +76,7 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
                 .map(factory -> factory.create(provider, forThisProvider))
                 .flatMap(Optional::stream)
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Provider '" + provider.name() + "' has unknown type '"
-                        + provider.type() + "'. Built-in types: " + String.join(", ", BuiltInProviderTypes.sorted())
-                        + ". A custom type needs a ProviderAdapterFactory bean that accepts it."));
+                .orElseThrow(() -> new UnknownProviderTypeException(provider.name(), provider.type(), BuiltInProviderTypes.sorted()));
     }
 
     private String apiKeyFromEnvironment(ProviderConfig provider) {
