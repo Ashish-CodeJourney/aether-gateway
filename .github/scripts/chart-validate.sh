@@ -47,6 +47,26 @@ query() {
   yq eval-all "$2" "$WORK/$1.yaml"
 }
 
+# validate_schemas <file>: kubeconform, retried when a schema could not be
+# downloaded. Schemas already fetched are kept in a cache between attempts.
+validate_schemas() {
+  local attempt output
+  mkdir -p "$WORK/schema-cache"
+  for attempt in 1 2 3 4; do
+    if output=$(kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" -cache "$WORK/schema-cache" \
+      -schema-location default -schema-location "$CRD_SCHEMAS" "$1" 2>&1); then
+      echo "$output"
+      return 0
+    fi
+    echo "$output"
+    if [ "$attempt" = 4 ] || ! grep -q "failed downloading schema" <<< "$output"; then
+      return 1
+    fi
+    echo "schema download failed, retrying in $((attempt * 10))s"
+    sleep $((attempt * 10))
+  done
+}
+
 kinds() {
   query "$1" '[.kind] | sort | unique | join(",")'
 }
@@ -74,8 +94,7 @@ for values in "$CHART"/ci/*-values.yaml; do
 done
 for rendered in "$WORK"/*.yaml; do
   echo "-- $(basename "$rendered" .yaml)"
-  kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" \
-    -schema-location default -schema-location "$CRD_SCHEMAS" "$rendered"
+  validate_schemas "$rendered"
 done
 
 echo "== default values"
