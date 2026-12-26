@@ -51,6 +51,7 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 - **Embeddings:** providers without an embeddings API are skipped in the chain.
 - **Verified against:** every adapter has a contract test against a stub server replaying the provider's wire format. "opt-in live test" means a real-API test runs when its key or local server is available; nothing else hits a live provider in CI.
 - **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated). A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
+- **Verified live:** a nightly workflow can run every hosted provider type against its real API once its secrets are added. No provider has that today; see [Live verification](live-verification.md).
 
 ## OpenAI-compatible presets
 
