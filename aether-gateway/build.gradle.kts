@@ -168,8 +168,11 @@ publishedModules.forEach { (moduleName, summary) ->
         }
 
         val artifact = if (moduleName.startsWith("aether-")) moduleName else "aether-$moduleName"
-        val pomDescription = if (moduleName.startsWith("aether-")) summary
-            else "Internal $summary module of aether-spring-boot-starter. Not a stable API: depend on the starter instead."
+        val pomDescription = when {
+            moduleName.startsWith("aether-") -> summary
+            moduleName == "gateway-core" -> "Core domain model and ports of Aether Gateway, used through aether-spring-boot-starter and aether-testkit. The ports the TestKit exposes are a stable API (ADR-035)."
+            else -> "Internal $summary module of aether-spring-boot-starter. Not a stable API: depend on the starter instead."
+        }
 
         configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
             publishToMavenCentral(automaticRelease = true)
