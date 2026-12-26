@@ -123,3 +123,9 @@ routes:
 - **SSRF.** The resource URL is checked like any base URL. The token URL must be https on a Microsoft authority host (`login.microsoftonline.com`, `.us`, `login.chinacloudapi.cn`, `login.partner.microsoftonline.cn`) or one in `AETHER_AZURE_TOKEN_HOSTS`, not resolving to a private address. Managed-identity endpoints are not checked.
 - **Auth failure** (missing Entra variables, token fetch fails) is a retryable `502 provider_auth_failed`, so the chain moves on.
 - **Not supported:** the batch API (use an `openai` provider for `/v1/batches`), provider-side token counting, and Azure content-filter annotations (dropped).
+
+## Custom provider types
+
+A `type` that is not in the matrix above belongs to a `ProviderAdapterFactory` you register as a Spring bean. The [Spring Boot starter](../spring-boot-starter.md#custom-provider-types) page shows how; the gateway consults factory beans the same way, before its built-in types.
+
+The published gateway image does not load plug-in jars, so in the gateway this is for builds that add their own configuration class to the application. A type nobody recognises is treated as `mock` when the provider has a `baseUrl`; without one, the routing file is refused and the error lists the built-in types.
