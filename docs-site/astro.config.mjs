@@ -20,7 +20,7 @@ export default defineConfig({
       // Publishes /llms.txt, /llms-full.txt and /llms-small.txt for coding assistants.
       plugins: [starlightLlmsTxt()],
       description:
-        'A self-hosted LLM gateway - streaming proxy, multi-provider failover, and vector-based semantic caching',
+        'The LLM gateway for Java teams: self-hosted, OpenAI-compatible and MIT licensed. Any language can call it over HTTP, and Spring Boot applications can also embed it with the starter.',
       favicon: '/favicon.svg',
       logo: {
         light: './public/logo.svg',
@@ -130,6 +130,7 @@ export default defineConfig({
         {
           label: 'Help',
           items: [
+            {label: 'Feature status', link: '/docs/guides/feature-status/'},
             {label: 'FAQ', link: '/docs/guides/faq/'},
             {label: 'Troubleshooting', link: '/docs/guides/troubleshooting/'},
           ],
