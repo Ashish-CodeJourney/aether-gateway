@@ -6,7 +6,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 
 /**
  * The repository's mock-provider, started from its built boot jar as a
@@ -17,6 +20,8 @@ final class MockProviderProcess implements AutoCloseable {
 
     private static final String JAR_PROPERTY = "mock.provider.jar";
     private static final Duration STARTUP_TIMEOUT = Duration.ofSeconds(90);
+    private static final int START_ATTEMPTS = 3;
+    private static final int LOG_TAIL_LINES = 30;
 
     private final Process process;
     private final int port;
@@ -32,19 +37,41 @@ final class MockProviderProcess implements AutoCloseable {
             throw new IllegalStateException("System property " + JAR_PROPERTY + " is not set; run through Gradle "
                     + "(:gateway-live-tests:test or :gateway-live-tests:liveTest), which builds and wires the jar");
         }
+        return start(jar, START_ATTEMPTS);
+    }
+
+    /**
+     * The port is picked by binding and releasing it, so on a busy machine
+     * another process can take it before mock-provider binds it. A start
+     * that dies before becoming healthy is tried again on a fresh port.
+     */
+    private static MockProviderProcess start(String jar, int attemptsLeft) throws IOException, InterruptedException {
         int port = freePort();
+        Path log = Files.createTempFile("mock-provider-", ".log");
+        log.toFile().deleteOnExit();
         ProcessBuilder builder = new ProcessBuilder(javaExecutable(), "-jar", jar);
         builder.environment().put("MOCK_PROVIDER_PORT", String.valueOf(port));
         builder.redirectErrorStream(true);
-        builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        builder.redirectOutput(log.toFile());
         var started = new MockProviderProcess(builder.start(), port);
         try {
             started.awaitHealthy();
             return started;
-        } catch (IOException | InterruptedException | RuntimeException e) {
+        } catch (IllegalStateException failed) {
             started.close();
-            throw e;
+            if (attemptsLeft > 1) {
+                return start(jar, attemptsLeft - 1);
+            }
+            throw new IllegalStateException(failed.getMessage() + "; last output:\n" + tail(log), failed);
+        } catch (IOException | InterruptedException | RuntimeException failed) {
+            started.close();
+            throw failed;
         }
+    }
+
+    private static String tail(Path log) throws IOException {
+        List<String> lines = Files.readAllLines(log);
+        return String.join("\n", lines.subList(Math.max(0, lines.size() - LOG_TAIL_LINES), lines.size()));
     }
 
     String baseUrl() {
