@@ -3,6 +3,7 @@ package com.aether.gateway.admin.web;
 import com.aether.gateway.core.port.RoutingReloadUseCase;
 import com.aether.gateway.router.routing.RoutingSource;
 import com.aether.gateway.router.routing.SsrfProtectionException;
+import com.aether.gateway.router.routing.UnknownProviderTypeException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,6 +36,10 @@ public class RoutesController {
                 // server fault - 400, not the 500 an unhandled
                 // exception would otherwise surface as.
                 .onErrorResume(SsrfProtectionException.class, e -> Mono.just(
+                        ResponseEntity.status(HttpStatus.BAD_REQUEST).<Object>body(e.getMessage())))
+                // Issue #170: so is a provider type nothing recognises;
+                // the message lists the types that exist.
+                .onErrorResume(UnknownProviderTypeException.class, e -> Mono.just(
                         ResponseEntity.status(HttpStatus.BAD_REQUEST).<Object>body(e.getMessage())));
     }
 

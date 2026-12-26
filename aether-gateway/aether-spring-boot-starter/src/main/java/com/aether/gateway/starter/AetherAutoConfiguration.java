@@ -4,6 +4,8 @@ import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.credentials.MasterKeyring;
 import com.aether.gateway.core.domain.credentials.ProviderCredentialVault;
+import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
+import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.core.port.ProviderCredentialStorePort;
 import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
@@ -19,11 +21,13 @@ import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.routing.AllowedProviderHosts;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -31,7 +35,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ResourceLoader;
 
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.InstantSource;
 
@@ -91,11 +94,13 @@ public class AetherAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public RoutingPolicyRepository aetherRoutingPolicyRepository(
-            AetherProperties properties, ResourceLoader resourceLoader, ProviderCredentialVault vault) {
+            AetherProperties properties, ResourceLoader resourceLoader, ProviderCredentialVault vault,
+            ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
+            ObjectProvider<ProviderAdapterContext> providerAdapterContext) {
         return new RoutingPolicyRepository(
                 ResourcePaths.resolve(resourceLoader, properties.routing().location()),
-                new ProviderAdapters(properties.providers().anthropic(), System.getenv(),
-                        Path.of(System.getProperty("user.home")), vault::reveal),
+                ProviderAdapters.resolver(properties.providers().anthropic(), providerAdapterFactories.orderedStream().toList(),
+                        providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext), vault::reveal),
                 AllowedProviderHosts.of(properties.security().allowedProviderHosts()));
     }
 

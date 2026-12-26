@@ -14,33 +14,16 @@ import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.TokenCountUseCase;
 import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.ModelCatalogUseCase;
+import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.core.port.ProviderAdapterFactory;
+import com.aether.gateway.providers.BuiltInProviderAdapters;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
+import com.aether.gateway.router.routing.ProviderConfig;
 import com.aether.gateway.observability.CostModelRepository;
 import com.aether.gateway.router.policy.PolicyRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
-import com.aether.gateway.providers.anthropic.AnthropicAdapter;
-import com.aether.gateway.core.sigv4.AwsCredentials;
-import com.aether.gateway.core.sigv4.AwsCredentialsProvider;
-import com.aether.gateway.providers.bedrock.BedrockAdapter;
-import com.aether.gateway.providers.bedrock.BedrockConverseAdapter;
-import com.aether.gateway.providers.bedrock.BedrockSettings;
-import com.aether.gateway.providers.cloudauth.AwsDefaultCredentialChain;
-import com.aether.gateway.providers.vertex.AccessTokens;
-import com.aether.gateway.providers.vertex.GoogleApplicationDefaultCredentials;
-import com.aether.gateway.providers.vertex.ServiceAccountKey;
-import com.aether.gateway.providers.vertex.TokenEndpointPolicy;
-import com.aether.gateway.providers.vertex.ServiceAccountTokenSource;
-import com.aether.gateway.providers.vertex.VertexAdapter;
-import com.aether.gateway.providers.vertex.VertexPublisher;
-import com.aether.gateway.providers.vertex.VertexSettings;
-import com.aether.gateway.router.routing.CloudSettings;
-import com.aether.gateway.router.routing.ProviderBaseUrlValidator;
-import com.aether.gateway.providers.echo.EchoProviderAdapter;
 import com.aether.gateway.observability.MicrometerMetricsAdapter;
-import com.aether.gateway.providers.gemini.GeminiAdapter;
-import com.aether.gateway.providers.mock.MockProviderAdapter;
-import com.aether.gateway.providers.ollama.OllamaAdapter;
-import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
 import com.aether.gateway.router.RouterBreakerStatus;
 import com.aether.gateway.router.RouterModelCatalog;
 import com.aether.gateway.router.resilience.BreakerHintGateway;
@@ -74,11 +57,9 @@ import com.aether.gateway.core.port.GenAiTelemetryPort;
 import com.aether.gateway.observability.MicrometerGenAiTelemetry;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsWebFilter;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
-import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
@@ -192,139 +173,46 @@ public class GatewayConfig {
     @Value("${aether.providers.anthropic.auto-cache-system-min-chars:0}")
     private int anthropicAutoCacheSystemMinChars;
 
+    /**
+     * Issue #170 (ADR-034): every provider in routing.yaml is built by
+     * the same {@link ProviderAdapterResolver} the Spring Boot starter
+     * uses. {@link ProviderAdapterFactory} beans are asked first, in
+     * order, then {@link BuiltInProviderAdapters}; credentials are read
+     * through the {@link ProviderAdapterContext} (the real environment
+     * unless a bean replaces it), never logged, never passed through
+     * anything that serialises config back out (F9.2).
+     */
     @Bean
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath,
             @Value("${aether.security.allowed-provider-hosts:}") String allowedProviderHosts,
             com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
-            com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings) {
+            com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings,
+            ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
+            ObjectProvider<ProviderAdapterContext> providerAdapterContext) {
+        ProviderAdapterResolver adapters = new ProviderAdapterResolver(
+                providerAdapterFactories.orderedStream().toList(),
+                new BuiltInProviderAdapters(new BuiltInProviderAdapters.Settings(anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars)),
+                providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext),
+                providerCredentialVault::reveal)
+                .passingBlankApiKeysThrough();
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
-                providerConfig -> bringYourOwnKey(providerConfig, buildProviderAdapter(providerConfig, providerCredentialVault),
-                        providerCredentialVault, providerKeyMappings),
+                providerConfig -> bringYourOwnKey(providerConfig, adapters, providerCredentialVault, providerKeyMappings),
                 com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts));
     }
 
     // Issue #115: an API key mapped to a stored credential for this
     // provider calls upstream with that credential instead of the
     // provider's own; only providers that authenticate with one API key.
-    private ProviderAdapter bringYourOwnKey(com.aether.gateway.router.routing.ProviderConfig providerConfig, ProviderAdapter providerDefault,
-                                            com.aether.gateway.core.domain.credentials.ProviderCredentialVault vault,
-                                            com.aether.gateway.core.domain.credentials.ProviderKeyMappings mappings) {
+    private static ProviderAdapter bringYourOwnKey(ProviderConfig providerConfig, ProviderAdapterResolver adapters,
+                                                   com.aether.gateway.core.domain.credentials.ProviderCredentialVault vault,
+                                                   com.aether.gateway.core.domain.credentials.ProviderKeyMappings mappings) {
+        ProviderAdapter providerDefault = adapters.apply(providerConfig);
         if (!com.aether.gateway.router.routing.RoutingYamlParser.authenticatesWithApiKey(providerConfig.type())) {
             return providerDefault;
         }
         return new com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter(providerDefault, mappings::credentialFor,
-                vault::reveal, apiKey -> buildProviderAdapter(providerConfig, apiKey));
-    }
-
-    // Issue #115: a provider naming credentialsRef reads its key from the
-    // encrypted vault on every call, so a rotation applies to the next
-    // request; every other provider keeps reading its env var once.
-    private ProviderAdapter buildProviderAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig,
-                                                 com.aether.gateway.core.domain.credentials.ProviderCredentialVault vault) {
-        if (providerConfig.credentialsRef() == null) {
-            String envKey = providerConfig.apiKeyEnvVar() != null ? System.getenv(providerConfig.apiKeyEnvVar()) : null;
-            return buildProviderAdapter(providerConfig, envKey);
-        }
-        return new com.aether.gateway.router.credentials.StoredCredentialProviderAdapter(
-                providerConfig.name(), providerConfig.credentialsRef(), vault::reveal,
-                apiKey -> buildProviderAdapter(providerConfig, apiKey));
-    }
-
-    /**
-     * F2.2 (Phase 12/M9): dispatches on routing.yaml's per-provider
-     * {@code type} to the matching {@link ProviderAdapter} implementation.
-     * "mock" is the default (backward-compatible with every routing.yaml
-     * written before this phase). The real credential, if any, is
-     * resolved from the environment here - the one place in this call
-     * chain allowed to read it - never logged, never passed through
-     * anything that serialises config back out (F9.2).
-     */
-    private ProviderAdapter buildProviderAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig, String apiKey) {
-        return switch (providerConfig.type()) {
-            case "echo" -> new EchoProviderAdapter(providerConfig.name());
-            case "ollama" -> new OllamaAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
-            case "gemini" -> new GeminiAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
-            case "anthropic" -> new AnthropicAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), apiKey, anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars,
-                    RestClient.builder(), WebClient.builder());
-            case "bedrock" -> new BedrockAdapter(
-                    new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
-                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
-                    Clock.systemUTC(), RestClient.builder(), WebClient.builder());
-            case "bedrock-converse" -> new BedrockConverseAdapter(
-                    new BedrockSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().region(),
-                            awsCredentialsProvider(providerConfig.cloud()), anthropicDefaultMaxTokens,
-                            new com.aether.gateway.providers.bedrock.BedrockBatchSettings(providerConfig.cloud().batchStorageUri(), providerConfig.cloud().batchRoleArn())),
-                    Clock.systemUTC(), RestClient.builder(), WebClient.builder());
-            case "vertex" -> new VertexAdapter(
-                    new VertexSettings(providerConfig.name(), providerConfig.baseUrl(), providerConfig.cloud().project(),
-                            providerConfig.cloud().region(), anthropicDefaultMaxTokens,
-                            VertexPublisher.fromName(providerConfig.cloud().publisher()), providerConfig.cloud().batchBucket(), null),
-                    vertexTokens(providerConfig.cloud()), RestClient.builder(), WebClient.builder());
-            // "openai" is spelled out alongside the generic type so a
-            // routing.yaml can name it directly; OpenAI itself speaks
-            // exactly this wire format, as do LiteLLM, vLLM and anything
-            // else fronting an OpenAI-compatible endpoint. Named presets
-            // (issue #117) add each provider's documented limits.
-            case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), apiKey, RestClient.builder(), WebClient.builder());
-            case com.aether.gateway.router.routing.AzureSettings.TYPE -> azureOpenAiAdapter(providerConfig, apiKey);
-            case "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere" -> new OpenAiCompatibleAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), apiKey,
-                    com.aether.gateway.providers.openai.OpenAiCompatiblePreset.forType(providerConfig.type()),
-                    RestClient.builder(), WebClient.builder());
-            default -> new MockProviderAdapter(
-                    providerConfig.name(), providerConfig.baseUrl(), RestClient.builder(), WebClient.builder());
-        };
-    }
-
-    private static ProviderAdapter azureOpenAiAdapter(com.aether.gateway.router.routing.ProviderConfig providerConfig, String apiKey) {
-        var azure = providerConfig.azure();
-        return com.aether.gateway.providers.azure.AzureOpenAiAdapter.create(providerConfig.name(), providerConfig.baseUrl(),
-                azure.apiVersion(), azure.deployments(),
-                new com.aether.gateway.providers.azure.AzureAuthSettings(azure.credentials(), azure.tenantIdEnvVar(),
-                        azure.clientIdEnvVar(), azure.clientSecretEnvVar()),
-                apiKey, System.getenv(),
-                url -> new ProviderBaseUrlValidator().validate(providerConfig.name() + " token endpoint", url));
-    }
-
-    private static AwsCredentialsProvider awsCredentialsProvider(CloudSettings cloud) {
-        return cloud.usesDefaultChain()
-                ? AwsDefaultCredentialChain.standard(System.getenv(), Path.of(System.getProperty("user.home")), Clock.systemUTC())
-                : AwsCredentialsProvider.fixed(awsCredentials(cloud));
-    }
-
-    private static AwsCredentials awsCredentials(CloudSettings cloud) {
-        String accessKeyId = envOrNull(cloud.awsAccessKeyIdEnvVar());
-        String secretAccessKey = envOrNull(cloud.awsSecretAccessKeyEnvVar());
-        if (accessKeyId == null || secretAccessKey == null) {
-            return null;
-        }
-        return new AwsCredentials(accessKeyId, secretAccessKey, envOrNull(cloud.awsSessionTokenEnvVar()));
-    }
-
-    private static AccessTokens vertexTokens(CloudSettings cloud) {
-        if (cloud.usesDefaultChain()) {
-            return GoogleApplicationDefaultCredentials.standard(System.getenv(), Path.of(System.getProperty("user.home")),
-                    TokenEndpointPolicy.fromSetting(System.getenv(TokenEndpointPolicy.SETTING)), Clock.systemUTC());
-        }
-        String serviceAccount = envOrNull(cloud.serviceAccountEnvVar());
-        if (serviceAccount == null) {
-            return null;
-        }
-        ServiceAccountKey key = ServiceAccountKey.fromEnvValue(serviceAccount);
-        TokenEndpointPolicy.fromSetting(System.getenv(TokenEndpointPolicy.SETTING)).check(key.tokenUri());
-        new ProviderBaseUrlValidator().validate("vertex token endpoint", key.tokenUri());
-        return new ServiceAccountTokenSource(key, Clock.systemUTC(), RestClient.builder());
-    }
-
-    private static String envOrNull(String envVarName) {
-        String value = envVarName == null ? null : System.getenv(envVarName);
-        return value == null || value.isBlank() ? null : value;
+                vault::reveal, apiKey -> adapters.withApiKey(providerConfig, apiKey));
     }
 
     // ADR-004 / ADR-010: the cross-replica breaker hint only exists in

@@ -1,0 +1,59 @@
+{{- $lite := include "aether-gateway.lite" . }}
+{{- $fullname := include "aether-gateway.fullname" . }}
+Aether Gateway {{ .Chart.AppVersion }} is installed in {{ .Values.mode }} mode.
+
+Wait for it to be ready, then reach it on localhost:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ $fullname }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }} 8080:{{ .Values.service.port }}
+  curl http://localhost:8080/healthz
+
+{{- if not (or .Values.routing.config .Values.existingConfigMap) }}
+
+The default routing policy has one route, `echo`, which answers in-process.
+Set `routing.config` to add your own providers and routes.
+{{- end }}
+
+Requests to /v1/* need an API key.
+{{- if and $lite (or .Values.lite.bootstrapApiKey.existingSecret .Values.lite.bootstrapApiKey.value) }} Use your bootstrap key:
+
+  curl http://localhost:8080/v1/chat/completions \
+    -H "Authorization: Bearer $AETHER_LITE_BOOTSTRAP_API_KEY" -H "Content-Type: application/json" \
+    -d '{"model":"echo","messages":[{"role":"user","content":"hello"}]}'
+{{- else }} Create one with the admin API:
+
+  curl -X POST http://localhost:8080/admin/api-keys \
+    -H "X-Aether-Admin-Key: $AETHER_ADMIN_API_KEY" -H "Content-Type: application/json" \
+    -d '{"name":"my-app"}'
+{{- end }}
+{{- if not (or .Values.adminKey.existingSecret .Values.adminKey.value) }}
+{{- if $lite }}
+
+NOTE: no admin key is set, so the gateway generates one on every start. Read it with:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} | grep "AETHER ADMIN KEY"
+
+Set adminKey.existingSecret to keep one key across restarts.
+{{- else }}
+
+WARNING: no admin key is set, so every /admin/** request is rejected.
+Set adminKey.existingSecret (a Secret with the key {{ .Values.adminKey.key }}).
+{{- end }}
+{{- end }}
+{{- if and $lite (not .Values.lite.persistence.enabled) }}
+
+NOTE: lite mode without lite.persistence.enabled keeps API keys, prompts, the
+request log and budgets in memory. They are lost when the pod restarts.
+{{- end }}
+{{- if not $lite }}
+
+Postgres: {{ if and .Values.postgres.existingSecret .Values.postgres.urlKey }}URL from Secret {{ .Values.postgres.existingSecret }}{{ else }}{{ include "aether-gateway.databaseUrl" . }}{{ end }}
+Redis:    {{ .Values.redis.host }}:{{ .Values.redis.port }}
+{{- if not (or .Values.postgres.existingSecret .Values.postgres.password) }}
+
+WARNING: no Postgres password is configured (postgres.existingSecret), so the
+gateway falls back to its development default.
+{{- end }}
+{{- end }}
+
+Before real traffic: https://ashish-codejourney.github.io/aether-gateway/docs/guides/production

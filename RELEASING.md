@@ -40,6 +40,7 @@ Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials
 3. **Update the Kubernetes manifests.**
    - Pin the images in `k8s/03-mock-provider.yaml` and `k8s/10-gateway-deployment.yaml` to the new version.
    - Sync the cost model embedded in `k8s/04-configmap.yaml` with `aether-gateway/cost-model.yaml`, keeping the provider names that the manifest's own `routing.yaml` uses.
+   - In `charts/aether-gateway/Chart.yaml`, set `appVersion` to the new version and raise the chart's own `version` (the chart follows semver separately: a patch for an `appVersion` bump alone, a minor for new values, a major when a value is renamed or removed). Copy `aether-gateway/cost-model.yaml` to `charts/aether-gateway/files/cost-model.yaml`, and update the versions in the chart's `README.md` and `docs/guides/deploying.md`.
    - Commit this to `trunk` through a PR before tagging.
 4. **Write the release notes.** Draft them in a file, using the v1.2.0 and v1.3.0 releases as examples. Sections:
    - **Highlights:** the few changes worth a paragraph each.

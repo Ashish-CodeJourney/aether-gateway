@@ -68,7 +68,7 @@ Those have broader provider coverage and larger communities. Aether is a smaller
 
 ## Is it production ready?
 
-Parts of it. The core request path (proxying, streaming, failover, the exact-match cache, quotas and cost) is [Stable](feature-status.md#stable): tested at every layer against real Postgres and Redis, and benchmarked. Most opt-in features, and every provider type except the OpenAI-compatible one, are [Beta](feature-status.md#beta): complete and tested, but against stub servers or emulators, since nothing in CI calls a live provider. [Feature status](feature-status.md) lists every label with its evidence. It ships Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget; work through the [production checklist](production.md) before exposing it.
+Parts of it. The core request path (proxying, streaming, failover, the exact-match cache, quotas and cost) is [Stable](feature-status.md#stable): tested at every layer against real Postgres and Redis, and benchmarked. Most opt-in features, and every provider type except the OpenAI-compatible one, are [Beta](feature-status.md#beta): complete and tested, but against stub servers or emulators, since nothing in CI calls a live provider. [Feature status](feature-status.md) lists every label with its evidence. It ships a Helm chart and Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget; work through the [production checklist](production.md) before exposing it.
 
 ## Something isn't working
 

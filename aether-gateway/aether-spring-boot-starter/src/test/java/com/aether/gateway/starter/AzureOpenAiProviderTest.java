@@ -9,6 +9,7 @@ import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.routing.AzureSettings;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.router.routing.CloudSettings;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.ProviderConfig;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.router.routing.RoutingSource;
@@ -41,8 +42,9 @@ class AzureOpenAiProviderTest {
              "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
             """;
 
-    private ProviderAdapters adapters(Map<String, String> env) {
-        return new ProviderAdapters(new AetherProperties.Anthropic(4096, 0), env, home);
+    private ProviderAdapterResolver adapters(Map<String, String> env) {
+        return ProviderAdapters.resolver(new AetherProperties.Anthropic(4096, 0), List.of(),
+                ProviderAdapterResolver.systemContext().withEnvironment(env).withUserHome(home), name -> Optional.empty());
     }
 
     private static ProviderConfig azure(MockWebServer server, String apiVersion, String credentials) {
@@ -125,7 +127,7 @@ class AzureOpenAiProviderTest {
     }
 
     private ResilientRouter route(Map<String, ProviderConfig> providers, String first, String second) {
-        ProviderAdapters factory = adapters(Map.of("AZURE_OPENAI_API_KEY", "az-key", "OPENAI_API_KEY", "oa-key"));
+        ProviderAdapterResolver factory = adapters(Map.of("AZURE_OPENAI_API_KEY", "az-key", "OPENAI_API_KEY", "oa-key"));
         Map<String, ProviderAdapter> adapters = Map.of(
                 first, factory.apply(providers.get(first)), second, factory.apply(providers.get(second)));
         RouteConfig route = new RouteConfig("gpt-4o", List.of(new ChainMember(first, "gpt-4o", 100), new ChainMember(second, "gpt-4o", null)));

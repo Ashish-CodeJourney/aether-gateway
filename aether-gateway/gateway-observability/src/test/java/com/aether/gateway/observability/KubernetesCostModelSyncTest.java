@@ -26,6 +26,18 @@ class KubernetesCostModelSyncTest {
                 .isEqualTo(source);
     }
 
+    @Test
+    void theHelmChartsDefaultCostModelHasTheSamePricesAsTheSourceFile() throws IOException {
+        CostModelYamlParser parser = new CostModelYamlParser();
+
+        var bundled = parser.parse(Files.readString(REPO.resolve("charts/aether-gateway/files/cost-model.yaml")));
+        var source = parser.parse(Files.readString(REPO.resolve("aether-gateway/cost-model.yaml")));
+
+        assertThat(bundled)
+                .as("charts/aether-gateway/files/cost-model.yaml must match aether-gateway/cost-model.yaml; copy the file into the chart")
+                .isEqualTo(source);
+    }
+
     @SuppressWarnings("unchecked")
     private static String embeddedCostModel() throws IOException {
         Map<String, Object> configMap = new Yaml().load(Files.readString(REPO.resolve("k8s/04-configmap.yaml")));
