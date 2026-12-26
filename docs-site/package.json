@@ -8,6 +8,7 @@
     "start": "astro dev",
     "build": "astro check && astro build && node scripts/check-links.mjs",
     "check-links": "node scripts/check-links.mjs",
+    "social-card": "node scripts/social-card.mjs",
     "preview": "astro preview",
     "typecheck": "astro check"
   },
