@@ -113,5 +113,7 @@ and a Spring test slice come later and are designed for, not built.
 - TestKit is compiled and tested against JUnit Jupiter 6.0 and AssertJ
   3.26. Older JUnit 5 versions are expected to work, since only
   long-standing extension APIs are used, but are not tested.
+- Like every published module it targets Java 21 (ADR-033); its tests
+  are compiled for Java 21 and also run on a Java 21 runtime.
 - The API is marked Experimental until cassettes and the Spring test
   slice have exercised it.

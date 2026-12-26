@@ -109,9 +109,9 @@ A `Failure` produces the same outcome a real adapter produces for that failure, 
 | `timeout(duration)`, `connectionReset()` | `provider_unreachable` (502), fails over | `provider_unreachable` (502), fails over |
 | `malformedResponse()` | `provider_unreachable` (502), fails over | the stream fails with a parse error, no failover |
 
-Two rows are worth a test of your own: a 500 does not fail over for a non-streamed call, and a malformed stream ends the call. The mock copies both from the real adapters.
+Two rows are worth a test of your own: a 500 does not fail over for a non-streamed call, and a malformed stream ends the call. The mock copies both from the real adapters; [#187](https://github.com/Ashish-CodeJourney/aether-gateway/issues/187) tracks making the classification uniform, and the mock will follow it.
 
-Modifiers: `after(duration)` for latency before the failure, `retryable(boolean)` to override the classification, `message(text)`, and `retryAfter(duration)`. The gateway does not carry or honour `Retry-After` today, so the last one only appears in the error message.
+Modifiers: `after(duration)` for latency before the failure, `retryable(boolean)` to override the classification, `message(text)`, and `retryAfter(duration)`. The gateway does not carry or honour `Retry-After` today ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)), so the last one only appears in the error message.
 
 ### Streams
 

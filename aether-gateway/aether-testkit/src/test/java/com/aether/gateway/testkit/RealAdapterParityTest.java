@@ -105,12 +105,18 @@ class RealAdapterParityTest {
         return new MockResponse().setResponseCode(200).setHeader("Content-Type", "text/event-stream").setBody(body);
     }
 
+    // #188: the adapter drops Retry-After, so parity holds with or without the
+    // header. When #188 carries it on the provider error, assert it here and
+    // on Failure.rateLimited().retryAfter(...).
     @Test
     void rateLimited() {
         assertThat(mockChatFault(Failure.rateLimited())).isEqualTo(realChatFault(status(429).setHeader("Retry-After", "1")));
         assertThat(mockStreamFault(Failure.rateLimited())).isEqualTo(realStreamFault(status(429)));
     }
 
+    // #187: pins an inconsistency. A 500 is terminal for a non-streamed call
+    // and retryable for a stream. When #187 makes it fail over for both, this
+    // test fails until Failure's status mapping is flipped to match.
     @Test
     void serverError() {
         assertThat(mockChatFault(Failure.serverError())).isEqualTo(realChatFault(status(500)));
@@ -146,17 +152,25 @@ class RealAdapterParityTest {
         assertThat(mockChatFault(Failure.malformedResponse())).isEqualTo(realChatFault(notJson));
     }
 
+    // #187: pins a raw Jackson exception that never fails over. When #187
+    // turns it into a typed, retryable provider error, flip Failure's
+    // malformed-stream mapping (MalformedStreamException) to match.
     @Test
     void malformedFirstStreamChunk() {
         assertThat(mockStreamFault(Failure.malformedResponse())).isEqualTo(realStreamFault(eventStream("data: {not json\n\n")));
     }
 
+    // #187: as above, a raw Jackson exception; expected to become a typed
+    // provider error.
     @Test
     void malformedChunkAfterTheStreamStarted() {
         assertThat(mockStreamFault(Streaming.byWord().failAfter(1, Failure.malformedResponse())))
                 .isEqualTo(realStreamFault(eventStream(CHUNK + "data: {not json\n\n")));
     }
 
+    // #187: pins ProviderStreamException(200, provider_error, retryable=false)
+    // for a connection lost mid-stream; expected to get a truthful status
+    // and error code.
     @Test
     void connectionLostAfterTheStreamStarted() {
         MockResponse cutShort = eventStream(CHUNK + CHUNK + CHUNK + CHUNK).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY);
