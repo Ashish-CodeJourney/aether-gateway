@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class LiveSuiteTest {
 
     private static final List<LiveCheck> ONLINE_CHECKS =
-            List.of(LiveCheck.CHAT, LiveCheck.STREAMING, LiveCheck.TOOL_CALL, LiveCheck.EMBEDDINGS, LiveCheck.USAGE);
+            List.of(LiveCheck.CHAT, LiveCheck.STREAMING, LiveCheck.TOOL_CALL, LiveCheck.ERROR, LiveCheck.EMBEDDINGS, LiveCheck.USAGE);
 
     private static LiveSuite suiteFor(FakeProvider fake, Map<String, String> env) {
         return new LiveSuite(LiveEnv.of(env), List.of(fake.provider()));
@@ -65,7 +65,7 @@ class LiveSuiteTest {
     }
 
     @Test
-    void a_healthy_provider_passes_chat_streaming_tool_call_embeddings_and_usage_with_one_request_each() {
+    void a_healthy_provider_passes_chat_streaming_tool_call_error_embeddings_and_usage_with_one_request_each() {
         var fake = new FakeProvider();
         var suite = suiteFor(fake, FakeProvider.CONFIGURED);
 
@@ -84,7 +84,7 @@ class LiveSuiteTest {
 
         Arrays.stream(LiveCheck.values()).forEach(check -> suite.verify(suite.providers().getFirst(), check));
 
-        assertThat(fake.chatRequests()).hasSize(5)
+        assertThat(fake.chatRequests()).hasSize(6)
                 .allSatisfy(request -> assertThat(request.options().maxTokens()).isEqualTo(64));
         assertThat(fake.embeddingRequests()).singleElement()
                 .satisfies(request -> assertThat(request.inputs()).hasSize(1));
@@ -176,6 +176,80 @@ class LiveSuiteTest {
 
         assertThat(result.status()).isEqualTo(FAIL);
         assertThat(result.detail()).contains("model_not_found").contains("404").contains("The model does not exist");
+    }
+
+    @Test
+    void the_error_check_asks_for_a_model_that_does_not_exist_and_passes_on_a_typed_client_error() {
+        var fake = new FakeProvider();
+
+        LiveResult result = verify(fake, LiveCheck.ERROR);
+
+        assertThat(result.status()).as(result.detail()).isEqualTo(PASS);
+        assertThat(fake.chatRequests()).singleElement().satisfies(request -> {
+            assertThat(request.model()).isEqualTo("aether-live-no-such-model");
+            assertThat(request.stream()).isFalse();
+            assertThat(request.tools()).isEmpty();
+        });
+    }
+
+    @Test
+    void a_provider_that_answers_a_model_that_does_not_exist_fails_the_error_check() {
+        var fake = new FakeProvider().answering(request ->
+                FakeProvider.completion(new ChatMessage("assistant", "pong"), "stop", Usage.of(9, 3)));
+
+        LiveResult result = verify(fake, LiveCheck.ERROR);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo("the provider answered a request for a model that does not exist (aether-live-no-such-model)");
+    }
+
+    @Test
+    void an_exception_where_a_provider_error_was_expected_fails_the_error_check() {
+        var fake = new FakeProvider().answering(request -> {
+            throw new IllegalStateException("could not read the error body");
+        });
+
+        LiveResult result = verify(fake, LiveCheck.ERROR);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo("IllegalStateException: could not read the error body");
+    }
+
+    @Test
+    void an_unknown_model_reported_as_a_server_or_retryable_error_fails_the_error_check() {
+        var serverError = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "500 Internal Server Error", 500, true));
+        var unreachable = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_unreachable", "connection refused", 502, true));
+        var retryableClientError = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "404 Not Found", 404, true));
+
+        assertThat(verify(serverError, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+        assertThat(verify(unreachable, LiveCheck.ERROR).detail())
+                .isEqualTo("an unknown model should be refused with a 4xx client error, got provider error provider_unreachable (HTTP 502): connection refused");
+        assertThat(verify(retryableClientError, LiveCheck.ERROR).detail())
+                .startsWith("an unknown model was refused with a retryable error, which would send the request down the failover chain");
+    }
+
+    @Test
+    void rejected_credentials_are_not_mistaken_for_a_model_error() {
+        var unauthorized = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "401 Unauthorized", 401, false));
+        var forbidden = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "403 Forbidden", 403, false));
+
+        assertThat(verify(unauthorized, LiveCheck.ERROR).detail())
+                .startsWith("the credentials were refused before the model was looked at");
+        assertThat(verify(forbidden, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+    }
+
+    @Test
+    void a_provider_error_without_a_code_or_a_message_fails_the_error_check() {
+        var noMessage = new FakeProvider().answering(request -> new ProviderResponse.ProviderError("provider_error", " ", 404, false));
+        var noCode = new FakeProvider().answering(request -> new ProviderResponse.ProviderError(null, "404 Not Found", 404, false));
+
+        assertThat(verify(noMessage, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+        assertThat(verify(noCode, LiveCheck.ERROR).status()).isEqualTo(FAIL);
     }
 
     @Test

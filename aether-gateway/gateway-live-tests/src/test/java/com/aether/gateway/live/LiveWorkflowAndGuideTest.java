@@ -120,6 +120,15 @@ class LiveWorkflowAndGuideTest {
     }
 
     @Test
+    void the_guide_describes_every_check_and_how_many_requests_a_run_sends() {
+        assertThat(LiveCheck.values()).allSatisfy(check ->
+                assertThat(GUIDE).as(check.label()).containsPattern("(?m)^\\| `" + check.label() + "` \\|"));
+        int onlineChecks = LiveCheck.values().length - 1;
+        assertThat(GUIDE).contains("at most " + onlineChecks + " requests, or " + (onlineChecks + 4) + " with the batch smoke");
+        assertThat(WORKFLOW).contains("A full run of one provider is " + onlineChecks + " requests, " + (onlineChecks + 4) + " with the batch smoke");
+    }
+
+    @Test
     void the_providers_guide_links_to_the_live_verification_guide() {
         assertThat(read(REPO_ROOT.resolve("docs/guides/providers.md"))).contains("](live-verification.md)");
     }

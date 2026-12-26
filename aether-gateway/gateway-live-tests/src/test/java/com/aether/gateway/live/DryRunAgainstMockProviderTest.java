@@ -67,6 +67,7 @@ class DryRunAgainstMockProviderTest {
             assertThat(statusOf(results, provider, LiveCheck.CHAT)).as(provider + " chat").isEqualTo(PASS);
             assertThat(statusOf(results, provider, LiveCheck.STREAMING)).as(provider + " streaming").isEqualTo(PASS);
             assertThat(statusOf(results, provider, LiveCheck.TOOL_CALL)).as(provider + " tool-call").isEqualTo(PASS);
+            assertThat(statusOf(results, provider, LiveCheck.ERROR)).as(provider + " error").isEqualTo(PASS);
             assertThat(statusOf(results, provider, LiveCheck.USAGE)).as(provider + " usage").isEqualTo(PASS);
         });
         assertThat(List.of("openai", "mistral", "openrouter", "cohere"))
@@ -84,10 +85,10 @@ class DryRunAgainstMockProviderTest {
 
         runAll(suite);
 
-        int chatStreamingToolCallAndUsage = MOCKABLE.size() * 4;
+        int chatStreamingToolCallErrorAndUsage = MOCKABLE.size() * 5;
         int embeddings = 4;
         int batchSmokes = 2 * 4;
-        assertThat(suite.requestsSent()).isEqualTo(chatStreamingToolCallAndUsage + embeddings + batchSmokes);
+        assertThat(suite.requestsSent()).isEqualTo(chatStreamingToolCallErrorAndUsage + embeddings + batchSmokes);
     }
 
     @Test
@@ -125,13 +126,13 @@ class DryRunAgainstMockProviderTest {
 
     @Test
     void the_request_ceiling_stops_real_http_requests_in_the_middle_of_a_check() {
-        var suite = LiveSuite.dryRun(mock.baseUrl(), Map.of("AETHER_LIVE_PROVIDERS", "openai", "AETHER_LIVE_MAX_REQUESTS", "6"));
+        var suite = LiveSuite.dryRun(mock.baseUrl(), Map.of("AETHER_LIVE_PROVIDERS", "openai", "AETHER_LIVE_MAX_REQUESTS", "7"));
 
         List<LiveResult> results = runAll(suite);
 
-        assertThat(results).extracting(LiveResult::status).containsExactly(PASS, PASS, PASS, PASS, PASS, FAIL);
-        assertThat(results.getLast().detail()).startsWith("spend ceiling of 6 request(s) per run reached");
-        assertThat(suite.requestsSent()).isEqualTo(6);
+        assertThat(results).extracting(LiveResult::status).containsExactly(PASS, PASS, PASS, PASS, PASS, PASS, FAIL);
+        assertThat(results.getLast().detail()).startsWith("spend ceiling of 7 request(s) per run reached");
+        assertThat(suite.requestsSent()).isEqualTo(7);
     }
 
     @Test

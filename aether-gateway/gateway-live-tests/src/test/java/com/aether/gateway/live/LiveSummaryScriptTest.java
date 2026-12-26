@@ -43,7 +43,7 @@ class LiveSummaryScriptTest {
         Path results = Files.createDirectory(directory.resolve("results"));
         Files.writeString(results.resolve("openai.tsv"), String.join("\n",
                 "openai\tchat\tpass\t", "openai\tstreaming\tpass\t", "openai\ttool-call\tfail\tthe reply carries no tool call",
-                "openai\tembeddings\tpass\t", "openai\tusage\tpass\t", "openai\tbatch\tskipped\topt-in: set AETHER_LIVE_BATCH=1", ""));
+                "openai\terror\tpass\t", "openai\tembeddings\tpass\t", "openai\tusage\tpass\t", "openai\tbatch\tskipped\topt-in: set AETHER_LIVE_BATCH=1", ""));
         Files.writeString(results.resolve("anthropic.tsv"), "anthropic\t*\tskipped\tnot configured: set AETHER_LIVE_ANTHROPIC_API_KEY\n");
 
         Rendered rendered = render(results, directory);
@@ -51,13 +51,13 @@ class LiveSummaryScriptTest {
         String header = "| Provider | " + Arrays.stream(LiveCheck.values()).map(LiveCheck::label).collect(Collectors.joining(" | ")) + " |";
         assertThat(rendered.markdown().lines()).contains(
                 header,
-                "| `anthropic` | skipped | skipped | skipped | skipped | skipped | skipped |",
-                "| `openai` | pass | pass | **FAIL** | pass | pass | skipped |");
+                "| `anthropic` | skipped | skipped | skipped | skipped | skipped | skipped | skipped |",
+                "| `openai` | pass | pass | **FAIL** | pass | pass | pass | skipped |");
         assertThat(rendered.markdown())
                 .contains("openai / tool-call: the reply carries no tool call")
                 .contains("anthropic: not configured: set AETHER_LIVE_ANTHROPIC_API_KEY")
                 .contains("openai / batch: opt-in: set AETHER_LIVE_BATCH=1");
-        assertThat(rendered.outputs().lines()).containsExactlyInAnyOrder("passed=4", "failed=1", "skipped=7");
+        assertThat(rendered.outputs().lines()).containsExactlyInAnyOrder("passed=5", "failed=1", "skipped=8");
     }
 
     @Test
@@ -68,9 +68,9 @@ class LiveSummaryScriptTest {
         Rendered rendered = render(results, directory);
 
         assertThat(rendered.markdown().lines())
-                .contains("| `groq` | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |");
+                .contains("| `groq` | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |");
         assertThat(rendered.markdown()).contains("groq: the suite did not report results (see the job log)");
-        assertThat(rendered.outputs().lines()).contains("passed=0", "failed=6");
+        assertThat(rendered.outputs().lines()).contains("passed=0", "failed=7");
     }
 
     @Test

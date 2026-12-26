@@ -57,6 +57,9 @@ final class FakeProvider {
     private String defaultEmbeddingModel = "fake-embed";
 
     static ProviderResponse healthyCompletion(ChatCompletionRequest request) {
+        if (LiveChecks.UNKNOWN_MODEL.equals(request.model())) {
+            return new ProviderResponse.ProviderError("provider_error", "404 Not Found: the model does not exist", 404, false);
+        }
         ChatMessage message = request.tools().isEmpty()
                 ? new ChatMessage("assistant", "pong")
                 : new ChatMessage("assistant", "", List.of(new ToolCall("call_1", "function", "get_weather", "{\"city\":\"Paris\"}")), null);
