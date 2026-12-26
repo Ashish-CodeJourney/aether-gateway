@@ -9,6 +9,8 @@ How to lock down who can call the gateway, what a key may spend and reach, and w
 
 ## Authentication
 
+[Stable](feature-status.md#stable)
+
 Send `Authorization: Bearer <api-key>`. The key's rate limit, concurrency cap and monthly token budget apply, and usage is attributed to it. Keys are created through the [admin API](admin-api.md) and stored as salted hashes.
 
 A request with no key, or an unrecognised one, gets **`401 unauthenticated` by default** (the two cases look identical, so keys can't be probed). Otherwise it would be served unmetered on your provider credentials.
@@ -16,6 +18,8 @@ A request with no key, or an unrecognised one, gets **`401 unauthenticated` by d
 `AETHER_SECURITY_ALLOW_ANONYMOUS=true` serves anonymous requests unmetered, rate-limited per source IP. Docker Compose turns it on; the Kubernetes manifests leave it off.
 
 ## Per-key IP allowlists
+
+[Beta](feature-status.md#beta) · Since 1.5.0.
 
 Limit a key to the networks it was issued for, so a leaked key is useless elsewhere:
 
@@ -34,6 +38,8 @@ curl -X PUT "$GATEWAY/admin/api-keys/$KEY_ID/ip-allowlist" -H "X-Aether-Admin-Ke
 Allowlists persist in Postgres (full mode) or SQLite (lite mode with `AETHER_LITE_DATA_DIR`), else in memory. The console's **Protection** button on a key edits allowlists and spend anomaly settings.
 
 ## Spend anomaly alerts
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0.
 
 A budget only stops spend once it's used up. Anomaly detection fires when a key's recent spend jumps well above its normal rate, and can pause the key.
 
@@ -64,6 +70,8 @@ curl -X PUT "$GATEWAY/admin/api-keys/$KEY_ID/spend-anomaly" -H "X-Aether-Admin-K
 `GET /admin/api-keys/{id}/spend-anomaly` returns settings plus `paused`, `paused_at`, `resumed_at`, `alert_count`, `last_alert_at`; `DELETE` stops watching.
 
 ## Stored provider credentials
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0; the AWS KMS master-key source is tested against a stub only.
 
 Keep provider API keys in the gateway's database so adding or rotating one needs no redeploy. Set `AETHER_CREDENTIALS_MASTER_KEY` (see [configuration](/docs/configuration/#provider-credentials)), store a key, and reference it with `credentialsRef` instead of `apiKeyEnvVar`:
 
@@ -112,6 +120,8 @@ Log messages and stack traces pass through a scrubber that replaces common key s
 
 ## PII redaction
 
+[Stable](feature-status.md#stable) · Pattern-based: it finds the categories listed here, nothing else.
+
 Strip personal data and secrets from a key's requests before they reach any provider ([ADR-012](../adr/012-reversible-pii-redaction.md)). Categories: `EMAIL`, `PHONE`, `CREDIT_CARD` (Luhn), `IBAN` (mod-97), `SSN`, `IP_ADDRESS`, `SECRET` (AWS keys, GitHub tokens, OpenAI/Anthropic keys, private key blocks, JWTs).
 
 ```bash
@@ -133,6 +143,8 @@ curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/pii-policy \
 - `aether_gateway_pii_detections_total{category,action}` counts detections; values are never logged.
 
 ## Tool-result screening (prompt injection)
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0.
 
 Screens `role: "tool"` messages (also Anthropic `tool_result` and Responses `function_call_output`) of keyed requests for injected instructions before any provider sees them. Other roles and anonymous requests are not screened.
 
@@ -169,6 +181,8 @@ Screening runs after [payload limits](cost.md#payload-limits-for-long-agent-conv
 
 ## Canary tokens (system prompt leakage)
 
+[Beta](feature-status.md#beta) · Unit-tested only.
+
 Detect a response that reveals the system prompt (OWASP LLM07):
 
 ```yaml
@@ -193,6 +207,8 @@ Leaks are counted in `aether_gateway_canary_leaks_total{route,action}` and logge
 Not yet: per-key canaries, scanning tool-call arguments or reasoning, stripping the token from a flagged stream.
 
 ## Policy rules
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0.
 
 Organisation-wide allow/deny/force rules live in `policies.yaml` (path `POLICIES_CONFIG_PATH`; missing file means no rules). Edit, then `POST /admin/policies/reload`. An invalid file (unknown field, duplicate `id`, `deny` without `reason`, `force` without `set`) gets `400` and the old rules stay.
 
@@ -250,6 +266,8 @@ curl "localhost:8080/admin/policies/test?keyTags=data:eu&routeAlias=chat&provide
 ```
 
 ## Cloud credentials for Bedrock and Vertex
+
+[Beta](feature-status.md#beta) · Tested against stub token and metadata endpoints; never used against AWS or Google.
 
 `bedrock`, `bedrock-converse` and `vertex` read static credentials from env vars named in `routing.yaml` by default. Set `credentials: default` to use the cloud's default chain:
 

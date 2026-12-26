@@ -9,6 +9,8 @@ Every request is priced from the token usage the provider reports and the price 
 
 ## Signed cost and savings receipts
 
+[Beta](feature-status.md#beta) · Unit-tested, signature verification included; no acceptance scenario yet.
+
 A receipt is a signed record of what a request cost, what it would have cost without the gateway, and why. It is off by default: enable it for all keys with `aether.receipts.enabled=true`, or per key with `aether.receipts.keys.<key-id>=true` (or `false` to opt out). See [configuration](/docs/configuration/#receipts). It adds no provider call.
 
 A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messages` response carries it in `X-Aether-Receipt` (base64url JSON). With `aether.receipts.in-body=true`, a non-streamed `/v1/chat/completions` body also carries it as `aether.receipt`. Decoded:
@@ -83,6 +85,8 @@ Streamed cache hits get one too. A stream that fails, is cancelled or is blocked
 
 ## Cost attribution per customer and feature
 
+[Beta](feature-status.md#beta) · Since 1.5.0.
+
 Tag requests from a shared API key with the end customer and product feature:
 
 ```bash
@@ -101,6 +105,8 @@ curl http://localhost:8080/v1/chat/completions \
 
 ### Per-customer monthly budgets
 
+[Beta](feature-status.md#beta) · New in 1.6.0.
+
 Cap each end customer's spend through a key per UTC month, with a default and overrides:
 
 ```bash
@@ -117,6 +123,8 @@ curl -X PUT http://localhost:8080/admin/api-keys/$KEY_ID/customer-budgets \
 - `GET .../customer-budgets` returns the budgets; `PUT` replaces them (`{"overrides": {}}` clears all). Spend per customer: `GET /admin/usage?groupBy=customer&apiKeyId=...`.
 
 ## Payload limits for long agent conversations
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0.
 
 Bound how large an agent conversation may grow, per API key, on `POST /v1/chat/completions`, `/v1/messages` and `/v1/responses` (not embeddings), via `PUT /admin/api-keys/{id}/payload-limits`:
 
@@ -139,6 +147,8 @@ Bound how large an agent conversation may grow, per API key, on `POST /v1/chat/c
 Keys without a stored value, and anonymous traffic, use the gateway-wide `aether.payload-limits.default.*` ([configuration](../configuration.md)); with nothing configured only the 100-message ceiling applies. Lite mode keeps per-key limits in memory, so set them again after a restart or use the default.
 
 ## Cost optimisations: output caps and prompt cleanup
+
+[Beta](feature-status.md#beta) · Unit-tested only.
 
 A route can opt in to rewrites that cut cost without changing meaning. All steps are off by default.
 
