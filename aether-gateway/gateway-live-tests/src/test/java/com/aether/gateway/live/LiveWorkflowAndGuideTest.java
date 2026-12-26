@@ -61,7 +61,7 @@ class LiveWorkflowAndGuideTest {
     @Test
     void the_ollama_job_pins_the_ollama_version_and_never_runs_whatever_is_latest() {
         assertThat(pinnedOllamaVersion()).matches("\\d+\\.\\d+\\.\\d+");
-        assertThat(OLLAMA_JOB).contains("\"ollama/ollama:$OLLAMA_VERSION\"").doesNotContain("latest").doesNotContain("install.sh");
+        assertThat(OLLAMA_JOB).contains("\"ollama/ollama:$OLLAMA_VERSION\"").doesNotContain(":latest").doesNotContain("install.sh");
     }
 
     @Test
@@ -77,9 +77,10 @@ class LiveWorkflowAndGuideTest {
     }
 
     @Test
-    void the_ollama_job_caches_the_pulled_models_keyed_on_their_tags() {
-        assertThat(OLLAMA_JOB).contains("uses: actions/cache@v4").containsPattern(
-                "key: ollama-models-\\$\\{\\{ env\\.AETHER_LIVE_OLLAMA_MODEL }}-\\$\\{\\{ env\\.AETHER_LIVE_OLLAMA_EMBEDDING_MODEL }}\\n");
+    void the_ollama_job_caches_the_pulled_models_keyed_on_the_ollama_version_and_their_tags() {
+        assertThat(OLLAMA_JOB).contains("uses: actions/cache@v4").contains("path: ~/ollama-models").contains(
+                "key: ollama-${{ env.OLLAMA_VERSION }}-models-${{ env.AETHER_LIVE_OLLAMA_MODEL }}-${{ env.AETHER_LIVE_OLLAMA_EMBEDDING_MODEL }}\n");
+        assertThat(OLLAMA_JOB).contains("-v \"$HOME/ollama-models:/models\"");
     }
 
     @Test

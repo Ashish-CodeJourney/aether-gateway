@@ -85,7 +85,7 @@ final class LiveProviders {
             preset("xai", "https://api.x.ai/v1", "grok-4.3", null),
             preset("together", "https://api.together.ai/v1", "openai/gpt-oss-20b", null),
             preset("cohere", "https://api.cohere.ai/compatibility/v1", "command-r7b-12-2024", "embed-v4.0"),
-            new LiveProvider("ollama", List.of(OLLAMA_BASE_URL), List.of(), "qwen2.5:0.5b", true, "all-minilm:22m", false, false,
+            new LiveProvider("ollama", List.of(OLLAMA_BASE_URL), List.of(), "qwen2.5:0.5b-instruct-q4_K_M", true, "all-minilm:22m-l6-v2-fp16", false, false,
                     (env, http) -> new OllamaAdapter("live-ollama", env.get(OLLAMA_BASE_URL).orElseThrow(), null, http.rest(), http.web())));
 
     private LiveProviders() {
