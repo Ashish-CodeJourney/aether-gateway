@@ -24,7 +24,8 @@ import java.net.UnknownHostException;
  * <p>Issue #166, ADR-032: an operator can exempt named hosts and address
  * ranges with {@link AllowedProviderHosts}. Only provider base URLs get
  * that list; the no-argument validator used for token endpoints, MCP
- * servers and alert webhooks stays as strict as before.
+ * servers and alert webhooks stays as strict as before. Link-local and
+ * cloud metadata addresses are refused whatever the list says.
  */
 public class ProviderBaseUrlValidator {
 
@@ -35,12 +36,16 @@ public class ProviderBaseUrlValidator {
     private static final String ALLOW_LIST_ADVICE = "; if this is a self-hosted provider you trust, list its host in "
             + AllowedProviderHosts.PROPERTY + " (" + AllowedProviderHosts.ENV_VAR + ")";
 
+    private static final String NEVER_ALLOW_LISTABLE_ADVICE = "; link-local and cloud metadata addresses cannot be allow-listed in "
+            + AllowedProviderHosts.PROPERTY;
+
     private final AllowedProviderHosts allowedHosts;
     private final HostResolver resolver;
     private final String rejectionAdvice;
+    private final String neverAllowListableAdvice;
 
     public ProviderBaseUrlValidator() {
-        this(AllowedProviderHosts.NONE, InetAddress::getAllByName, "");
+        this(AllowedProviderHosts.NONE, InetAddress::getAllByName, "", "");
     }
 
     public ProviderBaseUrlValidator(AllowedProviderHosts allowedHosts) {
@@ -48,13 +53,15 @@ public class ProviderBaseUrlValidator {
     }
 
     ProviderBaseUrlValidator(AllowedProviderHosts allowedHosts, HostResolver resolver) {
-        this(allowedHosts, resolver, ALLOW_LIST_ADVICE);
+        this(allowedHosts, resolver, ALLOW_LIST_ADVICE, NEVER_ALLOW_LISTABLE_ADVICE);
     }
 
-    private ProviderBaseUrlValidator(AllowedProviderHosts allowedHosts, HostResolver resolver, String rejectionAdvice) {
+    private ProviderBaseUrlValidator(AllowedProviderHosts allowedHosts, HostResolver resolver, String rejectionAdvice,
+                                     String neverAllowListableAdvice) {
         this.allowedHosts = allowedHosts;
         this.resolver = resolver;
         this.rejectionAdvice = rejectionAdvice;
+        this.neverAllowListableAdvice = neverAllowListableAdvice;
     }
 
     public void validate(String providerName, String baseUrl) {
@@ -70,6 +77,7 @@ public class ProviderBaseUrlValidator {
                     "Provider '" + providerName + "' has an unparseable base URL: " + baseUrl);
         }
         if (allowedHosts.trustsName(host)) {
+            rejectNeverAllowListable(providerName, resolvedIfKnown(host));
             return;
         }
         InetAddress[] resolved;
@@ -79,12 +87,38 @@ public class ProviderBaseUrlValidator {
             throw new SsrfProtectionException(
                     "Provider '" + providerName + "' base URL host could not be resolved: " + host, e);
         }
+        rejectNeverAllowListable(providerName, resolved);
         for (InetAddress address : resolved) {
             if (PrivateNetworkAddresses.isPrivateOrReserved(address) && !allowedHosts.permits(address)) {
-                throw new SsrfProtectionException(
-                        "Provider '" + providerName + "' base URL resolves to a private/reserved address ("
-                                + address.getHostAddress() + "), rejected per F9.3" + rejectionAdvice);
+                throw new SsrfProtectionException(privateAddress(providerName, address) + rejectionAdvice);
             }
         }
+    }
+
+    /**
+     * A trusted name is accepted without an address on purpose: the
+     * gateway has to start before the Ollama container next to it has
+     * one. When it does resolve, the answer is still checked for the
+     * addresses nothing may open.
+     */
+    private InetAddress[] resolvedIfKnown(String trustedHost) {
+        try {
+            return resolver.resolve(trustedHost);
+        } catch (UnknownHostException e) {
+            return new InetAddress[0];
+        }
+    }
+
+    private void rejectNeverAllowListable(String providerName, InetAddress[] resolved) {
+        for (InetAddress address : resolved) {
+            if (PrivateNetworkAddresses.isLinkLocalOrCloudMetadata(address)) {
+                throw new SsrfProtectionException(privateAddress(providerName, address) + neverAllowListableAdvice);
+            }
+        }
+    }
+
+    private static String privateAddress(String providerName, InetAddress address) {
+        return "Provider '" + providerName + "' base URL resolves to a private/reserved address ("
+                + address.getHostAddress() + "), rejected per F9.3";
     }
 }

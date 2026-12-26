@@ -44,28 +44,42 @@ check off.
    process. A reload re-reads `routing.yaml` and validates it against the
    same list; nothing in the routing file can widen it.
 3. **A host name entry trusts the name.** A base URL whose host equals a
-   listed name (case-insensitive, exact, no wildcards) is accepted without
-   being resolved. This is what makes `ollama`, `host.docker.internal` and
+   listed name (case-insensitive, exact, no wildcards) is accepted whatever
+   private address it resolves to, and also when it does not resolve yet.
+   This is what makes `ollama`, `host.docker.internal` and
    `vllm.models.svc.cluster.local` work: their addresses are assigned by
-   Docker or the cluster and are not known when the list is written. The
-   cost is that the entry vouches for whatever that name resolves to, now
-   and later; whoever controls its DNS answer controls where requests go.
+   Docker or the cluster and are not known when the list is written, and
+   the gateway often starts before the model container exists. The cost is
+   that the entry vouches for whatever that name resolves to, now and
+   later; whoever controls its DNS answer controls where requests go,
+   within the limit of decision 5.
 4. **An address or range entry trusts addresses, not names.** A base URL not
    matched by name is resolved, and every address it resolves to must be
    either public or inside a listed address or range. One private address
    outside the list rejects the provider, as before, so a record that mixes
    an allowed address with another internal one is still refused.
-5. **Provider base URLs only.** The Azure and Vertex token endpoints, MCP
+5. **Link-local and metadata addresses are never opened.** An address in
+   `169.254.0.0/16` or `fe80::/10`, or one of the AWS IPv6 metadata
+   addresses (`fd00:ec2::254`, `fd00:ec2::23`), is refused before the list
+   is consulted. A listed address or range does not open it, so `0.0.0.0/0`
+   and `169.254.0.0/16` cannot reach the instance metadata service. A
+   trusted host name is resolved best-effort when the routing policy loads;
+   if it resolves and any address is in this set, the provider is rejected
+   with a message saying these addresses cannot be allow-listed. Every
+   cloud keeps its credential service on a link-local address and no model
+   server belongs there, so this is the one place the gateway overrides an
+   explicit entry.
+6. **Provider base URLs only.** The Azure and Vertex token endpoints, MCP
    server URLs and budget-alert webhooks keep their own checks and are not
    affected: the no-argument `ProviderBaseUrlValidator` they use has no
    allow-list. MCP keeps its separate setting, so allowing a model host does
    not also allow tool servers on it.
-6. **Fail fast on a malformed list.** An entry that is not a host name,
+7. **Fail fast on a malformed list.** An entry that is not a host name,
    address or range (a URL, a `host:port`, a wildcard, `10/8`) stops the
    gateway at startup with a message naming the entry and the setting,
    rather than being ignored and leaving the operator with a provider that
    is rejected for no visible reason.
-7. **The rejection names the setting.** A refused provider base URL now ends
+8. **The rejection names the setting.** A refused provider base URL now ends
    with the property and variable that would allow it, in the startup error
    and in the reload's `400` body.
 
@@ -101,7 +115,9 @@ matching reuses `IpAllowlist` from `gateway-core` (ADR-022).
   connect-time check in the HTTP clients would close that and is not part
   of this decision.
 - Changing the list needs a restart. That is deliberate (decision 2).
-- A listed range can include link-local addresses, so an operator can allow
-  a metadata endpoint by writing `169.254.0.0/16`. The gateway does not
-  second-guess an explicit entry; the docs say to list the narrowest thing
-  that works.
+- A model server on a link-local address cannot be used as a provider at
+  all. None of the supported ways of running one puts it there.
+- The metadata check on a trusted name runs when the policy loads, like
+  every other check here. A trusted name that starts resolving to a
+  metadata address after that is not caught until the next reload or
+  restart; the connect-time check noted above would close that too.

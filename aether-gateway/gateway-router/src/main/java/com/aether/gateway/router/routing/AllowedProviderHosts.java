@@ -24,6 +24,10 @@ import java.util.stream.Collectors;
  * vouches only for addresses inside it, so a host is accepted through
  * one only when every private address it resolves to is inside a listed
  * range.
+ *
+ * <p>Neither kind opens a link-local or cloud metadata address;
+ * {@link ProviderBaseUrlValidator} refuses those before it consults
+ * this list.
  */
 public final class AllowedProviderHosts {
 

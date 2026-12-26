@@ -92,12 +92,13 @@ A self-hosted model usually sits on a private address: `localhost`, `host.docker
 
 | Entry | Example | What it allows |
 |---|---|---|
-| Host name | `ollama`, `host.docker.internal` | A `baseUrl` with exactly that host (case-insensitive), whatever it resolves to |
+| Host name | `ollama`, `host.docker.internal` | A `baseUrl` with exactly that host (case-insensitive), whatever private address it resolves to |
 | IP address | `10.0.0.5`, `::1` | A `baseUrl` whose host is, or resolves to, that address |
 | CIDR range | `10.20.0.0/16` | A `baseUrl` whose private addresses all fall inside the range |
 
 - **Hosts only:** no scheme, port, path or wildcard. A malformed entry stops the gateway at startup with a message naming it.
 - **Everything else is still refused.** The default is empty, and a host that is not listed is rejected exactly as before, with a message naming the provider and this setting.
+- **Metadata addresses are never allowed.** Link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the AWS IPv6 metadata addresses (`fd00:ec2::254`, `fd00:ec2::23`) are refused whatever the list says: `0.0.0.0/0` or `169.254.0.0/16` does not open them, and a listed host name that resolves to one is rejected.
 - **Set at startup.** The list comes from the environment, not from `routing.yaml`, and a reload does not change it. Restart to change it.
 - **Provider base URLs only.** MCP servers have [their own list](agents.md#mcp-gateway); Azure and Vertex token endpoints and alert webhooks are checked as before.
 - **Version.** The setting was added after 1.6.0. Until the next release, use the `:edge-lite` or `:edge` image.
@@ -170,7 +171,7 @@ In Kubernetes, list the service host exactly as `baseUrl` spells it, for example
 
 ### Host name or range?
 
-A host name entry trusts the name: the gateway does not look at what it resolves to, so whoever controls that name's DNS answer controls where requests go. That is fine for names your own Docker network or cluster DNS serves. When you want a guarantee about the addresses instead, list an address or a range: the host is then resolved when the routing policy loads, and it is refused if any private address it resolves to is outside the list. List the narrowest thing that works, and never a range that covers a cloud metadata address (`169.254.169.254`). The reasoning is in [ADR-032](../adr/032-provider-host-allow-list.md).
+A host name entry trusts the name: whichever private address it resolves to is accepted, so whoever controls that name's DNS answer controls where requests go. That is fine for names your own Docker network or cluster DNS serves. The name does not have to resolve when the gateway starts, so the gateway can come up before the model container; when it does resolve, the only check is that none of its addresses is a link-local or metadata address. When you want a guarantee about the addresses instead, list an address or a range: the host is then resolved when the routing policy loads, and it is refused if any private address it resolves to is outside the list. List the narrowest thing that works. The reasoning is in [ADR-032](../adr/032-provider-host-allow-list.md).
 
 ## Azure OpenAI
 
