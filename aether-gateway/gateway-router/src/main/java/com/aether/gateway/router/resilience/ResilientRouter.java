@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -59,6 +60,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     private final int maxRetriesPerProvider;
     private final Duration totalTimeoutBudget;
     private final BreakerHintGateway breakerHintGateway;
+    private final LongSupplier nanoClock;
     private final RouteResolver routeResolver = new RouteResolver();
     private final Random random = new Random();
 
@@ -70,6 +72,24 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             int maxRetriesPerProvider,
             Duration totalTimeoutBudget,
             BreakerHintGateway breakerHintGateway) {
+        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, totalTimeoutBudget,
+                breakerHintGateway, System::nanoTime);
+    }
+
+    /**
+     * {@code nanoClock} is the monotonic clock the timeout budget (F3.7)
+     * is measured on: {@code System::nanoTime} in production, a virtual
+     * clock in tests that simulate a slow provider without sleeping.
+     */
+    public ResilientRouter(
+            RoutingSource routingSource,
+            CircuitBreakerRegistry breakerRegistry,
+            BulkheadRegistry bulkheadRegistry,
+            RetryBackoff retryBackoff,
+            int maxRetriesPerProvider,
+            Duration totalTimeoutBudget,
+            BreakerHintGateway breakerHintGateway,
+            LongSupplier nanoClock) {
         this.routingSource = routingSource;
         this.breakerRegistry = breakerRegistry;
         this.bulkheadRegistry = bulkheadRegistry;
@@ -77,6 +97,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         this.maxRetriesPerProvider = maxRetriesPerProvider;
         this.totalTimeoutBudget = totalTimeoutBudget;
         this.breakerHintGateway = breakerHintGateway;
+        this.nanoClock = nanoClock;
     }
 
     @Override
@@ -137,7 +158,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
         int attempt = 0;
         while (!budget.isExhausted()) {
-            long start = System.nanoTime();
+            long start = nanoClock.getAsLong();
             ProviderAttemptObserver.InFlightAttempt inFlight = context.start(member);
             ProviderResponse response;
             try {
@@ -338,7 +359,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 }
                 return fromMember(index + 1);
             }
-            StreamAttempt streamAttempt = new StreamAttempt(breaker, bulkhead, contextFor(index).start(member));
+            StreamAttempt streamAttempt = new StreamAttempt(breaker, bulkhead, contextFor(index).start(member), nanoClock);
             Flow.Publisher<ProviderResponse.StreamChunk> upstream;
             try {
                 upstream = adapter.invokeStreaming(request.withModel(member.model()));
@@ -431,15 +452,18 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         private final Bulkhead bulkhead;
         private final ProviderAttemptObserver.InFlightAttempt inFlight;
         private final AtomicBoolean attemptEnded = new AtomicBoolean();
-        private final long startNanos = System.nanoTime();
+        private final LongSupplier nanoClock;
+        private final long startNanos;
         private final AtomicBoolean chunkSeen = new AtomicBoolean();
         private final AtomicBoolean breakerSettled = new AtomicBoolean();
         private final AtomicBoolean bulkheadReleased = new AtomicBoolean();
 
-        StreamAttempt(CircuitBreaker breaker, Bulkhead bulkhead, ProviderAttemptObserver.InFlightAttempt inFlight) {
+        StreamAttempt(CircuitBreaker breaker, Bulkhead bulkhead, ProviderAttemptObserver.InFlightAttempt inFlight, LongSupplier nanoClock) {
             this.breaker = breaker;
             this.bulkhead = bulkhead;
             this.inFlight = inFlight;
+            this.nanoClock = nanoClock;
+            this.startNanos = nanoClock.getAsLong();
         }
 
         void ended(AttemptOutcome outcome) {
@@ -457,7 +481,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         }
 
         Duration elapsed() {
-            return Duration.ofNanos(System.nanoTime() - startNanos);
+            return Duration.ofNanos(nanoClock.getAsLong() - startNanos);
         }
 
         void succeed() {
@@ -529,7 +553,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     private Duration elapsedSince(long startNanos) {
-        return Duration.ofNanos(System.nanoTime() - startNanos);
+        return Duration.ofNanos(nanoClock.getAsLong() - startNanos);
     }
 
     /**
