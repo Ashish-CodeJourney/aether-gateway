@@ -288,6 +288,15 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                 "No mock provider named \"" + providerName + "\" in this gateway. Mock providers: " + mocks);
     }
 
+    /** The errors every mock in this gateway threw for requests no rule matched, so a test that swallowed one can still be failed. */
+    public List<UnmatchedRequestError> unmatchedRequests() {
+        return providers.values().stream()
+                .filter(MockLlm.class::isInstance)
+                .map(MockLlm.class::cast)
+                .flatMap(mock -> mock.unmatchedRequests().stream())
+                .toList();
+    }
+
     /** The state of the breaker for this provider and upstream model; {@code CLOSED} if it has not been used yet. */
     public BreakerState circuitState(String provider, String model) {
         return breakers.find(provider + ":" + model)
