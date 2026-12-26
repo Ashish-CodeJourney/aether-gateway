@@ -1,0 +1,16 @@
+providers:
+  fake:
+    type: fake-test
+    apiKeyEnvVar: FAKE_TEST_KEY
+  echo:
+    type: echo
+
+routes:
+  - alias: fake
+    chain:
+      - provider: fake
+        model: fake-1
+  - alias: echo
+    chain:
+      - provider: echo
+        model: echo-1
