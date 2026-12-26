@@ -55,12 +55,12 @@ final class LiveProviders {
     }
 
     private static final List<LiveProvider> ALL = List.of(
-            keyed("openai", "https://api.openai.com/v1", "gpt-4.1-mini", true, "text-embedding-3-small",
+            keyed("openai", "https://api.openai.com/v1", "gpt-4.1-mini", true, "text-embedding-3-small", true,
                     (name, baseUrl, apiKey, http) -> new OpenAiCompatibleAdapter(name, baseUrl, apiKey, http.rest(), http.web())),
-            keyed("anthropic", "https://api.anthropic.com/v1", "claude-haiku-5-5", false, null,
+            keyed("anthropic", "https://api.anthropic.com/v1", "claude-haiku-5-5", false, null, false,
                     (name, baseUrl, apiKey, http) -> new AnthropicAdapter(
                             name, baseUrl, apiKey, LiveChecks.MAX_OUTPUT_TOKENS, http.rest(), http.web())),
-            keyed("gemini", "https://generativelanguage.googleapis.com", "gemini-3.5-flash-lite", true, "gemini-embedding-001",
+            keyed("gemini", "https://generativelanguage.googleapis.com", "gemini-3.5-flash-lite", true, "gemini-embedding-001", false,
                     (name, baseUrl, apiKey, http) -> new GeminiAdapter(name, baseUrl, apiKey, http.rest(), http.web())),
             vertex("vertex", VertexPublisher.ANTHROPIC, "claude-haiku-4-5@20251001"),
             vertex("vertex-google", VertexPublisher.GOOGLE, "gemini-3.5-flash-lite"),
@@ -69,7 +69,7 @@ final class LiveProviders {
             bedrock("bedrock-converse", "us.amazon.nova-micro-v1:0",
                     (settings, http) -> new BedrockConverseAdapter(settings, Clock.systemUTC(), http.rest(), http.web())),
             new LiveProvider("azure-openai", List.of(AZURE_ENDPOINT, AZURE_API_KEY), List.of(), "gpt-4.1-mini",
-                    true, "text-embedding-3-small",
+                    true, "text-embedding-3-small", false,
                     (env, http) -> new AzureOpenAiAdapter(
                             new AzureOpenAiSettings("live-azure-openai", env.get(AZURE_ENDPOINT).orElseThrow(),
                                     env.get(AZURE_API_VERSION).orElse(null), Map.of()),
@@ -96,21 +96,21 @@ final class LiveProviders {
     }
 
     private static LiveProvider keyed(String id, String defaultBaseUrl, String defaultModel, boolean embeddings,
-                                      String defaultEmbeddingModel, KeyedAdapter adapter) {
+                                      String defaultEmbeddingModel, boolean mockable, KeyedAdapter adapter) {
         String prefix = LiveEnv.PREFIX + id.toUpperCase(java.util.Locale.ROOT).replace('-', '_');
-        return new LiveProvider(id, List.of(prefix + "_API_KEY"), List.of(), defaultModel, embeddings, defaultEmbeddingModel,
+        return new LiveProvider(id, List.of(prefix + "_API_KEY"), List.of(), defaultModel, embeddings, defaultEmbeddingModel, mockable,
                 (env, http) -> adapter.create("live-" + id, env.get(prefix + "_BASE_URL", defaultBaseUrl),
                         env.get(prefix + "_API_KEY").orElseThrow(), http));
     }
 
     private static LiveProvider preset(String type, String defaultBaseUrl, String defaultModel, String defaultEmbeddingModel) {
         OpenAiCompatiblePreset preset = OpenAiCompatiblePreset.forType(type);
-        return keyed(type, defaultBaseUrl, defaultModel, preset.embeddings(), defaultEmbeddingModel,
+        return keyed(type, defaultBaseUrl, defaultModel, preset.embeddings(), defaultEmbeddingModel, true,
                 (name, baseUrl, apiKey, http) -> new OpenAiCompatibleAdapter(name, baseUrl, apiKey, preset, http.rest(), http.web()));
     }
 
     private static LiveProvider bedrock(String id, String defaultModel, BiFunction<BedrockSettings, GuardedHttp, ProviderAdapter> adapter) {
-        return new LiveProvider(id, List.of(AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY), List.of(AWS_SESSION_TOKEN), defaultModel, false, null,
+        return new LiveProvider(id, List.of(AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY), List.of(AWS_SESSION_TOKEN), defaultModel, false, null, false,
                 (env, http) -> {
                     String region = env.get(AWS_REGION, DEFAULT_AWS_REGION);
                     var credentials = new AwsCredentials(env.get(AWS_ACCESS_KEY_ID).orElseThrow(),
@@ -121,7 +121,7 @@ final class LiveProviders {
     }
 
     private static LiveProvider vertex(String id, VertexPublisher publisher, String defaultModel) {
-        return new LiveProvider(id, List.of(VERTEX_SERVICE_ACCOUNT, VERTEX_PROJECT), List.of(), defaultModel, false, null,
+        return new LiveProvider(id, List.of(VERTEX_SERVICE_ACCOUNT, VERTEX_PROJECT), List.of(), defaultModel, false, null, false,
                 (env, http) -> {
                     String region = env.get(VERTEX_REGION, DEFAULT_VERTEX_REGION);
                     String baseUrl = "global".equals(region)

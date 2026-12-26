@@ -14,9 +14,12 @@ import java.util.stream.Stream;
  * and is just as secret. {@code defaultEmbeddingModel} is null when the
  * provider has no embedding model that works without account-specific
  * setup, so its embeddings check waits for one to be named.
+ * {@code mockable} says mock-provider can stand in for it in a dry run,
+ * which it can for anything that speaks the OpenAI wire format.
  */
 record LiveProvider(String id, List<String> requiredEnv, List<String> optionalSecretEnv, String defaultModel,
-                    boolean embeddings, String defaultEmbeddingModel, BiFunction<LiveEnv, GuardedHttp, ProviderAdapter> adapter) {
+                    boolean embeddings, String defaultEmbeddingModel, boolean mockable,
+                    BiFunction<LiveEnv, GuardedHttp, ProviderAdapter> adapter) {
 
     LiveProvider {
         requiredEnv = List.copyOf(requiredEnv);
