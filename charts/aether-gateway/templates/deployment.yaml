@@ -132,6 +132,10 @@ spec:
             - name: DJL_CACHE_DIR
               value: /onnx-cache/djl-cache
             {{- end }}
+            {{- with .Values.security.allowedProviderHosts }}
+            - name: AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

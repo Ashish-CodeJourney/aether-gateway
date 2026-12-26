@@ -126,6 +126,18 @@ existingConfigMap: ""
 # POST /admin/routes/reload and POST /admin/cost-model/reload on each pod.
 rollOnConfigChange: true
 
+security:
+  # Hosts a provider baseUrl may use even though they resolve to a
+  # private address: a model server you run in the cluster (Ollama, vLLM),
+  # by Service name, IP address or CIDR range. Everything else on a
+  # private address stays refused. Rendered, comma-joined, as
+  # AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS; read at startup. Needs a
+  # gateway newer than 1.6.0.
+  #   allowedProviderHosts:
+  #     - ollama
+  #     - vllm.models.svc.cluster.local
+  allowedProviderHosts: []
+
 # Extra environment variables for the gateway container, e.g.
 #   - name: AETHER_SECURITY_TRUSTED_PROXIES
 #     value: 10.0.0.0/8
@@ -200,8 +212,9 @@ networkPolicy:
       to: []
       ports:
         - 443
-    # Extra NetworkPolicy egress rules, e.g. an OTLP collector or a
-    # provider on a non-standard port.
+    # Extra NetworkPolicy egress rules, e.g. an OTLP collector, or a
+    # model server in the cluster (which also needs an entry in
+    # security.allowedProviderHosts).
     extra: []
 
 # Full mode only. Scales on in-flight streams, not CPU: the pods are

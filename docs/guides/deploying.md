@@ -156,10 +156,32 @@ The main values (the chart's [README](https://github.com/Ashish-CodeJourney/aeth
 | `providerKeys.existingSecret` | none | Secret whose keys become environment variables, named after each provider's `apiKeyEnvVar` |
 | `lite.persistence.enabled` | `false` | Keep lite-mode state in a SQLite file on a PersistentVolumeClaim |
 | `routing.config`, `costModel.config` | one `echo` route, the shipped cost model | `routing.yaml` and `cost-model.yaml`, as a map or a string |
+| `security.allowedProviderHosts` | `[]` | Private hosts a provider `baseUrl` may use, for a model server in the cluster |
 | `extraEnv` | `[]` | Any other [setting](../configuration.md) |
 | `ingress.enabled`, `serviceMonitor.enabled`, `networkPolicy.enabled`, `autoscaling.enabled` | `false` | Optional resources |
 
 The chart renders no Secret unless you pass a credential inline, which is meant for throwaway installs only. `helm upgrade` with a changed routing policy or cost model rolls the pods. To apply a change without a restart, set `rollOnConfigChange: false`, upgrade, wait a minute or two for the mounted files to refresh, and call `POST /admin/routes/reload` on each pod.
+
+**A model server in the cluster.** The gateway refuses a provider `baseUrl` on a private address, which includes every Kubernetes Service. To route to an Ollama or vLLM you run in the cluster, list its host in `security.allowedProviderHosts`, spelled as in `baseUrl`:
+
+```yaml
+security:
+  allowedProviderHosts:
+    - ollama
+routing:
+  config:
+    providers:
+      ollama:
+        baseUrl: http://ollama:11434
+        type: ollama
+    routes:
+      - alias: local
+        chain:
+          - provider: ollama
+            model: llama3.2
+```
+
+The chart passes the list to the gateway as `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`. The setting was added after 1.6.0, so until the next release also set `image.tag` to `edge` (`edge-lite` in lite mode). With `networkPolicy.enabled`, the model server also needs an egress rule in `networkPolicy.egress.extra`, because the default rules only allow DNS, Postgres, Redis and port 443. Entry forms and limits: [Self-hosted models](providers.md#self-hosted-models-ollama-vllm-and-others).
 
 ### Plain manifests
 

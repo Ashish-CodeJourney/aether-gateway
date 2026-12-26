@@ -149,6 +149,35 @@ The gateway reads credentials at startup. After changing an existing Secret, res
 
 To manage the ConfigMap yourself, set `existingConfigMap` to its name. It needs the keys `routing.yaml` and `cost-model.yaml`, and may have `policies.yaml`.
 
+## Self-hosted models in the cluster
+
+The gateway refuses a provider `baseUrl` that resolves to a private address, which includes every Kubernetes Service. To route to a model server you run in the cluster (Ollama, vLLM), list its host in `security.allowedProviderHosts`:
+
+```yaml
+security:
+  allowedProviderHosts:
+    - ollama
+
+routing:
+  config:
+    providers:
+      ollama:
+        baseUrl: http://ollama:11434
+        type: ollama
+    routes:
+      - alias: local
+        chain:
+          - provider: ollama
+            model: llama3.2
+```
+
+- An entry is a host name, an IP address or a CIDR range, with no scheme or port. A host name must be spelled as in `baseUrl`: `ollama` does not allow `ollama.models.svc.cluster.local`.
+- The list is rendered as `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` and read at startup, so a change rolls the pods.
+- The setting was added after gateway 1.6.0, which ignores it. Until the next release, set `image.tag` to `edge` (`edge-lite` in lite mode).
+- With `networkPolicy.enabled`, add an egress rule for the model server (below).
+
+vLLM and other OpenAI-compatible servers work the same way with `type: openai-compatible` and a `baseUrl` such as `http://vllm:8000/v1`. The entry forms and their limits: [self-hosted models](https://ashish-codejourney.github.io/aether-gateway/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others).
+
 ## Values
 
 ### Mode, image and scale
@@ -223,6 +252,7 @@ To manage the ConfigMap yourself, set `existingConfigMap` to its name. It needs 
 | `policies.config` | unset | `policies.yaml` as a map or a string. Unset: no rules |
 | `existingConfigMap` | `""` | Use this ConfigMap instead of rendering one |
 | `rollOnConfigChange` | `true` | Roll the pods when the rendered ConfigMap changes |
+| `security.allowedProviderHosts` | `[]` | Hosts, IP addresses or CIDR ranges a provider `baseUrl` may use although they are private, e.g. an in-cluster Ollama Service. Rendered comma-joined as `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`, only when not empty. Needs a gateway newer than 1.6.0 |
 | `extraEnv` | `[]` | Extra environment variables, for any [setting](https://ashish-codejourney.github.io/aether-gateway/docs/configuration) |
 | `extraEnvFrom` | `[]` | Extra `envFrom` sources |
 | `extraVolumes`, `extraVolumeMounts` | `[]` | Extra volumes and mounts, e.g. a credentials master key file |
@@ -246,7 +276,23 @@ To manage the ConfigMap yourself, set `existingConfigMap` to its name. It needs 
 | `networkPolicy.egress.postgres.to`, `networkPolicy.egress.redis.to` | `[]` | Peers for the Postgres and Redis ports. Empty: any destination on that port |
 | `networkPolicy.egress.providers.to` | `[]` | Peers for provider APIs. Empty: any destination |
 | `networkPolicy.egress.providers.ports` | `[443]` | Provider API ports |
-| `networkPolicy.egress.extra` | `[]` | Extra egress rules, e.g. an OTLP collector |
+| `networkPolicy.egress.extra` | `[]` | Extra egress rules, e.g. an OTLP collector or an in-cluster model server |
+
+The egress rules cover DNS, Postgres, Redis and provider APIs on port 443. A model server in the cluster listens on another port, so it needs its own rule as well as an entry in `security.allowedProviderHosts`:
+
+```yaml
+networkPolicy:
+  enabled: true
+  egress:
+    extra:
+      - to:
+          - podSelector:
+              matchLabels:
+                app: ollama
+        ports:
+          - port: 11434
+            protocol: TCP
+```
 
 ### Availability
 
