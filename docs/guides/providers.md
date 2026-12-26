@@ -1,6 +1,6 @@
 ---
 title: Providers
-description: "Which provider types the gateway supports, what each one does with every feature, OpenAI-compatible presets and Azure OpenAI."
+description: "Which provider types the gateway supports, what each one does with every feature, OpenAI-compatible presets, self-hosted models and Azure OpenAI."
 sidebar:
   order: 1
 ---
@@ -83,6 +83,94 @@ routes:
 - **Upgrading `groq`:** it used to be a plain alias of `openai-compatible`. Now, with no `apiKeyEnvVar` it reads `GROQ_API_KEY` (before: no key), with no `baseUrl` it calls `https://api.groq.com/openai/v1`, and embeddings skip Groq (or answer `400 embeddings_not_supported` if it is the only provider). Everything else is unchanged.
 
 Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistral](https://docs.mistral.ai/api/endpoint/chat), [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/), [xAI](https://docs.x.ai/docs/api-reference), [Together](https://docs.together.ai/docs/openai-api-compatibility), [Groq](https://console.groq.com/docs/openai), [Cohere](https://docs.cohere.com/docs/compatibility-api).
+
+## Self-hosted models (Ollama, vLLM and others)
+
+Use `type: ollama` for Ollama's own API and `type: openai-compatible` for vLLM, TGI, LiteLLM or anything else that serves `/v1/chat/completions`.
+
+A self-hosted model usually sits on a private address: `localhost`, `host.docker.internal`, a Compose or Kubernetes service name. The gateway refuses those by default, at startup and on reload, so that a change to `routing.yaml` cannot point it at your internal network (SSRF). To use one, list its host in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` (property `aether.security.allowed-provider-hosts`), comma-separated:
+
+| Entry | Example | What it allows |
+|---|---|---|
+| Host name | `ollama`, `host.docker.internal` | A `baseUrl` with exactly that host (case-insensitive), whatever it resolves to |
+| IP address | `10.0.0.5`, `::1` | A `baseUrl` whose host is, or resolves to, that address |
+| CIDR range | `10.20.0.0/16` | A `baseUrl` whose private addresses all fall inside the range |
+
+- **Hosts only:** no scheme, port, path or wildcard. A malformed entry stops the gateway at startup with a message naming it.
+- **Everything else is still refused.** The default is empty, and a host that is not listed is rejected exactly as before, with a message naming the provider and this setting.
+- **Set at startup.** The list comes from the environment, not from `routing.yaml`, and a reload does not change it. Restart to change it.
+- **Provider base URLs only.** MCP servers have [their own list](agents.md#mcp-gateway); Azure and Vertex token endpoints and alert webhooks are checked as before.
+- **Version.** The setting was added after 1.6.0. Until the next release, use the `:edge-lite` or `:edge` image.
+
+### Ollama on the same machine as a Docker gateway
+
+```yaml
+providers:
+  ollama-local:
+    baseUrl: http://host.docker.internal:11434
+    type: ollama                  # no apiKeyEnvVar: Ollama has no auth by default
+
+routes:
+  - alias: local
+    chain:
+      - provider: ollama-local
+        model: llama3.2
+```
+
+```bash
+docker run -p 8080:8080 \
+  --add-host=host.docker.internal:host-gateway \
+  -e AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS=host.docker.internal \
+  -e AETHER_LITE_BOOTSTRAP_API_KEY=aeth_try_me \
+  -v "$PWD/routing.yaml:/app/config/routing.yaml:ro" \
+  ashishvaghelaa/aether-gateway-proxy:lite
+```
+
+`--add-host` is needed on Linux; Docker Desktop already provides the name. Ollama listens on `127.0.0.1` only by default, which a container cannot reach: start it with `OLLAMA_HOST=0.0.0.0` (and keep port 11434 closed to other machines).
+
+Running the gateway outside Docker, use `baseUrl: http://localhost:11434` and `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS=localhost`. The entry must match the host as written in `baseUrl`: `localhost` does not allow `127.0.0.1`.
+
+### Docker Compose
+
+Service names are host names on the Compose network, so list them:
+
+```yaml
+services:
+  gateway:
+    image: ashishvaghelaa/aether-gateway-proxy:lite
+    ports: ["8080:8080"]
+    environment:
+      AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS: ollama
+      AETHER_LITE_BOOTSTRAP_API_KEY: aeth_try_me
+    volumes:
+      - ./routing.yaml:/app/config/routing.yaml:ro
+  ollama:
+    image: ollama/ollama
+    volumes: ["ollama:/root/.ollama"]
+
+volumes:
+  ollama:
+```
+
+```yaml
+providers:
+  ollama:
+    baseUrl: http://ollama:11434
+    type: ollama
+
+routes:
+  - alias: local
+    chain:
+      - { provider: ollama, model: llama3.2 }
+```
+
+A vLLM (or other OpenAI-compatible) service works the same way: list its service name, and give the provider `type: openai-compatible` and a `baseUrl` that includes the version segment, such as `http://vllm:8000/v1`.
+
+In Kubernetes, list the service host exactly as `baseUrl` spells it, for example `vllm.models.svc.cluster.local`.
+
+### Host name or range?
+
+A host name entry trusts the name: the gateway does not look at what it resolves to, so whoever controls that name's DNS answer controls where requests go. That is fine for names your own Docker network or cluster DNS serves. When you want a guarantee about the addresses instead, list an address or a range: the host is then resolved when the routing policy loads, and it is refused if any private address it resolves to is outside the list. List the narrowest thing that works, and never a range that covers a cloud metadata address (`169.254.169.254`). The reasoning is in [ADR-032](../adr/032-provider-host-allow-list.md).
 
 ## Azure OpenAI
 
