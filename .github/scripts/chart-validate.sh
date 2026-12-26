@@ -102,6 +102,8 @@ check "no privilege escalation" "false" \
   "$(deployment default '.spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation')"
 check "no admin key env var without a secret" "" "$(container_env default AETHER_ADMIN_API_KEY '.name')"
 check "no database password env var without a secret" "" "$(container_env default GATEWAY_DB_PASSWORD '.name')"
+check "no provider host allow-list unless hosts are listed" "" \
+  "$(container_env default AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS '.name')"
 
 echo "== bundled cost model"
 if cmp -s "$CHART/files/cost-model.yaml" "$ROOT/aether-gateway/cost-model.yaml"; then
@@ -129,6 +131,19 @@ else
 fi
 check "a routing policy given as a map is rendered as YAML" "other" \
   "$(query rerouted 'select(.kind == "ConfigMap") | .data["routing.yaml"] | from_yaml | .routes[0].alias')"
+
+echo "== provider host allow-list"
+render allowed-hosts --set-json 'security.allowedProviderHosts=["ollama","10.20.0.0/16"]'
+check "listed hosts are joined with commas into the allow-list variable" "ollama,10.20.0.0/16" \
+  "$(container_env allowed-hosts AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS '.value')"
+render allowed-hosts-lite --set mode=lite --set-json 'security.allowedProviderHosts=["ollama"]'
+check "lite mode takes the allow-list too" "ollama" \
+  "$(container_env allowed-hosts-lite AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS '.value')"
+if helm template aether "$CHART" --set security.allowedProviderHosts=ollama > /dev/null 2>&1; then
+  fail "security.allowedProviderHosts given as a string, not a list, should not render"
+else
+  echo "ok: an allow-list that is not a list is refused"
+fi
 
 echo "== full mode with existing secrets (ci/full-existing-secrets-values.yaml)"
 full=full-existing-secrets
