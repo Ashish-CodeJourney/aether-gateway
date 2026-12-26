@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import java.net.URI;
 import java.util.Optional;
@@ -22,7 +24,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -80,7 +81,7 @@ public class VertexAdapter implements ProviderAdapter {
         try {
             token = accessToken();
         } catch (ProviderStreamException e) {
-            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+            return UpstreamFailure.from(e).asProviderError();
         }
         try {
             byte[] responseBody = restClient.post()
@@ -90,13 +91,10 @@ public class VertexAdapter implements ProviderAdapter {
                     .body(body(request, false))
                     .retrieve()
                     .body(byte[].class);
-            WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(responseBody, WireAnthropicResponse.class);
-            return new ProviderResponse.Completion(AnthropicMessages.toDomainResponse(wire));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+            WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireAnthropicResponse.class);
+            return AnthropicMessages.completion(wire);
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -128,7 +126,7 @@ public class VertexAdapter implements ProviderAdapter {
                         }))
                 .map(sse -> AnthropicMessages.mapper().readValue(sse.data(), WireAnthropicStreamEvent.class));
         var chunks = AnthropicStreamTranslation.chunks(events, settings.providerName() + "-" + System.nanoTime());
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(chunks);
     }
 
     /** Only the Google publisher is counted for now; Anthropic-on-Vertex falls back to the gateway's estimate. */
@@ -160,7 +158,7 @@ public class VertexAdapter implements ProviderAdapter {
             wireRequest = GeminiMessages.toWireRequest(request);
             token = accessToken();
         } catch (ProviderStreamException e) {
-            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+            return UpstreamFailure.from(e).asProviderError();
         }
         try {
             byte[] responseBody = restClient.post()
@@ -170,13 +168,10 @@ public class VertexAdapter implements ProviderAdapter {
                     .body(GeminiMessages.mapper().writeValueAsBytes(wireRequest))
                     .retrieve()
                     .body(byte[].class);
-            WireGeminiResponse wire = GeminiMessages.mapper().readValue(responseBody, WireGeminiResponse.class);
-            return new ProviderResponse.Completion(GeminiMessages.toDomainResponse(settings.providerName(), request.model(), wire));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, GeminiMessages.isRetryable(status));
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+            WireGeminiResponse wire = GeminiMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireGeminiResponse.class);
+            return UpstreamFailures.completion(GeminiMessages.toDomainResponse(settings.providerName(), request.model(), wire));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -201,7 +196,7 @@ public class VertexAdapter implements ProviderAdapter {
                         }))
                 .map(sse -> GeminiMessages.mapper().readValue(sse.data(), WireGeminiResponse.class));
         var chunks = GeminiMessages.chunks(responses, settings.providerName() + "-" + System.nanoTime());
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(chunks);
     }
 
     private byte[] body(ChatCompletionRequest request, boolean stream) {
@@ -212,20 +207,20 @@ public class VertexAdapter implements ProviderAdapter {
 
     private String accessToken() {
         if (tokens == null) {
-            throw new ProviderStreamException(401, "provider_credentials_missing",
-                    "No service account configured for provider '" + settings.providerName() + "'", false);
+            throw UpstreamFailure.of(401, "provider_credentials_missing",
+                    "No service account configured for provider '" + settings.providerName() + "'").asStreamException();
         }
         try {
             return tokens.accessToken();
         } catch (HttpStatusCodeException e) {
             boolean unavailable = e.getStatusCode().is5xxServerError() || e.getStatusCode().value() == 429;
-            throw unavailable
-                    ? new ProviderStreamException(502, "provider_auth_unavailable", e.getMessage(), true)
-                    : new ProviderStreamException(401, "provider_auth_failed", e.getMessage(), false);
+            throw (unavailable
+                    ? UpstreamFailure.of(502, "provider_auth_unavailable", e.getMessage())
+                    : UpstreamFailure.of(401, "provider_auth_failed", e.getMessage())).asStreamException();
         } catch (NoCloudCredentialsException e) {
-            throw new ProviderStreamException(401, "provider_credentials_missing", e.getMessage(), false);
+            throw UpstreamFailure.of(401, "provider_credentials_missing", e.getMessage()).asStreamException();
         } catch (RuntimeException e) {
-            throw new ProviderStreamException(502, "provider_auth_unavailable", e.getMessage(), true);
+            throw UpstreamFailure.of(502, "provider_auth_unavailable", e.getMessage()).asStreamException();
         }
     }
 }
