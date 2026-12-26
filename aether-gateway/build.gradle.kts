@@ -90,11 +90,13 @@ subprojects {
     }
 }
 
-// Maven Central: the Spring Boot starter and every module it pulls in
-// through project(...). The others (gateway-proxy, admin, cli, bench,
-// mock-provider, acceptance tests, registry) are never published.
+// Maven Central: the Spring Boot starter, the TestKit and every module
+// they pull in through project(...). The others (gateway-proxy, admin,
+// cli, bench, mock-provider, acceptance tests, registry) are never
+// published.
 val publishedModules = mapOf(
     "aether-spring-boot-starter" to "Spring Boot starter for Aether Gateway: in-process LLM routing, failover and resilience.",
+    "aether-testkit" to "Aether TestKit: deterministic in-process testing for Java AI applications, with a scripted mock LLM, failure simulation, a JUnit 5 extension and fluent assertions.",
     "gateway-core" to "core",
     "gateway-router" to "router",
     "gateway-providers" to "providers",
@@ -110,21 +112,39 @@ val releaseVersion: String = providers.gradleProperty("releaseVersion")
         .map { it.removePrefix("v") })
     .getOrElse("0.0.0-SNAPSHOT")
 
-// Central rejects a starter whose dependencies are missing, so fail any
-// build where the starter reaches a project module that is not published.
+// Central rejects an artifact whose dependencies are missing, so fail any
+// build where the starter or the TestKit reaches a project module that is
+// not published.
+val publishedEntryPoints = listOf("aether-spring-boot-starter", "aether-testkit")
+
+// ADR-035: the TestKit is a test library. No other module may depend on it
+// outside its test scope, so it can never reach a production classpath or
+// a published POM.
+val testOnlyModules = setOf(":aether-testkit")
+val productionScopes = setOf("api", "implementation", "runtimeOnly", "compileOnly", "compileOnlyApi")
+
 gradle.projectsEvaluated {
+    fun directProjectDeps(path: String): Set<String> = project(path).configurations
+        .filter { it.name in productionScopes }
+        .flatMap { it.dependencies.withType<ProjectDependency>() }
+        .map { it.path }
+        .toSet()
+
     fun projectDeps(path: String, seen: Set<String>): Set<String> {
-        val deps = project(path).configurations
-            .filter { it.name in setOf("api", "implementation", "runtimeOnly", "compileOnlyApi") }
-            .flatMap { it.dependencies.withType<ProjectDependency>() }
-            .map { it.path }
-            .filterNot { it in seen }
-            .toSet()
+        val deps = directProjectDeps(path).filterNot { it in seen }.toSet()
         return deps.fold(seen + deps) { acc, dep -> projectDeps(dep, acc) }
     }
-    val required = projectDeps(":aether-spring-boot-starter", emptySet()).map { it.removePrefix(":") }.toSet()
-    val missing = required - publishedModules.keys
-    check(missing.isEmpty()) { "aether-spring-boot-starter depends on unpublished modules: $missing. Add them to publishedModules." }
+    publishedEntryPoints.forEach { entryPoint ->
+        val required = projectDeps(":$entryPoint", emptySet()).map { it.removePrefix(":") }.toSet()
+        val missing = required - publishedModules.keys
+        check(missing.isEmpty()) { "$entryPoint depends on unpublished modules: $missing. Add them to publishedModules." }
+    }
+    subprojects.filterNot { it.path in testOnlyModules }.forEach { module ->
+        val leaked = directProjectDeps(module.path).intersect(testOnlyModules)
+        check(leaked.isEmpty()) {
+            "${module.path} depends on $leaked outside its test scope. The TestKit is a test library (ADR-035): use testImplementation."
+        }
+    }
 }
 
 publishedModules.forEach { (moduleName, summary) ->

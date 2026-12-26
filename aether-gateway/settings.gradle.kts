@@ -23,6 +23,7 @@ include(
     "gateway-acceptance-tests",
     "gateway-cli",
     "aether-spring-boot-starter",
+    "aether-testkit",
 )
 
 dependencyResolutionManagement {
