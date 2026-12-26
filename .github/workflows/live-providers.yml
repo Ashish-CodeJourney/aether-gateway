@@ -143,7 +143,8 @@ jobs:
       # environment they were mapped into and tells the later steps whether
       # there is anything to do. It always writes a result line for the
       # summary: skipped, or a provisional failure that the suite overwrites
-      # with its real results once it has run.
+      # with its real results once it has run. The file lives outside the
+      # workspace because the checkout below empties the workspace.
       - name: Check the provider is selected and has its secrets
         id: gate
         env:
@@ -151,8 +152,8 @@ jobs:
           REQUIRES: ${{ matrix.requires }}
           SELECTED: ${{ inputs.providers }}
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/live-results"
-          results="$GITHUB_WORKSPACE/live-results/$PROVIDER.tsv"
+          mkdir -p "$RUNNER_TEMP/live-results"
+          results="$RUNNER_TEMP/live-results/$PROVIDER.tsv"
 
           selection=",$(printf '%s' "${SELECTED:-all}" | tr -d '[:space:]'),"
           case "$selection" in
@@ -199,7 +200,7 @@ jobs:
         env:
           PROVIDER: ${{ matrix.provider }}
         run: |
-          export AETHER_LIVE_RESULTS_FILE="$GITHUB_WORKSPACE/live-results/$PROVIDER.tsv"
+          export AETHER_LIVE_RESULTS_FILE="$RUNNER_TEMP/live-results/$PROVIDER.tsv"
           ./gradlew :gateway-live-tests:liveTest
 
       # Only the suite's own results file is uploaded. It is scrubbed of
@@ -210,7 +211,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: live-results-${{ matrix.provider }}
-          path: live-results/${{ matrix.provider }}.tsv
+          path: ${{ runner.temp }}/live-results/${{ matrix.provider }}.tsv
           if-no-files-found: ignore
           retention-days: 14
 

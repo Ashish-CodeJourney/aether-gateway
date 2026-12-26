@@ -51,7 +51,7 @@ A check that does not apply to a provider is reported as skipped, with the reaso
 The suite is built to cost almost nothing:
 
 - every generation request is capped at 64 output tokens and sends a prompt of a few dozen tokens;
-- a provider's full run is 5 requests, or 9 with the batch smoke, which is cancelled before it runs;
+- a provider's full run is at most 5 requests, or 9 with the batch smoke, and the batch is cancelled as soon as the provider has accepted it;
 - the suite refuses to send more than `AETHER_LIVE_MAX_REQUESTS` requests in one run (100 requests by default; the workflow sets 12 for each provider's job). The limit is enforced on the HTTP client the adapters are given, so it also covers token exchanges and anything an adapter does internally. A check that hits it fails; it is never silently skipped;
 - the default models are the cheapest ones expected to answer a prompt and call a tool.
 
