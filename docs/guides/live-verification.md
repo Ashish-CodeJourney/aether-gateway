@@ -40,6 +40,7 @@ One request per check, through the same adapter class the gateway uses:
 | `chat` | a one-line prompt | a completion comes back with text (or the model stopped at the token cap) |
 | `streaming` | the same prompt, streamed | chunks arrive, carry text, and the stream ends with a final chunk |
 | `tool-call` | one tool, `tool_choice: "required"` | the reply calls that tool with arguments that are a JSON object |
+| `error` | the one-line prompt for a model that does not exist (`aether-live-no-such-model`) | the adapter returns a provider error with the provider's 4xx status, not marked retryable. An exception, an answer, a 5xx, or a `401`/`403` (the credentials were refused before the model was looked at) fails |
 | `embeddings` | one short input | one non-empty vector comes back. Only where the [support matrix](providers.md#provider-support-matrix) says embeddings are supported |
 | `usage` | the one-line prompt again | prompt and completion tokens are positive, completion tokens are within the cap, the total adds up, and prompt-cache read and write counts are not negative and not larger than the prompt |
 | `batch` | a one-line batch: submit, read back, cancel | the provider accepts the batch and reports it. Opt-in, and only where the adapter has a batch API without extra storage settings (`openai`, `anthropic`, `gemini`, `groq`) |
@@ -51,7 +52,7 @@ A check that does not apply to a provider is reported as skipped, with the reaso
 The suite is built to cost almost nothing:
 
 - every generation request is capped at 64 output tokens and sends a prompt of a few dozen tokens;
-- a provider's full run is at most 5 requests, or 9 with the batch smoke, and the batch is cancelled as soon as the provider has accepted it;
+- a provider's full run is at most 6 requests, or 10 with the batch smoke, and the batch is cancelled as soon as the provider has accepted it;
 - the suite refuses to send more than `AETHER_LIVE_MAX_REQUESTS` requests in one run (100 requests by default; the workflow sets 12 for each provider's job). The limit is enforced on the HTTP client the adapters are given, so it also covers token exchanges and anything an adapter does internally. A check that hits it fails; it is never silently skipped;
 - the default models are the cheapest ones expected to answer a prompt and call a tool.
 

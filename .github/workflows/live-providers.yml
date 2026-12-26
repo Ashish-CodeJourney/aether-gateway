@@ -85,7 +85,7 @@ jobs:
             requires: AETHER_LIVE_COHERE_API_KEY
     env:
       AETHER_LIVE_PROVIDERS: ${{ matrix.provider }}
-      # A full run of one provider is 5 requests, 9 with the batch smoke and
+      # A full run of one provider is 6 requests, 10 with the batch smoke and
       # one more for Vertex's token exchange.
       AETHER_LIVE_MAX_REQUESTS: "12"
       AETHER_LIVE_BATCH: ${{ (inputs.batch || vars.AETHER_LIVE_BATCH == '1') && '1' || '' }}
