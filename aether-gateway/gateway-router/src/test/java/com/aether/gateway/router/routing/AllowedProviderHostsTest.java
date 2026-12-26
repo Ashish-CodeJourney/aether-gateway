@@ -46,7 +46,7 @@ class AllowedProviderHostsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://ollama:11434", "ollama:11434", "10.0.0.0/33", "10.0.0", "bad host", "*.internal", "ollama/"})
+    @ValueSource(strings = {"http://ollama:11434", "ollama:11434", "10.0.0.0/33", "10.0.0", "10/8", "bad host", "*.internal", "ollama/"})
     void anEntryThatIsNotAHostNameAddressOrRangeIsRejectedWithItsValueAndTheSettingName(String entry) {
         assertThatThrownBy(() -> AllowedProviderHosts.parse("ollama," + entry))
                 .isInstanceOf(IllegalArgumentException.class)
