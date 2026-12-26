@@ -18,6 +18,7 @@ The usage guide has been split into one page per topic:
 - **[Observability](guides/observability.md)** - dashboards, health checks, the metrics reference, GenAI traces, budget alerts and audit export.
 - **[Admin API](guides/admin-api.md)** - every `/admin/**` endpoint.
 - **[Deploying](guides/deploying.md)** - Docker Compose, Kubernetes and the Spring Boot starter.
+- **[Feature status](guides/feature-status.md)** - which features and provider types are Stable, Beta or Experimental, and what each label was tested against.
 
 ## Where each section moved
 

@@ -7,6 +7,8 @@ sidebar:
 
 Every `/admin/**` endpoint requires `X-Aether-Admin-Key: <key>` (fail-closed - a blank or missing configured key rejects every admin request). The key is set via `AETHER_ADMIN_API_KEY`; the operator console (`console/`) is the friendlier way to reach all of these.
 
+[Stable](feature-status.md#stable) for API keys, prompts, cache stats, the request log and reloads · An endpoint that belongs to a Beta feature is [Beta](feature-status.md#beta).
+
 | Endpoint | Purpose |
 |---|---|
 | `POST /admin/api-keys` · `GET /admin/api-keys` · `PATCH /admin/api-keys/{id}` · `DELETE /admin/api-keys/{id}` | Create, list, update, revoke API keys. Create and update take `name` (create only), `tags`, `rps_limit`, `concurrency_limit`, `monthly_token_budget`, `max_reasoning_budget_tokens` and (update only) `enabled`; a negative `max_reasoning_budget_tokens` is rejected with 400 |

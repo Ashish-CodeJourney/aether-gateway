@@ -88,6 +88,14 @@ and [`docs/guides/providers.md`](docs/guides/providers.md#provider-support-matri
 token counting) against the adapters, and a new provider type needs a row and
 an entry in that test.
 
+Every feature and provider type carries a maturity label (Stable, Beta or
+Experimental), defined with its evidence in
+[`docs/guides/feature-status.md`](docs/guides/feature-status.md). A new feature
+or provider type gets a row there, and a label changes in the same PR as the
+evidence for it: on that page, in both provider matrices and in the README's
+feature list. `ProviderSupportMatrixTest` fails if the three provider tables
+disagree, or if a provider type is marked Stable without a live test.
+
 ## Code style
 
 - No comments explaining *what* code does - names should already make that

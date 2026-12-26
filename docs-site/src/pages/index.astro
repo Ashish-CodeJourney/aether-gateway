@@ -12,14 +12,16 @@ const REPO = 'https://github.com/Ashish-CodeJourney/aether-gateway';
 const BLOB = `${REPO}/blob/trunk`;
 const SITE = `https://ashish-codejourney.github.io${base}`;
 
-const TITLE = 'Aether Gateway - one OpenAI-compatible endpoint for every LLM provider';
+const TITLE = 'Aether Gateway - the LLM gateway for Java teams';
 const DESCRIPTION =
-  'Free, open-source, self-hosted LLM gateway. Point any OpenAI or Anthropic SDK at it and get provider failover, semantic caching, budgets and signed cost receipts, PII redaction and policies, an MCP gateway, a batch API and prompt evaluations. MIT licensed.';
+  'The LLM gateway for Java teams: self-hosted, OpenAI-compatible and MIT licensed. Any language can call it over HTTP, and Spring Boot applications can also embed it with the starter. Provider failover, caching, quotas and the cost of every call.';
 
 const LINKS = {
   start: `${base}/docs/getting-started/`,
   docs: `${base}/docs/`,
   usage: `${base}/docs/usage/`,
+  starter: `${base}/docs/spring-boot-starter/`,
+  status: `${base}/docs/guides/feature-status/`,
   adr: `${base}/docs/adr/hexagonal-module-layout/`,
   architecture: `${base}/docs/design/architecture-diagram/`,
   github: REPO,
@@ -85,21 +87,32 @@ const OUTCOMES: Outcome[] = [
   },
 ];
 
-type FeatureGroup = {id: string; title: string; icon: string; items: string[]; links: {label: string; href: string}[]};
+// Maturity labels mirror docs/guides/feature-status.md, which holds the evidence for each one.
+type Status = 'Stable' | 'Beta' | 'Experimental';
+type FeatureItem = {label: string; status: Status};
+type FeatureGroup = {id: string; title: string; icon: string; items: FeatureItem[]; links: {label: string; href: string}[]};
 
 const FEATURE_GROUPS: FeatureGroup[] = [
   {
     id: 'reliability',
     title: 'Reliability',
     icon: 'route',
-    items: ['Provider failover per model', 'Retries and circuit breakers', 'Streaming that survives redeploys'],
+    items: [
+      {label: 'Provider failover per model', status: 'Stable'},
+      {label: 'Retries and circuit breakers', status: 'Stable'},
+      {label: 'Streaming that survives redeploys', status: 'Stable'},
+    ],
     links: [{label: 'Routing', href: guide('routing')}],
   },
   {
     id: 'cost',
     title: 'Cost',
     icon: 'ledger',
-    items: ['Exact and meaning-based caching', 'Budgets per key and per customer', 'Batch API and signed cost receipts'],
+    items: [
+      {label: 'Exact-match caching and budgets per key', status: 'Stable'},
+      {label: 'Customer budgets, batch API, signed receipts', status: 'Beta'},
+      {label: 'Meaning-based (semantic) caching', status: 'Experimental'},
+    ],
     links: [
       {label: 'Caching', href: guide('caching')},
       {label: 'Cost control', href: guide('cost')},
@@ -109,28 +122,44 @@ const FEATURE_GROUPS: FeatureGroup[] = [
     id: 'security',
     title: 'Security',
     icon: 'shield',
-    items: ['Masks personal data, then restores it', 'Policy rules with a dry-run mode', 'Encrypted provider keys and an audit log'],
+    items: [
+      {label: 'Masks personal data, then restores it', status: 'Stable'},
+      {label: 'Policy rules with a dry-run mode', status: 'Beta'},
+      {label: 'Encrypted provider keys and audit export', status: 'Beta'},
+    ],
     links: [{label: 'Security', href: guide('security')}],
   },
   {
     id: 'agents',
     title: 'Agents & tools',
     icon: 'tool',
-    items: ['MCP gateway with per-key tool access', 'Cost and turn limits per agent session', 'Stops agents stuck in a tool loop'],
+    items: [
+      {label: 'Cost and turn limits per agent session', status: 'Stable'},
+      {label: 'Stops agents stuck in a tool loop', status: 'Stable'},
+      {label: 'MCP gateway with per-key tool access', status: 'Beta'},
+    ],
     links: [{label: 'Agents and MCP', href: guide('agents')}],
   },
   {
     id: 'quality',
     title: 'Quality',
     icon: 'check',
-    items: ['Versioned prompts', 'Evaluations before you promote a change', 'A/B and shadow traffic'],
+    items: [
+      {label: 'Versioned prompts', status: 'Stable'},
+      {label: 'Evaluations before you promote a change', status: 'Beta'},
+      {label: 'A/B and shadow traffic', status: 'Beta'},
+    ],
     links: [{label: 'Prompts and evaluations', href: guide('prompts')}],
   },
   {
     id: 'operations',
     title: 'Operations',
     icon: 'chart',
-    items: ['Prometheus, Grafana and OpenTelemetry', 'Console, admin API and CLI', 'Docker, Compose and Kubernetes'],
+    items: [
+      {label: 'Prometheus metrics and a Grafana dashboard', status: 'Stable'},
+      {label: 'One container, or Docker Compose', status: 'Stable'},
+      {label: 'Kubernetes, OpenTelemetry, console and CLI', status: 'Beta'},
+    ],
     links: [
       {label: 'Observability', href: guide('observability')},
       {label: 'Deploying', href: guide('deploying')},
@@ -138,24 +167,35 @@ const FEATURE_GROUPS: FeatureGroup[] = [
   },
 ];
 
-const PROVIDER_TYPES: string[] = [
-  'OpenAI',
-  'Azure OpenAI',
-  'Anthropic',
-  'Google Gemini',
-  'Vertex AI',
-  'AWS Bedrock',
-  'Bedrock Converse',
-  'Ollama',
-  'Groq',
-  'OpenRouter',
-  'Mistral',
-  'DeepSeek',
-  'xAI',
-  'Together',
-  'Cohere',
-  'Any OpenAI-compatible API',
+const PROVIDER_GROUPS: {status: Status; note: string; types: string[]}[] = [
+  {
+    status: 'Stable',
+    note: 'one adapter, live-tested against a real OpenAI-compatible server',
+    types: ['OpenAI', 'Any OpenAI-compatible API'],
+  },
+  {
+    status: 'Beta',
+    note: 'tested against stub servers, not yet the live API',
+    types: [
+      'Anthropic',
+      'Google Gemini',
+      'Azure OpenAI',
+      'Vertex AI',
+      'AWS Bedrock',
+      'Bedrock Converse',
+      'Ollama',
+      'Groq',
+      'OpenRouter',
+      'Mistral',
+      'DeepSeek',
+      'xAI',
+      'Together',
+      'Cohere',
+    ],
+  },
 ];
+
+const statusClass = (status: Status): string => `status status-${status.toLowerCase()}`;
 
 const ICONS: Record<string, string> = {
   route:
@@ -180,6 +220,8 @@ const FLOW: {title: string; body: string; infra: string}[] = [
 const COMPARE_COLUMNS = ['Aether Gateway', 'LiteLLM Proxy', 'Portkey Gateway', 'Kong AI Gateway', 'Cloudflare AI Gateway'];
 const ENT = '<span class="tier">Enterprise</span>';
 const CHECK = '<span class="muted-cell">check docs</span>';
+const BETA = '<span class="status status-beta">Beta</span>';
+const EXPERIMENTAL = '<span class="status status-experimental">Experimental</span>';
 const COMPARE_ROWS: {label: string; cells: string[]}[] = [
   {label: 'Self-hosted', cells: ['Yes: one container, or Compose / Kubernetes', 'Yes', 'Yes', 'Yes', 'No, managed by Cloudflare']},
   {
@@ -187,13 +229,13 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     cells: ['MIT, no paid edition', 'Open-source core; enterprise features need a commercial license', 'MIT; some features hosted or enterprise only', 'Kong Gateway is Apache-2.0; many AI plugins are Enterprise', 'Proprietary service']},
   {label: 'Runtime', cells: ['JVM (Java 25)', 'Python', 'Node.js (TypeScript)', CHECK, 'Cloudflare network']},
   {label: 'Provider failover', cells: ['Yes', 'Yes', 'Yes', `Yes ${ENT}`, 'Yes']},
-  {label: 'Semantic cache', cells: ['Yes', 'Yes', `Yes, hosted ${ENT}`, `Yes ${ENT}`, 'No, exact match only']},
-  {label: 'Verified semantic cache', cells: ['Yes: a judge model confirms near-matches', CHECK, CHECK, CHECK, CHECK]},
-  {label: 'Spend budgets', cells: ['Per key and per customer', 'Yes; some budget types Enterprise', `Per virtual key ${ENT}`, 'Yes', 'Yes']},
-  {label: 'Signed cost receipts', cells: ['Yes, Ed25519', CHECK, CHECK, CHECK, CHECK]},
-  {label: 'MCP gateway', cells: ['Yes', 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
+  {label: 'Semantic cache', cells: [`Yes, opt-in ${EXPERIMENTAL}`, 'Yes', `Yes, hosted ${ENT}`, `Yes ${ENT}`, 'No, exact match only']},
+  {label: 'Verified semantic cache', cells: [`Yes: a judge model confirms near-matches ${EXPERIMENTAL}`, CHECK, CHECK, CHECK, CHECK]},
+  {label: 'Spend budgets', cells: [`Per key; per customer ${BETA}`, 'Yes; some budget types Enterprise', `Per virtual key ${ENT}`, 'Yes', 'Yes']},
+  {label: 'Signed cost receipts', cells: [`Yes, Ed25519 ${BETA}`, CHECK, CHECK, CHECK, CHECK]},
+  {label: 'MCP gateway', cells: [`Yes ${BETA}`, 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
   {label: 'PII redaction', cells: ['Yes, reversible', 'Yes (Presidio)', `Yes ${ENT}`, `Yes ${ENT}`, 'Yes (DLP)']},
-  {label: 'Batch API', cells: ['Yes', 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
+  {label: 'Batch API', cells: [`Yes ${BETA}`, 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
   {label: 'Record / replay testing', cells: ['Not yet', CHECK, CHECK, CHECK, CHECK]},
 ];
 ---
@@ -303,12 +345,12 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <span aria-hidden="true" class="pill-arrow">&rarr;</span>
           </a>
           <h1 id="hero-title" class="hero-title reveal">
-            One endpoint for <span class="grad-text">every LLM provider.</span>
+            The LLM gateway for <span class="grad-text">Java teams.</span>
           </h1>
           <p class="hero-lede reveal">
-            Aether is a self-hosted gateway that speaks the OpenAI API. Point the SDK you already use at it and get
-            failover, caching, budgets, security policies, an MCP gateway and the cost of every call &ndash; without
-            touching your application code.
+            Self-hosted, OpenAI-compatible and MIT licensed. Any language can call it over HTTP, and Spring Boot
+            applications can also embed it with <a href={LINKS.starter}>the starter</a>. Failover, caching, budgets
+            and the cost of every call, without touching your application code.
           </p>
           <div class="cta-row reveal">
             <a class="button button-primary button-lg" href={LINKS.start}>
@@ -325,8 +367,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <code class="hero-cmd"><span aria-hidden="true">$ </span>{LITE_RUN}</code>
           </p>
           <p class="hero-lang reveal">
-            Call it from Python, Node, Go, Java or plain <code>curl</code> &ndash; any OpenAI-compatible SDK works over
-            HTTP. The JVM only runs the server.
+            Not on the JVM? Call it from Python, Node, Go or plain <code>curl</code>: any OpenAI-compatible SDK works
+            over HTTP. Java only runs the server.
           </p>
           <p class="hero-stack reveal">Server: Java 25 · Spring Boot 4.1 · one container, or Compose &amp; Kubernetes for the full stack</p>
         </div>
@@ -360,6 +402,10 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
           }
         </div>
         <div class="container">
+          <p class="trademark-note">
+            Adapters differ in how far they are proven: most are tested against stub servers, not yet the live API.{' '}
+            <a href={`${LINKS.status}#provider-types`}>See each provider&rsquo;s status</a>.
+          </p>
           <p class="trademark-note">Product names and logos are trademarks of their respective owners. Aether is not affiliated with them.</p>
         </div>
       </section>
@@ -467,7 +513,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <h2 id="features-title" class="section-title">Everything around the model call.</h2>
             <p class="section-lede">
               Calling a model is one line. Keeping it up, affordable and under control is the rest. Three things
-              most teams come for, then everything else, each linked to its guide.
+              most teams come for, then everything else, each linked to its guide and labelled by how proven it is.
             </p>
           </div>
           <ul class="outcome-grid">
@@ -489,6 +535,12 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             }
           </ul>
           <h3 class="kicker feature-kicker">Everything else, by area</h3>
+          <p class="status-legend reveal">
+            <span><span class={statusClass('Stable')}>Stable</span> tested at every layer against real Postgres and Redis</span>
+            <span><span class={statusClass('Beta')}>Beta</span> complete, but tested against stubs or newly released</span>
+            <span><span class={statusClass('Experimental')}>Experimental</span> may change</span>
+            <a href={LINKS.status}>What each label is based on <span aria-hidden="true">&rarr;</span></a>
+          </p>
           <ul class="feature-grid">
             {
               FEATURE_GROUPS.map((g, i) => (
@@ -500,7 +552,12 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                     <h4 class="feature-title" id={`fg-${g.id}`}>{g.title}</h4>
                   </div>
                   <ul class="feature-list">
-                    {g.items.map((item) => <li>{item}</li>)}
+                    {g.items.map((item) => (
+                      <li>
+                        <span>{item.label}</span>
+                        <span class={statusClass(item.status)}>{item.status}</span>
+                      </li>
+                    ))}
                   </ul>
                   <p class="feature-links">
                     {g.links.map((l) => (
@@ -523,11 +580,23 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
                 Native adapters for each platform plus OpenAI-compatible presets. Clients call OpenAI Chat Completions, the Responses
                 API or Anthropic Messages; any provider in the chain can serve any of them.
               </p>
-              <ul class="provider-chips">
-                {PROVIDER_TYPES.map((p) => <li>{p}</li>)}
-              </ul>
+              <dl class="provider-groups">
+                {PROVIDER_GROUPS.map((group) => (
+                  <div class="provider-group">
+                    <dt>
+                      <span class={statusClass(group.status)}>{group.status}</span>
+                      <span class="provider-group-note">{group.note}</span>
+                    </dt>
+                    <dd>
+                      <ul class="provider-chips">
+                        {group.types.map((p) => <li>{p}</li>)}
+                      </ul>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
               <p class="feature-links">
-                <a href={guide('providers')}>Providers <span aria-hidden="true">&rarr;</span></a>
+                <a href={guide('providers')}>Provider matrix <span aria-hidden="true">&rarr;</span></a>
                 <a href={guide('api')}>API compatibility <span aria-hidden="true">&rarr;</span></a>
               </p>
             </li>
@@ -572,7 +641,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <p class="section-lede">
               There are good LLM gateways already. Here is how they compare on what their own public docs say, so you
               can pick the right one. <span class="tier">Enterprise</span> marks a paid tier; &ldquo;check docs&rdquo;
-              means we could not confirm it either way.
+              means we could not confirm it either way. Aether&rsquo;s own cells carry its
+              <a href={LINKS.status}>maturity labels</a> where a feature is not yet Stable.
             </p>
           </div>
           <div class="table-wrap reveal" role="region" aria-labelledby="compare-title" tabindex="0">
@@ -664,7 +734,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <img class="logo-light" src={`${base}/logo.svg`} alt="" width="165" height="28" />
             <img class="logo-dark" src={`${base}/logo-dark.svg`} alt="" width="165" height="28" />
           </a>
-          <p>A free, open-source, self-hosted LLM gateway. Released under the MIT License.</p>
+          <p>The LLM gateway for Java teams. Free, open source and self-hosted, under the MIT License.</p>
         </div>
         <nav aria-label="Documentation">
           <h2 class="footer-title">Docs</h2>
@@ -794,6 +864,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         --danger-soft: #fef1f1;
         --warn: #a16207;
         --warn-soft: #fef8e7;
+        --beta: #1d4ed8;
+        --beta-soft: #e4ecff;
 
         --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
         --shadow-md: 0 1px 2px rgba(15, 23, 42, 0.05), 0 14px 32px -14px rgba(14, 116, 144, 0.28);
@@ -837,6 +909,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         --danger-soft: #2f161b;
         --warn: #fbbf24;
         --warn-soft: #2d2412;
+        --beta: #93c5fd;
+        --beta-soft: #172a55;
 
         --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
         --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 32px -14px rgba(34, 211, 238, 0.22);
@@ -1493,6 +1567,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         border-radius: 6px;
         background: var(--tint-2);
       }
+      .trademark-note + .trademark-note {
+        margin-top: 0.35rem;
+      }
       .trademark-note {
         margin-top: 1.2rem;
         text-align: center;
@@ -1772,6 +1849,62 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         position: relative;
         padding-left: 1.1rem;
         line-height: 1.45;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+      /* Maturity labels: Stable, Beta, Experimental. Text pairs are >= 4.5:1 in both themes. */
+      .status {
+        flex: none;
+        display: inline-block;
+        padding: 0.06rem 0.5rem;
+        border-radius: 999px;
+        font-family: var(--font-body);
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        line-height: 1.5;
+        white-space: nowrap;
+      }
+      .status-stable {
+        background: var(--ok-soft);
+        color: var(--ok);
+      }
+      .status-beta {
+        background: var(--beta-soft);
+        color: var(--beta);
+      }
+      .status-experimental {
+        background: var(--warn-soft);
+        color: var(--warn);
+      }
+      .status-legend {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.5rem 1.4rem;
+        margin: 0 auto 1.5rem;
+        max-width: 62rem;
+        font-size: 0.86rem;
+        color: var(--muted);
+      }
+      .status-legend .status {
+        margin-right: 0.35rem;
+      }
+      @media (max-width: 640px) {
+        .status-legend {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 0.45rem;
+        }
+      }
+      .status-legend a {
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .status-legend a:hover {
+        text-decoration: underline;
       }
       .feature-list li::before {
         content: '';
@@ -1846,9 +1979,28 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       .feature-wide {
         grid-column: 1 / -1;
       }
+      .provider-groups {
+        display: grid;
+        gap: 1.1rem;
+        margin: 1.1rem 0 1.3rem;
+      }
+      .provider-group dt {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.3rem 0.5rem;
+        margin-bottom: 0.55rem;
+      }
+      .provider-group dd {
+        margin: 0;
+      }
+      .provider-group-note {
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
       .provider-chips {
         list-style: none;
-        margin: 1rem 0 1.2rem;
+        margin: 0;
         padding: 0;
         display: flex;
         flex-wrap: wrap;

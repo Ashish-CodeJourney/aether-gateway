@@ -7,7 +7,11 @@ sidebar:
 
 Every request names a route alias whose chain lists providers to try in order; one that fails before answering (or before a stream's first chunk) is skipped for the next ([Routing policy](../design/routing-policy.md)). This page covers the strategies layered on top: tiers, A/B splits and shadow traffic. All three apply to `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed or not, and are validated when `routing.yaml` is loaded or reloaded.
 
+Chains, failover, retries and circuit breakers are [Stable](feature-status.md#stable). The strategies on this page are [Beta](feature-status.md#beta).
+
 ## Cost-aware tiered routing
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0; reported savings are estimates.
 
 A tiered route sends easy prompts to a cheap route and the rest to a strong one. Each tier is an ordinary chain route, so any provider can be on either side:
 
@@ -61,6 +65,8 @@ It receives the latest user message (up to 4,000 characters) and must answer `ch
 
 ## A/B traffic split between routes
 
+[Beta](feature-status.md#beta) · Completed in 1.6.0.
+
 An A/B route splits real traffic between chain routes to compare a candidate model, provider or chain with the current one:
 
 ```yaml
@@ -101,6 +107,8 @@ An arm can set `prompt:` to a version or alias of a [registry prompt](prompts.md
 Same sticky hash as the route. `X-Aether-Prompt-Version` reports the rendered version. Arms without `prompt:` and requests without `X-Aether-Prompt` are unaffected. Only on `/v1/chat/completions`.
 
 ### Shadow traffic
+
+[Beta](feature-status.md#beta) · New in 1.6.0; streamed requests are mirrored but not judged.
 
 A chain route can mirror a share of requests to a candidate route. The client only gets the primary response; the candidate runs afterwards in the background, adding no latency and never surfacing errors:
 

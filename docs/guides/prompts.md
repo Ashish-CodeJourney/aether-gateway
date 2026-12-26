@@ -9,6 +9,8 @@ Keep prompts out of client code: version them in the gateway, reference them by 
 
 ## The prompt registry
 
+[Stable](feature-status.md#stable)
+
 Create and version a named prompt with the [admin API](admin-api.md), then reference it instead of inlining the text:
 
 ```bash
@@ -21,6 +23,8 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 `support-reply@production` resolves the `production` alias to its current version. Repointing the alias takes effect on the next request, no restart. `X-Aether-Prompt-Version` on the response says which version served it.
 
 ### Evaluating a prompt version before promoting it
+
+[Beta](feature-status.md#beta) · Completed in 1.6.0.
 
 Store a golden test set per prompt, run it against any version, and optionally block promotion until it passes.
 
