@@ -132,6 +132,23 @@ class CustomProviderTypeTest {
     }
 
     @Test
+    void aMistypedBuiltInTypeStopsTheApplicationEvenWhenTheProviderHasABaseUrl() throws IOException {
+        String mistyped = """
+                providers:
+                  claude:
+                    type: antropic
+                    baseUrl: https://8.8.8.8
+                routes: []
+                """;
+
+        runner.withPropertyValues("aether.routing.location=file:" + routing(mistyped))
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("Provider 'claude' has unknown type 'antropic'")
+                        .hasMessageContaining("anthropic"));
+    }
+
+    @Test
     void aContextBeanReplacesTheRealEnvironmentForEveryFactory() throws IOException {
         ProviderAdapterContext hermetic = ProviderAdapterResolver.systemContext()
                 .withEnvironment(Map.of("FAKE_TEST_KEY", "sk-from-the-test", "FAKE_REGION", "eu"))

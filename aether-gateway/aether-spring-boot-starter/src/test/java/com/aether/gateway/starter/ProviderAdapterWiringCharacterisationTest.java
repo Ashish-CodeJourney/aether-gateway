@@ -48,7 +48,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Issue #170: pins which adapter the starter builds for every provider
  * type in routing.yaml, and where each one's credential comes from, so
- * the wiring can move without changing what a routing file means.
+ * the wiring can move without changing what a routing file means. The
+ * one deliberate change since: an unrecognised type used to be built as
+ * the mock adapter and is now refused.
  */
 class ProviderAdapterWiringCharacterisationTest {
 
@@ -130,9 +132,6 @@ class ProviderAdapterWiringCharacterisationTest {
                 type: openai
                 baseUrl: https://8.8.8.8
                 credentialsRef: team-key
-              unknown:
-                type: no-such-type
-                baseUrl: https://8.8.8.8
             routes: []
             """;
 
@@ -178,8 +177,7 @@ class ProviderAdapterWiringCharacterisationTest {
                 Arguments.of("together", OpenAiCompatibleAdapter.class),
                 Arguments.of("groq", OpenAiCompatibleAdapter.class),
                 Arguments.of("cohere", OpenAiCompatibleAdapter.class),
-                Arguments.of("stored", StoredCredentialProviderAdapter.class),
-                Arguments.of("unknown", MockProviderAdapter.class));
+                Arguments.of("stored", StoredCredentialProviderAdapter.class));
     }
 
     @ParameterizedTest
@@ -281,19 +279,29 @@ class ProviderAdapterWiringCharacterisationTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"mock", "no-such-type"})
-    void aMockOrUnrecognisedTypeCallsTheMockWireFormatAndNeverSendsAKey(String type) throws IOException, InterruptedException {
+    @Test
+    void aMockProviderCallsTheMockWireFormatAndNeverSendsAKey() throws IOException, InterruptedException {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(json(OPENAI_REPLY));
 
             ProviderResponse response = wiring(Map.of("MY_KEY", "secret"))
-                    .apply(new ProviderConfig("p", baseUrl(server), type, "MY_KEY")).invoke(chat());
+                    .apply(new ProviderConfig("p", baseUrl(server), "mock", "MY_KEY")).invoke(chat());
 
             assertThat(response).isInstanceOf(ProviderResponse.Completion.class);
             RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
             assertThat(request.getPath()).isEqualTo("/v1/chat/completions");
             assertThat(request.getHeader("Authorization")).isNull();
+        }
+    }
+
+    @Test
+    void anUnrecognisedTypeIsRefusedInsteadOfBeingBuiltAsTheMockAdapter() throws IOException {
+        try (MockWebServer server = new MockWebServer()) {
+            assertThatThrownBy(() -> wiring(Map.of()).apply(new ProviderConfig("p", baseUrl(server), "no-such-type", null)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Provider 'p' has unknown type 'no-such-type'")
+                    .hasMessageContaining("openai-compatible");
+            assertThat(server.getRequestCount()).isZero();
         }
     }
 

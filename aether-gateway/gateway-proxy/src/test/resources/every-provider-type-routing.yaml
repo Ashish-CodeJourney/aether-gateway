@@ -78,9 +78,6 @@ providers:
     type: openai
     baseUrl: https://8.8.8.8
     credentialsRef: team-key
-  unknown:
-    type: no-such-type
-    baseUrl: https://8.8.8.8
 
 routes:
   - alias: echo

@@ -44,7 +44,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * to, and where the Anthropic defaults reach, so the wiring can move
  * without changing what a routing file means. Base URLs are public IP
  * literals because the gateway refuses private addresses at load, so
- * nothing here opens a connection.
+ * nothing here opens a connection. The one deliberate change since: an
+ * unrecognised type used to be built as the mock adapter and now stops
+ * the gateway from loading the file (see {@link UnknownProviderTypeTest}).
  */
 @SpringBootTest(
         classes = AetherGatewayApplication.class,
@@ -88,8 +90,7 @@ class ProviderAdapterWiringCharacterisationTest {
                 Arguments.of("together", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
                 Arguments.of("groq", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
                 Arguments.of("cohere", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
-                Arguments.of("stored", StoredCredentialProviderAdapter.class, BRINGS_OWN_KEY),
-                Arguments.of("unknown", MockProviderAdapter.class, GATEWAY_KEY_ONLY));
+                Arguments.of("stored", StoredCredentialProviderAdapter.class, BRINGS_OWN_KEY));
     }
 
     @ParameterizedTest

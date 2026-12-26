@@ -128,14 +128,7 @@ class ProviderAdapterResolverTest {
     }
 
     @Test
-    void anUnrecognisedTypeWithABaseUrlIsStillBuiltAsTheMockType() {
-        ProviderAdapter adapter = resolver(Map.of("MY_KEY", "sk-env")).apply(provider("no-such-type"));
-
-        assertThat(adapter).isEqualTo(new Built("built-in", "p", "mock", "https://8.8.8.8", "sk-env"));
-    }
-
-    @Test
-    void anUnrecognisedTypeWithNoBaseUrlIsRefusedNamingTheTypesThatExist() {
+    void aTypeNoFactoryRecognisesIsRefusedNamingTheTypesThatExist() {
         ProviderAdapterResolver resolver = resolver(Map.of(), accepting("custom", "fake-test"));
 
         assertThatThrownBy(() -> resolver.apply(new ProviderConfig("in-process", null, "fake-tset", null)))
@@ -143,6 +136,22 @@ class ProviderAdapterResolverTest {
                 .hasMessageContaining("Provider 'in-process' has unknown type 'fake-tset'")
                 .hasMessageContaining("anthropic, azure-openai, bedrock")
                 .hasMessageContaining("ProviderAdapterFactory");
+    }
+
+    @Test
+    void aBaseUrlDoesNotTurnAnUnrecognisedTypeIntoTheMockType() {
+        ProviderAdapterResolver resolver = resolver(Map.of("MY_KEY", "sk-env"));
+
+        assertThatThrownBy(() -> resolver.apply(provider("antropic")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Provider 'p' has unknown type 'antropic'")
+                .hasMessageContaining("mock");
+    }
+
+    @Test
+    void mockStaysATypeARoutingFileNamesExplicitly() {
+        assertThat(resolver(Map.of()).apply(provider("mock")))
+                .isEqualTo(new Built("built-in", "p", "mock", "https://8.8.8.8", null));
     }
 
     @Test
