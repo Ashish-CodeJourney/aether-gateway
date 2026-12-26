@@ -198,6 +198,22 @@ class LiveProviderCatalogueTest {
         assertThat(LiveProviders.byId("ollama").forcedToolChoice()).isFalse();
     }
 
+    /** A provider the nightly run verifies without a secret has live evidence from every run, so the matrix must not call it stub-only. */
+    @Test
+    void the_matrix_names_the_nightly_live_suite_for_every_provider_it_verifies_without_a_secret() {
+        List<String> table = matrixLines();
+        int verifiedColumn = cells(table.get(0)).stream().map(header -> header.toLowerCase(Locale.ROOT)).toList().indexOf("verified against");
+        assertThat(verifiedColumn).as("the matrix has a Verified against column").isPositive();
+
+        assertThat(LiveProviders.all()).filteredOn(provider -> provider.secretEnv().isEmpty()).isNotEmpty().allSatisfy(provider -> {
+            List<String> row = table.stream().skip(2).map(LiveProviderCatalogueTest::cells)
+                    .filter(cells -> rowKey(cells.get(0)).equals(provider.id()))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("no matrix row for " + provider.id()));
+            assertThat(row.get(verifiedColumn)).as(provider.id() + " is verified against").contains("nightly live suite");
+        });
+    }
+
     private static List<String> matrixLines() {
         List<String> lines = read(PROVIDERS_GUIDE);
         int start = lines.indexOf(MATRIX_MARKER);
