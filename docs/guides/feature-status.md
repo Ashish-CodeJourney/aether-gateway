@@ -144,6 +144,7 @@ Every request passes through these, and every acceptance scenario exercises them
 | [Admin API](admin-api.md) | [Stable](#stable) | Keys, prompts, cache stats, the request log and reloads: acceptance `m7_prompt_registry` and the scenarios that set up keys. An endpoint for a Beta feature is Beta |
 | [Kubernetes manifests](deploying.md#kubernetes) (`k8s/`) | [Beta](#beta) | Two rolling updates measured on a single-node kind cluster (1,000 streams, 0 broken). Not exercised in CI or on a managed cluster |
 | [Spring Boot starter](../spring-boot-starter.md) | [Beta](#beta) | Unit and auto-configuration tests; a sample application that fails over between two stub providers. Routing, failover and resilience only; see [what it does not do](../spring-boot-starter.md#what-this-first-version-does-not-do) |
+| [TestKit](testkit.md) (`aether-testkit`) | [Experimental](#experimental) | Unit tests, including a parity test of its simulated failures against the real OpenAI-compatible adapter on a stub, and a parallel-execution test of the JUnit 5 extension. New, not yet released; the API may change |
 | [`aether` CLI](../cli.md) | [Beta](#beta) | Unit tests against a stub admin API; not run against a gateway in CI |
 | Operator console | [Beta](#beta) | One component test; otherwise checked by hand against a running gateway |
 

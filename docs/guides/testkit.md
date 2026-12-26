@@ -10,9 +10,7 @@ sidebar:
 
 `aether-testkit` tests the part of your application that talks to an LLM, without a network, an API key or a running gateway. You script what each provider answers, or how it fails, and the **production router** runs in-process on those scripts: the failover, retries, circuit breakers and timeout budget your tests see are the ones your application gets in production.
 
-:::caution[Experimental]
-The TestKit API may change in any release until it is declared stable. Record and replay of real provider traffic (cassettes) and a Spring test slice are planned and not part of this version.
-:::
+[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. Record and replay of real provider traffic (cassettes) and a Spring test slice are planned and not part of this version.
 
 ## A first test
 
@@ -38,7 +36,7 @@ class RefundAssistantTest {
 
 ## Adding the TestKit
 
-The TestKit is released together with the [Spring Boot starter](/docs/spring-boot-starter/), under the same version and the same Java requirement. It is first published with the release after 1.6.0; until then, build it locally with `./gradlew publishToMavenLocal` in `aether-gateway/`.
+The TestKit is released together with the [Spring Boot starter](../spring-boot-starter.md), under the same version and the same Java requirement. It is first published with the release after 1.6.0; until then, build it locally with `./gradlew publishToMavenLocal` in `aether-gateway/`.
 
 ```kotlin
 dependencies {
