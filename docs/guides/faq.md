@@ -25,7 +25,7 @@ A route alias from `routing.yaml`, such as `gpt` or `echo`, not the upstream mod
 
 ## Can I use a model running on my own machine or network?
 
-Not through a provider `baseUrl` that resolves to a private address. To prevent SSRF, the gateway refuses any provider whose base URL resolves to loopback (`localhost`, `127.0.0.1`), RFC 1918 (`10.x`, `172.16-31.x`, `192.168.x`), link-local or IPv6 unique-local addresses, at startup and on reload. That includes `host.docker.internal` and Docker Compose or Kubernetes service names, which resolve to private addresses. There is no setting to allow-list a provider host today. A self-hosted model (Ollama, vLLM) has to be reachable at a publicly resolvable address, ideally behind TLS and an API key.
+Yes, once you allow-list its host. To prevent SSRF, the gateway by default refuses any provider whose base URL resolves to loopback (`localhost`, `127.0.0.1`), RFC 1918 (`10.x`, `172.16-31.x`, `192.168.x`), link-local or IPv6 unique-local addresses, at startup and on reload. That includes `host.docker.internal` and Docker Compose or Kubernetes service names. Set `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` to the hosts you run models on, for example `localhost`, `host.docker.internal`, `ollama` or `10.20.0.0/16`, and those are accepted; everything else is still refused. [Self-hosted models](providers.md#self-hosted-models-ollama-vllm-and-others) has Ollama and vLLM examples for Docker and Compose.
 
 ## Lite or full mode?
 

@@ -20,6 +20,8 @@ providers:
   #   baseUrl: http://localhost:11434
   #   type: ollama
   #   # No apiKeyEnvVar: local Ollama has no built-in auth.
+  #   # A loopback or private host is refused unless it is listed in
+  #   # AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS (here: localhost).
   #
   # groq-main:
   #   baseUrl: https://api.groq.com/openai/v1

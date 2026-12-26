@@ -16,7 +16,7 @@ So a report isn't spent re-discovering something already addressed - see the [Us
 
 - **API keys** are stored as salted hashes, never plaintext.
 - **Provider credentials** are injected via environment variable *names* in `routing.yaml` (never the raw value), resolved only where an adapter is actually constructed, and never logged.
-- **SSRF protection**: a real, operator-configured provider base URL that resolves to a private/reserved IP range is rejected outright at routing-policy reload time (unit, integration, *and* end-to-end acceptance-tested).
+- **SSRF protection**: a real, operator-configured provider base URL that resolves to a private/reserved IP range is rejected outright at startup and at routing-policy reload time (unit, integration, *and* end-to-end acceptance-tested). The only exception is a host the operator has listed in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`, which is empty by default and cannot be changed by a reload.
 - **Request limits**: a bounded max message count and an explicit request body size limit.
 - **Per-IP rate limiting** on unauthenticated (anonymous) requests specifically, separate from the per-API-key quota system.
 - **Admin API** (`/admin/**`) is fail-closed - a blank or missing configured admin key rejects every admin request, not just the ones that happen to need real protection.

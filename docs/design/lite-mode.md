@@ -197,11 +197,10 @@ The in-memory sizes are tunable: `AETHER_LITE_REQUEST_LOG_CAPACITY`,
 
 - **Local providers on the same host.** `ProviderBaseUrlValidator`
   rejects provider base URLs that resolve to loopback or private
-  addresses (SSRF protection, F9.3), in lite mode as in full mode. So an
-  Ollama on `localhost` (or on a private network) cannot be used as a
-  provider. Whether to add an explicit opt-in such as
-  `aether.security.allow-private-provider-addresses` is a security
-  decision for the maintainer and is not part of lite mode.
+  addresses (SSRF protection, F9.3), in lite mode as in full mode. An
+  Ollama on `localhost` (or on a private network) is usable once the
+  operator lists its host in `aether.security.allowed-provider-hosts`
+  (ADR-032); with the default empty list it is still refused.
 - **Provider DNS at startup.** The bundled routing policy names real
   provider hosts, and their addresses are resolved and validated when
   the policy loads. A container that cannot resolve DNS fails to start;

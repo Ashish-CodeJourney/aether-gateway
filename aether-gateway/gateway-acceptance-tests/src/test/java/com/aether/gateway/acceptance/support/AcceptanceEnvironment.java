@@ -164,6 +164,10 @@ public final class AcceptanceEnvironment {
         // in explicitly rather than silently relying on the default.
         gatewayEnv.put("AETHER_SECURITY_ALLOW_ANONYMOUS", "true");
         gatewayEnv.put("AETHER_MCP_ALLOWED_INTERNAL_HOSTS", "localhost");
+        // Issue #166: the host *name* only, so a self-hosted provider at
+        // http://localhost is accepted while the same server addressed
+        // as 127.0.0.1 is still rejected as a private address.
+        gatewayEnv.put("AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS", "localhost");
         // Issue #33: audit records go to an in-process OTLP logs endpoint,
         // with body capture off for every key.
         gatewayEnv.put("AETHER_AUDIT_ENABLED", "true");

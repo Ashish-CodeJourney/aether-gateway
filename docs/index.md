@@ -39,7 +39,6 @@ OpenAI and any OpenAI-compatible API (vLLM, LiteLLM, TGI and others), with prese
 
 - You call one provider from one application and need none of the above; the provider's SDK is simpler.
 - You need the widest provider coverage or a hosted service; LiteLLM and Portkey cover more providers, and Portkey offers a managed option.
-- Your model runs on a private network address (local Ollama, in-cluster vLLM): provider base URLs that resolve to private addresses are refused ([FAQ](guides/faq.md#can-i-use-a-model-running-on-my-own-machine-or-network)).
 
 ## Where to go next
 
