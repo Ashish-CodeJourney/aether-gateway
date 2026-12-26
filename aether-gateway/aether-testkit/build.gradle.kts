@@ -24,5 +24,11 @@ dependencies {
     testImplementation(libs.assertj.core)
     testImplementation(libs.archunit.junit5)
     testImplementation("org.junit.platform:junit-platform-testkit")
+    // RealAdapterParityTest: the failures MockLlm simulates are compared
+    // with what a real adapter returns for the same fault on a local socket.
+    testImplementation(project(":gateway-providers"))
+    testImplementation("org.springframework:spring-web")
+    testImplementation("org.springframework:spring-webflux")
+    testImplementation(libs.mockwebserver)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
