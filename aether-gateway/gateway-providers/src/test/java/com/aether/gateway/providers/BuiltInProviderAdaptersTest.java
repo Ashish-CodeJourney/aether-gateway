@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class BuiltInProviderAdaptersTest {
 
-    private record CloudFixture(String region, String project, String awsAccessKeyIdEnvVar, String awsSecretAccessKeyEnvVar,
+    record CloudFixture(String region, String project, String awsAccessKeyIdEnvVar, String awsSecretAccessKeyEnvVar,
                          String awsSessionTokenEnvVar, String serviceAccountEnvVar, String publisher, boolean usesDefaultChain,
                          String batchStorageUri, String batchRoleArn, String batchBucket) implements ProviderDefinition.Cloud {
 
@@ -46,14 +46,14 @@ class BuiltInProviderAdaptersTest {
         static final CloudFixture GOOGLE = new CloudFixture("us-central1", "p1", null, null, null, null, "anthropic", false, null, null, null);
     }
 
-    private record AzureFixture(String apiVersion, Map<String, String> deployments, String credentials, String tenantIdEnvVar,
+    record AzureFixture(String apiVersion, Map<String, String> deployments, String credentials, String tenantIdEnvVar,
                          String clientIdEnvVar, String clientSecretEnvVar) implements ProviderDefinition.Azure {
 
         static final AzureFixture NONE = new AzureFixture(null, Map.of(), null, null, null, null);
         static final AzureFixture API_KEY = new AzureFixture(null, Map.of(), "api-key", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET");
     }
 
-    private record Provider(String name, String type, String baseUrl, String apiKeyEnvVar, String credentialsRef,
+    record Provider(String name, String type, String baseUrl, String apiKeyEnvVar, String credentialsRef,
                             CloudFixture cloud, AzureFixture azure) implements ProviderDefinition {
 
         static Provider ofType(String type) {
@@ -73,7 +73,7 @@ class BuiltInProviderAdaptersTest {
         }
     }
 
-    private static final ProviderAdapterContext CONTEXT =
+    static final ProviderAdapterContext CONTEXT =
             new ProviderAdapterContext(Map.of(), Path.of("/nonexistent-home"), Clock.systemUTC(), (description, url) -> { });
 
     private final BuiltInProviderAdapters builtIn = new BuiltInProviderAdapters(new BuiltInProviderAdapters.Settings(4096, 0));
