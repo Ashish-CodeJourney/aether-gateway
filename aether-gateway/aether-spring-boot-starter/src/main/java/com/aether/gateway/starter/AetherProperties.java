@@ -9,7 +9,8 @@ public record AetherProperties(
         @DefaultValue CostModel costModel,
         @DefaultValue Cache cache,
         @DefaultValue Providers providers,
-        @DefaultValue Credentials credentials) {
+        @DefaultValue Credentials credentials,
+        @DefaultValue Security security) {
 
     public record Routing(@DefaultValue("classpath:routing.yaml") String location) {
     }
@@ -30,6 +31,14 @@ public record AetherProperties(
         public String toString() {
             return "Credentials[masterKeyId=" + masterKeyId + "]";
         }
+    }
+
+    /**
+     * Issue #166: {@code allowedProviderHosts} lists the host names, IP
+     * addresses and CIDR ranges a provider base URL may use even though
+     * they are private (a local Ollama or vLLM); empty allows none.
+     */
+    public record Security(@DefaultValue java.util.List<String> allowedProviderHosts) {
     }
 
     public record Anthropic(@DefaultValue("4096") int defaultMaxTokens, @DefaultValue("0") int autoCacheSystemMinChars) {
