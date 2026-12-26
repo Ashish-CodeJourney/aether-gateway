@@ -58,10 +58,6 @@ final class SpendGuard {
         return sent.get();
     }
 
-    boolean exhausted() {
-        return sent.get() >= ceiling;
-    }
-
     boolean tripped() {
         return tripped.get();
     }

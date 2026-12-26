@@ -18,7 +18,6 @@ class SpendGuardTest {
             guard.admit();
         }).doesNotThrowAnyException();
         assertThat(guard.requestsSent()).isEqualTo(3);
-        assertThat(guard.exhausted()).isTrue();
         assertThat(guard.tripped()).isFalse();
     }
 
@@ -32,15 +31,6 @@ class SpendGuardTest {
                 .hasMessage("spend ceiling of 1 request(s) per run reached; raise AETHER_LIVE_MAX_REQUESTS to send more");
         assertThat(guard.requestsSent()).isEqualTo(1);
         assertThat(guard.tripped()).isTrue();
-    }
-
-    @Test
-    void has_room_until_the_last_admitted_request() {
-        var guard = new SpendGuard(2);
-
-        guard.admit();
-
-        assertThat(guard.exhausted()).isFalse();
     }
 
     @Test

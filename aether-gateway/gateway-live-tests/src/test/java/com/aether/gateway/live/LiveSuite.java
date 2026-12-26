@@ -153,9 +153,6 @@ final class LiveSuite {
         if (skipReason.isPresent()) {
             return Outcome.skipped(skipReason.get());
         }
-        if (guard.exhausted()) {
-            return Outcome.failed(guard.ceilingMessage());
-        }
         LiveChecks.run(check, target);
         return new Outcome(LiveResult.Status.PASS, "");
     }
