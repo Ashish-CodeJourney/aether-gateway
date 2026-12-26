@@ -329,9 +329,38 @@ class ResilientRouterStreamingTest {
     }
 
     @Test
-    void aFailureAfterTheFirstChunkDoesNotCountAgainstTheBreaker() {
+    void aStreamLostAfterItsFirstChunkCountsAgainstTheBreakerEvenThoughItCannotFailOver() {
         var breakers = CircuitBreakerRegistry.ofDefaults();
-        var primary = new StreamingAdapter("mock-primary", () -> serving("Hel").concatWith(failing(503, true)));
+        var primary = new StreamingAdapter("mock-primary", () -> serving("Hel").concatWith(Flux.error(
+                new ProviderStreamException(502, "provider_connection_lost", "connection closed mid-stream", true))));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+
+        Outcome outcome = drain(router(primary, fallback, breakers).stream(streamingRequest()));
+
+        assertThat(outcome.contents()).containsExactly("Hel");
+        assertThat(outcome.error()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
+            assertThat(failure.httpStatus()).isEqualTo(502);
+            assertThat(failure.errorCode()).isEqualTo("provider_connection_lost");
+        });
+        assertThat(fallback.streamInvocations.get()).isZero();
+        assertThat(breakers.circuitBreaker("mock-primary:mock").getMetrics().getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void aServerErrorAfterTheFirstChunkCountsAgainstTheBreakerWhateverTheAdapterFlagged() {
+        var breakers = CircuitBreakerRegistry.ofDefaults();
+        var primary = new StreamingAdapter("mock-primary", () -> serving("Hel").concatWith(failing(500, false)));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+
+        drain(router(primary, fallback, breakers).stream(streamingRequest()));
+
+        assertThat(breakers.circuitBreaker("mock-primary:mock").getMetrics().getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void aTerminalFailureAfterTheFirstChunkDoesNotCountAgainstTheBreaker() {
+        var breakers = CircuitBreakerRegistry.ofDefaults();
+        var primary = new StreamingAdapter("mock-primary", () -> serving("Hel").concatWith(failing(400, false)));
         var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
 
         drain(router(primary, fallback, breakers).stream(streamingRequest()));
@@ -339,6 +368,27 @@ class ResilientRouterStreamingTest {
         CircuitBreaker.Metrics metrics = breakers.circuitBreaker("mock-primary:mock").getMetrics();
         assertThat(metrics.getNumberOfSuccessfulCalls()).isEqualTo(1);
         assertThat(metrics.getNumberOfFailedCalls()).isZero();
+    }
+
+    @Test
+    void providersWhoseStreamsKeepDyingPartWayOpenTheBreaker() {
+        var breakers = CircuitBreakerRegistry.of(io.github.resilience4j.circuitbreaker.CircuitBreakerConfig.custom()
+                .slidingWindowSize(4)
+                .minimumNumberOfCalls(4)
+                .failureRateThreshold(50)
+                .build());
+        var primary = new StreamingAdapter("mock-primary", () -> serving("Hel").concatWith(Flux.error(
+                new ProviderStreamException(502, "provider_connection_lost", "connection closed mid-stream", true))));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("ok"));
+        var router = router(primary, fallback, breakers);
+
+        drain(router.stream(streamingRequest()));
+        drain(router.stream(streamingRequest()));
+        Outcome outcome = drain(router.stream(streamingRequest()));
+
+        assertThat(breakers.circuitBreaker("mock-primary:mock").getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        assertThat(outcome.contents()).containsExactly("ok");
+        assertThat(primary.streamInvocations.get()).isEqualTo(2);
     }
 
     @Test
