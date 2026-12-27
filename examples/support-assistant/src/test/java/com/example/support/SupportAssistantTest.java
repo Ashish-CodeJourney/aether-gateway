@@ -181,6 +181,17 @@ class SupportAssistantTest {
         assertThat(answer.estimatedCostUsd()).hasValueSatisfying(cost -> assertThat(cost).isEqualByComparingTo("0.002"));
     }
 
+    /** A provider often reports a dated snapshot name; the price list is keyed by the model the route asked for. */
+    @Test
+    void pricesAnAnswerByTheRoutedModelNotTheNameTheProviderReports() {
+        primary.alwaysReplies(Reply.text("Hi!").model("support-2026-11-20").usage(1_000, 500));
+
+        SupportAnswer answer = assistant().answer("Hi");
+
+        assertThat(answer.model()).isEqualTo("support");
+        assertThat(answer.estimatedCostUsd()).hasValueSatisfying(cost -> assertThat(cost).isEqualByComparingTo("0.002"));
+    }
+
     @Test
     void leavesTheCostOutWhenTheServingProviderHasNoPrice() {
         primary.alwaysFails(Failure.serviceUnavailable());

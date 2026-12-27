@@ -15,8 +15,8 @@ final class Assistants {
     static final int MAX_TOOL_ROUNDS = 3;
     static final Duration STREAM_TIMEOUT = Duration.ofMillis(200);
 
-    /** Only the primary has a price: 1 USD per million prompt tokens, 2 USD per million completion tokens. */
-    static final CostModelPort PRICES = (provider, model) -> "primary".equals(provider)
+    /** Only the primary running "support" has a price: 1 USD per million prompt tokens, 2 USD per million completion tokens. */
+    static final CostModelPort PRICES = (provider, model) -> "primary".equals(provider) && "support".equals(model)
             ? Optional.of(new ModelPricing(provider, model, new BigDecimal("1.00"), new BigDecimal("2.00")))
             : Optional.empty();
 

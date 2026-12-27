@@ -128,12 +128,12 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 ./gradlew test
 ```
 
-34 tests, no network and no key (one class needs DNS and skips itself without it).
+37 tests, no network and no key (one class needs DNS and skips itself without it).
 
 | Test class | How it is wired | What it covers |
 |---|---|---|
-| `SupportAssistantTest` | `@AetherTest`: the production router in-process on two `MockLlm` providers, no Spring | a scripted answer; failover on 503 and on 500; a rate limit retried on the same provider; the tool-call round trip and what goes back to the model; an unknown order; unusable tool arguments; the tool-loop limit; a timeout on the virtual clock; every provider down; cost with and without a price |
-| `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream; failover before the first piece; a stream that breaks part way; a listener that fails (the provider call is cancelled); a stream that goes silent |
+| `SupportAssistantTest` | `@AetherTest`: the production router in-process on two `MockLlm` providers, no Spring | a scripted answer; failover on 503 and on 500; a rate limit retried on the same provider; the tool-call round trip and what goes back to the model; an unknown order; unusable tool arguments; the tool-loop limit; a timeout on the virtual clock; every provider down; cost with and without a price, priced by the routed model and not by the name the provider reports |
+| `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream, also when its arguments arrive in fragments; failover before the first piece; a stream that breaks part way; a listener that fails (the provider call is cancelled); a stream that goes silent |
 | `UnscriptedQuestionTest` | a gateway built by hand | a request no rule matches fails with the request and the scripted rules in the message |
 | `SupportApiTest` | `@SpringBootTest` and MockMvc, the starter's own router, a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
 | `KeylessProfilesTest` | `@SpringBootTest`, nothing replaced | the default and `outage` profiles answer with the echo provider |
