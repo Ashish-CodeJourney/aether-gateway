@@ -77,6 +77,16 @@ class UpstreamHttpTest {
         assertThat(provider.connectionsClosedByTheCaller()).as("connections the gateway closed").isEqualTo(connections);
     }
 
+    /** For calls that race with their limit: one cut before it connected never reaches the provider, so only the connections it saw count. */
+    private static void awaitEveryAcceptedConnectionClosedByTheCaller(StallingProvider provider) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (provider.connectionsClosedByTheCaller() < provider.connectionsAccepted() && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertThat(provider.connectionsAccepted()).as("connections the provider accepted").isPositive();
+        assertThat(provider.connectionsClosedByTheCaller()).as("connections the gateway closed").isEqualTo(provider.connectionsAccepted());
+    }
+
     @Test
     void aCallCutAtTheResponseLimitClosesItsConnection() throws InterruptedException {
         try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
@@ -262,8 +272,7 @@ class UpstreamHttpTest {
                             .then().onErrorResume(failure -> Mono.empty()), 40)
                     .blockLast(Duration.ofMinutes(2));
 
-            assertThat(racing.connectionsAccepted()).isEqualTo(calls);
-            awaitClosedByTheCaller(racing, calls);
+            awaitEveryAcceptedConnectionClosedByTheCaller(racing);
         }
     }
 
@@ -279,8 +288,7 @@ class UpstreamHttpTest {
                             .take(goesAwayAfter).then(), 40)
                     .blockLast(Duration.ofMinutes(2));
 
-            assertThat(racing.connectionsAccepted()).isEqualTo(calls);
-            awaitClosedByTheCaller(racing, calls);
+            awaitEveryAcceptedConnectionClosedByTheCaller(racing);
         }
     }
 
