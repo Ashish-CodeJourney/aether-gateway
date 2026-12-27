@@ -112,6 +112,9 @@ Existing test helpers that seed TestKit:
 - Fail-open cache, fail-closed quota (ADR-005); reservation + reconciliation (ADR-006, 021, 025).
 - Spring AI limited to embeddings (ADR-007): a `ChatModel` integration contradicts an accepted ADR
   and needs a superseding ADR.
+  *Update 2026-12-27: [ADR-037](../adr/037-spring-ai-chat-model-on-aether-routing.md) supersedes
+  ADR-007 in part; the optional `aether-spring-ai` module provides the `ChatModel`, and the gateway
+  and the starter still do not use Spring AI for chat.*
 - Preview Java features behind interfaces (ADR-008). Lite mode with SQLite (ADR-010).
 - Starter keeps JDBC, Redis, Postgres, ONNX off the consumer classpath (Gradle excludes).
 
@@ -132,7 +135,7 @@ Existing test helpers that seed TestKit:
 | Signed receipts | complete | ADR-019 |
 | Starter: routing/failover/creds in-process | complete | `aether-spring-boot-starter` |
 | Starter: cache/quota/cost/log composition, Redis/Postgres adapters, Actuator health, property validation, metrics | documented as not done | `docs/spring-boot-starter.md` "What this first version does not do" |
-| Spring AI `ChatModel` | intentionally absent (ADR-007) | `StarterArchitectureTest` |
+| Spring AI `ChatModel` | intentionally absent (ADR-007). *Update 2026-12-27: provided by the optional `aether-spring-ai` module ([ADR-037](../adr/037-spring-ai-chat-model-on-aether-routing.md)); still absent from the starter itself* | `StarterArchitectureTest` |
 | Business-operation attribution, per-app cost attribution | missing (per API key / customer only) | |
 | App-level policy precedence, config-change audit | missing (policy YAML + per-key overrides only; per-key PII override config-only) | ADR-016 |
 | Golden datasets, multi-model comparison, canary/rollback promotion | partial: eval runs, shadow, A/B exist; no promotion workflow | ADR-017/018/027 |
