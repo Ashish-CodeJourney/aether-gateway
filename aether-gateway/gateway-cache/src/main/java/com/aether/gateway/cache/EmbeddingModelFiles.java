@@ -105,6 +105,11 @@ public final class EmbeddingModelFiles {
                     + " aether.cache.embedding.model-dir (AETHER_CACHE_EMBEDDING_MODEL_DIR) must name a directory holding "
                     + EmbeddingModelManifest.MODEL + " and " + EmbeddingModelManifest.TOKENIZER);
         }
+        long size = Files.size(path);
+        if (size < file.size()) {
+            throw new IOException("The embedding model file " + path + " is incomplete: " + size + " of " + file.size()
+                    + " bytes. A file still being copied is picked up once it is whole");
+        }
         byte[] bytes = Files.readAllBytes(path);
         String actual = sha256(bytes);
         if (!actual.equals(file.sha256())) {
