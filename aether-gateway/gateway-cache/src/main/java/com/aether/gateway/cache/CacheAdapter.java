@@ -30,6 +30,11 @@ import java.util.TreeSet;
  * rather than propagated, so a cache outage degrades to "always call
  * the provider," never an error response. This is the deliberate
  * opposite of {@code RedisQuotaAdapter}'s fail-closed contract.
+ *
+ * <p>ADR-040: the embedding model may not be there (it is still being
+ * fetched, or was turned off). A semantic route then caches exactly as
+ * an exact-only route does, without waiting for the model: entries are
+ * stored without an embedding and only an identical request hits.
  */
 public class CacheAdapter implements CachePort {
 
@@ -37,15 +42,22 @@ public class CacheAdapter implements CachePort {
 
     private final RedisExactMatchStore redisStore;
     private final PgVectorCacheStore pgStore;
-    private final EmbeddingGenerator embeddingGenerator;
+    private final ManagedEmbeddingModel embeddingModel;
 
     public CacheAdapter(
             RedisExactMatchStore redisStore,
             PgVectorCacheStore pgStore,
             EmbeddingGenerator embeddingGenerator) {
+        this(redisStore, pgStore, ManagedEmbeddingModel.ready(embeddingGenerator));
+    }
+
+    public CacheAdapter(
+            RedisExactMatchStore redisStore,
+            PgVectorCacheStore pgStore,
+            ManagedEmbeddingModel embeddingModel) {
         this.redisStore = redisStore;
         this.pgStore = pgStore;
-        this.embeddingGenerator = embeddingGenerator;
+        this.embeddingModel = embeddingModel;
     }
 
     @Override
@@ -86,13 +98,16 @@ public class CacheAdapter implements CachePort {
 
         return switch (matching) {
             case CacheMatching.ExactOnly exactOnly -> new CacheDecision.Miss();
-            case CacheMatching.Semantic semantic -> semanticLookup(namespace, request, semantic.similarityThreshold());
+            case CacheMatching.Semantic semantic -> embeddingModel.current()
+                    .map(embedder -> semanticLookup(namespace, request, semantic.similarityThreshold(), embedder))
+                    .orElseGet(CacheDecision.Miss::new);
         };
     }
 
-    private CacheDecision semanticLookup(String namespace, ChatCompletionRequest request, double similarityThreshold) {
+    private CacheDecision semanticLookup(
+            String namespace, ChatCompletionRequest request, double similarityThreshold, Embedder embedder) {
         String candidateText = canonicalPromptText(request);
-        float[] embedding = embeddingGenerator.embed(candidateText);
+        float[] embedding = embedder.embed(candidateText);
         Set<String> candidateFingerprint = fingerprint(request, candidateText);
 
         List<CacheEntryRow> candidates = pgStore.findNearest(namespace, embedding, CANDIDATE_LIMIT);
@@ -116,7 +131,9 @@ public class CacheAdapter implements CachePort {
             String candidateText = canonicalPromptText(request);
             // Exact-only entries carry no embedding, which also keeps them
             // out of every semantic search (findNearest skips NULLs).
-            float[] embedding = matching instanceof CacheMatching.Semantic ? embeddingGenerator.embed(candidateText) : null;
+            float[] embedding = matching instanceof CacheMatching.Semantic
+                    ? embeddingModel.current().map(embedder -> embedder.embed(candidateText)).orElse(null)
+                    : null;
             String fingerprint = String.join(",", new TreeSet<>(fingerprint(request, candidateText)));
             Instant expiresAt = Instant.now().plus(ttl);
 
