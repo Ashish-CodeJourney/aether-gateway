@@ -31,6 +31,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.OptionalInt;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Flow;
 
 public class VertexAdapter implements ProviderAdapter {
@@ -215,6 +216,8 @@ public class VertexAdapter implements ProviderAdapter {
         }
         try {
             return tokens.accessToken();
+        } catch (CancellationException givenUpOn) {
+            throw givenUpOn;
         } catch (HttpStatusCodeException e) {
             boolean unavailable = e.getStatusCode().is5xxServerError() || e.getStatusCode().value() == 429;
             throw (unavailable

@@ -17,7 +17,6 @@ import com.aether.gateway.providers.anthropic.AnthropicMessages;
 import com.aether.gateway.providers.anthropic.AnthropicStreamTranslation;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
-import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -90,7 +89,7 @@ public class BedrockAdapter implements ProviderAdapter {
         }
         BedrockTransport.SignedCall call;
         try {
-            call = signedCall(request, "/invoke", false);
+            call = signed(request, "/invoke", body(request, false));
         } catch (ProviderStreamException e) {
             return UpstreamFailure.from(e).asProviderError();
         }
@@ -122,21 +121,10 @@ public class BedrockAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
                     400, AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), false)));
         }
-        BedrockTransport.SignedCall call;
-        try {
-            call = signedCall(request, "/invoke-with-response-stream", true);
-        } catch (ProviderStreamException e) {
-            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
-        }
-        Flux<DataBuffer> body = webClient.post()
-                .uri(call.uri())
-                .headers(headers -> call.headers().forEach(headers::set))
-                .contentType(MediaType.APPLICATION_JSON)
-                .accept(BedrockTransport.EVENT_STREAM)
-                .bodyValue(call.body())
-                .retrieve()
-                .bodyToFlux(DataBuffer.class);
-        Flux<WireAnthropicStreamEvent> events = BedrockTransport.messages(body).map(BedrockAdapter::toAnthropicEvent);
+        byte[] body = body(request, true);
+        Flux<WireAnthropicStreamEvent> events = BedrockTransport
+                .stream(webClient, () -> signed(request, "/invoke-with-response-stream", body))
+                .map(BedrockAdapter::toAnthropicEvent);
         var chunks = AnthropicStreamTranslation.chunks(events, settings.providerName() + "-" + System.nanoTime());
         return StreamFailures.publish(chunks);
     }
@@ -168,9 +156,12 @@ public class BedrockAdapter implements ProviderAdapter {
         }
     }
 
-    private BedrockTransport.SignedCall signedCall(ChatCompletionRequest request, String action, boolean stream) {
-        byte[] body = AnthropicMessages.mapper().writeValueAsBytes(
+    private byte[] body(ChatCompletionRequest request, boolean stream) {
+        return AnthropicMessages.mapper().writeValueAsBytes(
                 AnthropicMessages.toWireRequest(request, settings.defaultMaxTokens(), stream).forHostedPlatform(PLATFORM_VERSION, false));
+    }
+
+    private BedrockTransport.SignedCall signed(ChatCompletionRequest request, String action, byte[] body) {
         return BedrockTransport.sign(settings, BedrockTransport.credentials(settings), clock.instant(), request.model(), action, body);
     }
 

@@ -10,6 +10,7 @@ import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
@@ -155,6 +156,8 @@ final class UpstreamCalls {
         T answer;
         try {
             answer = upstream.get();
+        } catch (CancellationException givenUpOn) {
+            throw Thread.currentThread().isInterrupted() ? new Cancelled(true) : givenUpOn;
         } finally {
             bulkhead.onComplete();
         }

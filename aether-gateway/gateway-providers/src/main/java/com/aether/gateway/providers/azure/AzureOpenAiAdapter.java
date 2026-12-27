@@ -29,12 +29,15 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriComponentsBuilder;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Flow;
 
 /**
@@ -112,6 +115,8 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                     .retrieve()
                     .body(WireChatCompletionResponse.class));
             return UpstreamFailures.completion(OpenAiWireMapping.toDomainResponse(wireResponse));
+        } catch (CancellationException givenUpOn) {
+            throw givenUpOn;
         } catch (AuthorizationFailure e) {
             return e.asUpstreamFailure().asProviderError();
         } catch (RuntimeException e) {
@@ -127,19 +132,18 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         }
         String deployment = settings.deploymentFor(request.model());
         WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment);
-        Flux<WireStreamChunkResponse> wireChunks = Flux.defer(() -> {
-            HttpHeaders auth = authorization();
-            return webClient.post()
-                    .uri(uri(deployment, "chat/completions"))
-                    .headers(headers -> headers.addAll(auth))
-                    .accept(MediaType.TEXT_EVENT_STREAM)
-                    .bodyValue(wireRequest)
-                    .retrieve()
-                    .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
-                    })
-                    .takeWhile(sse -> !"[DONE]".equals(sse.data()))
-                    .map(sse -> SNAKE_CASE.readValue(sse.data(), WireStreamChunkResponse.class));
-        });
+        Flux<WireStreamChunkResponse> wireChunks = Mono.fromCallable(this::authorization)
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(auth -> webClient.post()
+                        .uri(uri(deployment, "chat/completions"))
+                        .headers(headers -> headers.addAll(auth))
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .bodyValue(wireRequest)
+                        .retrieve()
+                        .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+                        }))
+                .takeWhile(sse -> !"[DONE]".equals(sse.data()))
+                .map(sse -> SNAKE_CASE.readValue(sse.data(), WireStreamChunkResponse.class));
         String responseId = providerName() + "-" + System.nanoTime();
         Flux<ProviderResponse.StreamChunk> chunks = OpenAiWireMapping.toStreamChunks(wireChunks, responseId);
         return StreamFailures.publish(chunks.onErrorMap(AuthorizationFailure.class, auth -> auth.asUpstreamFailure().asStreamException()));
@@ -158,6 +162,8 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                     .retrieve()
                     .body(WireEmbeddingResponse.class));
             return UpstreamFailures.embeddings(toDomainEmbeddings(request, wire));
+        } catch (CancellationException givenUpOn) {
+            throw givenUpOn;
         } catch (AuthorizationFailure e) {
             return e.asUpstreamFailure().asEmbeddingFailure();
         } catch (RuntimeException e) {
@@ -181,6 +187,8 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         HttpHeaders headers = new HttpHeaders();
         try {
             credential.authorize(headers);
+        } catch (CancellationException givenUpOn) {
+            throw givenUpOn;
         } catch (RuntimeException e) {
             throw new AuthorizationFailure(providerName(), e);
         }
