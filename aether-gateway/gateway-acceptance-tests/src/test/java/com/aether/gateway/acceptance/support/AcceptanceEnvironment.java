@@ -468,6 +468,36 @@ public final class AcceptanceEnvironment {
                       enabled: true
                       semantic: false
                       ttl: 6h
+                  - alias: impatient-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock-impatient-chat
+                      - provider: mock-fallback
+                        model: mock-impatient-chat
+                    timeouts:
+                      response: 1s
+                  - alias: impatient-stream
+                    chain:
+                      - provider: mock-primary
+                        model: mock-impatient-stream
+                      - provider: mock-fallback
+                        model: mock-impatient-stream
+                    timeouts:
+                      firstChunk: 1s
+                  - alias: impatient-embeddings
+                    chain:
+                      - provider: mock-primary
+                        model: mock-impatient-embeddings
+                      - provider: mock-fallback
+                        model: mock-impatient-embeddings
+                    timeouts:
+                      response: 1s
+                  - alias: impatient-alone
+                    chain:
+                      - provider: mock-primary
+                        model: mock-impatient-alone
+                    timeouts:
+                      request: 2s
                 """.formatted(mockPrimaryPort, mockFallbackPort);
         Path path = Files.createTempFile("aether-routing-", ".yaml");
         Files.writeString(path, yaml);
