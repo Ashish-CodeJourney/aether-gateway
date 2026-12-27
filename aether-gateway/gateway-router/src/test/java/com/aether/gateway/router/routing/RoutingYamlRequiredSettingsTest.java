@@ -37,7 +37,10 @@ class RoutingYamlRequiredSettingsTest {
 
     private static Map<String, String> everyRequiredSettingOf(ProviderTypeSettings type) {
         Map<String, String> settings = new LinkedHashMap<>();
-        type.required().forEach(required -> settings.put(required.anyOf().get(0), "https://8.8.8.8"));
+        type.required().forEach(required -> {
+            String key = required.anyOf().get(0);
+            settings.put(key, "baseUrl".equals(key) ? "https://8.8.8.8" : "example-1");
+        });
         return settings;
     }
 

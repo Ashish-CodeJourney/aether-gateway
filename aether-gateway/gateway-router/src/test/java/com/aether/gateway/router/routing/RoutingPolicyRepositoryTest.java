@@ -219,8 +219,8 @@ class RoutingPolicyRepositoryTest {
     void aBuiltInNetworkProviderWithNoBaseUrlIsStillRefusedBeforeAnyAdapterIsBuilt() throws IOException {
         Path path = writeRoutingYaml("""
                 providers:
-                  openai:
-                    type: openai
+                  self-hosted:
+                    type: openai-compatible
                 routes: []
                 """);
         java.util.List<String> built = new java.util.ArrayList<>();
@@ -228,7 +228,8 @@ class RoutingPolicyRepositoryTest {
         assertThatThrownBy(() -> new RoutingPolicyRepository(path, cfg -> {
             built.add(cfg.name());
             return STUB_ADAPTER;
-        })).isInstanceOf(RuntimeException.class);
+        })).isInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Provider 'self-hosted' of type 'openai-compatible' requires 'baseUrl'");
         assertThat(built).isEmpty();
     }
 
