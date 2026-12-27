@@ -1,0 +1,32 @@
+package com.example.support;
+
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.Usage;
+import java.util.List;
+
+/** One reply from the model: either the final text or a request to run tools. */
+record Turn(String text, List<ToolCall> toolCalls, Usage usage, String provider, String model) {
+
+    private static final Usage NOT_REPORTED = new Usage(0, 0, 0);
+
+    Turn {
+        toolCalls = List.copyOf(toolCalls);
+        usage = usage == null ? NOT_REPORTED : usage;
+    }
+
+    static Turn of(ProviderResponse.Completion completion, AttemptLog attempts) {
+        ChatMessage message = completion.response().choices().getFirst().message();
+        return new Turn(
+                message.content(),
+                message.toolCalls(),
+                completion.response().usage(),
+                completion.servedByProvider(),
+                attempts.served().map(attempt -> attempt.model()).orElse(completion.response().model()));
+    }
+
+    ChatMessage asAssistantMessage() {
+        return new ChatMessage("assistant", text, toolCalls, null);
+    }
+}

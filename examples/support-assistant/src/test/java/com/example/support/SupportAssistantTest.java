@@ -135,16 +135,21 @@ class SupportAssistantTest {
         assertThat(primary.callCount()).isEqualTo(MAX_TOOL_ROUNDS + 1);
     }
 
+    /**
+     * Each timeout takes four seconds of the virtual clock and none of the
+     * real one. Two attempts fit in the router's ten second budget for the
+     * whole chain, so the fallback is still tried.
+     */
     @Test
-    @Timeout(value = 5, unit = TimeUnit.SECONDS)
+    @Timeout(value = 2, unit = TimeUnit.SECONDS)
     void leavesAProviderThatTimesOutForTheFallbackWithoutReallyWaiting() {
-        primary.alwaysFails(Failure.timeout(Duration.ofSeconds(30)));
+        primary.alwaysFails(Failure.timeout(Duration.ofSeconds(4)));
         fallback.alwaysReplies("Sorry for the wait. How can I help?");
 
         SupportAnswer answer = assistant().answer("Hello?");
 
         assertThat(answer.provider()).isEqualTo("fallback");
-        assertThat(gateway.clock().elapsed()).isGreaterThanOrEqualTo(Duration.ofSeconds(30));
+        assertThat(gateway.clock().elapsed()).isGreaterThanOrEqualTo(Duration.ofSeconds(8));
         assertThatAether(gateway).failedOverFrom("primary").to("fallback");
     }
 
