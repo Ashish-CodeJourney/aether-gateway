@@ -241,6 +241,8 @@ class OrderAssistantReplayTest {
 - **Provider names and retries** come from `@AetherTest` when the class has it too. `@AetherMock` cannot be combined with `@AetherReplay`: a provider answers from a mock or from a cassette, not both.
 - **Inspecting the cassette.** Take a `CassetteSession` parameter: `unusedInteractions()` lists recordings the test never asked for, and `verifyAllInteractionsUsed()` fails if there are any.
 
+The [support assistant sample](../../examples/support-assistant/README.md) tests with mocks only so far; a replay test will be added there with the Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), which is built on the `CassetteSession` described [below](#without-junit). A Spring AI `ChatModel` replays a cassette today: see [Testing](spring-ai.md#testing) in the Spring AI guide.
+
 ### Recording
 
 Recording is an explicit choice, made on the command line for one run:
