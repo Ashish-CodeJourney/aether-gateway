@@ -5,6 +5,17 @@ sidebar:
   order: 7
 ---
 
+## Status
+
+Superseded in part by
+[ADR-037](037-spring-ai-chat-model-on-aether-routing.md). What this
+record decides for the gateway itself still stands: the proxy path, the
+provider adapters, the streaming relay, the vector store and the Spring
+Boot starter do not use Spring AI's chat or vector-store abstractions.
+What no longer stands is the wider reading that Aether offers no
+`ChatModel` at all: the optional `aether-spring-ai` artifact provides
+one for applications already written against Spring AI.
+
 ## Context
 
 Spring AI offers convenient client abstractions for chat models, vector

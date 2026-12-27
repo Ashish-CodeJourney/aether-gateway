@@ -15,6 +15,8 @@ It is a separate Gradle build that takes both libraries by their Maven coordinat
 | Which provider and model served each answer, its token usage and estimated cost | `AttemptLog`, `SupportAnswer`, `cost-model.yaml` |
 | Tests on scripted providers: failover, rate limits, timeouts, tool calls, streams | `src/test/java` |
 
+The sample does not use Spring AI yet: it calls the starter's use cases directly and runs the tool loop itself. For `ChatClient` on the same router, see the optional [`aether-spring-ai`](../../docs/guides/spring-ai.md) module.
+
 ## Requirements
 
 - Java 21 or newer. The build uses a Java 21 toolchain and Gradle downloads one if none is installed.
