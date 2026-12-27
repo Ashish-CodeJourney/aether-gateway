@@ -36,6 +36,7 @@ public class RoutingLoadSteps {
     private String originalRoutingYaml;
     private HttpResponse<String> reloadResponse;
     private HttpResponse<String> chatResponse;
+    private AcceptanceEnvironment.SecondGateway secondGateway;
 
     @Given("an operator adds a {string} provider named {string} with settings {string}")
     public void anOperatorAddsAProviderNamedWithSettings(String type, String name, String settings) throws Exception {
@@ -127,6 +128,56 @@ public class RoutingLoadSteps {
         return client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", body);
     }
 
+    @Given("a second gateway is started with a provider {string} on the host {string} before an in-process {string} provider")
+    public void aSecondGatewayIsStartedWithAProviderOnAHostThatDoesNotResolve(String provider, String host, String fallback)
+            throws Exception {
+        secondGateway = AcceptanceEnvironment.startSecondGateway("""
+                providers:
+                  %s:
+                    type: openai
+                    baseUrl: https://%s/v1
+                  %s:
+                    type: echo
+                routes:
+                  - alias: chat
+                    chain:
+                      - { provider: %s, model: gpt-4o-mini }
+                      - { provider: %s, model: echo-1 }
+                """.formatted(provider, host, fallback, provider, fallback));
+    }
+
+    @Then("the second gateway is healthy")
+    public void theSecondGatewayIsHealthy() throws Exception {
+        assertThat(client.get(secondGateway.baseUrl() + "/healthz").statusCode()).isEqualTo(200);
+    }
+
+    @Then("its startup log warns that the host {string} of {string} could not be resolved")
+    public void itsStartupLogWarnsThatTheHostCouldNotBeResolved(String host, String provider) {
+        assertThat(secondGateway.output())
+                .contains("WARN")
+                .contains("Provider '" + provider + "' base URL host could not be resolved: " + host);
+    }
+
+    @Then("a chat completion through its {string} route is served by {string} after passing over {string}")
+    public void aChatCompletionThroughItsRouteIsServedBy(String model, String servedBy, String passedOver) throws Exception {
+        String body = "{\"model\": \"" + model + "\", \"messages\": [{\"role\": \"user\", \"content\": \"who answers?\"}]}";
+        HttpResponse<String> response = client.postJson(secondGateway.baseUrl() + "/v1/chat/completions", body);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().firstValue("X-Aether-Provider")).contains(servedBy);
+        assertThat(response.headers().firstValue("X-Aether-Failover-Chain").orElse("")).contains(passedOver).contains(servedBy);
+    }
+
+    @Then("its provider health shows {string} with an unverified address")
+    public void itsProviderHealthShowsAnUnverifiedAddress(String provider) throws Exception {
+        HttpResponse<String> health = secondGateway.adminGet("/admin/providers/health");
+        assertThat(health.statusCode()).as(health.body()).isEqualTo(200);
+        List<Map<String, Object>> entries = JSON.readValue(health.body(), new TypeReference<>() { });
+        assertThat(entries.stream().filter(entry -> provider.equals(entry.get("provider")))).isNotEmpty().allSatisfy(entry -> {
+            assertThat(entry.get("address")).isEqualTo("unverified");
+            assertThat((String) entry.get("address_detail")).contains("could not be resolved");
+        });
+    }
+
     @When("the operator reloads the routing policy")
     public void theOperatorReloadsTheRoutingPolicy() {
         reloadResponse = AcceptanceEnvironment.adminPost("/admin/routes/reload", "");
@@ -147,6 +198,13 @@ public class RoutingLoadSteps {
         String body = "{\"model\": \"" + model + "\", \"messages\": [{\"role\": \"user\", \"content\": \"still serving?\"}]}";
         HttpResponse<String> response = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", body);
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+
+    @After
+    public void stopTheSecondGateway() {
+        if (secondGateway != null) {
+            secondGateway.close();
+        }
     }
 
     @After
