@@ -1,0 +1,16 @@
+// Downloads what compiling and running the main source sets needs, without
+// compiling anything. The Dockerfiles run it in a layer of its own, then
+// build with --offline:
+//   ./gradlew -I gradle/resolve-dependencies.gradle resolveDependencies
+allprojects {
+    tasks.register('resolveDependencies') {
+        doLast {
+            def names = ['compileClasspath', 'runtimeClasspath', 'productionRuntimeClasspath', 'annotationProcessor']
+            configurations.matching { it.canBeResolved && it.name in names }.all { configuration ->
+                configuration.incoming.artifactView {
+                    componentFilter { it instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+                }.files.files
+            }
+        }
+    }
+}
