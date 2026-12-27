@@ -1,11 +1,11 @@
 ---
 title: Providers
-description: "Which provider types the gateway supports, what each one does with every feature, OpenAI-compatible presets, self-hosted models and Azure OpenAI."
+description: "Which provider types the gateway supports, what each one does with every feature, the settings each type requires, OpenAI-compatible presets, self-hosted models and Azure OpenAI."
 sidebar:
   order: 1
 ---
 
-Every provider in `routing.yaml` has a `type:`. This page shows what each type supports and how to configure the ones that need more than a base URL and key. Bedrock and Vertex credentials are in [Security](security.md#cloud-credentials-for-bedrock-and-vertex).
+Every provider in `routing.yaml` has a `type:`. This page shows what each type supports, [which settings each one requires](#required-settings-per-provider-type), and how to configure the ones that need more than a base URL and key. Bedrock and Vertex credentials are in [Security](security.md#cloud-credentials-for-bedrock-and-vertex).
 
 ## Provider support matrix
 
@@ -29,7 +29,7 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 | `bedrock`[^bedrock-models] | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
 | `bedrock-converse` | [Beta](feature-status.md#beta) | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
 | `ollama` | [Stable](feature-status.md#stable) | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no | no (gateway estimate) | no | no (local) | optional API key | stub server; nightly live suite against a real Ollama |
-| `echo`, `mock` | [Stable](feature-status.md#stable) | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | in-process / test fixture |
+| `echo`, `mock` | [Stable](feature-status.md#stable) | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | `echo` answers in-process; `mock` calls the `mock-provider` test server |
 | `azure-openai` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no[^azure-batch] | no (gateway estimate) | reads `cached_tokens` | yes[^azure-pricing] | API key, Entra ID client secret or managed identity | stub server only |
 
 [^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
@@ -53,6 +53,50 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 - **Verified against:** every adapter has a contract test against a stub server replaying the provider's wire format. "opt-in live test" means a real-API test runs when its key or local server is available; nothing else hits a live provider in CI.
 - **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated), and that the maturity labels here, in the README and on the feature status page agree. A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
 - **Verified live:** a nightly workflow runs every provider type against the real thing. `ollama` is verified on every run, because the workflow starts it itself and needs no secret. A hosted type is verified once its secrets are added, and none has that today; see [Live verification](live-verification.md).
+
+## Required settings per provider type
+
+What a provider of each type must have in `routing.yaml` before the gateway loads it. A type whose vendor has one public endpoint needs no `baseUrl`; a type with no endpoint to assume (a server you run) must name one.
+
+<!-- provider-required-settings -->
+| Provider type | `baseUrl` | Base URL when `baseUrl` is omitted | Also required |
+|---|---|---|---|
+| `anthropic` | optional | `https://api.anthropic.com/v1` | nothing |
+| `azure-openai` | optional | `https://{resource}.openai.azure.com` | `resource` or `endpoint` |
+| `bedrock` | optional | `https://bedrock-runtime.{region}.amazonaws.com` | `region` |
+| `bedrock-converse` | optional | `https://bedrock-runtime.{region}.amazonaws.com` | `region` |
+| `cohere` | optional | `https://api.cohere.ai/compatibility/v1` | nothing |
+| `deepseek` | optional | `https://api.deepseek.com` | nothing |
+| `echo` | not used | none: answers in-process | nothing |
+| `gemini` | optional | `https://generativelanguage.googleapis.com` | nothing |
+| `groq` | optional | `https://api.groq.com/openai/v1` | nothing |
+| `mistral` | optional | `https://api.mistral.ai/v1` | nothing |
+| `mock` | required | none: the provider is refused | nothing |
+| `ollama` | required | none: the provider is refused | nothing |
+| `openai` | optional | `https://api.openai.com/v1` | nothing |
+| `openai-compatible` | required | none: the provider is refused | nothing |
+| `openrouter` | optional | `https://openrouter.ai/api/v1` | nothing |
+| `together` | optional | `https://api.together.ai/v1` | nothing |
+| `vertex` | optional | `https://{region}-aiplatform.googleapis.com` | `region`, `project` |
+| `xai` | optional | `https://api.x.ai/v1` | nothing |
+
+```yaml
+providers:
+  claude:
+    type: anthropic               # calls https://api.anthropic.com/v1
+    apiKeyEnvVar: ANTHROPIC_API_KEY
+  local:
+    type: ollama
+    baseUrl: http://localhost:11434   # required: there is no Ollama endpoint to assume
+```
+
+- **A missing required setting is a configuration error at load.** The gateway (or an application on the starter) does not start, and `POST /admin/routes/reload` answers `400` and keeps the previous routing. The message names the provider, its type and the setting: `Provider 'local' of type 'ollama' requires 'baseUrl': the address of your Ollama server, for example http://localhost:11434`. A blank value counts as missing.
+- **An explicit `baseUrl` always wins** over the default or derived one, for example to send `openai` traffic through a proxy. `vertex` with `region: global` uses `https://aiplatform.googleapis.com`.
+- **`mock` is a client, not a stand-in.** It calls the repository's `mock-provider` test server, so it needs that server's `baseUrl`. A provider with no `type` is a `mock` provider and needs one too. For a provider that answers in-process with no server, use `type: echo`.
+- **Credentials are separate.** A default base URL does not imply a key: `openai`, `anthropic` and `gemini` read the variable named by `apiKeyEnvVar` and nothing when it is absent. The presets and `azure-openai` have a default key variable (see [below](#openai-compatible-presets) and [Azure OpenAI](#azure-openai)).
+- **Routes are checked the same way.** A route needs an `alias`, and every chain member a `provider` and a `model`.
+- **A custom type** (one a `ProviderAdapterFactory` builds) is not in this table; its factory decides what it needs, and it may leave `baseUrl` out.
+- **Keeping it true:** this table is printed from the one the loader validates against (`BuiltInProviderTypes.settings()`), and `ProviderRequiredSettingsDocsTest` fails the build if a row here differs.
 
 ## OpenAI-compatible presets
 
@@ -197,7 +241,6 @@ providers:
     # credentials: api-key (default), client-secret or managed-identity
   openai:
     type: openai
-    baseUrl: https://api.openai.com/v1
     apiKeyEnvVar: OPENAI_API_KEY
 routes:
   - alias: chat
