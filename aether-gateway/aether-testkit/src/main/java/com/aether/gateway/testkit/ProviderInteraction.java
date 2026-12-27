@@ -14,7 +14,8 @@ import java.util.Optional;
  * One exchange with one provider adapter: the request exactly as the
  * adapter received it and what it answered, in the gateway's own domain
  * types rather than any provider's wire format. {@code simulated} is true
- * when the adapter was a {@link MockLlm}, false for any other adapter.
+ * when the adapter was a {@link MockLlm} or another {@link SimulatedProvider}
+ * such as a cassette in replay, false for any other adapter.
  * {@code latency} is measured on the gateway's virtual clock.
  */
 public sealed interface ProviderInteraction

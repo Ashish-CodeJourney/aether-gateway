@@ -7,6 +7,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.testkit.SimulatedProvider;
 
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -19,7 +20,7 @@ import java.util.concurrent.Flow;
  * recording it passes every call to that adapter and records the
  * exchange. Get one from {@link CassetteSession#provider}.
  */
-public final class CassetteLlm implements ProviderAdapter {
+public final class CassetteLlm implements ProviderAdapter, SimulatedProvider {
 
     private final CassetteSession session;
     private final String providerName;
@@ -34,6 +35,12 @@ public final class CassetteLlm implements ProviderAdapter {
     @Override
     public String providerName() {
         return providerName;
+    }
+
+    /** True in replay, where nothing leaves the process; false while recording. */
+    @Override
+    public boolean simulated() {
+        return !session.recording();
     }
 
     @Override
