@@ -4,13 +4,17 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.TestQuota;
 import com.aether.gateway.testkit.UnmatchedRequestError;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
 
+import java.time.Duration;
 import java.util.List;
 
 import static com.aether.gateway.springai.Gateways.ROUTE;
@@ -94,7 +98,7 @@ class AetherChatModelFailureTest {
     }
 
     @Test
-    void aSpentBudgetIsReportedWithTheGatewaysOwnErrorCode() {
+    void aSpentBudgetIsNotTransientBecauseRetryingCannotRefillIt() {
         AetherTestGateway gateway = AetherTestGateway.builder()
                 .providers(MockLlm.named("primary").alwaysReplies("ok"))
                 .monthlyTokenBudget(1)
@@ -102,11 +106,63 @@ class AetherChatModelFailureTest {
         AetherChatModel model = chatModelOn(gateway);
 
         assertThatThrownBy(() -> model.call(new Prompt("a prompt that needs more than one token")))
-                .isInstanceOf(TransientAiException.class)
+                .isInstanceOf(NonTransientAiException.class)
                 .isInstanceOfSatisfying(AetherFailure.class, failure -> {
                     assertThat(failure.errorCode()).isEqualTo("budget_exceeded");
                     assertThat(failure.httpStatus()).isEqualTo(429);
                 });
+    }
+
+    @Test
+    void aSpentBudgetIsNotTransientOnAStreamEither() {
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .providers(MockLlm.named("primary").alwaysReplies("ok"))
+                .quota(TestQuota.rejecting("budget_exceeded"))
+                .build();
+        AetherChatModel model = chatModelOn(gateway);
+
+        assertThatThrownBy(() -> model.stream(new Prompt("hello")).blockLast(Duration.ofSeconds(10)))
+                .isInstanceOfSatisfying(AetherNonTransientAiException.class,
+                        failure -> assertThat(failure.errorCode()).isEqualTo("budget_exceeded"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "budget_exceeded", "customer_budget_exceeded", "session_budget_exceeded", "run_budget_exceeded",
+            "session_turn_limit", "run_step_limit", "tool_loop_detected"})
+    void aDenialTheGatewayWillRepeatOnEveryRetryIsNotTransient(String errorCode) {
+        AetherChatModel model = chatModelOn(AetherTestGateway.builder()
+                .providers(MockLlm.named("primary").alwaysReplies("ok"))
+                .quota(TestQuota.rejecting(errorCode))
+                .build());
+
+        assertThatThrownBy(() -> model.call(new Prompt("hello")))
+                .isInstanceOfSatisfying(AetherNonTransientAiException.class, failure -> {
+                    assertThat(failure.errorCode()).isEqualTo(errorCode);
+                    assertThat(failure.httpStatus()).isEqualTo(429);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rps_exceeded", "concurrency_exceeded", "quota_store_unavailable"})
+    void aDenialThatLiftsByItselfStaysTransient(String errorCode) {
+        AetherChatModel model = chatModelOn(AetherTestGateway.builder()
+                .providers(MockLlm.named("primary").alwaysReplies("ok"))
+                .quota(TestQuota.rejecting(errorCode))
+                .build());
+
+        assertThatThrownBy(() -> model.call(new Prompt("hello")))
+                .isInstanceOfSatisfying(AetherTransientAiException.class,
+                        failure -> assertThat(failure.errorCode()).isEqualTo(errorCode));
+    }
+
+    @Test
+    void aProvidersOwnRateLimitStaysTransient() {
+        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited());
+        AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
+
+        assertThatThrownBy(() -> model.call(new Prompt("hello"))).isInstanceOf(AetherTransientAiException.class);
+        assertThat(primary.callCount()).isPositive();
     }
 
     @Test
