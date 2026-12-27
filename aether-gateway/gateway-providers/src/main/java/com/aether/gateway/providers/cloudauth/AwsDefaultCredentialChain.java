@@ -14,7 +14,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 /**
- * The AWS default credential chain, hand-rolled per ADR-011: environment
+ * The AWS default credential chain, implemented without the AWS SDK: environment
  * keys, the shared credentials/config profile, web identity (IRSA), the
  * ECS/EKS container endpoint, then EC2 instance metadata (IMDSv2). The
  * first source that yields credentials wins; temporary credentials are

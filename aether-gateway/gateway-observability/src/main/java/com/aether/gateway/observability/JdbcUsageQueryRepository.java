@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
-/** F8.4: aggregates request_log by a whitelisted grouping column - never raw user SQL. */
+/** Aggregates request_log by a whitelisted grouping column - never raw user SQL. */
 public class JdbcUsageQueryRepository implements UsageQueryPort {
 
     private static final Map<String, String> GROUP_BY_COLUMNS = Map.of(

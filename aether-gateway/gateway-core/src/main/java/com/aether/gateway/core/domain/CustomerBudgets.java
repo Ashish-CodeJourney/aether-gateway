@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Issue #109: a key's monthly dollar budgets per end customer (the
+ * A key's monthly dollar budgets per end customer (the
  * {@code X-Aether-Customer-Id} header). {@code defaultMonthlyUsd} applies to
  * every customer without an override; null means customers without an
  * override are unlimited. Requests without a customer are never limited.

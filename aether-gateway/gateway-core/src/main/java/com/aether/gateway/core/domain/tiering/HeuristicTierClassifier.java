@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.ChatMessage;
 import java.util.Objects;
 
 /**
- * Issue #28's default classifier: a request is "easy" (cheap tier) unless
+ * The default tier classifier: a request is "easy" (cheap tier) unless
  * it uses tools, contains a code fence, is longer than {@code maxPromptChars}
  * in total, or is a conversation deeper than {@code maxMessages}.
  */

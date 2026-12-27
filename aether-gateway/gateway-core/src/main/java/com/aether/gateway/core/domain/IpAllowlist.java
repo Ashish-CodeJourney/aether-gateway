@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Issue #116: the addresses a key may be used from, as single IPv4/IPv6
+ * The addresses a key may be used from, as single IPv4/IPv6
  * addresses or CIDR blocks. An empty list allows every address. Only
  * literal addresses are accepted - a host name is never resolved.
  */

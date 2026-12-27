@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
- * Issue #196: what one built-in provider type needs in routing.yaml -
+ * What one built-in provider type needs in routing.yaml -
  * how it gets the address it calls, and the settings a provider of that
  * type cannot be loaded without. Loading validates against these rows
  * and the providers guide prints them, so the two cannot drift.

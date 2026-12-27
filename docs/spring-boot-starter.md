@@ -203,9 +203,31 @@ The built-in factory reads through the same context, so this also controls the v
 | `RequestLogPort` | in-memory request log (last 10,000 entries) |
 | `CostModelPort` | `CostModelRepository`, only when `aether.cost-model.location` is set |
 | `ProviderCredentialStorePort`, `ProviderCredentialVault` | in-memory encrypted credential store and the vault `credentialsRef` providers read from, sealed with `aether.credentials.master-key` |
-| `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff`, `RoutingPolicyRepository` | the same defaults as the gateway |
+| `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff`, `RoutingPolicyRepository`, `InstantSource` | the same defaults as the gateway |
+| `AetherRouter` | the starter's own router, for wrapping a use case instead of replacing it (below) |
 
-Every bean is `@ConditionalOnMissingBean`: define your own to replace it. One exception today: mark your own `ChatCompletionUseCase` or `ChatStreamUseCase` bean `@Primary`, because the starter's router stays registered beside it ([#195](https://github.com/Ashish-CodeJourney/aether-gateway/issues/195)).
+### Replacing a bean
+
+Define your own bean of any type in the table and the starter's backs off; no `@Primary` is needed. `AetherRouter` is the one exception: it is the starter's internal collaborator and is always there.
+
+The three use cases back off one by one. A single bean that implements all three, such as the TestKit's `AetherTestGateway` in a test configuration, replaces all three; a bean that implements only `ChatCompletionUseCase` replaces that one, and streaming and embeddings stay on the starter's router. When all three are replaced the starter builds no router and does not read `routing.yaml`, so a test on the TestKit gateway needs neither the file nor the provider hosts in it.
+
+To wrap the starter's implementation rather than replace it, take it from `AetherRouter`, which holds the starter's three use cases and implements none of them:
+
+```java
+@Bean
+ChatCompletionUseCase loggedChat(AetherRouter router) {
+    ChatCompletionUseCase delegate = router.chatCompletion();
+    return request -> {
+        log.info("Asking {}", request.model());
+        return delegate.complete(request);
+    };
+}
+```
+
+`AetherRouter` is in `com.aether.gateway.starter`, with `chatCompletion()`, `chatStream()` and `embedding()`. A lambda implements only `complete(request)`; if your callers also pass a `ProviderAttemptObserver`, write a class and override `complete(request, attempts)` too, or the observer is dropped.
+
+### Calling a use case
 
 The use cases and the other ports are in `com.aether.gateway.core.port`; the request and response types (`ChatCompletionRequest`, `ChatMessage`, `ProviderResponse`, `ToolCall`, `Usage`) are in `com.aether.gateway.core.domain`.
 
@@ -222,6 +244,10 @@ record Assistant(ChatCompletionUseCase chat) {
     }
 }
 ```
+
+A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
+
+The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
 
 The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back, reading a stream, and pricing a call.
 

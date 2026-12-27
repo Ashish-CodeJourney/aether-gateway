@@ -1,9 +1,9 @@
 package com.aether.gateway.core.domain;
 
 /**
- * F3.5: the one rule for which upstream failures are worth retrying and
+ * The one rule for which upstream failures are worth retrying and
  * failing over, shared by chat, streaming and embeddings and by every
- * provider adapter (issue #187).
+ * provider adapter.
  *
  * <p>A request timeout (408), a rate limit (429) and any server error
  * (5xx, including 529 "overloaded" and the 52x statuses a CDN in front

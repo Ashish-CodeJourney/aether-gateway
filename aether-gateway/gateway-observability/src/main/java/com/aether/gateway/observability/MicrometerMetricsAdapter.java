@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * F6.1: Micrometer implementation of {@link MetricsPort}. Meter names
+ * Micrometer implementation of {@link MetricsPort}. Meter names
  * and tags here are the contract the Grafana dashboards
  * (grafana/dashboards/*.json) and prometheus.yml's scrape config are
  * written against; keep them in sync if either side changes.

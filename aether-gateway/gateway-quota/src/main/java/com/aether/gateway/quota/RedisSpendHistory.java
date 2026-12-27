@@ -9,7 +9,7 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * Issue #116: per-key spend in two Redis hashes, shared by every replica and
+ * Per-key spend in two Redis hashes, shared by every replica and
  * kept across gateway restarts: {@code spend:<keyId>} holds fine buckets for
  * the detection window and {@code spend:<keyId>:coarse} holds coarse buckets
  * for the baseline, both updated by one Lua write. Each hash expires after

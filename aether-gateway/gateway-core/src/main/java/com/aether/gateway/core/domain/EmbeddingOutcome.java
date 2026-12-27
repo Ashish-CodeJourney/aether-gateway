@@ -19,11 +19,17 @@ public sealed interface EmbeddingOutcome permits EmbeddingOutcome.Success, Embed
     }
 
     /**
-     * {@code servedByProvider}/{@code servedModel}/{@code attemptCount}/{@code failoverChain}
-     * are only known once the router has walked the chain; the 1-arg
-     * constructor is what adapters use.
+     * The route fields are filled in by the router once it has walked the
+     * chain; a result straight from a provider adapter (the one-argument
+     * constructor) has no provider name, an empty chain and one attempt.
+     *
+     * @param servedByProvider the provider that answered
+     * @param servedModel the model that provider was asked for
+     * @param upstreamAttempts how many calls were made to providers for this request, on every
+     *     provider tried: retries and failovers included
+     * @param failoverChain the providers the router turned to, in order, ending with the one that answered
      */
-    record Success(EmbeddingResponse response, String servedByProvider, String servedModel, int attemptCount, List<String> failoverChain)
+    record Success(EmbeddingResponse response, String servedByProvider, String servedModel, int upstreamAttempts, List<String> failoverChain)
             implements EmbeddingOutcome {
         public Success {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
@@ -31,6 +37,18 @@ public sealed interface EmbeddingOutcome permits EmbeddingOutcome.Success, Embed
 
         public Success(EmbeddingResponse response) {
             this(response, null, null, 1, List.of());
+        }
+
+        /**
+         * The same number as {@link #upstreamAttempts()}: for embeddings
+         * it always counted every provider call.
+         *
+         * @deprecated use {@link #upstreamAttempts()}, the name shared with
+         *     {@link ProviderResponse.Completion}.
+         */
+        @Deprecated
+        public int attemptCount() {
+            return upstreamAttempts;
         }
     }
 

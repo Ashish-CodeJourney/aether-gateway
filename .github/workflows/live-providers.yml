@@ -316,7 +316,8 @@ jobs:
           for model in "$AETHER_LIVE_OLLAMA_MODEL" "$AETHER_LIVE_OLLAMA_EMBEDDING_MODEL"; do
             if docker exec ollama ollama show "$model" > /dev/null 2>&1; then
               echo "$model: restored from the cache"
-            elif ! docker exec ollama ollama pull "$model" > "$RUNNER_TEMP/ollama-pull.log" 2>&1; then
+            elif ! "$GITHUB_WORKSPACE/aether-gateway/gradle/retry-transport.sh" \
+              docker exec ollama ollama pull "$model" > "$RUNNER_TEMP/ollama-pull.log" 2>&1; then
               tail -n 20 "$RUNNER_TEMP/ollama-pull.log"
               echo "::error::Could not pull $model."
               exit 1

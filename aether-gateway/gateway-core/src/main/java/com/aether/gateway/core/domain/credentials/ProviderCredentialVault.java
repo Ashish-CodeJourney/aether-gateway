@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 /**
- * Issue #115: the one place provider credentials are sealed and opened.
+ * The one place provider credentials are sealed and opened.
  * Plaintext enters through {@link #create}/{@link #rotate} and leaves only
  * through {@link #reveal}, which the provider wiring calls when it builds
  * an upstream call. With no master key configured the vault is disabled:

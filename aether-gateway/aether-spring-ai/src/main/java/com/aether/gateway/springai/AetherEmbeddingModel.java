@@ -103,7 +103,7 @@ public final class AetherEmbeddingModel implements EmbeddingModel {
         int promptTokens = success.response().promptTokens();
         Map<String, Object> routing = success.servedByProvider() == null ? Map.of() : Map.of(
                 AetherMetadata.PROVIDER, success.servedByProvider(),
-                AetherMetadata.ATTEMPTS, success.attemptCount(),
+                AetherMetadata.ATTEMPTS, success.upstreamAttempts(),
                 AetherMetadata.FAILOVER_CHAIN, success.failoverChain());
         return new EmbeddingResponse(vectors, new EmbeddingResponseMetadata(
                 success.response().model() == null ? "" : success.response().model(),

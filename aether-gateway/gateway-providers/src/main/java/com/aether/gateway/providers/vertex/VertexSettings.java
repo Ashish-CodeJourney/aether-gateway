@@ -4,7 +4,7 @@ import java.net.URI;
 
 /**
  * {@code batchBucket} is the Cloud Storage bucket batch prediction input
- * and output go through (issue #26); without one the provider offers no
+ * and output go through; without one the provider offers no
  * batch API. {@code storageBaseUrl} is the Cloud Storage JSON API root.
  */
 public record VertexSettings(String providerName, String baseUrl, String project, String region, int defaultMaxTokens,

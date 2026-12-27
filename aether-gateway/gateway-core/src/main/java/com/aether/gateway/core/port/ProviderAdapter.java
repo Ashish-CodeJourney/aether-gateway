@@ -10,14 +10,12 @@ import java.util.OptionalInt;
 import java.util.concurrent.Flow;
 
 /**
- * F2.1: normalises a request, invokes a specific named provider, and
+ * Normalises a request, invokes a specific named provider, and
  * normalises the response/stream back to domain types. One instance
- * exists per configured provider (mock, later ollama/groq/gemini/openai-
- * compatible), all implemented in gateway-providers. gateway-router
+ * exists per configured provider; the built-in ones are
+ * implemented in gateway-providers. gateway-router
  * depends only on this port, never on a concrete adapter, so swapping or
- * adding a provider requires zero gateway-router changes (the literal
- * proof point for Phase 12, per HEXAGONAL-ARCHITECTURE-GUIDE.md section
- * 4, item 3).
+ * adding a provider requires zero gateway-router changes.
  */
 public interface ProviderAdapter {
 
@@ -46,13 +44,13 @@ public interface ProviderAdapter {
         return OptionalInt.empty();
     }
 
-    /** Issue #26: this provider's batch API, empty when it has none (the default). */
+    /** This provider's batch API, empty when it has none (the default). */
     default Optional<BatchCapability> batches() {
         return Optional.empty();
     }
 
     /**
-     * Issue #115: this provider's batch API as the given API key reaches it -
+     * This provider's batch API as the given API key reaches it -
      * with the key's own provider credential when it brings one. Null for
      * an unauthenticated caller. Defaults to {@link #batches()}.
      */

@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.stream.IntStream;
 
 /**
- * Issue #30: checks a parsed JSON value against the commonly used subset of
+ * Checks a parsed JSON value against the commonly used subset of
  * JSON Schema: {@code type} (one or a list), {@code properties},
  * {@code required}, {@code additionalProperties: false}, {@code items} and
  * {@code enum}. Other keywords are ignored. Reports the first violation with

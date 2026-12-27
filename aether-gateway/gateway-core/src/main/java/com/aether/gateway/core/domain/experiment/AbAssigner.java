@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 /**
- * Issue #29: deterministic arm assignment. The bucket is a hash of the route
+ * Deterministic arm assignment. The bucket is a hash of the route
  * alias and the sticky value, so a caller keeps its arm across requests and
  * gateway restarts, and two A/B routes split the same callers independently.
  */

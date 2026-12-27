@@ -67,7 +67,7 @@ public class BedrockAdapter implements ProviderAdapter {
 
     private final Optional<com.aether.gateway.core.port.BatchCapability> batches;
 
-    /** Issue #26: Bedrock batch inference with InvokeModel bodies, when an S3 location and service role are configured. */
+    /** Bedrock batch inference with InvokeModel bodies, when an S3 location and service role are configured. */
     @Override
     public Optional<com.aether.gateway.core.port.BatchCapability> batches() {
         return batches;

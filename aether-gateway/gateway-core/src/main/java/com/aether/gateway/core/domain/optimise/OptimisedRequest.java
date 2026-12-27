@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-/** Issue #113: the request to forward and the optimisation steps that changed it, in the order they ran. */
+/** The request to forward and the optimisation steps that changed it, in the order they ran. */
 public record OptimisedRequest(ChatCompletionRequest request, List<AppliedOptimisation> applied) {
 
     public OptimisedRequest {

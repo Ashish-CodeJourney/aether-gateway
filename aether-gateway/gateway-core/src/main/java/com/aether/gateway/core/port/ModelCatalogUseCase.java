@@ -4,7 +4,7 @@ import com.aether.gateway.core.domain.ModelInfo;
 
 import java.util.List;
 
-/** F1.6: GET /v1/models. Aggregates the mock provider only until Phase 12 adds real providers. */
+/** Lists the models a client can request, as served by GET /v1/models. */
 public interface ModelCatalogUseCase {
     List<ModelInfo> listModels();
 }

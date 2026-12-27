@@ -153,6 +153,39 @@ npm install
 npm run build
 ```
 
+## CI reliability
+
+A pull request should fail only for something it changed. What CI downloads
+is cached, retried, or both:
+
+| What | Cached as | To discard the cache |
+| --- | --- | --- |
+| Gradle distribution, plugins and dependencies in jobs | `gradle/actions/setup-gradle` (`gradle-*` entries, written by trunk, read by pull requests) | `gh cache list`, then `gh cache delete <key>` |
+| The same inside image builds | the `deps` stage of each Dockerfile, part of the `type=gha` layer cache; only Gradle build files invalidate it | `gh cache delete` the `buildkit-*` and `index-*` entries, or build with `--no-cache` |
+| Embedding model, tokenizer and DJL's PyTorch library | `models-v1-<name>-<os>-<hash>`: version catalog, `EmbeddingGenerator`, the model comparison test | raise `v1` in `.github/actions/model-cache/action.yml` |
+| Kubernetes schemas (chart validation) | `kubeconform-schemas-v1-<hash of chart-validate.sh>` | raise `v1` in `.github/workflows/chart.yml` |
+| Ollama models (nightly live run) | `ollama-<version>-models-<tags>` | change a tag, or delete the entry |
+| npm and pip packages | `setup-node` and `setup-python`, keyed on lockfile or requirements | `gh cache delete` |
+
+Retries are for transport failures only (I/O errors, timeouts, 408, 429,
+5xx) and are bounded:
+
+- Gradle repositories: the `systemProp.` settings in `gradle.properties`.
+- Model and tokenizer downloads: `RetryingModelResource` retries and names
+  the URL when it gives up; a 4xx fails at once.
+- Commands that download (dependency resolution in images, `docker compose
+  pull`, `ollama pull`): `aether-gateway/gradle/retry-transport.sh`. It also
+  retries Gradle's "plugin ... was not found". Never wrap tests in it.
+- Single files fetched in workflows: `curl --retry`.
+
+Not cached by us, because their tools already retry or cache: Testcontainers
+images (Testcontainers retries pulls), image base layers (BuildKit), Helm,
+kind and Trivy (their actions).
+
+When a job fails for an infrastructure reason, read the log for the URL that
+failed before re-running it. A re-run is fine for an outage; if the download
+is neither cached nor retried, that is a bug to fix here.
+
 ## Commit messages and PRs
 
 - Focus on *why*, not just *what* - the diff already shows what changed.

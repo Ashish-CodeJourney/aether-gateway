@@ -1,6 +1,6 @@
 package com.aether.gateway.core.domain;
 
-/** F4.2 threshold gate, and the precedence that picks the threshold it applies (PRD section 13.1's X-Aether-Cache-Threshold included). */
+/** Similarity threshold gate, and the precedence that picks the threshold it applies ({@code X-Aether-Cache-Threshold} included). */
 public final class CacheThresholdGate {
 
     private static final double MAXIMUM_THRESHOLD = 1.0;

@@ -10,7 +10,7 @@ import java.util.concurrent.Flow;
  * {@link java.util.concurrent.Flow.Publisher}, the JDK's own
  * reactive-streams interface (java.util.concurrent, since Java 9), not
  * Reactor's {@code Flux}, because gateway-core carries zero framework
- * dependencies (ADR-001). gateway-router's implementation adapts a
+ * dependencies. gateway-router's implementation adapts a
  * Reactor-based HTTP call to this JDK type via
  * {@code JdkFlowAdapter.publisherToFlowPublisher}; gateway-proxy adapts
  * it back to {@code Flux} via {@code JdkFlowAdapter.flowPublisherToFlux}

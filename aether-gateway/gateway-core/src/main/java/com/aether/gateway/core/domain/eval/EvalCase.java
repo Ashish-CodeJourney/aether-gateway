@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain.eval;
 
 import java.util.Map;
 
-/** Issue #30: one golden case: the variables to render the prompt with, and what the output must satisfy. */
+/** One golden case: the variables to render the prompt with, and what the output must satisfy. */
 public record EvalCase(String name, Map<String, String> variables, Expectation expectation) {
 
     public EvalCase {

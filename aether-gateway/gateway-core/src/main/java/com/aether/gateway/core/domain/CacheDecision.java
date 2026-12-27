@@ -1,9 +1,9 @@
 package com.aether.gateway.core.domain;
 
 /**
- * F4.9: the cache decision recorded on every request, mapping directly
- * to the {@code X-Aether-Cache} response header (PRD section 13.1):
- * {@code MISS} / {@code EXACT_HIT} / {@code SEMANTIC_HIT} / {@code BYPASS}, plus issue #111's
+ * The cache decision recorded on every request, mapping directly
+ * to the {@code X-Aether-Cache} response header:
+ * {@code MISS} / {@code EXACT_HIT} / {@code SEMANTIC_HIT} / {@code BYPASS}, plus
  * {@code SEMANTIC_VERIFIED_HIT} / {@code SEMANTIC_REJECTED} on routes whose near-matches a judge verifies.
  */
 public sealed interface CacheDecision
@@ -26,7 +26,7 @@ public sealed interface CacheDecision
         }
     }
 
-    /** Issue #111: a semantic near-match the route's judge confirmed, so it is served. */
+    /** A semantic near-match the route's judge confirmed, so it is served. */
     record VerifiedSemanticHit(String cacheEntryId, String responseBodyJson, double similarity) implements CacheDecision {
         @Override
         public String headerValue() {
@@ -35,7 +35,7 @@ public sealed interface CacheDecision
     }
 
     /**
-     * Issue #111: a semantic near-match the route's judge did not confirm (a "no", a timeout or an error);
+     * A semantic near-match the route's judge did not confirm (a "no", a timeout or an error);
      * it is not served and the request goes to the provider like a {@link Miss}.
      */
     record SemanticRejected(String cacheEntryId, double similarity) implements CacheDecision {

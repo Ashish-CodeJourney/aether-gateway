@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.eval;
 import java.util.Locale;
 import java.util.Optional;
 
-/** Issue #30: with the gate on, an alias may only point at a version whose latest evaluation passed. */
+/** With the gate on, an alias may only point at a version whose latest evaluation passed. */
 public final class PromotionGate {
 
     private PromotionGate() {

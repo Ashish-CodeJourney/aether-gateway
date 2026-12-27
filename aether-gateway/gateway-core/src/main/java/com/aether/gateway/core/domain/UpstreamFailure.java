@@ -1,7 +1,7 @@
 package com.aether.gateway.core.domain;
 
 /**
- * One failed call to an upstream provider, classified (issue #187).
+ * One failed call to an upstream provider, classified.
  * Adapters build every failure through this type, so the same failure
  * has the same status, code and retryability whichever provider it came
  * from and whether the call was a chat completion, a stream or an

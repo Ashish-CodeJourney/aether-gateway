@@ -1,8 +1,8 @@
 package com.aether.gateway.core.port;
 
 /**
- * F9.5: driven port for per-IP rate limiting on unauthenticated
- * requests specifically - the "anonymous" path (no Authorization
+ * Per-IP rate limiting for unauthenticated requests
+ * specifically - the "anonymous" path (no Authorization
  * header, or an unrecognised one) that {@link QuotaPort}'s per-API-key
  * enforcement never sees at all, since it has no key to key state by.
  */

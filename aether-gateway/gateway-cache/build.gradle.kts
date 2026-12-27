@@ -28,3 +28,10 @@ dependencies {
 tasks.named<Test>("integrationTest") {
     inputs.property("benchResultsDir", providers.environmentVariable("AETHER_BENCH_RESULTS_DIR").orElse(""))
 }
+
+tasks.register<JavaExec>("warmModelCache") {
+    description = "Downloads the embedding model and its native library into -PmodelCacheDir."
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    mainClass.set("com.aether.gateway.cache.ModelCacheWarmer")
+    args(providers.gradleProperty("modelCacheDir").getOrElse(""))
+}

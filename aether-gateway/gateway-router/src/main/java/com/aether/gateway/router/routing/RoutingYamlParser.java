@@ -28,7 +28,7 @@ import java.util.OptionalDouble;
 import java.util.Set;
 
 /**
- * F2.3: parses routing.yaml (PRD section 7's shape) into domain types.
+ * Parses routing.yaml into domain types.
  * Pure function over a YAML string, no file I/O, so it is unit-testable
  * without touching disk; {@link RoutingPolicyRepository} owns reading
  * the actual file and calling this.
@@ -37,11 +37,11 @@ public class RoutingYamlParser {
 
     private static final long DEFAULT_CLASSIFIER_TIMEOUT_MS = 500;
     private static final long DEFAULT_CACHE_VERIFY_TIMEOUT_MS = 2000;
-    /** Issue #113: the tool-definition size above which {@code compact_tool_schemas: true} strips schema annotations. */
+    /** The tool-definition size above which {@code compact_tool_schemas: true} strips schema annotations. */
     public static final int DEFAULT_COMPACT_TOOL_SCHEMAS_ABOVE_BYTES = 2048;
     private static final List<String> OPTIMISE_STEPS = List.of("output_cap", "whitespace", "dedupe_system", "compact_tool_schemas");
 
-    /** Issue #115: provider types that authenticate with a single API key a stored credential can supply. */
+    /** Provider types that authenticate with a single API key a stored credential can supply. */
     private static final Set<String> API_KEY_TYPES = Set.of("openai", "openai-compatible", "anthropic", "gemini", "ollama",
             "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere", AzureSettings.TYPE);
 
@@ -68,7 +68,7 @@ public class RoutingYamlParser {
     }
 
     /**
-     * Issue #196: everything this parser refuses is a
+     * Everything this parser refuses is a
      * {@link RoutingConfigurationException}, so a reload answers 400
      * with the reason whichever rule the file broke.
      */
@@ -160,7 +160,7 @@ public class RoutingYamlParser {
                 .withShadow(parseShadow(alias, (Map<String, Object>) routeMap.get("shadow")));
     }
 
-    /** Issue #29: a chain route's optional {@code shadow: {route, percent, daily_budget_usd, judge}}; absent means off. */
+    /** A chain route's optional {@code shadow: {route, percent, daily_budget_usd, judge}}; absent means off. */
     private static Optional<ShadowPolicy> parseShadow(String alias, Map<String, Object> raw) {
         if (raw == null) {
             return Optional.empty();
@@ -176,7 +176,7 @@ public class RoutingYamlParser {
         }
     }
 
-    /** Issue #114: {@code canary: off|flag|block}; YAML reads a bare {@code on}/{@code off} as a boolean, so true means flag. */
+    /** {@code canary: off|flag|block}; YAML reads a bare {@code on}/{@code off} as a boolean, so true means flag. */
     private static CanaryMode parseCanary(String alias, Object raw) {
         return switch (raw) {
             case null -> CanaryMode.OFF;
@@ -191,7 +191,7 @@ public class RoutingYamlParser {
         };
     }
 
-    /** Issue #113: a route's optional {@code optimise:} block; absent, or any step left out, means off. */
+    /** A route's optional {@code optimise:} block; absent, or any step left out, means off. */
     private static OptimisationSettings parseOptimise(String alias, Map<String, Object> raw) {
         if (raw == null) {
             return OptimisationSettings.OFF;
@@ -213,7 +213,7 @@ public class RoutingYamlParser {
                 Boolean.TRUE.equals(raw.get("whitespace")), Boolean.TRUE.equals(raw.get("dedupe_system")), compactAbove);
     }
 
-    /** Issue #28: {@code strategy: tiered} with {@code tiers: {cheap, strong}}, optional {@code mode} and {@code classifier}. */
+    /** {@code strategy: tiered} with {@code tiers: {cheap, strong}}, optional {@code mode} and {@code classifier}. */
     @SuppressWarnings("unchecked")
     private TierPolicy parseTierPolicy(String alias, Map<String, Object> routeMap) {
         Map<String, Object> tiers = (Map<String, Object>) routeMap.get("tiers");
@@ -255,7 +255,7 @@ public class RoutingYamlParser {
         return ModelTierClassifier.unbound(route, Duration.ofMillis(timeoutMs));
     }
 
-    /** Issue #29: {@code strategy: ab} with two or more weighted {@code arms} and optional {@code sticky: key|session}. */
+    /** {@code strategy: ab} with two or more weighted {@code arms} and optional {@code sticky: key|session}. */
     @SuppressWarnings("unchecked")
     private AbPolicy parseAbPolicy(String alias, Map<String, Object> routeMap) {
         List<Map<String, Object>> armsRaw = (List<Map<String, Object>>) routeMap.getOrDefault("arms", List.of());
@@ -286,7 +286,7 @@ public class RoutingYamlParser {
         }
     }
 
-    /** F4.7: routing.yaml's optional per-route {@code cache:} block (PRD section 7's example). Absent means disabled. */
+    /** routing.yaml's optional per-route {@code cache:} block. Absent means disabled. */
     @SuppressWarnings("unchecked")
     private RouteCacheConfig parseCacheConfig(String alias, Map<String, Object> cacheRaw) {
         if (cacheRaw == null) {
@@ -305,7 +305,7 @@ public class RoutingYamlParser {
         return new RouteCacheConfig(enabled, threshold, ttl, semantic, template, verify);
     }
 
-    /** Issue #111: {@code cache.verify: {route, timeoutMs}} names the judge route that confirms semantic near-matches. */
+    /** {@code cache.verify: {route, timeoutMs}} names the judge route that confirms semantic near-matches. */
     private static Optional<RouteCacheConfig.Verify> parseCacheVerify(String alias, Map<String, Object> verifyRaw) {
         if (verifyRaw == null) {
             return Optional.empty();
@@ -349,7 +349,7 @@ public class RoutingYamlParser {
     }
 
     /**
-     * Issue #196: checked against the one table the providers guide is
+     * Checked against the one table the providers guide is
      * printed from. An {@code azure-openai} provider written before
      * {@code resource} and {@code endpoint} existed may still name its
      * address as {@code baseUrl}.

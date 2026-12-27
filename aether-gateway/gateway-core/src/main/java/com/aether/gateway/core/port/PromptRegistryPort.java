@@ -8,12 +8,11 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * F7.1-F7.4: named prompt templates with immutable versions and mutable
- * aliases (e.g. {@code production}/{@code staging}). Rollback (F7.4) is
+ * Named prompt templates with immutable versions and mutable
+ * aliases (e.g. {@code production}/{@code staging}). Rollback is
  * modelled as re-pointing an alias to a prior version - there is no
  * separate "rollback" operation, {@link #setAlias} is both the promote
- * and the rollback path, matching the phase doc's exit criterion
- * ("no gateway restart").
+ * and the rollback path, and it needs no gateway restart.
  */
 public interface PromptRegistryPort {
 

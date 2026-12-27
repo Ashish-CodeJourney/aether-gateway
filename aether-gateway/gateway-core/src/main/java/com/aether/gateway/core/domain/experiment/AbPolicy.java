@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.experiment;
 import java.util.HashSet;
 import java.util.List;
 
-/** Issue #29: an A/B route's arms and its stickiness. */
+/** An A/B route's arms and its stickiness. */
 public record AbPolicy(List<AbArm> arms, AbStickiness stickiness) {
     public AbPolicy {
         arms = List.copyOf(arms);

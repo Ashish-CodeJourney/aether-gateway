@@ -26,8 +26,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 /**
- * Google Application Default Credentials, hand-rolled per ADR-011: the
- * file named by {@code GOOGLE_APPLICATION_CREDENTIALS}, then gcloud's
+ * Google Application Default Credentials, implemented without the Google
+ * auth library: the file named by {@code GOOGLE_APPLICATION_CREDENTIALS}, then gcloud's
  * well-known ADC file, then the GCE/GKE metadata server. Files may hold a
  * service account key, gcloud user credentials, or an external account
  * (workload identity federation) with a file or URL subject token.

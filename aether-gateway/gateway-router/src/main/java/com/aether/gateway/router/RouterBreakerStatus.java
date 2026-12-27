@@ -11,7 +11,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.util.List;
 import java.util.Optional;
 
-/** F3.8: breaker state observability, backing GET /admin/providers/{name}/breaker. */
+/** Breaker state observability, backing GET /admin/providers/{name}/breaker. */
 public class RouterBreakerStatus implements BreakerStatusUseCase {
 
     private final RoutingPolicyRepository routingPolicyRepository;

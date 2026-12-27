@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Issue #30: a small strict JSON reader so the JDK-only core can check json_schema expectations. */
+/** A small strict JSON reader so the JDK-only core can check json_schema expectations. */
 final class MiniJson {
 
     static final Object NULL = new Object() {
