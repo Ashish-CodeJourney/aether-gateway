@@ -83,12 +83,13 @@ public class VertexAdapter implements ProviderAdapter {
         } catch (ProviderStreamException e) {
             return UpstreamFailure.from(e).asProviderError();
         }
+        byte[] requestBody = body(request, false);
         try {
             byte[] responseBody = restClient.post()
                     .uri(settings.modelUri(request.model(), "rawPredict"))
                     .headers(headers -> headers.setBearerAuth(token))
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(body(request, false))
+                    .body(requestBody)
                     .retrieve()
                     .body(byte[].class);
             WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireAnthropicResponse.class);
@@ -113,6 +114,7 @@ public class VertexAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(
                     400, AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), false)));
         }
+        byte[] requestBody = body(request, true);
         Flux<WireAnthropicStreamEvent> events = Mono.fromCallable(this::accessToken)
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(token -> webClient.post()
@@ -120,7 +122,7 @@ public class VertexAdapter implements ProviderAdapter {
                         .headers(headers -> headers.setBearerAuth(token))
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM)
-                        .bodyValue(body(request, true))
+                        .bodyValue(requestBody)
                         .retrieve()
                         .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                         }))
@@ -160,12 +162,13 @@ public class VertexAdapter implements ProviderAdapter {
         } catch (ProviderStreamException e) {
             return UpstreamFailure.from(e).asProviderError();
         }
+        byte[] requestBody = GeminiMessages.mapper().writeValueAsBytes(wireRequest);
         try {
             byte[] responseBody = restClient.post()
                     .uri(settings.modelUri(request.model(), "generateContent"))
                     .headers(headers -> headers.setBearerAuth(token))
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(GeminiMessages.mapper().writeValueAsBytes(wireRequest))
+                    .body(requestBody)
                     .retrieve()
                     .body(byte[].class);
             WireGeminiResponse wire = GeminiMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireGeminiResponse.class);

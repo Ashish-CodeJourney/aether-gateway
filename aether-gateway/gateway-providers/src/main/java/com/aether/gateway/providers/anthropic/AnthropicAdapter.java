@@ -156,10 +156,11 @@ public class AnthropicAdapter implements ProviderAdapter {
         if (unsupportedFormat.isPresent()) {
             return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
         }
+        var wireRequest = AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, false);
         try {
             WireAnthropicResponse wireResponse = restClient.post()
                     .uri("/messages")
-                    .body(AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, false))
+                    .body(wireRequest)
                     .retrieve()
                     .body(WireAnthropicResponse.class);
             return AnthropicMessages.completion(wireResponse);

@@ -93,12 +93,13 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
             return ContentNotSupported.asProviderError(providerName(), refused.get());
         }
         String deployment = settings.deploymentFor(request.model());
+        WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, false), deployment);
         try {
             HttpHeaders auth = authorization();
             WireChatCompletionResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri(uri(deployment, "chat/completions"))
                     .headers(headers -> headers.addAll(auth))
-                    .body(forDeployment(OpenAiWireMapping.toWireRequest(request, false), deployment))
+                    .body(wireRequest)
                     .retrieve()
                     .body(WireChatCompletionResponse.class));
             return UpstreamFailures.completion(OpenAiWireMapping.toDomainResponse(wireResponse));
@@ -116,13 +117,14 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(ContentNotSupported.asStreamError(providerName(), refused.get())));
         }
         String deployment = settings.deploymentFor(request.model());
+        WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment);
         Flux<WireStreamChunkResponse> wireChunks = Flux.defer(() -> {
             HttpHeaders auth = authorization();
             return webClient.post()
                     .uri(uri(deployment, "chat/completions"))
                     .headers(headers -> headers.addAll(auth))
                     .accept(MediaType.TEXT_EVENT_STREAM)
-                    .bodyValue(forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment))
+                    .bodyValue(wireRequest)
                     .retrieve()
                     .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                     })
