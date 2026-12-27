@@ -27,7 +27,7 @@ import java.util.function.Supplier;
 import java.util.stream.StreamSupport;
 
 /**
- * Issue #26: the Gemini API's batch mode. The batch's requests are sent
+ * The Gemini API's batch mode. The batch's requests are sent
  * inline to {@code models/{model}:batchGenerateContent}, each keyed by its
  * {@code custom_id}; results come back inline, or as a responses file for
  * large batches, and are translated back one outcome per line.

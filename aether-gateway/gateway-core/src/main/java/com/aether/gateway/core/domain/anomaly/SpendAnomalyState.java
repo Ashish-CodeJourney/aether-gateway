@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain.anomaly;
 
 import java.time.Instant;
 
-/** Issue #116: a key's anomaly settings and what detection has done to it so far; {@code pausedAt} is null unless paused. */
+/** A key's anomaly settings and what detection has done to it so far; {@code pausedAt} is null unless paused. */
 public record SpendAnomalyState(
         SpendAnomalySettings settings, Instant pausedAt, Instant resumedAt, int alertCount, Instant lastAlertAt) {
 

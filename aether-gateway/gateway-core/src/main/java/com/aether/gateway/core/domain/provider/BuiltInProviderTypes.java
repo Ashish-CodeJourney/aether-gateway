@@ -4,7 +4,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Issue #170: the provider {@code type} names in routing.yaml that the
+ * The provider {@code type} names in routing.yaml that the
  * gateway builds an adapter for itself. Any other name belongs to a
  * registered {@link com.aether.gateway.core.port.ProviderAdapterFactory}.
  */

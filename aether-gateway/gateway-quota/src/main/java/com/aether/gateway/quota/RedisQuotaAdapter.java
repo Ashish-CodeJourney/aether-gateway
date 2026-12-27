@@ -7,14 +7,14 @@ import com.aether.gateway.core.port.QuotaPort;
 import org.springframework.dao.DataAccessException;
 
 /**
- * F5: combines the RPS token bucket, concurrency cap, and monthly budget
+ * Combines the RPS token bucket, concurrency cap, and monthly budget
  * reservation into one {@link QuotaPort}. Each concern's own Lua script
- * is independently atomic (per PRD section 12.2); this class sequences
+ * is independently atomic; this class sequences
  * them (RPS, then concurrency, then budget) and rolls back any earlier
  * acquisition if a later check rejects, so no state is left reserved on
  * a net rejection.
  *
- * <p>ADR-005: if Redis is unavailable, every check fails closed (reject
+ * <p>If Redis is unavailable, every check fails closed (reject
  * the request) rather than allowing it through unmetered.
  */
 public class RedisQuotaAdapter implements QuotaPort {

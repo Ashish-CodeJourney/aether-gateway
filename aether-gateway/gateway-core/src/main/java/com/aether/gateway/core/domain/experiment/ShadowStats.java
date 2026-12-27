@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Issue #29: a shadowed route's totals against its candidate: mirrored calls, candidate errors, candidate and primary
+ * A shadowed route's totals against its candidate: mirrored calls, candidate errors, candidate and primary
  * latency, shadow spend (candidate plus judge), and the judge's scores.
  */
 public record ShadowStats(String route, String candidateRoute, long mirrored, long errors, long totalLatencyMs,

@@ -42,14 +42,13 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * F2 + F3: resolves a route, walks its attempt order (F2.5's weighted
- * members first, then F2.3's strict fallbacks), and for each candidate
- * applies a circuit breaker keyed by (provider, model) (F3.1, not
- * provider alone) plus a bulkhead keyed by provider (F3.4), retrying
- * transient failures with full-jitter backoff up to a cap (F3.3) before
- * failing over to the next chain member (F3.2). A request-level timeout
- * budget is spent across every attempt, including failovers (F3.7).
- * Terminal failures (F3.5) return immediately with no retry or failover.
+ * Resolves a route, walks its attempt order (weighted members first, then
+ * the strict fallbacks), and for each candidate applies a circuit breaker
+ * keyed by (provider, model), not provider alone, plus a bulkhead keyed by
+ * provider, retrying transient failures with full-jitter backoff up to a
+ * cap before failing over to the next chain member. A request-level timeout
+ * budget is spent across every attempt, including failovers. Terminal
+ * failures return immediately with no retry or failover.
  */
 public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase {
 
@@ -81,7 +80,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     /**
-     * {@code nanoClock} is the monotonic clock the timeout budget (F3.7)
+     * {@code nanoClock} is the monotonic clock the timeout budget
      * is measured on: {@code System::nanoTime} in production, a virtual
      * clock in tests that simulate a slow provider without sleeping.
      */
@@ -258,7 +257,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         }
     }
 
-    /** F6.1/request_log: attaches which provider actually served the request and the failover chain so far, once known. */
+    /** Attaches which provider actually served the request and the failover chain so far, once known. */
     private ProviderResponse attributeResponse(ProviderResponse response, String servedByProvider, int triesOnThisProvider,
                                                List<String> attemptedProviders, int upstreamAttempts) {
         List<String> failoverChain = List.copyOf(attemptedProviders);

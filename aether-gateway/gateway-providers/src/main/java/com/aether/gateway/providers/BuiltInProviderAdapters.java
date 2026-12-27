@@ -35,12 +35,12 @@ import org.springframework.web.reactive.function.client.WebClient;
 import java.util.Optional;
 
 /**
- * Issue #170 (ADR-034): the one place that maps a routing.yaml provider
+ * The one place that maps a routing.yaml provider
  * {@code type} to its adapter, shared by the gateway and the Spring Boot
  * starter. Every credential is read through the
  * {@link ProviderAdapterContext} - never from the process environment
  * directly - and is never logged or handed to anything that serialises
- * configuration back out (F9.2).
+ * configuration back out.
  */
 public final class BuiltInProviderAdapters implements ProviderAdapterFactory {
 

@@ -3,7 +3,7 @@ package com.aether.gateway.router.routing;
 import java.util.Collection;
 
 /**
- * Issue #170: a provider in routing.yaml names a {@code type} that no
+ * A provider in routing.yaml names a {@code type} that no
  * {@link com.aether.gateway.core.port.ProviderAdapterFactory} accepts.
  * A rejected configuration, like {@link SsrfProtectionException}: the
  * load or reload is refused and the previous policy keeps serving.

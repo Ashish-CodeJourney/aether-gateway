@@ -1,7 +1,7 @@
 package com.aether.gateway.router.resilience;
 
 /**
- * ADR-004: the Redis-published advisory breaker hint. {@code publishOpen}
+ * The Redis-published advisory breaker hint. {@code publishOpen}
  * is called when a local breaker transitions to OPEN; {@code isHintedOpen}
  * is consulted before treating a CLOSED local breaker as usable, to
  * fast-open based on another replica's observation. Never used to

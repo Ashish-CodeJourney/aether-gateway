@@ -3,7 +3,7 @@ package com.aether.gateway.core.port;
 import java.math.BigDecimal;
 
 /**
- * Issue #109: a customer's spend this UTC month under one key, with
+ * A customer's spend this UTC month under one key, with
  * in-flight reservations, so concurrent requests cannot jointly overrun a
  * customer budget. {@link #reserve} is atomic: it admits the request only if
  * spent + reserved + estimate stays within the limit (and nothing is

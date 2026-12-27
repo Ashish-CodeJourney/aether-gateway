@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Issue #116: per-key spend anomaly detection. Every priced request's
+ * Per-key spend anomaly detection. Every priced request's
  * cost is kept in ten-second buckets for the detection window plus the
  * baseline period. A watched key whose spend over the last window is at
  * least its floor and more than its multiplier times the baseline (the

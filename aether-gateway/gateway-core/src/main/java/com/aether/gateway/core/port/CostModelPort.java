@@ -4,7 +4,7 @@ import com.aether.gateway.core.domain.ModelPricing;
 
 import java.util.Optional;
 
-/** F6.3: driven port for the configurable per-(provider, model) cost model. */
+/** The configurable price of each provider and model; empty when no price is set for the pair. */
 public interface CostModelPort {
     Optional<ModelPricing> pricingFor(String provider, String model);
 }

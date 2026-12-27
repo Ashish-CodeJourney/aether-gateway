@@ -3,7 +3,7 @@ package com.aether.gateway.router.routing;
 import java.util.Map;
 
 /**
- * Issue #117: the public endpoint and conventional API key variable of each
+ * The public endpoint and conventional API key variable of each
  * named OpenAI-compatible provider, so a routing.yaml entry needs only its
  * {@code type}. Explicit {@code baseUrl} and {@code apiKeyEnvVar} still win.
  */

@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Issue #170: everything outside routing.yaml that building a provider
+ * Everything outside routing.yaml that building a provider
  * adapter reaches for - environment variables, the home directory that
  * cloud credential files live under, the clock, the check a token
  * endpoint must pass - plus the API key already resolved for the

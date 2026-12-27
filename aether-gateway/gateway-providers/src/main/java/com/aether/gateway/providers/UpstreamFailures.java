@@ -16,7 +16,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * Issue #187: the one place a failed upstream call is turned into an
+ * The one place a failed upstream call is turned into an
  * {@link UpstreamFailure}, used by every adapter for chat, streaming and
  * embeddings. An adapter wraps its HTTP call and the reading of the
  * answer in one {@code try} and hands whatever was thrown to

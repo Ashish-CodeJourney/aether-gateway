@@ -12,12 +12,12 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
- * Issue #170 (ADR-034): turns a provider in routing.yaml into its
+ * Turns a provider in routing.yaml into its
  * adapter, the same way in the gateway and in the Spring Boot starter.
  * It resolves the provider's API key - from the environment variable it
- * names, or on every call from the stored credential it references
- * (issue #115) - then asks each custom factory in order, and the
- * built-in one last, for the adapter.
+ * names, or on every call from the stored credential it references - then
+ * asks each custom factory in order, and the built-in one last, for the
+ * adapter.
  *
  * <p>A type that no factory accepts is a configuration error: the
  * provider is refused, naming the built-in types, so a typo stops the
@@ -44,7 +44,7 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
         this.blankApiKeysPassThrough = blankApiKeysPassThrough;
     }
 
-    /** The real environment, home directory and clock, with token endpoints held to the same private-address check as base URLs (F9.3). */
+    /** The real environment, home directory and clock, with token endpoints held to the same private-address check as base URLs. */
     public static ProviderAdapterContext systemContext() {
         return ProviderAdapterContext.ofSystem(new ProviderBaseUrlValidator()::validate);
     }

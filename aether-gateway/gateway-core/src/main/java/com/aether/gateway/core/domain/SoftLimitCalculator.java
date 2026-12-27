@@ -1,6 +1,6 @@
 package com.aether.gateway.core.domain;
 
-/** F5.4: soft limit warning threshold, distinct from hard-limit rejection. */
+/** Soft limit warning threshold, distinct from hard-limit rejection. */
 public final class SoftLimitCalculator {
 
     private static final double WARNING_THRESHOLD_FRACTION = 0.10;

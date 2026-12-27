@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/** Issue #29: one A/B arm's totals from the request log, for the console's per-arm comparison. */
+/** One A/B arm's totals from the request log, for the console's per-arm comparison. */
 public record ArmStats(String route, String arm, long requests, long errors, long totalLatencyMs, BigDecimal costUsd) {
 
     public double errorRate() {

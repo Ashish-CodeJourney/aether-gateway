@@ -43,7 +43,7 @@ public class WebhookBudgetAlertNotifier implements BudgetAlertNotifierPort {
                 "budget alert " + alert.id() + " for key " + alert.keyId());
     }
 
-    /** Issue #116: the same targets, retries and backoff for any other alert (spend anomalies). */
+    /** Delivers any other alert (spend anomalies) with the same targets, retries and backoff. */
     boolean deliver(java.util.function.Function<WebhookTarget.Format, String> render, String description) {
         return targets.stream()
                 .map(target -> deliverTo(target, render.apply(target.format()), description))

@@ -7,7 +7,7 @@ import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/** F1.6: derives the model list from the loaded routing policy's route aliases, rather than querying each provider. */
+/** Derives the model list from the loaded routing policy's route aliases, rather than querying each provider. */
 public class RouterModelCatalog implements ModelCatalogUseCase {
 
     private final RoutingPolicyRepository routingPolicyRepository;

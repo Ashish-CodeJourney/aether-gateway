@@ -13,7 +13,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Issue #29: shadow records in Postgres (Flyway V30). */
+/** Shadow records in Postgres (Flyway V30). */
 public class JdbcShadowRecordStore implements ShadowRecordPort {
 
     private static final String COLUMNS = """

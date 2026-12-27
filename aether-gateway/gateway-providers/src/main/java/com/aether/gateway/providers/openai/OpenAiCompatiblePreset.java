@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Issue #117: what one named OpenAI-compatible provider can honour, taken
+ * What one named OpenAI-compatible provider can honour, taken
  * from its public API documentation. Only what those docs explicitly rule
  * out is refused with a 400 before the upstream call; anything they are
  * silent on is sent and left to the provider.

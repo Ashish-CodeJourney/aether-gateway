@@ -21,7 +21,7 @@ public record CloudSettings(
     public static final CloudSettings NONE = new CloudSettings(null, null, null, null, null, null, null);
 
     /**
-     * {@code batchStorageUri} and {@code batchRoleArn} (issue #26) are where
+     * {@code batchStorageUri} and {@code batchRoleArn} are where
      * a Bedrock provider's batch inference keeps its files and the IAM role
      * that runs its jobs; without both it offers no batch API.
      * {@code batchBucket} is the Cloud Storage bucket a Vertex provider's

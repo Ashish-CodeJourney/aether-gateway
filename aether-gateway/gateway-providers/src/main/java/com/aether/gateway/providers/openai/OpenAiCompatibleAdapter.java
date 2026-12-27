@@ -28,16 +28,16 @@ import java.util.List;
 import java.util.concurrent.Flow;
 
 /**
- * F2.2 (Phase 12/M9): the generic OpenAI-compatible {@link ProviderAdapter}
- * - the wire format Groq, and any provider not named explicitly, actually
- * speaks. Structurally identical to {@link com.aether.gateway.providers.mock.MockProviderAdapter}
- * (deliberately: mock-provider was always modelled on this exact shape),
- * with one real addition real providers need and the mock never did: an
- * optional {@code Authorization: Bearer <apiKey>} header (F9.2 - the key
- * is only ever held in memory and attached to outbound requests, never
- * logged). The wire mapping itself, tool calling included, lives in
- * {@link OpenAiWireMapping} and is shared with the mock provider's
- * adapter, since both speak exactly the same public OpenAI wire shape.
+ * The generic OpenAI-compatible {@link ProviderAdapter}, for any provider
+ * that speaks the OpenAI wire format and has no adapter of its own.
+ * Structurally identical to {@link com.aether.gateway.providers.mock.MockProviderAdapter}
+ * (mock-provider is modelled on this exact shape), with one addition that
+ * real providers need and the mock does not: an optional
+ * {@code Authorization: Bearer <apiKey>} header. The key is only ever held
+ * in memory and attached to outbound requests, never logged. The wire
+ * mapping itself, tool calling included, lives in {@link OpenAiWireMapping}
+ * and is shared with the mock provider's adapter, since both speak exactly
+ * the same public OpenAI wire shape.
  */
 public class OpenAiCompatibleAdapter implements ProviderAdapter {
 

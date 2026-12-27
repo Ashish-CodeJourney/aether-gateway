@@ -7,10 +7,10 @@ import java.net.URI;
 import java.net.UnknownHostException;
 
 /**
- * F9.3: rejects a provider base URL whose host resolves to a private or
+ * Rejects a provider base URL whose host resolves to a private or
  * reserved address, before {@link RoutingPolicyRepository} ever commits
- * it into the live routing table - "no request is ever dispatched to
- * that address" per this phase's own Cucumber scenario. DNS resolution
+ * it into the live routing table, so no request is ever dispatched to
+ * that address. DNS resolution
  * (the impure part) lives here, in gateway-router, next to the other
  * config-loading I/O {@link RoutingPolicyRepository} already does
  * directly; the actual private-range classification is the pure
@@ -21,7 +21,7 @@ import java.net.UnknownHostException;
  * A/AAAA records, and an attacker only needs one of them to be internal
  * for SSRF to succeed.
  *
- * <p>Issue #166, ADR-032: an operator can exempt named hosts and address
+ * <p>An operator can exempt named hosts and address
  * ranges with {@link AllowedProviderHosts}. Only provider base URLs get
  * that list; the no-argument validator used for token endpoints, MCP
  * servers and alert webhooks stays as strict as before. Link-local and
