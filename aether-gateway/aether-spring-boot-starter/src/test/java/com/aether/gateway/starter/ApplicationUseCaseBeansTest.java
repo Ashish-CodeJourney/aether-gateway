@@ -160,6 +160,39 @@ class ApplicationUseCaseBeansTest {
         });
     }
 
+    record RecordingChat(ChatCompletionUseCase delegate, List<String> modelsAsked) implements ChatCompletionUseCase {
+
+        @Override
+        public ProviderResponse complete(ChatCompletionRequest request) {
+            modelsAsked.add(request.model());
+            return delegate.complete(request);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class DecoratedRouter {
+
+        @Bean
+        RecordingChat recordingChat(AetherRouter router) {
+            return new RecordingChat(router.chatCompletion(), new CopyOnWriteArrayList<>());
+        }
+    }
+
+    @Test
+    void anApplicationBeanCanDecorateTheStartersRouterInsteadOfReplacingIt() {
+        runner.withUserConfiguration(DecoratedRouter.class).run(context -> {
+            Assistant assistant = context.getBean(Assistant.class);
+            RecordingChat recording = context.getBean(RecordingChat.class);
+
+            assertThat(context).hasNotFailed();
+            assertThat(assistant.chat()).isSameAs(recording);
+            assertThat(context).hasSingleBean(ChatCompletionUseCase.class);
+            assertThat(servedBy(assistant.chat().complete(chat("echo")))).isEqualTo("echo");
+            assertThat(recording.modelsAsked()).containsExactly("echo");
+            assertThat(streamed(assistant.chatStream().stream(chat("echo")))).isNotEmpty();
+        });
+    }
+
     @Test
     void byDefaultEachUseCaseIsExactlyOneBeanAndAllThreeAreInjectableByType() {
         runner.run(context -> {
