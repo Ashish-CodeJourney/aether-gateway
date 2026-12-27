@@ -1,6 +1,7 @@
 package com.aether.gateway.starter;
 
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.credentials.MasterKeyring;
 import com.aether.gateway.core.domain.credentials.ProviderCredentialVault;
@@ -33,6 +34,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.ResourceLoader;
 
 import java.time.Duration;
@@ -91,6 +93,7 @@ public class AetherAutoConfiguration {
     }
 
     @Bean
+    @Lazy
     @ConditionalOnMissingBean
     public RoutingPolicyRepository aetherRoutingPolicyRepository(
             AetherProperties properties, ResourceLoader resourceLoader, ProviderCredentialVault vault,
@@ -105,34 +108,37 @@ public class AetherAutoConfiguration {
                 AllowedProviderHosts.of(properties.security().allowedProviderHosts()));
     }
 
+    // Not a ChatCompletionUseCase, ChatStreamUseCase or EmbeddingUseCase
+    // itself, so an application's own bean of one of those types is the
+    // only candidate for it (#195). Lazy, with the routing repository, so
+    // an application that replaces all three never reads routing.yaml.
     @Bean
-    @ConditionalOnMissingBean
-    public ResilientRouter aetherResilientRouter(
+    @Lazy
+    public AetherRouter aetherRouter(
             AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
             BulkheadRegistry bulkheads, RetryBackoff backoff) {
-        return new ResilientRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER,
-                properties.routing().timeouts().limits(), null);
+        UpstreamTimeouts limits = properties.routing().timeouts().limits();
+        return new AetherRouter(
+                new ResilientRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, limits, null),
+                new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, limits, null));
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public ChatCompletionUseCase aetherChatCompletionUseCase(ResilientRouter router) {
-        return router;
+    public ChatCompletionUseCase aetherChatCompletionUseCase(AetherRouter router) {
+        return router.chatCompletion();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public ChatStreamUseCase aetherChatStreamUseCase(ResilientRouter router) {
-        return router;
+    public ChatStreamUseCase aetherChatStreamUseCase(AetherRouter router) {
+        return router.chatStream();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public EmbeddingUseCase aetherEmbeddingUseCase(
-            AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
-            BulkheadRegistry bulkheads, RetryBackoff backoff) {
-        return new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER,
-                properties.routing().timeouts().limits(), null);
+    public EmbeddingUseCase aetherEmbeddingUseCase(AetherRouter router) {
+        return router.embedding();
     }
 
     @Bean
