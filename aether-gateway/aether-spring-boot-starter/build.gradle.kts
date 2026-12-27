@@ -29,6 +29,9 @@ dependencies {
     testImplementation(libs.assertj.core)
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.mockwebserver)
+    // ApplicationUseCaseBeansTest: the TestKit gateway as an application bean
+    // in place of the starter's router. Test scope only (ADR-035).
+    testImplementation(project(":aether-testkit"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

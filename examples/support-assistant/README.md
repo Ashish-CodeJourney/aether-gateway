@@ -130,7 +130,7 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 ./gradlew test
 ```
 
-37 tests, no network and no key (one class needs DNS and skips itself without it).
+39 tests, no network and no key (one class needs DNS and skips itself without it).
 
 | Test class | How it is wired | What it covers |
 |---|---|---|
@@ -138,13 +138,16 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 | `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream, also when its arguments arrive in fragments; failover before the first piece; a stream that breaks part way; a listener that fails (the provider call is cancelled); a stream that goes silent |
 | `UnscriptedQuestionTest` | a gateway built by hand | a request no rule matches fails with the request and the scripted rules in the message |
 | `SupportApiTest` | `@SpringBootTest` and MockMvc, the starter's own router, a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
+| `SupportApiOnTestGatewayTest` | `@SpringBootTest` and MockMvc, an `AetherTestGateway` bean in place of the starter's router | failover and streaming over HTTP on routes built in the test; `routing.yaml` is not read |
 | `KeylessProfilesTest` | `@SpringBootTest`, nothing replaced | the default and `outage` profiles answer with the echo provider |
 | `ProvidersProfileTest` | starts the `providers` profile for each route | the real-provider routing file loads; no provider is called |
 
-Two things in them are worth copying:
+Three things in them are worth copying:
 
 - **`Assistants.assistantOn(gateway)`**: the assistant depends on the `ChatCompletionUseCase` and `ChatStreamUseCase` ports, and `AetherTestGateway` implements both, so a plain unit test hands it the test gateway and gets the real failover, retries, circuit breakers and timeout budget.
 - **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The starter's circuit breakers live as long as the context, so `SupportApiTest` starts a fresh one for every test (`@DirtiesContext`).
+
+- **An `AetherTestGateway` bean**: declared in a `@TestConfiguration`, it replaces the starter's three use cases with no `@Primary`, because each of the starter's beans backs off for an application bean of its type. Use it when the routes can be built in the test; use `MockProviders` when the test should run on the application's own routing file.
 
 The timeout test uses a four second timeout on purpose. The router's budget for the whole chain is ten seconds, so two attempts on the primary leave time for the fallback; a single thirty second timeout would use the budget up and the fallback would never be tried.
 
@@ -154,7 +157,6 @@ This sample was written from the public guides alone, to find what a new user tr
 
 | Issue | Workaround in the sample |
 |---|---|
-| [#195](https://github.com/Ashish-CodeJourney/aether-gateway/issues/195) An application's own `ChatCompletionUseCase` bean does not replace the starter's router | `MockProviders` replaces the providers instead of the router |
 | [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` failed with a `NullPointerException` at startup | fixed in the release after 1.6.0: `anthropic` and `openai` default to their vendor's endpoint, and a type that needs a `baseUrl` says so by name. The providers in `routing-providers.yaml` keep theirs |
 | [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` takes no `${...}` placeholders | one routing file per profile, one route per starting provider |
 | [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable is silent at startup and ends the chain with a 401 | documented above |
