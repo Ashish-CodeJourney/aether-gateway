@@ -68,7 +68,7 @@ public class RoutingYamlParser {
     }
 
     /**
-     * Issue #196: everything this parser refuses is a
+     * Everything this parser refuses is a
      * {@link RoutingConfigurationException}, so a reload answers 400
      * with the reason whichever rule the file broke.
      */
@@ -349,7 +349,7 @@ public class RoutingYamlParser {
     }
 
     /**
-     * Issue #196: checked against the one table the providers guide is
+     * Checked against the one table the providers guide is
      * printed from. An {@code azure-openai} provider written before
      * {@code resource} and {@code endpoint} existed may still name its
      * address as {@code baseUrl}.
