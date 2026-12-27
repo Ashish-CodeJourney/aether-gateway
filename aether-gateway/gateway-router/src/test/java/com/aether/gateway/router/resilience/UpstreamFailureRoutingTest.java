@@ -292,8 +292,47 @@ class UpstreamFailureRoutingTest {
         assertTheFallbackWasNeverTriedAndThePrimaryIsNotBlamed(chain);
     }
 
+    private static final Reported TIMED_OUT = new Reported(504, "provider_timeout", true);
+
+    static Stream<Reported> failuresAnotherProviderMayNotHaveOtherThanATimeout() {
+        return failuresAnotherProviderMayNotHave().filter(failure -> !failure.equals(TIMED_OUT));
+    }
+
+    /** Issue #193: a chain whose last provider did not answer in time ends as a timeout, not as "no healthy provider". */
+    @org.junit.jupiter.api.Test
+    void whenTheLastProviderTimedOutTheCallerGetsProviderTimeoutOnAllThreeCalls() {
+        Chain chat = Chain.of(Provider.failing("primary", Reported.status(503)), Provider.failing("fallback", TIMED_OUT));
+        Chain stream = Chain.of(Provider.failing("primary", Reported.status(503)), Provider.failing("fallback", TIMED_OUT));
+        Chain embeddings = Chain.of(Provider.failing("primary", Reported.status(503)), Provider.failing("fallback", TIMED_OUT));
+
+        assertThat(chat.chat()).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.httpStatus()).isEqualTo(504);
+            assertThat(error.errorCode()).isEqualTo("provider_timeout");
+            assertThat(error.failoverChain()).containsExactly("primary", "fallback");
+        });
+        assertThat(stream.stream()).isInstanceOfSatisfying(ProviderStreamException.class, error -> {
+            assertThat(error.httpStatus()).isEqualTo(504);
+            assertThat(error.errorCode()).isEqualTo("provider_timeout");
+        });
+        assertThat(embeddings.embed()).isInstanceOfSatisfying(EmbeddingOutcome.Failure.class, failed -> {
+            assertThat(failed.error().httpStatus()).isEqualTo(504);
+            assertThat(failed.error().errorCode()).isEqualTo("provider_timeout");
+            assertThat(failed.error().failoverChain()).containsExactly("primary", "fallback");
+        });
+    }
+
+    @org.junit.jupiter.api.Test
+    void whenAProviderTimedOutButTheLastOneFailedAnotherWayTheCallerGetsNoHealthyProvider() {
+        Chain chat = Chain.of(Provider.failing("primary", TIMED_OUT), Provider.failing("fallback", Reported.status(503)));
+
+        assertThat(chat.chat()).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.httpStatus()).isEqualTo(502);
+            assertThat(error.errorCode()).isEqualTo("no_healthy_provider");
+        });
+    }
+
     @ParameterizedTest
-    @MethodSource("failuresAnotherProviderMayNotHave")
+    @MethodSource("failuresAnotherProviderMayNotHaveOtherThanATimeout")
     void whenEveryProviderFailsTheCallerGetsNoHealthyProviderOnAllThreeCalls(Reported failure) {
         Chain chat = Chain.of(Provider.failing("primary", failure), Provider.failing("fallback", failure));
         Chain stream = Chain.of(Provider.failing("primary", failure), Provider.failing("fallback", failure));

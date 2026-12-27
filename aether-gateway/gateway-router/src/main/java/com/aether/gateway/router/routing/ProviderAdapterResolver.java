@@ -17,7 +17,9 @@ import java.util.stream.Stream;
  * It resolves the provider's API key - from the environment variable it
  * names, or on every call from the stored credential it references
  * (issue #115) - then asks each custom factory in order, and the
- * built-in one last, for the adapter.
+ * built-in one last, for the adapter. Every factory is handed the
+ * limits resolved for the provider (issue #193): the context's, with the
+ * provider's own {@code timeouts:} block applied.
  *
  * <p>A type that no factory accepts is a configuration error: the
  * provider is refused, naming the built-in types, so a typo stops the
@@ -71,7 +73,8 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
 
     /** The provider's adapter calling upstream with {@code apiKey} instead of the provider's own key. */
     public ProviderAdapter withApiKey(ProviderConfig provider, String apiKey) {
-        ProviderAdapterContext forThisProvider = context.withApiKey(apiKey);
+        ProviderAdapterContext forThisProvider = context.withApiKey(apiKey)
+                .withTimeouts(provider.timeouts().connection(context.timeouts()));
         return factories.stream()
                 .map(factory -> factory.create(provider, forThisProvider))
                 .flatMap(Optional::stream)

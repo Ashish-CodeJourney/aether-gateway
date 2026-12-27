@@ -2,6 +2,7 @@ package com.aether.gateway.router.routing;
 
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.RoutingReloadUseCase;
 
@@ -123,5 +124,11 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
 
     public Map<String, RouteConfig> allRoutes() {
         return config.get().routes();
+    }
+
+    @Override
+    public TimeoutOverrides timeoutsFor(String providerName) {
+        ProviderConfig provider = config.get().providers().get(providerName);
+        return provider == null ? TimeoutOverrides.NONE : provider.timeouts().own();
     }
 }

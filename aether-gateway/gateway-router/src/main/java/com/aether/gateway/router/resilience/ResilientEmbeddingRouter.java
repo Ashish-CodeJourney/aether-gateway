@@ -9,6 +9,8 @@ import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.RouteResolver;
 import com.aether.gateway.core.domain.TimeoutBudget;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.router.routing.RoutingSource;
@@ -24,8 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
-import java.util.function.Supplier;
 
 /**
  * The embeddings counterpart of {@link ResilientRouter}: same route
@@ -40,6 +42,10 @@ import java.util.function.Supplier;
  * member supports embeddings at all the caller gets a 400 naming the
  * route, since retrying can never help. {@code attemptCount} counts every
  * provider call made across the whole chain.
+ *
+ * <p>Issue #193: every call is bounded by the {@code response} limit and
+ * by what is left of the request's budget, exactly as a chat call that
+ * is not streamed is in {@link ResilientRouter}.
  */
 public class ResilientEmbeddingRouter implements EmbeddingUseCase {
 
@@ -48,12 +54,41 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     private final BulkheadRegistry bulkheadRegistry;
     private final RetryBackoff retryBackoff;
     private final int maxRetriesPerProvider;
-    private final Duration totalTimeoutBudget;
+    private final RequestLimits limits;
     private final BreakerHintGateway breakerHintGateway;
+    private final UpstreamCalls calls;
     private final LongSupplier nanoClock;
     private final RouteResolver routeResolver = new RouteResolver();
     private final Random random = new Random();
 
+    /** The global limits, which a provider or a route may replace for itself; every call is cut when its limit passes. */
+    public ResilientEmbeddingRouter(
+            RoutingSource routingSource,
+            CircuitBreakerRegistry breakerRegistry,
+            BulkheadRegistry bulkheadRegistry,
+            RetryBackoff retryBackoff,
+            int maxRetriesPerProvider,
+            UpstreamTimeouts limits,
+            BreakerHintGateway breakerHintGateway) {
+        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, limits, limits.request(),
+                breakerHintGateway, UpstreamCalls.cutOnTime());
+    }
+
+    /** As above on a clock that is not the wall clock: calls run on the caller's thread and are judged when they return. */
+    public ResilientEmbeddingRouter(
+            RoutingSource routingSource,
+            CircuitBreakerRegistry breakerRegistry,
+            BulkheadRegistry bulkheadRegistry,
+            RetryBackoff retryBackoff,
+            int maxRetriesPerProvider,
+            UpstreamTimeouts limits,
+            BreakerHintGateway breakerHintGateway,
+            LongSupplier nanoClock) {
+        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, limits, limits.request(),
+                breakerHintGateway, UpstreamCalls.judgedOn(nanoClock));
+    }
+
+    /** The default limits with {@code totalTimeoutBudget} as the time a whole request has. */
     public ResilientEmbeddingRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -62,11 +97,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             int maxRetriesPerProvider,
             Duration totalTimeoutBudget,
             BreakerHintGateway breakerHintGateway) {
-        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, totalTimeoutBudget,
-                breakerHintGateway, System::nanoTime);
+        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, UpstreamTimeouts.DEFAULTS,
+                totalTimeoutBudget, breakerHintGateway, UpstreamCalls.cutOnTime());
     }
 
-    /** {@code nanoClock}: the monotonic clock the timeout budget is measured on, as in {@link ResilientRouter}. */
+    /** {@code nanoClock}: the clock the limits are measured on, as in {@link ResilientRouter}. */
     public ResilientEmbeddingRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -76,20 +111,36 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             Duration totalTimeoutBudget,
             BreakerHintGateway breakerHintGateway,
             LongSupplier nanoClock) {
+        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, UpstreamTimeouts.DEFAULTS,
+                totalTimeoutBudget, breakerHintGateway, UpstreamCalls.judgedOn(nanoClock));
+    }
+
+    private ResilientEmbeddingRouter(
+            RoutingSource routingSource,
+            CircuitBreakerRegistry breakerRegistry,
+            BulkheadRegistry bulkheadRegistry,
+            RetryBackoff retryBackoff,
+            int maxRetriesPerProvider,
+            UpstreamTimeouts limits,
+            Duration requestBudget,
+            BreakerHintGateway breakerHintGateway,
+            UpstreamCalls calls) {
         this.routingSource = routingSource;
         this.breakerRegistry = breakerRegistry;
         this.bulkheadRegistry = bulkheadRegistry;
         this.retryBackoff = retryBackoff;
         this.maxRetriesPerProvider = maxRetriesPerProvider;
-        this.totalTimeoutBudget = totalTimeoutBudget;
+        this.limits = new RequestLimits(limits, requestBudget, routingSource);
         this.breakerHintGateway = breakerHintGateway;
-        this.nanoClock = nanoClock;
+        this.calls = calls;
+        this.nanoClock = calls.nanoClock();
     }
 
     private static final class Attempts {
         private final List<String> providers = new ArrayList<>();
-        private int calls;
+        private final AtomicInteger calls = new AtomicInteger();
         private boolean anySupported;
+        private ProviderResponse.ProviderError lastCallTimedOut;
     }
 
     @Override
@@ -99,7 +150,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             return failure("unknown_route", "No route configured for model " + request.model(), 400, List.of(), 0);
         }
 
-        TimeoutBudget budget = new TimeoutBudget(totalTimeoutBudget);
+        TimeoutBudget budget = new TimeoutBudget(limits.requestBudgetOf(route.get()));
         Attempts attempts = new Attempts();
         for (ChainMember member : routeResolver.resolveAttemptOrder(route.get(), random)) {
             if (budget.isExhausted()) {
@@ -110,7 +161,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 continue;
             }
             attempts.providers.add(member.provider());
-            Optional<EmbeddingOutcome> outcome = attemptMember(request.withModel(member.model()), member, adapter.get(), budget, attempts);
+            Optional<EmbeddingOutcome> outcome = attemptMember(request.withModel(member.model()), route.get(), member, adapter.get(), budget, attempts);
             if (outcome.isPresent()) {
                 return outcome.get();
             }
@@ -119,36 +170,38 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         if (!attempts.anySupported && !attempts.providers.isEmpty()) {
             return failure(EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED,
                     "Route " + request.model() + " has no provider that supports embeddings (attempted: " + attempts.providers + ")",
-                    400, attempts.providers, attempts.calls);
+                    400, attempts.providers, attempts.calls.get());
         }
-        return failure("no_healthy_provider",
-                "All providers unavailable for model " + request.model() + " (attempted: " + attempts.providers + ")",
-                502, attempts.providers, attempts.calls);
+        return new EmbeddingOutcome.Failure(limits.chainExhausted(request.model(), attempts.providers, attempts.calls.get(), route.get(), budget,
+                Optional.ofNullable(attempts.lastCallTimedOut)));
     }
 
     /** Empty means "this member is exhausted or cannot serve embeddings; move on to the next one". */
     private Optional<EmbeddingOutcome> attemptMember(
-            EmbeddingRequest downstreamRequest, ChainMember member, ProviderAdapter adapter, TimeoutBudget budget, Attempts attempts) {
+            EmbeddingRequest downstreamRequest, RouteConfig route, ChainMember member, ProviderAdapter adapter,
+            TimeoutBudget budget, Attempts attempts) {
+        Duration responseLimit = limits.of(route, member).response();
         CircuitBreaker breaker = breakerFor(member);
         Bulkhead bulkhead = bulkheadRegistry.bulkhead(member.provider());
         int retries = 0;
         while (!budget.isExhausted()) {
             long start = nanoClock.getAsLong();
+            AttemptLimit limit = AttemptLimit.of(UpstreamLimit.RESPONSE, responseLimit, budget, limits.requestBudgetOf(route));
             EmbeddingOutcome outcome;
+            boolean cutAtItsLimit = false;
             try {
-                // Retryable failures are thrown inside the decorated call
-                // purely so the breaker counts them, as in ResilientRouter.
-                Supplier<EmbeddingOutcome> decorated = Bulkhead.decorateSupplier(bulkhead, () -> breaker.executeSupplier(() -> {
-                    attempts.calls++;
-                    EmbeddingOutcome result = adapter.embed(downstreamRequest);
-                    if (result instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
-                        throw new ProviderCallFailedException(failure.error());
-                    }
-                    return result;
-                }));
-                outcome = decorated.get();
-            } catch (ProviderCallFailedException e) {
-                outcome = new EmbeddingOutcome.Failure(e.error);
+                // Retryable failures are handed to the breaker as
+                // exceptions purely so it counts them, as in ResilientRouter.
+                outcome = calls.call(() -> {
+                    attempts.calls.incrementAndGet();
+                    return adapter.embed(downstreamRequest);
+                }, bulkhead, breaker, limit.duration(), ResilientEmbeddingRouter::blamedOnTheProvider);
+            } catch (UpstreamCalls.TimedOut e) {
+                outcome = new EmbeddingOutcome.Failure(limit.timedOut(member.provider()));
+                cutAtItsLimit = true;
+            } catch (UpstreamCalls.Cancelled e) {
+                return Optional.of(failure("request_cancelled", "The request was cancelled while waiting for provider " + member.provider(),
+                        499, List.copyOf(attempts.providers), attempts.calls.get()));
             } catch (CallNotPermittedException e) {
                 budget.spend(elapsedSince(start));
                 publishIfOpen(breaker, member);
@@ -157,13 +210,14 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 budget.spend(elapsedSince(start));
                 return Optional.empty();
             }
-            budget.spend(elapsedSince(start));
+            budget.spend(cutAtItsLimit ? limit.duration() : elapsedSince(start));
 
             if (outcome instanceof EmbeddingOutcome.Failure failure && failure.isUnsupported()) {
                 return Optional.empty();
             }
             attempts.anySupported = true;
             if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
+                attempts.lastCallTimedOut = RequestLimits.timeoutIn(failure.error()).orElse(null);
                 retries++;
                 if (retries > maxRetriesPerProvider || budget.isExhausted()) {
                     publishIfOpen(breaker, member);
@@ -177,14 +231,20 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         return Optional.empty();
     }
 
+    private static Optional<Throwable> blamedOnTheProvider(EmbeddingOutcome outcome) {
+        return outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())
+                ? Optional.of(new ProviderCallFailedException(failure.error()))
+                : Optional.empty();
+    }
+
     private EmbeddingOutcome attribute(EmbeddingOutcome outcome, ChainMember member, Attempts attempts) {
         List<String> chain = List.copyOf(attempts.providers);
         return switch (outcome) {
             case EmbeddingOutcome.Success success ->
-                    new EmbeddingOutcome.Success(success.response(), member.provider(), member.model(), attempts.calls, chain);
+                    new EmbeddingOutcome.Success(success.response(), member.provider(), member.model(), attempts.calls.get(), chain);
             case EmbeddingOutcome.Failure failure -> {
                 ProviderResponse.ProviderError error = failure.error();
-                yield failure(error.errorCode(), error.message(), error.httpStatus(), chain, attempts.calls);
+                yield failure(error.errorCode(), error.message(), error.httpStatus(), chain, attempts.calls.get());
             }
         };
     }

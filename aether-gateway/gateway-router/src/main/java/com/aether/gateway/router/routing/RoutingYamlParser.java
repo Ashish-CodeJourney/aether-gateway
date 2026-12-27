@@ -87,7 +87,8 @@ public class RoutingYamlParser {
             String baseUrl = AzureSettings.TYPE.equals(type)
                     ? AzureSettings.baseUrl(entry.getKey(), providerMap)
                     : (String) providerMap.getOrDefault("baseUrl", defaultBaseUrl(type, cloud.region()));
-            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, azure));
+            providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, azure,
+                    ProviderTimeouts.of(TimeoutsYaml.ofProvider(entry.getKey(), providerMap.get("timeouts")))));
         }
 
         Map<String, RouteConfig> routes = new LinkedHashMap<>();
@@ -97,8 +98,14 @@ public class RoutingYamlParser {
             String strategy = (String) routeMap.getOrDefault("strategy", "chain");
             switch (strategy) {
                 case "chain" -> routes.put(alias, parseChainRoute(alias, routeMap));
-                case "tiered" -> routes.put(alias, RouteConfig.tiered(alias, parseTierPolicy(alias, routeMap)));
-                case "ab" -> routes.put(alias, RouteConfig.ab(alias, parseAbPolicy(alias, routeMap)));
+                case "tiered" -> {
+                    TimeoutsYaml.refuseOnARouteWithoutAChain(alias, routeMap.get("timeouts"));
+                    routes.put(alias, RouteConfig.tiered(alias, parseTierPolicy(alias, routeMap)));
+                }
+                case "ab" -> {
+                    TimeoutsYaml.refuseOnARouteWithoutAChain(alias, routeMap.get("timeouts"));
+                    routes.put(alias, RouteConfig.ab(alias, parseAbPolicy(alias, routeMap)));
+                }
                 default -> throw new IllegalArgumentException(
                         "Route '" + alias + "' has unknown strategy '" + strategy + "' (expected 'chain', 'tiered' or 'ab')");
             }
@@ -119,6 +126,12 @@ public class RoutingYamlParser {
             policy.judgeRoute().ifPresent(judge -> requireChainRoute(routes, route.alias(), judge));
         }));
 
+        providers.replaceAll((name, provider) -> provider.withTimeouts(
+                provider.timeouts().servingRoutes(routes.values().stream()
+                        .filter(route -> route.chain().stream().anyMatch(member -> name.equals(member.provider())))
+                        .map(RouteConfig::timeouts)
+                        .toList())));
+
         return new LoadedRoutingConfig(providers, routes);
     }
 
@@ -135,7 +148,8 @@ public class RoutingYamlParser {
         return new RouteConfig(alias, chain, cacheConfig)
                 .withOptimise(parseOptimise(alias, (Map<String, Object>) routeMap.get("optimise")))
                 .withCanary(parseCanary(alias, routeMap.get("canary")))
-                .withShadow(parseShadow(alias, (Map<String, Object>) routeMap.get("shadow")));
+                .withShadow(parseShadow(alias, (Map<String, Object>) routeMap.get("shadow")))
+                .withTimeouts(TimeoutsYaml.ofRoute(alias, routeMap.get("timeouts")));
     }
 
     /** Issue #29: a chain route's optional {@code shadow: {route, percent, daily_budget_usd, judge}}; absent means off. */
