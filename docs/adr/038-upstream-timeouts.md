@@ -155,6 +155,11 @@ What was missing was anything that produced it.
 - A blocking adapter call no longer runs on the caller's thread in the
   gateway and the starter. A custom adapter that reads a thread-local
   set by the caller will not find it. No built-in adapter does.
+- On Java 21 to 23 a virtual thread that blocks inside a `synchronized`
+  block pins its carrier thread. The built-in adapters do not, but a
+  custom adapter that does (through an older HTTP or database client)
+  holds a carrier for as long as its call hangs. Java 24 and later, and
+  so the gateway image, are not affected.
 - A custom adapter's `invokeStreaming` must return its publisher
   promptly and do its I/O on subscription. The router bounds the stream,
   not the call that creates it.
