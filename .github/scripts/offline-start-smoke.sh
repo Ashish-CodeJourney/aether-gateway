@@ -4,7 +4,9 @@
 # Part 1 starts the gateway with Postgres, Redis and a mock provider on a
 # Docker network that has no route out (--internal) and checks that it
 # becomes healthy, reports its embedding model ready, answers a paraphrase
-# from the semantic cache, and never loaded DJL's PyTorch library.
+# from the semantic cache, and never loaded DJL's PyTorch library. A volume
+# is mounted at /onnx-cache, as deployments written for releases up to
+# 1.6.0 do: it must not hide the model the image carries.
 #
 # Part 2 starts a second gateway whose model directory is empty, the
 # stand-in for a model that cannot be fetched: it must start anyway, stay
@@ -28,12 +30,14 @@ REDIS="$PREFIX-redis"
 MOCK="$PREFIX-mock"
 GATEWAY="$PREFIX-gateway"
 DEGRADED="$PREFIX-degraded"
+VOLUME="$PREFIX-onnx-cache"
 ADMIN_KEY="offline-smoke-admin-key"
 MODEL_DIR="/opt/aether/embedding-model"
 WORK="$(mktemp -d)"
 
 cleanup() {
   docker rm -f "$GATEWAY" "$DEGRADED" "$MOCK" "$REDIS" "$POSTGRES" > /dev/null 2>&1 || true
+  docker volume rm "$VOLUME" > /dev/null 2>&1 || true
   docker network rm "$NETWORK" > /dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -135,7 +139,7 @@ for _ in $(seq 1 60); do
 done
 
 echo "== Part 1: start with no route to the internet =="
-start_gateway "$GATEWAY"
+start_gateway "$GATEWAY" -v "$VOLUME:/onnx-cache"
 
 if docker exec "$GATEWAY" wget -q -T 5 -t 1 -O /dev/null https://raw.githubusercontent.com/ > /dev/null 2>&1; then
   fail "the container can reach the internet, so this run proves nothing"
