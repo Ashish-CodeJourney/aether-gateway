@@ -10,6 +10,7 @@ import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.testkit.StreamResult;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -81,6 +82,25 @@ class CassetteRedactionTest {
                 .isInstanceOf(CassetteMismatchError.class)
                 .hasMessageContaining("recorded: \"I am [EMAIL_1]. Can I get a refund?\"")
                 .hasMessageContaining("received: \"I am [EMAIL_1]. Can I get a refund now?\"");
+    }
+
+    @Test
+    void aCustomMatcherComparesTheReceivedRequestAsARecordingWouldHoldIt() {
+        CassetteStore store = CassetteStore.inMemory();
+        ChatCompletionRequest fromAlice = Recorded.ask("I am alice@example.com. Can I get a refund?");
+        try (CassetteSession session = recording(store, Redaction.defaults())) {
+            session.chat("primary", fromAlice, () -> Recorded.answer("Refund approved."));
+        }
+        List<String> seen = new ArrayList<>();
+        CassetteSession replay = CassetteSession.builder().store(store).name(NAME)
+                .matching(MatchRules.defaults().using((recorded, received) -> {
+                    seen.add(received.messages().get(0).content());
+                    return recorded.messages().equals(received.messages());
+                }))
+                .open();
+
+        assertThat(replay.chat("primary", fromAlice, neverLive())).isEqualTo(Recorded.answer("Refund approved."));
+        assertThat(seen).containsExactly("I am [EMAIL_1]. Can I get a refund?");
     }
 
     @Test

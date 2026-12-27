@@ -69,7 +69,9 @@ public final class MatchRules {
      * Replaces the field comparison for chat and stream requests with
      * this test of {@code (recorded, received)}. The operation must still
      * be the same, and identical requests are still answered in recorded
-     * order. Embedding requests keep the field comparison.
+     * order. Both requests are as a cassette holds them: masked, and
+     * without the fields a cassette does not store. Embedding requests
+     * keep the field comparison.
      */
     public MatchRules using(BiPredicate<ChatCompletionRequest, ChatCompletionRequest> sameRequest) {
         return new MatchRules(ignored, provider, Objects.requireNonNull(sameRequest, "sameRequest"));

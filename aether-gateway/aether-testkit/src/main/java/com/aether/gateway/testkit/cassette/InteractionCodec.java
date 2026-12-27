@@ -378,6 +378,10 @@ final class InteractionCodec {
         return Json.compact(value);
     }
 
+    static ChatCompletionRequest chatRequest(Map<String, Object> request, boolean stream) {
+        return chatRequest(Fields.of(request, "request"), stream);
+    }
+
     private static ChatCompletionRequest chatRequest(Fields fields, boolean stream) {
         return inObject(fields, request -> {
             String model = request.string("model");

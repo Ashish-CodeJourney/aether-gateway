@@ -236,10 +236,12 @@ public final class CassetteSession implements AutoCloseable {
     }
 
     private synchronized RecordedInteraction answerFor(Operation operation, String provider, Map<String, Object> request, ChatCompletionRequest chat) {
-        Map<String, Object> received = rules.view(redaction.masked(request));
+        Map<String, Object> masked = redaction.masked(request);
+        Map<String, Object> received = rules.view(masked);
+        ChatCompletionRequest maskedChat = chat == null ? null : InteractionCodec.chatRequest(masked, chat.stream());
         List<Candidate> candidates = recordings.stream()
                 .filter(held -> held.interaction.operation() == operation)
-                .map(held -> candidate(held, provider, received, chat))
+                .map(held -> candidate(held, provider, received, maskedChat))
                 .toList();
         List<Candidate> matches = candidates.stream().filter(Candidate::accepted).toList();
         Optional<Candidate> next = matches.stream().filter(match -> !match.recording().used).findFirst();
