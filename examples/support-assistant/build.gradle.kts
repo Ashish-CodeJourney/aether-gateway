@@ -13,10 +13,11 @@ java {
     }
 }
 
-val aetherVersion: String by project
+val aetherVersion = providers.gradleProperty("aetherVersion").get()
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("io.github.ashish-codejourney:aether-spring-boot-starter:$aetherVersion")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
