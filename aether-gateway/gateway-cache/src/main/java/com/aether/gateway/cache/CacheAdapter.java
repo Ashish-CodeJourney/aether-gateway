@@ -30,7 +30,7 @@ import java.util.TreeSet;
  * the provider," never an error response. This is the deliberate
  * opposite of {@code RedisQuotaAdapter}'s fail-closed contract.
  *
- * <p>ADR-040: the embedding model may not be there (it is still being
+ * <p>The embedding model may not be there (it is still being
  * fetched, or was turned off). A semantic route then caches exactly as
  * an exact-only route does, without waiting for the model: entries are
  * stored without an embedding and only an identical request hits.
