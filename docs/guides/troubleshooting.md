@@ -85,6 +85,10 @@ These codes describe a provider that did not give a usable answer. All are retri
 | `502 provider_invalid_response` | A `200` with an empty body, a body that is not the provider's JSON (often a proxy's HTML error page), or a stream chunk that cannot be parsed. Check that `baseUrl` points at the API and not at a login page or load balancer |
 | `502 provider_connection_lost` | The connection dropped while the response or stream was being read, typically an idle timeout on a proxy between the gateway and the provider |
 
+Since 1.6.0: `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` are new. Up to 1.6.0 a timeout and a malformed body were both `502 provider_unreachable`, and a stream lost part-way was a `provider_error` with status `200`. A dashboard or alert keyed on `provider_unreachable` needs the three new codes added to see the same failures. In the same release `408` and every `5xx` started failing over for every provider, and embeddings started failing over on connection failures; the [routing guide](routing.md#since-160) has the full list.
+
+The gateway's own HTTP clients have no connect or read timeout yet, so a provider that accepts a request and never answers holds the call instead of producing `provider_timeout` ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)).
+
 ## Provider authentication failures
 
 | Response | Cause |

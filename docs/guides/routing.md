@@ -30,7 +30,22 @@ A stream follows the table until its first chunk. After that the client already 
 
 When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
 
-Changed in the release after 1.6.0: before it, each adapter had its own list. OpenAI-compatible providers, Ollama, Azure OpenAI, Gemini and Vertex (Gemini) returned a `500`, `502` or `529` to the client on a non-streamed call instead of failing over, no provider failed over on `408`, and embeddings did not fail over on a connection failure.
+### Since 1.6.0
+
+Up to 1.6.0 each provider adapter had its own list. If you are upgrading:
+
+- **More failures fail over.** `500`, `502`, `529` and every other `5xx` from OpenAI-compatible providers and their presets, Ollama, Azure OpenAI, Gemini and Vertex (publisher: google) used to be returned to the client on a non-streamed chat or embeddings call; they now fail over, as they already did for Anthropic, Bedrock and Vertex (publisher: anthropic). `408` now fails over for every provider.
+- **A timeout has its own code.** A provider that does not answer in time is recorded as `504 provider_timeout`; it used to be `502 provider_unreachable`.
+- **Two new codes.** `502 provider_invalid_response` replaces what was a `502 provider_unreachable` (malformed body) or an unhandled exception (empty body, malformed stream chunk). `502 provider_connection_lost` replaces the `provider_error` with status `200` that a stream lost part-way used to report.
+- **Embeddings fail over on connection failures and timeouts.** They used to fail over on `429`, `503` and `504` only.
+
+A dashboard or alert keyed on `provider_unreachable` now counts only providers that could not be reached. Add `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` to keep the coverage it had.
+
+### Known limits
+
+- The gateway's own HTTP clients have no connect or read timeout, so a provider that accepts a request and never answers holds the call instead of failing over with `provider_timeout` ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)).
+- An error object sent inside a `200` stream is recognised for Anthropic and Bedrock only; a stream that ends cleanly without its final chunk counts as success; a response blocked by a provider's content filter is reported as `provider_invalid_response` and fails over; a non-standard terminal `4xx` is not passed through cleanly ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
+- A provider's `Retry-After` is not carried or honoured: retries use the gateway's own backoff ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)).
 
 ## Cost-aware tiered routing
 
