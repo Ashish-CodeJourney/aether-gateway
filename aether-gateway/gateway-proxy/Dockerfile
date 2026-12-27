@@ -1,21 +1,32 @@
 # syntax=docker/dockerfile:1
-# Requires BuildKit (the default builder in current Docker): the build
-# stage keeps the Gradle home in a cache mount, so repeat builds reuse
-# downloaded dependencies instead of fetching them from Maven Central.
+# Dependencies and plugins are resolved in the `deps` stage, a layer that
+# only the Gradle build files invalidate. It is part of the image layer
+# cache, so CI's exported cache (type=gha) carries it between runs; a
+# cache mount would start empty on every hosted runner. The build itself
+# then runs --offline.
 # Build context is the repository root (see docker-compose.yml), so both
 # aether-gateway/ and db/ (Flyway's source of truth, copied onto the
 # classpath at build time, see gateway-proxy/build.gradle.kts) are
 # visible.
 
-FROM eclipse-temurin:25-jdk-alpine AS build
-WORKDIR /workspace
-COPY db ./db
-COPY aether-gateway ./aether-gateway
+FROM eclipse-temurin:25-jdk-alpine AS manifests
 WORKDIR /workspace/aether-gateway
+COPY aether-gateway ./
+RUN find . -name '*.gradle.kts' -o -name gradle.properties -o -name gradlew -o -path './gradle/*' -type f > /tmp/files \
+    && mkdir /manifests && tar -cf - -T /tmp/files | tar -xf - -C /manifests
+
+FROM eclipse-temurin:25-jdk-alpine AS deps
+WORKDIR /workspace/aether-gateway
+COPY --from=manifests /manifests ./
+RUN ./gradle/retry-transport.sh ./gradlew -I gradle/resolve-dependencies.gradle resolveDependencies --no-daemon
+
+FROM deps AS build
+COPY db /workspace/db
+COPY aether-gateway ./
 # Release builds pass RELEASE_VERSION (the tag name, e.g. v1.4.1; a leading v is stripped) so `aether --version`
 # reports it; left empty, the CLI reports the Gradle dev default.
 ARG RELEASE_VERSION=
-RUN --mount=type=cache,target=/root/.gradle ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --no-daemon -x test -PreleaseVersion="${RELEASE_VERSION#v}"
+RUN ./gradlew :gateway-proxy:bootJar :gateway-cli:fatJar --offline --no-daemon -x test -PreleaseVersion="${RELEASE_VERSION#v}"
 
 # Phase 08 (M5) fix: `extract --layers` on Spring Boot 4.1 produces an
 # empty spring-boot-loader/ directory (a real, reproduced upstream
@@ -54,7 +65,8 @@ FROM eclipse-temurin:25-jre AS base
 # yet - upgrading at build time pulls patched versions in without
 # waiting for a new base image tag (same fix as mock-provider's
 # Dockerfile, apt's equivalent of apk upgrade).
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends wget \
+RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 upgrade -y \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends wget \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r aether && useradd -r -g aether aether
 # docker-compose.yml mounts a named volume at /onnx-cache for the ONNX

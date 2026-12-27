@@ -1,14 +1,22 @@
 # syntax=docker/dockerfile:1
-# Requires BuildKit (the default builder in current Docker): the build
-# stage keeps the Gradle home in a cache mount, so repeat builds reuse
-# downloaded dependencies instead of fetching them from Maven Central.
+# Dependencies and plugins are resolved in the `deps` stage, a layer the
+# exported CI layer cache keeps; see gateway-proxy/Dockerfile.
 # Build context is the repository root (see docker-compose.yml).
 
-FROM eclipse-temurin:25-jdk-alpine AS build
-WORKDIR /workspace
-COPY aether-gateway ./aether-gateway
+FROM eclipse-temurin:25-jdk-alpine AS manifests
 WORKDIR /workspace/aether-gateway
-RUN --mount=type=cache,target=/root/.gradle ./gradlew :mock-provider:bootJar --no-daemon -x test
+COPY aether-gateway ./
+RUN find . -name '*.gradle.kts' -o -name gradle.properties -o -name gradlew -o -path './gradle/*' -type f > /tmp/files \
+    && mkdir /manifests && tar -cf - -T /tmp/files | tar -xf - -C /manifests
+
+FROM eclipse-temurin:25-jdk-alpine AS deps
+WORKDIR /workspace/aether-gateway
+COPY --from=manifests /manifests ./
+RUN ./gradle/retry-transport.sh ./gradlew -I gradle/resolve-dependencies.gradle :mock-provider:resolveDependencies --no-daemon
+
+FROM deps AS build
+COPY aether-gateway ./
+RUN ./gradlew :mock-provider:bootJar --offline --no-daemon -x test
 
 # Phase 08 (M5) fix: see gateway-proxy/Dockerfile's comment - `extract
 # --layers` produces an empty spring-boot-loader/ directory on Spring

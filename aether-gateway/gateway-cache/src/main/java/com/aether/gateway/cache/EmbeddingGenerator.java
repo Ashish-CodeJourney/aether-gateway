@@ -13,7 +13,8 @@ import org.springframework.ai.transformers.TransformersEmbeddingModel;
  * exactly; a one-time download happens on first use (or at startup, via
  * {@link #warmUp()}), after which {@link TransformersEmbeddingModel}'s
  * own {@code resourceCacheDirectory} makes every subsequent call fully
- * offline. This satisfies F4.3's "no network hop, no API cost" per
+ * offline. The download itself is retried, see
+ * {@link RetryingModelResource}. This satisfies F4.3's "no network hop, no API cost" per
  * embedding call; it does not claim the process never touches the
  * network at all during its lifetime.
  */
@@ -22,9 +23,17 @@ public class EmbeddingGenerator {
     private final TransformersEmbeddingModel model;
 
     public EmbeddingGenerator(String resourceCacheDirectory) {
+        this(resourceCacheDirectory,
+                TransformersEmbeddingModel.DEFAULT_ONNX_MODEL_URI,
+                TransformersEmbeddingModel.DEFAULT_ONNX_TOKENIZER_URI);
+    }
+
+    EmbeddingGenerator(String resourceCacheDirectory, String modelUri, String tokenizerUri) {
         this.model = new TransformersEmbeddingModel();
         this.model.setResourceCacheDirectory(resourceCacheDirectory);
         try {
+            this.model.setModelResource(new RetryingModelResource(modelUri));
+            this.model.setTokenizerResource(new RetryingModelResource(tokenizerUri));
             this.model.afterPropertiesSet();
         } catch (Exception e) {
             throw new IllegalStateException("Failed to initialize the embedding model", e);
