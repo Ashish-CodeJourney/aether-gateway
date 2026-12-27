@@ -93,6 +93,11 @@ and a Spring test slice come later and are designed for, not built.
     with an adapter is recorded as a `ProviderInteraction` (request,
     response or chunks, error, latency) independent of how the mock
     produced it, so #175 can serialise and replay the same type.
+    *Superseded by [ADR-036](036-testkit-cassettes.md) decision 2:*
+    cassettes use a sibling type, `RecordedInteraction`, because
+    `ProviderInteraction` carries a `Throwable`, a per-run id and the
+    `simulated` flag, which do not belong in a file. The call log itself
+    is unchanged.
 
 ## Consequences
 
