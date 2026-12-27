@@ -22,6 +22,7 @@ import reactor.adapter.JdkFlowAdapter;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.MonoSink;
 import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
@@ -105,47 +106,73 @@ final class CancellableJdkConnector implements ClientHttpConnector {
      * that was settled another way reports nothing more.
      */
     private Mono<ClientHttpResponse> exchange(HttpRequest request) {
-        return Mono.create(sink -> {
-            long startedNanos = System.nanoTime();
-            AtomicBoolean settled = new AtomicBoolean();
-            AtomicReference<Body> received = new AtomicReference<>();
-            CompletableFuture<HttpResponse<Flow.Publisher<List<ByteBuffer>>>> sent =
-                    client.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher());
-            Disposable limit = Schedulers.parallel().schedule(() -> {
-                if (settled.compareAndSet(false, true)) {
-                    sent.cancel(true);
-                    sink.error(new TimeoutException("no response within " + firstChunk));
-                }
-            }, firstChunk.toNanos(), TimeUnit.NANOSECONDS);
-            sink.onCancel(() -> {
-                limit.dispose();
-                if (settled.compareAndSet(false, true)) {
-                    sent.cancel(true);
-                    return;
-                }
-                Body handedOn = received.get();
-                if (handedOn != null) {
-                    handedOn.giveUp();
-                }
-            });
-            sent.whenComplete((response, failure) -> {
-                if (response != null) {
-                    Body body = new Body(response.body(), leftOf(firstChunk, startedNanos));
-                    received.set(body);
-                    if (settled.compareAndSet(false, true)) {
-                        limit.dispose();
-                        sink.success(response(response, body));
-                    } else {
-                        body.giveUp();
-                    }
-                    return;
-                }
-                if (settled.compareAndSet(false, true)) {
-                    limit.dispose();
-                    sink.error(failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure);
-                }
-            });
+        return Mono.defer(() -> {
+            Handover handover = new Handover();
+            return Mono.<ClientHttpResponse>create(sink -> send(request, sink, handover)).doOnCancel(handover::callerGone);
         });
+    }
+
+    private void send(HttpRequest request, MonoSink<ClientHttpResponse> sink, Handover handover) {
+        long startedNanos = System.nanoTime();
+        AtomicBoolean settled = new AtomicBoolean();
+        CompletableFuture<HttpResponse<Flow.Publisher<List<ByteBuffer>>>> sent =
+                client.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher());
+        Disposable limit = Schedulers.parallel().schedule(() -> {
+            if (settled.compareAndSet(false, true)) {
+                sent.cancel(true);
+                sink.error(new TimeoutException("no response within " + firstChunk));
+            }
+        }, firstChunk.toNanos(), TimeUnit.NANOSECONDS);
+        sink.onCancel(() -> {
+            limit.dispose();
+            if (settled.compareAndSet(false, true)) {
+                sent.cancel(true);
+            }
+        });
+        sent.whenComplete((response, failure) -> {
+            if (response != null) {
+                Body body = new Body(response.body(), leftOf(firstChunk, startedNanos));
+                if (handover.offer(body) && settled.compareAndSet(false, true)) {
+                    limit.dispose();
+                    sink.success(response(response, body));
+                } else {
+                    body.giveUp();
+                }
+                return;
+            }
+            if (settled.compareAndSet(false, true)) {
+                limit.dispose();
+                sink.error(failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure);
+            }
+        });
+    }
+
+    /**
+     * Where a response and a caller going away meet. A sink ignores a
+     * cancel from the moment it starts to hand its value on, and an
+     * operator after it that was cancelled drops that value, so neither
+     * would close the connection. This hears of every cancel, whatever
+     * the sink is doing. Each side leaves its mark before it looks for
+     * the other's, so at least one of them sees both and gives the body
+     * up; a body that is already being read is left to its reader.
+     */
+    private static final class Handover {
+        private final AtomicBoolean gone = new AtomicBoolean();
+        private final AtomicReference<Body> received = new AtomicReference<>();
+
+        /** False when the caller has gone and the body is not to be handed on. */
+        boolean offer(Body body) {
+            received.set(body);
+            return !gone.get();
+        }
+
+        void callerGone() {
+            gone.set(true);
+            Body body = received.get();
+            if (body != null) {
+                body.giveUp();
+            }
+        }
     }
 
     private static Duration leftOf(Duration limit, long startedNanos) {
