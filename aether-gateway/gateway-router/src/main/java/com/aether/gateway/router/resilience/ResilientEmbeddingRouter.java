@@ -52,8 +52,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     private final RoutingSource routingSource;
     private final CircuitBreakerRegistry breakerRegistry;
     private final BulkheadRegistry bulkheadRegistry;
-    private final RetryBackoff retryBackoff;
-    private final int maxRetriesPerProvider;
+    private final Retries retries;
     private final RequestLimits limits;
     private final BreakerHintGateway breakerHintGateway;
     private final UpstreamCalls calls;
@@ -74,7 +73,19 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 breakerHintGateway, UpstreamCalls.cutOnTime());
     }
 
-    /** As above on a clock that is not the wall clock: calls run on the caller's thread and are judged when they return. */
+    /**
+     * The global limits, judged on {@code nanoClock}.
+     *
+     * <p><b>This constructor does not cut calls.</b> It is for a clock
+     * that is not the wall clock, such as a test's virtual one, on which
+     * nothing can wait. Time is read from {@code nanoClock}; every call
+     * to a provider runs on the caller's thread and is never
+     * interrupted; when it returns, a call that took longer than its
+     * limit on that clock is counted as a {@code provider_timeout} and
+     * its answer is thrown away. A provider that really hangs therefore
+     * hangs the caller. To have calls cut, use the constructor without a
+     * clock, also when the clock would be {@code System::nanoTime}.
+     */
     public ResilientEmbeddingRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -88,7 +99,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 breakerHintGateway, UpstreamCalls.judgedOn(nanoClock));
     }
 
-    /** The default limits with {@code totalTimeoutBudget} as the time a whole request has. */
+    /**
+     * The default limits with {@code totalTimeoutBudget} as the time a
+     * whole request has. Every call is cut when its limit passes, which
+     * calls made through this constructor were not before 1.7.
+     */
     public ResilientEmbeddingRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -101,7 +116,30 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 totalTimeoutBudget, breakerHintGateway, UpstreamCalls.cutOnTime());
     }
 
-    /** {@code nanoClock}: the clock the limits are measured on, as in {@link ResilientRouter}. */
+    /**
+     * The default limits with {@code totalTimeoutBudget} as the time a
+     * whole request has, judged on {@code nanoClock}.
+     *
+     * <p><b>This constructor does not cut calls.</b> It is for a clock
+     * that is not the wall clock, such as a test's virtual one, on which
+     * nothing can wait. Time is read from {@code nanoClock}; every call
+     * to a provider runs on the caller's thread and is never
+     * interrupted; when it returns, a call that took longer than its
+     * limit on that clock is counted as a {@code provider_timeout} and
+     * its answer is thrown away. A provider that really hangs therefore
+     * hangs the caller. To have calls cut, use the constructor without a
+     * clock, also when the clock would be {@code System::nanoTime}.
+     *
+     * <p>Before 1.7 this constructor only chose the clock the request's
+     * time was read from, and no call had a limit. Since 1.7 the default
+     * limits are judged as described, and a request that runs out of
+     * time ends as {@code 504 provider_timeout}.
+     *
+     * @deprecated pass the limits themselves: use the constructor that
+     *     takes an {@link UpstreamTimeouts} and a clock, which does the
+     *     same with limits of your choosing.
+     */
+    @Deprecated(since = "1.7")
     public ResilientEmbeddingRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -128,8 +166,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         this.routingSource = routingSource;
         this.breakerRegistry = breakerRegistry;
         this.bulkheadRegistry = bulkheadRegistry;
-        this.retryBackoff = retryBackoff;
-        this.maxRetriesPerProvider = maxRetriesPerProvider;
+        this.retries = new Retries(retryBackoff, maxRetriesPerProvider, random);
         this.limits = new RequestLimits(limits, requestBudget, routingSource);
         this.breakerHintGateway = breakerHintGateway;
         this.calls = calls;
@@ -183,7 +220,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         Duration responseLimit = limits.of(route, member).response();
         CircuitBreaker breaker = breakerFor(member);
         Bulkhead bulkhead = bulkheadRegistry.bulkhead(member.provider());
-        int retries = 0;
+        int failures = 0;
         while (!budget.isExhausted()) {
             long start = nanoClock.getAsLong();
             AttemptLimit limit = AttemptLimit.of(UpstreamLimit.RESPONSE, responseLimit, budget, limits.requestBudgetOf(route));
@@ -200,8 +237,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 outcome = new EmbeddingOutcome.Failure(limit.timedOut(member.provider()));
                 cutAtItsLimit = true;
             } catch (UpstreamCalls.Cancelled e) {
-                return Optional.of(failure("request_cancelled", "The request was cancelled while waiting for provider " + member.provider(),
-                        499, List.copyOf(attempts.providers), attempts.calls.get()));
+                return Optional.of(cancelledWhileCalling(member, attempts));
             } catch (CallNotPermittedException e) {
                 budget.spend(elapsedSince(start));
                 publishIfOpen(breaker, member);
@@ -218,17 +254,28 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             attempts.anySupported = true;
             if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                 attempts.lastCallTimedOut = RequestLimits.timeoutIn(failure.error()).orElse(null);
-                retries++;
-                if (retries > maxRetriesPerProvider || budget.isExhausted()) {
+                failures++;
+                Optional<Duration> wait = retries.waitBeforeAnotherTry(failures, FailureClassifier.retriesOnTheSameProvider(failure.error()), budget);
+                if (wait.isEmpty()) {
                     publishIfOpen(breaker, member);
                     return Optional.empty();
                 }
-                sleepUninterruptibly(retryBackoff.delayMillis(retries, random));
+                try {
+                    calls.waitBeforeARetry(wait.get());
+                } catch (UpstreamCalls.Cancelled e) {
+                    return Optional.of(cancelledWhileCalling(member, attempts));
+                }
                 continue;
             }
             return Optional.of(attribute(outcome, member, attempts));
         }
         return Optional.empty();
+    }
+
+    /** What a caller that has stopped waiting would be told; it ends the walk without another provider being tried. */
+    private static EmbeddingOutcome.Failure cancelledWhileCalling(ChainMember member, Attempts attempts) {
+        return failure("request_cancelled", "The request was cancelled while waiting for provider " + member.provider(),
+                499, List.copyOf(attempts.providers), attempts.calls.get());
     }
 
     private static Optional<Throwable> blamedOnTheProvider(EmbeddingOutcome outcome) {
@@ -276,13 +323,5 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
 
     private Duration elapsedSince(long startNanos) {
         return Duration.ofNanos(nanoClock.getAsLong() - startNanos);
-    }
-
-    private static void sleepUninterruptibly(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

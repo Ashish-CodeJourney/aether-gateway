@@ -1,15 +1,18 @@
 package com.aether.gateway.router.resilience;
 
+import com.aether.gateway.core.domain.timeout.SilenceLimit;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.core.exception.AcquirePermissionCancelledException;
+import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -19,7 +22,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * Issue #193 (ADR-038): makes one call to a provider under the
+ * Makes one call to a provider under the
  * provider's bulkhead and circuit breaker and under a limit in time,
  * whatever the adapter does. It is the router's own guard: the built-in
  * adapters also bound their HTTP calls, but an adapter from a custom
@@ -38,8 +41,9 @@ import java.util.function.Supplier;
  * when the upstream call has really ended, not when the caller stopped
  * waiting: an adapter that ignores the interrupt keeps its slot, so the
  * bulkhead goes on saying how many calls are truly in flight. A stream
- * is bounded with timers on its first chunk and on the gap between
- * chunks, and cutting it cancels the upstream subscription.
+ * is bounded on its first chunk and on the gap between chunks by a
+ * {@link SilenceLimit}, which counts only time in which the reader was
+ * waiting for a chunk; cutting it cancels the upstream subscription.
  *
  * <p>{@link #judgedOn(LongSupplier)} is for a clock that is not the
  * wall clock, such as the TestKit's virtual one. Nothing can wait on
@@ -93,11 +97,18 @@ final class UpstreamCalls {
      * @throws io.github.resilience4j.bulkhead.BulkheadFullException when the provider has no free slot
      * @throws CallNotPermittedException when the provider's circuit is open
      * @throws TimedOut when the call took longer than {@code limit}
-     * @throws Cancelled when the caller was interrupted while waiting
+     * @throws Cancelled when the caller was interrupted, before the call or while waiting for it
      */
     <T> T call(Supplier<T> upstream, Bulkhead bulkhead, CircuitBreaker breaker, Duration limit,
                Function<T, Optional<Throwable>> blamedOnProvider) {
-        bulkhead.acquirePermission();
+        if (Thread.currentThread().isInterrupted()) {
+            throw new Cancelled();
+        }
+        try {
+            bulkhead.acquirePermission();
+        } catch (AcquirePermissionCancelledException interruptedWhileWaitingForASlot) {
+            throw new Cancelled();
+        }
         try {
             breaker.acquirePermission();
         } catch (CallNotPermittedException circuitOpen) {
@@ -170,6 +181,20 @@ final class UpstreamCalls {
         }
     }
 
+    /**
+     * Waits before a retry.
+     *
+     * @throws Cancelled when the caller is interrupted before or during the wait; it stays interrupted
+     */
+    void waitBeforeARetry(Duration wait) {
+        try {
+            Thread.sleep(wait);
+        } catch (InterruptedException callerGone) {
+            Thread.currentThread().interrupt();
+            throw new Cancelled();
+        }
+    }
+
     private static RuntimeException rethrown(Throwable cause) {
         if (cause instanceof Error error) {
             throw error;
@@ -182,24 +207,24 @@ final class UpstreamCalls {
      * chunk does not come within {@code firstChunk} of
      * {@code startedNanos} and with {@code idleTimeout} if any later
      * chunk is more than {@code idle} after the one before it. Ending it
-     * cancels the upstream subscription.
+     * cancels the upstream subscription. When time is cut on the wall
+     * clock, only the time in which the reader was waiting for a chunk
+     * counts, so a reader that is slow, or has stopped reading, is not
+     * taken for a provider that has gone silent.
      */
-    <T> Flux<T> bounded(Flux<T> stream, long startedNanos, Duration firstChunk, Duration idle,
+    <T> Flux<T> bounded(Flow.Publisher<T> stream, long startedNanos, Duration firstChunk, Duration idle,
                         Supplier<? extends Throwable> firstChunkTimeout, Supplier<? extends Throwable> idleTimeout) {
         return cutsOnTime
                 ? cutOnTime(stream, startedNanos, firstChunk, idle, firstChunkTimeout, idleTimeout)
-                : judgedAtEachChunk(stream, startedNanos, firstChunk, idle, firstChunkTimeout, idleTimeout);
+                : judgedAtEachChunk(JdkFlowAdapter.flowPublisherToFlux(stream), startedNanos, firstChunk, idle, firstChunkTimeout, idleTimeout);
     }
 
-    private <T> Flux<T> cutOnTime(Flux<T> stream, long startedNanos, Duration firstChunk, Duration idle,
+    private <T> Flux<T> cutOnTime(Flow.Publisher<T> stream, long startedNanos, Duration firstChunk, Duration idle,
                                   Supplier<? extends Throwable> firstChunkTimeout, Supplier<? extends Throwable> idleTimeout) {
         return Flux.defer(() -> {
-            AtomicLong chunks = new AtomicLong();
             Duration leftForTheFirst = firstChunk.minusNanos(Math.max(0, nanoClock.getAsLong() - startedNanos));
-            return stream
-                    .doOnNext(chunk -> chunks.incrementAndGet())
-                    .timeout(Mono.delay(leftForTheFirst.isNegative() ? Duration.ZERO : leftForTheFirst), chunk -> Mono.delay(idle),
-                            Flux.defer(() -> Flux.error(chunks.get() == 0 ? firstChunkTimeout.get() : idleTimeout.get())));
+            return JdkFlowAdapter.flowPublisherToFlux(SilenceLimit.on(stream,
+                    leftForTheFirst.isNegative() ? Duration.ZERO : leftForTheFirst, idle, firstChunkTimeout, idleTimeout));
         });
     }
 

@@ -66,8 +66,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     private final RoutingSource routingSource;
     private final CircuitBreakerRegistry breakerRegistry;
     private final BulkheadRegistry bulkheadRegistry;
-    private final RetryBackoff retryBackoff;
-    private final int maxRetriesPerProvider;
+    private final Retries retries;
     private final RequestLimits limits;
     private final BreakerHintGateway breakerHintGateway;
     private final UpstreamCalls calls;
@@ -94,11 +93,18 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     /**
-     * As above, on a clock that is not the wall clock: time is read from
-     * {@code nanoClock}, calls run on the caller's thread, and an
-     * attempt that took longer than its limit on that clock is a timeout
-     * once it returns. For tests that simulate slow providers without
-     * sleeping, such as the TestKit's.
+     * The global limits, judged on {@code nanoClock}. For tests that
+     * simulate slow providers without sleeping, such as the TestKit's.
+     *
+     * <p><b>This constructor does not cut calls.</b> It is for a clock
+     * that is not the wall clock, such as a test's virtual one, on which
+     * nothing can wait. Time is read from {@code nanoClock}; every call
+     * to a provider runs on the caller's thread and is never
+     * interrupted; when it returns, a call that took longer than its
+     * limit on that clock is counted as a {@code provider_timeout} and
+     * its answer is thrown away. A provider that really hangs therefore
+     * hangs the caller. To have calls cut, use the constructor without a
+     * clock, also when the clock would be {@code System::nanoTime}.
      */
     public ResilientRouter(
             RoutingSource routingSource,
@@ -113,7 +119,11 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 breakerHintGateway, UpstreamCalls.judgedOn(nanoClock));
     }
 
-    /** The default limits with {@code totalTimeoutBudget} as the time a whole request has. */
+    /**
+     * The default limits with {@code totalTimeoutBudget} as the time a
+     * whole request has. Every attempt is cut when its limit passes,
+     * which attempts made through this constructor were not before 1.7.
+     */
     public ResilientRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -128,10 +138,28 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
     /**
      * The default limits with {@code totalTimeoutBudget} as the time a
-     * whole request has, on {@code nanoClock}: {@code System::nanoTime}
-     * or a virtual clock in tests that simulate a slow provider without
-     * sleeping. Calls run on the caller's thread, as described above.
+     * whole request has, judged on {@code nanoClock}.
+     *
+     * <p><b>This constructor does not cut calls.</b> It is for a clock
+     * that is not the wall clock, such as a test's virtual one, on which
+     * nothing can wait. Time is read from {@code nanoClock}; every call
+     * to a provider runs on the caller's thread and is never
+     * interrupted; when it returns, a call that took longer than its
+     * limit on that clock is counted as a {@code provider_timeout} and
+     * its answer is thrown away. A provider that really hangs therefore
+     * hangs the caller. To have calls cut, use the constructor without a
+     * clock, also when the clock would be {@code System::nanoTime}.
+     *
+     * <p>Before 1.7 this constructor only chose the clock the request's
+     * time was read from, and no attempt had a limit. Since 1.7 the
+     * default limits are judged as described, and a request that runs
+     * out of time ends as {@code 504 provider_timeout}.
+     *
+     * @deprecated pass the limits themselves: use the constructor that
+     *     takes an {@link UpstreamTimeouts} and a clock, which does the
+     *     same with limits of your choosing.
      */
+    @Deprecated(since = "1.7")
     public ResilientRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,
@@ -158,8 +186,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         this.routingSource = routingSource;
         this.breakerRegistry = breakerRegistry;
         this.bulkheadRegistry = bulkheadRegistry;
-        this.retryBackoff = retryBackoff;
-        this.maxRetriesPerProvider = maxRetriesPerProvider;
+        this.retries = new Retries(retryBackoff, maxRetriesPerProvider, random);
         this.limits = new RequestLimits(limits, requestBudget, routingSource);
         this.breakerHintGateway = breakerHintGateway;
         this.calls = calls;
@@ -270,15 +297,19 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             if (response instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                 context.lastCallTimedOut().set(RequestLimits.timeoutIn(error).orElse(null));
                 attempt++;
-                boolean memberExhausted = attempt > maxRetriesPerProvider || budget.isExhausted();
-                inFlight.ended(memberExhausted ? context.movedOn(error.errorCode(), budget.isExhausted()) : AttemptOutcome.failedOver(error.errorCode()));
-                if (memberExhausted) {
+                Optional<Duration> wait = retries.waitBeforeAnotherTry(attempt, FailureClassifier.retriesOnTheSameProvider(error), budget);
+                inFlight.ended(wait.isEmpty() ? context.movedOn(error.errorCode(), budget.isExhausted()) : AttemptOutcome.failedOver(error.errorCode()));
+                if (wait.isEmpty()) {
                     if (breaker.getState() == CircuitBreaker.State.OPEN) {
                         breakerJustOpened(member);
                     }
                     return null;
                 }
-                sleepUninterruptibly(retryBackoff.delayMillis(attempt, random));
+                try {
+                    calls.waitBeforeARetry(wait.get());
+                } catch (UpstreamCalls.Cancelled e) {
+                    return attributeResponse(cancelledWhileCalling(member), member.provider(), attempt, attemptedProviders);
+                }
                 continue;
             }
 
@@ -362,6 +393,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
         AtomicReference<StreamAttribution> attribution = new AtomicReference<>();
+        if (Thread.currentThread().isInterrupted()) {
+            return new RoutedStream(JdkFlowAdapter.publisherToFlowPublisher(cancelledBeforeAnyProvider(attribution)), attribution);
+        }
         RouteConfig route = routingSource.routeFor(request.model()).orElse(null);
         Flux<ProviderResponse.StreamChunk> chunks = route == null
                 ? unknownRouteStream(request.model(), attribution)
@@ -373,6 +407,13 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         ProviderResponse.ProviderError error = unknownRoute(model);
         attribution.set(new StreamAttribution(null, error.attemptCount(), error.failoverChain()));
         return Flux.error(new ProviderStreamException(error.httpStatus(), error.errorCode(), error.message(), false));
+    }
+
+    /** A caller that has stopped waiting before the walk began: no provider is called and nothing is held against one. */
+    private static Flux<ProviderResponse.StreamChunk> cancelledBeforeAnyProvider(AtomicReference<StreamAttribution> attribution) {
+        attribution.set(new StreamAttribution(null, 0, List.of()));
+        return Flux.error(new ProviderStreamException(499, "request_cancelled",
+                "The request was cancelled before a provider was called", false));
     }
 
     private record RoutedStream(
@@ -464,7 +505,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             // The limits sit directly on the provider's stream: cutting
             // it there cancels the upstream call, and what follows sees
             // a timeout as it sees any other failure of the provider.
-            return calls.bounded(JdkFlowAdapter.flowPublisherToFlux(upstream), streamAttempt.startNanos(),
+            return calls.bounded(upstream, streamAttempt.startNanos(),
                             firstChunk.duration(), betweenChunks.duration(),
                             () -> streamAttempt.cutBeforeItsFirstChunk(firstChunk.streamTimedOut(member.provider())),
                             () -> betweenChunks.streamTimedOut(member.provider()))
@@ -522,17 +563,18 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             lastCallTimedOut.set(AttemptLimit.ERROR_CODE.equals(providerFailure.errorCode())
                     ? new ProviderResponse.ProviderError(providerFailure.errorCode(), providerFailure.getMessage(), providerFailure.httpStatus(), true)
                     : null);
-            boolean memberExhausted = attemptNumber > maxRetriesPerProvider || budget.isExhausted();
-            streamAttempt.ended(memberExhausted
+            Optional<Duration> wait = retries.waitBeforeAnotherTry(
+                    attemptNumber, FailureClassifier.retriesOnTheSameProvider(providerFailure), budget);
+            streamAttempt.ended(wait.isEmpty()
                     ? contextFor(index).movedOn(providerFailure.errorCode(), budget.isExhausted())
                     : AttemptOutcome.failedOver(providerFailure.errorCode()));
-            if (memberExhausted) {
+            if (wait.isEmpty()) {
                 if (breaker.getState() == CircuitBreaker.State.OPEN) {
                     breakerJustOpened(member);
                 }
                 return Flux.defer(() -> fromMember(index + 1));
             }
-            return Mono.delay(Duration.ofMillis(retryBackoff.delayMillis(attemptNumber, random)))
+            return Mono.delay(wait.get())
                     .thenMany(Flux.defer(() -> attempt(index, member, adapter, breaker, attemptNumber + 1)));
         }
 
@@ -683,13 +725,5 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
     private Duration elapsedSince(long startNanos) {
         return Duration.ofNanos(nanoClock.getAsLong() - startNanos);
-    }
-
-    private void sleepUninterruptibly(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

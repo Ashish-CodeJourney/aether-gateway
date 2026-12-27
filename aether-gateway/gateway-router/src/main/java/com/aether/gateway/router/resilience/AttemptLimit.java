@@ -49,22 +49,25 @@ record AttemptLimit(Duration duration, UpstreamLimit name, Duration requestTotal
         };
     }
 
-    /** A duration as routing.yaml writes one: {@code 400ms}, {@code 30s}, {@code 1m30s}, {@code 1h}. */
+    /**
+     * A duration as routing.yaml reads one, so the value in a message can
+     * be copied into the file: one number and the largest unit that
+     * states it exactly, such as {@code 400ms}, {@code 30s}, {@code 90s}
+     * or {@code 1h}. Anything finer than a millisecond is left off.
+     */
     static String text(Duration duration) {
         if (duration.isZero()) {
             return "0s";
         }
-        StringBuilder text = new StringBuilder();
-        append(text, duration.toHours(), "h");
-        append(text, duration.toMinutesPart(), "m");
-        append(text, duration.toSecondsPart(), "s");
-        append(text, duration.toMillisPart(), "ms");
-        return text.isEmpty() ? duration.toString() : text.toString();
-    }
-
-    private static void append(StringBuilder text, long amount, String unit) {
-        if (amount > 0) {
-            text.append(amount).append(unit);
+        long millis = duration.toMillis();
+        if (millis == 0 || millis % 1000 != 0) {
+            return millis + "ms";
         }
+        long seconds = millis / 1000;
+        if (seconds % 60 != 0) {
+            return seconds + "s";
+        }
+        long minutes = seconds / 60;
+        return minutes % 60 != 0 ? minutes + "m" : minutes / 60 + "h";
     }
 }

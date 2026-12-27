@@ -235,7 +235,7 @@ class RoutingYamlTimeoutsTest {
                   - alias: deep
                     chain:
                       - { provider: openai, model: o3 }
-                    timeouts: { response: 10m, firstChunk: 5m, request: 20m }
+                    timeouts: { response: 10m, firstChunk: 8m, request: 20m }
                   - alias: local
                     chain:
                       - { provider: ollama, model: llama3.2 }
@@ -244,8 +244,8 @@ class RoutingYamlTimeoutsTest {
         ProviderTimeouts openai = config.providers().get("openai").timeouts();
         assertThat(openai.own()).isEqualTo(TimeoutOverrides.of(Map.of(UpstreamLimit.RESPONSE, Duration.ofSeconds(30))));
         assertThat(openai.connection(UpstreamTimeouts.DEFAULTS).response()).isEqualTo(Duration.ofMinutes(10));
-        assertThat(openai.connection(UpstreamTimeouts.DEFAULTS).firstChunk()).isEqualTo(Duration.ofMinutes(5));
-        assertThat(openai.connection(UpstreamTimeouts.DEFAULTS).streamIdle()).isEqualTo(Duration.ofMinutes(1));
+        assertThat(openai.connection(UpstreamTimeouts.DEFAULTS).firstChunk()).isEqualTo(Duration.ofMinutes(8));
+        assertThat(openai.connection(UpstreamTimeouts.DEFAULTS).streamIdle()).isEqualTo(Duration.ofMinutes(2));
         assertThat(openai.connection(UpstreamTimeouts.DEFAULTS).connect()).isEqualTo(Duration.ofSeconds(5));
         assertThat(config.providers().get("ollama").timeouts().connection(UpstreamTimeouts.DEFAULTS)).isEqualTo(UpstreamTimeouts.DEFAULTS);
     }
