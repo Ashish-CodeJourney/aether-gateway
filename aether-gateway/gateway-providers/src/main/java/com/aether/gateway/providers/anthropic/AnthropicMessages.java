@@ -1,5 +1,8 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.FailureClassifier;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
@@ -42,8 +45,22 @@ public final class AnthropicMessages {
         return MAPPER;
     }
 
+    /** @deprecated every provider follows {@link FailureClassifier#isRetryable(int)}; kept for callers of the old per-provider rule. */
+    @Deprecated
     public static boolean isRetryable(int status) {
-        return status == 429 || status == 529 || (status >= 500 && status < 600);
+        return FailureClassifier.isRetryable(status);
+    }
+
+    /**
+     * The completion a Messages response carries. A body with no
+     * {@code content} array is not a Messages response, whatever its
+     * status said.
+     */
+    public static ProviderResponse.Completion completion(WireAnthropicResponse wire) {
+        if (UpstreamFailures.requireBody(wire).content() == null) {
+            throw UpstreamFailures.unusable("The provider's response has no content");
+        }
+        return UpstreamFailures.completion(toDomainResponse(wire));
     }
 
     public static WireAnthropicRequest toWireRequest(ChatCompletionRequest request, int maxTokens, boolean stream) {

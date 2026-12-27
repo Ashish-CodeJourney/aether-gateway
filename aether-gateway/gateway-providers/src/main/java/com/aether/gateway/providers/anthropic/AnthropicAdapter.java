@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import java.util.Optional;
@@ -14,9 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -157,18 +156,16 @@ public class AnthropicAdapter implements ProviderAdapter {
         if (unsupportedFormat.isPresent()) {
             return new ProviderResponse.ProviderError(AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), 400, false);
         }
+        var wireRequest = AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, false);
         try {
             WireAnthropicResponse wireResponse = restClient.post()
                     .uri("/messages")
-                    .body(AnthropicMessages.toWireRequest(request, defaultMaxTokens, autoCacheSystemMinChars, false))
+                    .body(wireRequest)
                     .retrieve()
                     .body(WireAnthropicResponse.class);
-            return new ProviderResponse.Completion(AnthropicMessages.toDomainResponse(wireResponse));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+            return AnthropicMessages.completion(wireResponse);
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -209,6 +206,6 @@ public class AnthropicAdapter implements ProviderAdapter {
                 })
                 .map(sse -> streamMapper.readValue(sse.data(), WireAnthropicStreamEvent.class));
         Flux<ProviderResponse.StreamChunk> flux = AnthropicStreamTranslation.chunks(events, providerName + "-" + System.nanoTime());
-        return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(flux);
     }
 }

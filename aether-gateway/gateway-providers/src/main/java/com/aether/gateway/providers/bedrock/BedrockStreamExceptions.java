@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -24,8 +25,7 @@ final class BedrockStreamExceptions {
 
     static ProviderStreamException toFailure(String exceptionType, String message) {
         int status = statusOf(exceptionType == null ? "" : exceptionType);
-        boolean retryable = status == 408 || status == 429 || status >= 500;
-        return new ProviderStreamException(status, "provider_error", exceptionType + ": " + message, retryable);
+        return UpstreamFailure.httpStatus(status, exceptionType + ": " + message).asStreamException();
     }
 
     private static int statusOf(String exceptionType) {

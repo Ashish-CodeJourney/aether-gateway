@@ -9,6 +9,44 @@ Every request names a route alias whose chain lists providers to try in order; o
 
 Chains, failover, retries and circuit breakers are [Stable](feature-status.md#stable). The strategies on this page are [Beta](feature-status.md#beta).
 
+## Which failures fail over
+
+One rule decides whether a failed provider call is retried and then handed to the next provider in the chain. It is the same for every provider type, and the same for chat completions, streams and embeddings.
+
+| What the provider did | Recorded as | Retried and failed over |
+|---|---|---|
+| Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529` and the rest) | `provider_error` with that status | Yes |
+| Answered any other `4xx` | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
+| Could not be reached: DNS, connect or TLS failure, or the connection closed before any response | `502 provider_unreachable` | Yes |
+| Did not answer in time | `504 provider_timeout` | Yes |
+| Answered `200` with an empty body, a body that is not valid JSON or not in the provider's format, or a stream chunk that cannot be parsed | `502 provider_invalid_response` | Yes |
+| Dropped the connection while the response or stream was being read | `502 provider_connection_lost` | Yes |
+| Reported an error inside a stream it had answered with `200` (Anthropic's `error` event, a Bedrock exception frame) | `provider_error` with the status of that error type, for example `529` for `overloaded_error` | By its status, as above |
+| Has an open circuit breaker or a full bulkhead | Skipped, not called | Yes |
+
+A failure that is retried counts against that provider's circuit breaker; a `500` counts exactly like a `503`. A terminal `4xx` does not, because the provider is healthy and the request is at fault.
+
+A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure still counts against the provider's circuit breaker.
+
+When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
+
+### Since 1.6.0
+
+Up to 1.6.0 each provider adapter had its own list. If you are upgrading:
+
+- **More failures fail over.** `500`, `502`, `529` and every other `5xx` from OpenAI-compatible providers and their presets, Ollama, Azure OpenAI, Gemini and Vertex (publisher: google) used to be returned to the client on a non-streamed chat or embeddings call; they now fail over, as they already did for Anthropic, Bedrock and Vertex (publisher: anthropic). `408` now fails over for every provider.
+- **A timeout has its own code.** A provider that does not answer in time is recorded as `504 provider_timeout`; it used to be `502 provider_unreachable`.
+- **Two new codes.** `502 provider_invalid_response` replaces what was a `502 provider_unreachable` (malformed body) or an unhandled exception (empty body, malformed stream chunk). `502 provider_connection_lost` replaces the `provider_error` with status `200` that a stream lost part-way used to report.
+- **Embeddings fail over on connection failures and timeouts.** They used to fail over on `429`, `503` and `504` only.
+
+A dashboard or alert keyed on `provider_unreachable` now counts only providers that could not be reached. Add `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` to keep the coverage it had.
+
+### Known limits
+
+- The gateway's own HTTP clients have no connect or read timeout, so a provider that accepts a request and never answers holds the call instead of failing over with `provider_timeout` ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)).
+- An error object sent inside a `200` stream is recognised for Anthropic and Bedrock only; a stream that ends cleanly without its final chunk counts as success; a response blocked by a provider's content filter is reported as `provider_invalid_response` and fails over; a non-standard terminal `4xx` is not passed through cleanly ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
+- A provider's `Retry-After` is not carried or honoured: retries use the gateway's own backoff ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)).
+
 ## Cost-aware tiered routing
 
 [Beta](feature-status.md#beta) · Completed in 1.6.0; reported savings are estimates.

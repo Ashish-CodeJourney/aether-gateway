@@ -34,6 +34,13 @@ while still being slow enough to trigger a caller's own timeout budget.
 `malformed` mode returns HTTP 200 with a deliberately broken JSON body,
 to test client-side parse-error handling.
 
+## Unknown models
+
+Every model name is answered, with one exception: a `model` containing
+`no-such-model` gets OpenAI's `404` `model_not_found` error body, streaming
+or not. The live suite's dry run uses it to exercise its error check
+(`docs/guides/live-verification.md`).
+
 ## Test-only config endpoints
 
 The actual client request travels through the gateway, which does not

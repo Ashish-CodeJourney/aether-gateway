@@ -28,7 +28,7 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 | `vertex` (publisher `anthropic`)[^vertex-default] | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchBucket` | no (gateway estimate) | `cache_control` markers; reads and writes | no[^platform-ids] | service account or ADC | stub server only |
 | `bedrock`[^bedrock-models] | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes[^anthropic-json] | yes (`thinking`) | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | yes | `cache_control` markers; reads and writes | no[^platform-ids] | static keys or AWS default chain | stub server only |
 | `bedrock-converse` | [Beta](feature-status.md#beta) | yes | yes | yes | yes[^converse-none] | 400 | 400 | yes | 400 | yes | 400 | no | no; yes with `batchStorageUri` and `batchRoleArn` | no (gateway estimate) | reads and writes (markers ignored) | no[^platform-ids] | static keys or AWS default chain | stub server only |
-| `ollama` | [Beta](feature-status.md#beta) | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no | no (gateway estimate) | no | no (local) | optional API key | stub server; opt-in live test |
+| `ollama` | [Stable](feature-status.md#stable) | yes | yes | yes | 400[^ollama-tools] | yes (`format`) | ignored | yes | 400 | 400 | 400 | yes | no | no (gateway estimate) | no | no (local) | optional API key | stub server; nightly live suite against a real Ollama |
 | `echo`, `mock` | [Stable](feature-status.md#stable) | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | in-process / test fixture |
 | `azure-openai` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no[^azure-batch] | no (gateway estimate) | reads `cached_tokens` | yes[^azure-pricing] | API key, Entra ID client secret or managed identity | stub server only |
 
@@ -52,7 +52,7 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 - **Maturity:** a type is Stable only when a live test against the real API covers plain chat, streaming, errors and tool calling. A type tested against a stub server, or with a live test for one feature only, is Beta. [Feature status](feature-status.md#provider-types) lists the evidence and what is not yet verified for each type.
 - **Verified against:** every adapter has a contract test against a stub server replaying the provider's wire format. "opt-in live test" means a real-API test runs when its key or local server is available; nothing else hits a live provider in CI.
 - **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated), and that the maturity labels here, in the README and on the feature status page agree. A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
-- **Verified live:** a nightly workflow can run every hosted provider type against its real API once its secrets are added. No provider has that today; see [Live verification](live-verification.md).
+- **Verified live:** a nightly workflow runs every provider type against the real thing. `ollama` is verified on every run, because the workflow starts it itself and needs no secret. A hosted type is verified once its secrets are added, and none has that today; see [Live verification](live-verification.md).
 
 ## OpenAI-compatible presets
 
@@ -130,6 +130,8 @@ docker run -p 8080:8080 \
   -v "$PWD/routing.yaml:/app/config/routing.yaml:ro" \
   ashishvaghelaa/aether-gateway-proxy:lite
 ```
+
+This exact setup, a gateway container in front of Ollama on its Docker host, is [run every night against a real Ollama](live-verification.md#the-gateway-in-front-of-ollama), with and without the setting.
 
 `--add-host` is needed on Linux; Docker Desktop already provides the name. Ollama listens on `127.0.0.1` only by default, which a container cannot reach: start it with `OLLAMA_HOST=0.0.0.0` (and keep port 11434 closed to other machines).
 

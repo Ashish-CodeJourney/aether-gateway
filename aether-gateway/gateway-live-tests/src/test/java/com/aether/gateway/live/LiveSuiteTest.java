@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class LiveSuiteTest {
 
     private static final List<LiveCheck> ONLINE_CHECKS =
-            List.of(LiveCheck.CHAT, LiveCheck.STREAMING, LiveCheck.TOOL_CALL, LiveCheck.EMBEDDINGS, LiveCheck.USAGE);
+            List.of(LiveCheck.CHAT, LiveCheck.STREAMING, LiveCheck.TOOL_CALL, LiveCheck.ERROR, LiveCheck.EMBEDDINGS, LiveCheck.USAGE);
 
     private static LiveSuite suiteFor(FakeProvider fake, Map<String, String> env) {
         return new LiveSuite(LiveEnv.of(env), List.of(fake.provider()));
@@ -65,7 +65,7 @@ class LiveSuiteTest {
     }
 
     @Test
-    void a_healthy_provider_passes_chat_streaming_tool_call_embeddings_and_usage_with_one_request_each() {
+    void a_healthy_provider_passes_chat_streaming_tool_call_error_embeddings_and_usage_with_one_request_each() {
         var fake = new FakeProvider();
         var suite = suiteFor(fake, FakeProvider.CONFIGURED);
 
@@ -84,7 +84,7 @@ class LiveSuiteTest {
 
         Arrays.stream(LiveCheck.values()).forEach(check -> suite.verify(suite.providers().getFirst(), check));
 
-        assertThat(fake.chatRequests()).hasSize(5)
+        assertThat(fake.chatRequests()).hasSize(6)
                 .allSatisfy(request -> assertThat(request.options().maxTokens()).isEqualTo(64));
         assertThat(fake.embeddingRequests()).singleElement()
                 .satisfies(request -> assertThat(request.inputs()).hasSize(1));
@@ -111,6 +111,45 @@ class LiveSuiteTest {
         assertThat(fake.chatRequests().get(0).tools()).isEmpty();
         assertThat(fake.chatRequests().get(1).tools()).hasSize(1);
         assertThat(fake.chatRequests().get(1).toolChoice()).isEqualTo("\"required\"");
+    }
+
+    @Test
+    void the_tool_call_check_asks_for_the_tool_without_forcing_it_on_a_provider_that_cannot_force_one() {
+        var fake = new FakeProvider().withoutForcedToolChoice();
+
+        LiveResult result = verify(fake, LiveCheck.TOOL_CALL);
+
+        assertThat(result.status()).as(result.detail()).isEqualTo(PASS);
+        assertThat(fake.chatRequests()).singleElement().satisfies(request -> {
+            assertThat(request.tools()).hasSize(1);
+            assertThat(request.toolChoice()).isNull();
+            assertThat(request.messages().getFirst().content()).contains("get_weather");
+        });
+    }
+
+    @Test
+    void a_reply_without_a_tool_call_fails_the_tool_call_check_and_says_when_the_tool_was_not_forced() {
+        var fake = new FakeProvider().withoutForcedToolChoice().answering(request ->
+                FakeProvider.completion(new ChatMessage("assistant", "It is sunny."), "stop", Usage.of(9, 4)));
+
+        LiveResult result = verify(fake, LiveCheck.TOOL_CALL);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo(
+                "the reply carries no tool call although the prompt asked for one; this provider cannot force a tool choice (finish_reason stop)");
+    }
+
+    @Test
+    void a_required_variable_that_is_not_a_secret_is_left_readable_in_a_failure() {
+        var unreachable = new LiveProvider("fake", List.of("AETHER_LIVE_FAKE_BASE_URL"), List.of(), "fake-model", false, null, false, true,
+                (env, http) -> {
+                    throw new IllegalStateException("connection refused: " + env.get("AETHER_LIVE_FAKE_BASE_URL").orElseThrow());
+                });
+        var suite = new LiveSuite(LiveEnv.of(Map.of("AETHER_LIVE_FAKE_BASE_URL", "http://localhost:11434")), List.of(unreachable));
+
+        LiveResult result = suite.verify(unreachable, LiveCheck.CHAT);
+
+        assertThat(result.detail()).isEqualTo("IllegalStateException: connection refused: http://localhost:11434");
     }
 
     @Test
@@ -179,6 +218,80 @@ class LiveSuiteTest {
     }
 
     @Test
+    void the_error_check_asks_for_a_model_that_does_not_exist_and_passes_on_a_typed_client_error() {
+        var fake = new FakeProvider();
+
+        LiveResult result = verify(fake, LiveCheck.ERROR);
+
+        assertThat(result.status()).as(result.detail()).isEqualTo(PASS);
+        assertThat(fake.chatRequests()).singleElement().satisfies(request -> {
+            assertThat(request.model()).isEqualTo("aether-live-no-such-model");
+            assertThat(request.stream()).isFalse();
+            assertThat(request.tools()).isEmpty();
+        });
+    }
+
+    @Test
+    void a_provider_that_answers_a_model_that_does_not_exist_fails_the_error_check() {
+        var fake = new FakeProvider().answering(request ->
+                FakeProvider.completion(new ChatMessage("assistant", "pong"), "stop", Usage.of(9, 3)));
+
+        LiveResult result = verify(fake, LiveCheck.ERROR);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo("the provider answered a request for a model that does not exist (aether-live-no-such-model)");
+    }
+
+    @Test
+    void an_exception_where_a_provider_error_was_expected_fails_the_error_check() {
+        var fake = new FakeProvider().answering(request -> {
+            throw new IllegalStateException("could not read the error body");
+        });
+
+        LiveResult result = verify(fake, LiveCheck.ERROR);
+
+        assertThat(result.status()).isEqualTo(FAIL);
+        assertThat(result.detail()).isEqualTo("IllegalStateException: could not read the error body");
+    }
+
+    @Test
+    void an_unknown_model_reported_as_a_server_or_retryable_error_fails_the_error_check() {
+        var serverError = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "500 Internal Server Error", 500, true));
+        var unreachable = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_unreachable", "connection refused", 502, true));
+        var retryableClientError = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "404 Not Found", 404, true));
+
+        assertThat(verify(serverError, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+        assertThat(verify(unreachable, LiveCheck.ERROR).detail())
+                .isEqualTo("an unknown model should be refused with a 4xx client error, got provider error provider_unreachable (HTTP 502): connection refused");
+        assertThat(verify(retryableClientError, LiveCheck.ERROR).detail())
+                .startsWith("an unknown model was refused with a retryable error, which would send the request down the failover chain");
+    }
+
+    @Test
+    void rejected_credentials_are_not_mistaken_for_a_model_error() {
+        var unauthorized = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "401 Unauthorized", 401, false));
+        var forbidden = new FakeProvider().answering(request ->
+                new ProviderResponse.ProviderError("provider_error", "403 Forbidden", 403, false));
+
+        assertThat(verify(unauthorized, LiveCheck.ERROR).detail())
+                .startsWith("the credentials were refused before the model was looked at");
+        assertThat(verify(forbidden, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+    }
+
+    @Test
+    void a_provider_error_without_a_code_or_a_message_fails_the_error_check() {
+        var noMessage = new FakeProvider().answering(request -> new ProviderResponse.ProviderError("provider_error", " ", 404, false));
+        var noCode = new FakeProvider().answering(request -> new ProviderResponse.ProviderError(null, "404 Not Found", 404, false));
+
+        assertThat(verify(noMessage, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+        assertThat(verify(noCode, LiveCheck.ERROR).status()).isEqualTo(FAIL);
+    }
+
+    @Test
     void a_stream_the_provider_rejects_fails_the_check_with_its_code_status_and_message() {
         var fake = new FakeProvider().streamFailingWith(
                 new com.aether.gateway.core.domain.ProviderStreamException(401, "invalid_api_key", "The key was rejected", false));
@@ -226,7 +339,7 @@ class LiveSuiteTest {
 
     @Test
     void credentials_the_adapter_cannot_be_built_from_fail_the_check_instead_of_crashing_the_run() {
-        var broken = new LiveProvider("fake", List.of(FakeProvider.API_KEY_ENV), List.of(), "fake-model", false, null, true,
+        var broken = new LiveProvider("fake", List.of(FakeProvider.API_KEY_ENV), List.of(FakeProvider.API_KEY_ENV), "fake-model", false, null, true, true,
                 (env, http) -> {
                     throw new IllegalArgumentException("Service account private_key is not a PKCS#8 RSA key");
                 });

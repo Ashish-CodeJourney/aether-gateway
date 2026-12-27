@@ -126,20 +126,30 @@ class AetherTestGatewayTest {
     }
 
     @Test
+    void aServerErrorFailsOverWhetherOrNotTheCallIsStreamed() {
+        AetherTestGateway gateway = AetherTestGateway.of(
+                MockLlm.named("primary").alwaysFails(Failure.serverError()), replying("fallback", "from fallback"));
+
+        assertThat(gateway.chat("gpt-4o", "hello").servedBy()).contains("fallback");
+        assertThat(gateway.lastCall().attempts().get(0).errorType()).contains("provider_error");
+        assertThat(gateway.stream("gpt-4o", "hello").text()).isEqualTo("from fallback");
+    }
+
+    @Test
     void aTerminalProviderErrorIsReturnedWithoutFailingOver() {
-        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.serverError());
+        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.status(400));
         MockLlm fallback = replying("fallback", "unused");
         AetherTestGateway gateway = AetherTestGateway.of(primary, fallback);
 
         ChatResult result = gateway.chat("gpt-4o", "hello");
 
         assertThat(result.succeeded()).isFalse();
-        assertThat(result.error().orElseThrow().httpStatus()).isEqualTo(500);
+        assertThat(result.error().orElseThrow().httpStatus()).isEqualTo(400);
         assertThat(fallback.callCount()).isZero();
         assertThat(gateway.lastCall().attempts()).extracting(Attempt::outcome).containsExactly(FAILED);
         assertThatThrownBy(result::text)
                 .isInstanceOf(AssertionError.class)
-                .hasMessageStartingWith("Expected a completion but the call failed with provider_error (HTTP 500): 500 Internal Server Error");
+                .hasMessageStartingWith("Expected a completion but the call failed with provider_error (HTTP 400): 400 Bad Request");
     }
 
     @Test
@@ -237,7 +247,7 @@ class AetherTestGatewayTest {
 
         assertThat(result.servedBy()).contains("fallback");
         assertThat(gateway.lastCall().duration()).isEqualTo(Duration.ofMillis(2500));
-        assertThat(gateway.lastCall().attempts().get(0).errorType()).contains("provider_unreachable");
+        assertThat(gateway.lastCall().attempts().get(0).errorType()).contains("provider_timeout");
     }
 
     @Test
@@ -345,7 +355,7 @@ class AetherTestGatewayTest {
         assertThat(result.completed()).isFalse();
         assertThat(fallback.callCount()).isZero();
         assertThat(gateway.lastCall().succeeded()).isFalse();
-        assertThat(gateway.lastCall().errorCode()).contains("provider_error");
+        assertThat(gateway.lastCall().errorCode()).contains("provider_connection_lost");
         assertThat(gateway.lastCall().servedBy()).contains("primary");
     }
 

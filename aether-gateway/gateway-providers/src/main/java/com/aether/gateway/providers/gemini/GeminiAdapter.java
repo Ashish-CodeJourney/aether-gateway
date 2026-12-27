@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -21,9 +23,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -97,23 +97,20 @@ public class GeminiAdapter implements ProviderAdapter {
         try {
             wireRequest = GeminiMessages.toWireRequest(request);
         } catch (ProviderStreamException e) {
-            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+            return UpstreamFailure.from(e).asProviderError();
         }
         try {
-            WireGeminiResponse wireResponse = restClient.post()
+            WireGeminiResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri(uriBuilder -> uriBuilder
                             .path("/v1beta/models/{model}:generateContent")
                             .queryParamIfPresent("key", java.util.Optional.ofNullable(apiKey))
                             .build(request.model()))
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireGeminiResponse.class);
-            return new ProviderResponse.Completion(GeminiMessages.toDomainResponse(providerName, request.model(), wireResponse));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, GeminiMessages.isRetryable(status));
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+                    .body(WireGeminiResponse.class));
+            return UpstreamFailures.completion(GeminiMessages.toDomainResponse(providerName, request.model(), wireResponse));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -164,7 +161,7 @@ public class GeminiAdapter implements ProviderAdapter {
                 })
                 .map(sse -> GeminiMessages.mapper().readValue(sse.data(), WireGeminiResponse.class));
         var chunks = GeminiMessages.chunks(responses, providerName + "-" + System.nanoTime());
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(chunks);
     }
 
     /**
@@ -180,24 +177,20 @@ public class GeminiAdapter implements ProviderAdapter {
                         qualifiedModel, new WireGeminiEmbedContent(List.of(new WireGeminiPart(text))), request.dimensions()))
                 .toList());
         try {
-            WireGeminiBatchEmbedResponse wireResponse = restClient.post()
+            WireGeminiBatchEmbedResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri(uriBuilder -> uriBuilder
                             .path("/v1beta/models/{model}:batchEmbedContents")
                             .queryParamIfPresent("key", java.util.Optional.ofNullable(apiKey))
                             .build(request.model()))
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireGeminiBatchEmbedResponse.class);
+                    .body(WireGeminiBatchEmbedResponse.class));
             List<Embedding> data = IntStream.range(0, wireResponse.embeddings().size())
                     .mapToObj(i -> new Embedding(i, wireResponse.embeddings().get(i).values()))
                     .toList();
-            return new EmbeddingOutcome.Success(new EmbeddingResponse(request.model(), data, request.estimatedPromptTokens()));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(
-                    "provider_error", e.getMessage(), status, GeminiMessages.isRetryable(status)));
-        } catch (RestClientException e) {
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true));
+            return UpstreamFailures.embeddings(new EmbeddingResponse(request.model(), data, request.estimatedPromptTokens()));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asEmbeddingFailure();
         }
     }
 }

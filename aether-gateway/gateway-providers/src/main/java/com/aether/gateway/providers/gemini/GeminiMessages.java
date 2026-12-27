@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
@@ -51,8 +52,10 @@ public final class GeminiMessages {
         return MAPPER;
     }
 
+    /** @deprecated every provider follows {@link FailureClassifier#isRetryable(int)}; kept for callers of the old per-provider rule. */
+    @Deprecated
     public static boolean isRetryable(int status) {
-        return status == 429 || status == 503 || status == 504;
+        return FailureClassifier.isRetryable(status);
     }
 
     public static WireGeminiRequest toWireRequest(ChatCompletionRequest request) {

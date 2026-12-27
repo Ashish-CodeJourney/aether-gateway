@@ -2,6 +2,7 @@ package com.aether.gateway.testkit;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.port.ProviderAdapter;
@@ -14,10 +15,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.reactive.JdkClientHttpConnector;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.io.IOException;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -114,13 +121,27 @@ class RealAdapterParityTest {
         assertThat(mockStreamFault(Failure.rateLimited())).isEqualTo(realStreamFault(status(429)));
     }
 
-    // #187: pins an inconsistency. A 500 is terminal for a non-streamed call
-    // and retryable for a stream. When #187 makes it fail over for both, this
-    // test fails until Failure's status mapping is flipped to match.
+    // #187: a 500 used to be terminal for a non-streamed call and retryable
+    // for a stream. It is retryable for both.
     @Test
     void serverError() {
-        assertThat(mockChatFault(Failure.serverError())).isEqualTo(realChatFault(status(500)));
-        assertThat(mockStreamFault(Failure.serverError())).isEqualTo(realStreamFault(status(500)));
+        assertThat(mockChatFault(Failure.serverError())).isEqualTo(realChatFault(status(500)))
+                .isEqualTo(new ChatFault("provider_error", 500, true));
+        assertThat(mockStreamFault(Failure.serverError())).isEqualTo(realStreamFault(status(500)))
+                .isEqualTo(new StreamFault(0, true, "provider_error", 500, true));
+    }
+
+    // #187: every status follows the one rule in FailureClassifier, the same
+    // for a non-streamed call and a stream.
+    @ParameterizedTest
+    @ValueSource(ints = {400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 529})
+    void everyStatusIsClassifiedTheSameForBothKindsOfCall(int code) {
+        boolean retryable = FailureClassifier.isRetryable(code);
+
+        assertThat(mockChatFault(Failure.status(code))).isEqualTo(realChatFault(status(code)))
+                .isEqualTo(new ChatFault("provider_error", code, retryable));
+        assertThat(mockStreamFault(Failure.status(code))).isEqualTo(realStreamFault(status(code)))
+                .isEqualTo(new StreamFault(0, true, "provider_error", code, retryable));
     }
 
     @Test
@@ -145,36 +166,70 @@ class RealAdapterParityTest {
         assertThat(mockStreamFault(Failure.connectionReset())).isEqualTo(realStreamFault(reset));
     }
 
+    // #187: a timeout is a 504 provider_timeout, told apart from a provider
+    // that cannot be reached.
+    @Test
+    void timeout() {
+        MockResponse silence = new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE);
+        Duration patience = Duration.ofMillis(300);
+        HttpClient client = HttpClient.newHttpClient();
+        var requestFactory = new JdkClientHttpRequestFactory(client);
+        requestFactory.setReadTimeout(patience);
+        var connector = new JdkClientHttpConnector(client);
+        connector.setReadTimeout(patience);
+        ProviderAdapter impatient = new OpenAiCompatibleAdapter("real", server.url("/v1").toString(), "test-key",
+                RestClient.builder().requestFactory(requestFactory), WebClient.builder().clientConnector(connector));
+
+        server.enqueue(silence);
+        assertThat(mockChatFault(Failure.timeout(patience))).isEqualTo(ChatFault.of(impatient.invoke(request())))
+                .isEqualTo(new ChatFault("provider_timeout", 504, true));
+        server.enqueue(silence);
+        assertThat(mockStreamFault(Failure.timeout(patience))).isEqualTo(StreamFault.of(StreamResult.of(impatient.invokeStreaming(request()))))
+                .isEqualTo(new StreamFault(0, true, "provider_timeout", 504, true));
+    }
+
     @Test
     void malformedResponseBody() {
         MockResponse notJson = new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("{not json");
 
-        assertThat(mockChatFault(Failure.malformedResponse())).isEqualTo(realChatFault(notJson));
+        assertThat(mockChatFault(Failure.malformedResponse())).isEqualTo(realChatFault(notJson))
+                .isEqualTo(new ChatFault("provider_invalid_response", 502, true));
     }
 
-    // #187: pins a raw Jackson exception that never fails over. When #187
-    // turns it into a typed, retryable provider error, flip Failure's
-    // malformed-stream mapping (MalformedStreamException) to match.
+    // #187: an empty 200 body used to escape the adapter as a
+    // NullPointerException. It is the same typed error as a malformed body.
+    @Test
+    void emptyResponseBody() {
+        MockResponse empty = new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json");
+
+        assertThat(mockChatFault(Failure.malformedResponse())).isEqualTo(realChatFault(empty));
+    }
+
+    // #187: used to be a raw Jackson exception that never failed over. It is
+    // a typed, retryable provider error.
     @Test
     void malformedFirstStreamChunk() {
-        assertThat(mockStreamFault(Failure.malformedResponse())).isEqualTo(realStreamFault(eventStream("data: {not json\n\n")));
+        assertThat(mockStreamFault(Failure.malformedResponse())).isEqualTo(realStreamFault(eventStream("data: {not json\n\n")))
+                .isEqualTo(new StreamFault(0, true, "provider_invalid_response", 502, true));
     }
 
-    // #187: as above, a raw Jackson exception; expected to become a typed
-    // provider error.
+    // #187: as above; after the first chunk the router cannot fail over, so
+    // the caller gets the typed error.
     @Test
     void malformedChunkAfterTheStreamStarted() {
         assertThat(mockStreamFault(Streaming.byWord().failAfter(1, Failure.malformedResponse())))
-                .isEqualTo(realStreamFault(eventStream(CHUNK + "data: {not json\n\n")));
+                .isEqualTo(realStreamFault(eventStream(CHUNK + "data: {not json\n\n")))
+                .isEqualTo(new StreamFault(1, true, "provider_invalid_response", 502, true));
     }
 
-    // #187: pins ProviderStreamException(200, provider_error, retryable=false)
-    // for a connection lost mid-stream; expected to get a truthful status
-    // and error code.
+    // #187: used to be ProviderStreamException(200, provider_error,
+    // retryable=false). A connection lost mid-stream is a 502
+    // provider_connection_lost.
     @Test
     void connectionLostAfterTheStreamStarted() {
         MockResponse cutShort = eventStream(CHUNK + CHUNK + CHUNK + CHUNK).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY);
 
-        assertThat(mockStreamFault(Streaming.byWord().dropAfter(2))).isEqualTo(realStreamFault(cutShort));
+        assertThat(mockStreamFault(Streaming.byWord().dropAfter(2))).isEqualTo(realStreamFault(cutShort))
+                .isEqualTo(new StreamFault(2, true, "provider_connection_lost", 502, true));
     }
 }

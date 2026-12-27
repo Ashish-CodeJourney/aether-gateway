@@ -43,7 +43,10 @@ headers are only sent once a provider has produced a chunk or every
 attempt has failed. A failure before the first chunk is answered with the
 usual error envelope (`502 no_healthy_provider` when every chain member
 failed); a failure after it ends the stream with a final
-`data: {"error": {...}}` event and no `[DONE]`. Token usage for a stream
+`data: {"error": {...}}` event and no `[DONE]`. That event names what
+went wrong upstream, for example `provider_connection_lost` when the
+provider's connection dropped
+([the codes](../guides/routing.md#which-failures-fail-over)). Token usage for a stream
 is the usage the provider reports at the end of it.
 
 A stream that completes normally ends with a cost summary chunk just
