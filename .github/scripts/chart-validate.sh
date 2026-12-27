@@ -48,12 +48,13 @@ query() {
 }
 
 # validate_schemas <file>: kubeconform, retried when a schema could not be
-# downloaded. Schemas already fetched are kept in a cache between attempts.
+# downloaded. Schemas already fetched are kept in a cache between attempts,
+# and between runs when SCHEMA_CACHE_DIR points outside the work directory.
 validate_schemas() {
-  local attempt output
-  mkdir -p "$WORK/schema-cache"
+  local attempt output schema_cache=${SCHEMA_CACHE_DIR:-$WORK/schema-cache}
+  mkdir -p "$schema_cache"
   for attempt in 1 2 3 4; do
-    if output=$(kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" -cache "$WORK/schema-cache" \
+    if output=$(kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" -cache "$schema_cache" \
       -schema-location default -schema-location "$CRD_SCHEMAS" "$1" 2>&1); then
       echo "$output"
       return 0
