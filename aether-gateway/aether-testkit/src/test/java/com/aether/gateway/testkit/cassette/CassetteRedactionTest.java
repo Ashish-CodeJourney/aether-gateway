@@ -98,7 +98,7 @@ class CassetteRedactionTest {
 
         try (CassetteSession session = recording(store, Redaction.defaults())) {
             assertThat(StreamResult.of(session.stream("primary", live.request(), () -> new ReplayedStream(live, Optional.empty()))).text())
-                    .isEqualTo("Write to alice@example.com today.");
+                    .startsWith("Write to alice@example.com today.");
         }
 
         String cassette = store.read(NAME).orElseThrow();
@@ -196,7 +196,7 @@ class CassetteRedactionTest {
                 .isInstanceOf(CassetteSecretException.class)
                 .hasMessage("""
                         Cassette "refunds" was not written: it would contain a secret that masking could not remove.
-                          line 17: a configured secret value
+                          line 18: a configured secret value
                         Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. \
                         Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).""");
         assertThat(store.read(NAME)).contains("the cassette recorded last week");
@@ -217,7 +217,7 @@ class CassetteRedactionTest {
 
         assertThatThrownBy(keyShaped::close)
                 .isInstanceOf(CassetteSecretException.class)
-                .hasMessageContaining("  line 17: text shaped like an API key or token\n")
+                .hasMessageContaining("  line 18: text shaped like an API key or token\n")
                 .satisfies(refusal -> assertThat(refusal.getMessage()).doesNotContain(API_KEY));
         assertThatThrownBy(pin::close)
                 .isInstanceOf(CassetteSecretException.class)

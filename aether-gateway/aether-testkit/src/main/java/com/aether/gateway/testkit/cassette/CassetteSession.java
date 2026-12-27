@@ -82,6 +82,7 @@ public final class CassetteSession implements AutoCloseable {
     private final String name;
     private final CassetteStore store;
     private final MatchRules rules;
+    private final Redaction redaction;
     private final boolean recording;
     private final Optional<VirtualClock> replayClock;
     private final Optional<LongSupplier> timer;
@@ -95,11 +96,12 @@ public final class CassetteSession implements AutoCloseable {
         this.name = builder.name;
         this.store = builder.store;
         this.rules = builder.rules;
+        this.redaction = builder.redaction;
         this.recording = recording;
         this.replayClock = Optional.ofNullable(builder.replayClock);
         this.timer = Optional.ofNullable(builder.timer);
         this.recordings = IntStream.range(0, cassette.size())
-                .mapToObj(index -> new Recording(index + 1, cassette.get(index), rules.view(requestOf(cassette.get(index)))))
+                .mapToObj(index -> new Recording(index + 1, cassette.get(index), rules.view(redaction.masked(requestOf(cassette.get(index))))))
                 .toList();
     }
 
@@ -214,9 +216,18 @@ public final class CassetteSession implements AutoCloseable {
             return;
         }
         closed = true;
-        if (recording) {
-            store.write(name, Cassette.of(List.copyOf(recorded.values())).toJson());
+        if (!recording) {
+            return;
         }
+        String json = Cassette.of(List.copyOf(recorded.values())).toJson();
+        List<String> leaks = redaction.leaksIn(json);
+        if (!leaks.isEmpty()) {
+            throw new CassetteSecretException("Cassette \"" + name + "\" was not written: it would contain a secret that masking could not remove.\n"
+                    + leaks.stream().map(leak -> "  " + leak).collect(Collectors.joining("\n"))
+                    + "\nMasking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. "
+                    + "Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).");
+        }
+        store.write(name, json);
     }
 
     /** Ends the session without writing anything, for a recording that should not be kept, such as one from a failed test. */
@@ -225,7 +236,7 @@ public final class CassetteSession implements AutoCloseable {
     }
 
     private synchronized RecordedInteraction answerFor(Operation operation, String provider, Map<String, Object> request, ChatCompletionRequest chat) {
-        Map<String, Object> received = rules.view(request);
+        Map<String, Object> received = rules.view(redaction.masked(request));
         List<Candidate> candidates = recordings.stream()
                 .filter(held -> held.interaction.operation() == operation)
                 .map(held -> candidate(held, provider, received, chat))
@@ -290,7 +301,9 @@ public final class CassetteSession implements AutoCloseable {
     }
 
     private void file(int slot, RecordedInteraction interaction) {
-        RecordedInteraction stored = InteractionCodec.decode(InteractionCodec.encode(interaction), "interaction");
+        Map<String, Object> json = InteractionCodec.encode(interaction);
+        redaction.mask(json);
+        RecordedInteraction stored = InteractionCodec.decode(json, "interaction");
         synchronized (this) {
             recorded.put(slot, stored);
         }
@@ -418,6 +431,8 @@ public final class CassetteSession implements AutoCloseable {
         private String name;
         private CassetteMode mode = CassetteMode.REPLAY;
         private MatchRules rules = MatchRules.defaults();
+        private Redaction redaction = Redaction.defaults();
+        private RecordingEnvironment environment = RecordingEnvironment.system();
         private VirtualClock replayClock;
         private LongSupplier timer;
 
@@ -436,7 +451,13 @@ public final class CassetteSession implements AutoCloseable {
             return this;
         }
 
-        /** {@link CassetteMode#REPLAY} unless set. Recording is always an explicit choice. */
+        /**
+         * {@link CassetteMode#REPLAY} unless set: recording is always an
+         * explicit choice. To let a developer choose on the command line,
+         * pass {@code RecordingEnvironment.system().mode(CassetteMode.REPLAY)}.
+         * Recording is refused when the {@code CI} environment variable is
+         * set, unless it is forced (see {@link RecordingEnvironment}).
+         */
         public Builder mode(CassetteMode cassetteMode) {
             this.mode = Objects.requireNonNull(cassetteMode, "cassetteMode");
             return this;
@@ -445,6 +466,22 @@ public final class CassetteSession implements AutoCloseable {
         /** How a request is matched to a recording. {@link MatchRules#defaults()} unless set. */
         public Builder matching(MatchRules matchRules) {
             this.rules = Objects.requireNonNull(matchRules, "matchRules");
+            return this;
+        }
+
+        /**
+         * What a recording masks, and what replay masks in a request before
+         * comparing it. {@link Redaction#defaults()} unless set. Use the
+         * same redaction to replay a cassette as was used to record it.
+         */
+        public Builder redaction(Redaction cassetteRedaction) {
+            this.redaction = Objects.requireNonNull(cassetteRedaction, "cassetteRedaction");
+            return this;
+        }
+
+        /** Where to look for the {@code CI} variable and the switch that allows recording there. The real environment unless set. */
+        public Builder environment(RecordingEnvironment recordingEnvironment) {
+            this.environment = Objects.requireNonNull(recordingEnvironment, "recordingEnvironment");
             return this;
         }
 
@@ -475,6 +512,11 @@ public final class CassetteSession implements AutoCloseable {
             }
             Optional<String> content = mode == CassetteMode.RECORD ? Optional.empty() : store.read(name);
             if (mode == CassetteMode.RECORD || (mode == CassetteMode.RECORD_MISSING && content.isEmpty())) {
+                if (environment.continuousIntegration() && !environment.recordingForcedInCi()) {
+                    throw new IllegalStateException("Refusing to record cassette \"" + name + "\": the CI environment variable is set, "
+                            + "and a CI run must only replay.\nRecord on a developer machine and commit the cassette. To record here on purpose, set -D"
+                            + RecordingEnvironment.RECORD_IN_CI_PROPERTY + "=true or " + RecordingEnvironment.RECORD_IN_CI_VARIABLE + "=true.");
+                }
                 return new CassetteSession(this, true, List.of());
             }
             String json = content.orElseThrow(() -> new CassetteNotFoundException(
