@@ -69,11 +69,13 @@ RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 upgrad
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends wget \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r aether && useradd -r -g aether aether
-# docker-compose.yml mounts a named volume at /onnx-cache for the ONNX
-# embedding model. A fresh named volume copies the ownership of the
-# image's directory at that path; without this directory, Docker creates
-# the mount point as root and the non-root gateway fails at startup with
-# NoSuchFileException while caching tokenizer.json.
+# Deployments written for releases up to 1.6 mount a volume at
+# /onnx-cache, where the gateway used to download the embedding model.
+# The model now ships in the image (see the embedding-model stage), and
+# the volume is only written to when an operator turns that off. The
+# directory stays, owned by the gateway user, because a fresh named
+# volume copies the ownership of the image's directory at its mount
+# point; without it Docker creates the mount point as root.
 RUN mkdir -p /onnx-cache && chown aether:aether /onnx-cache
 WORKDIR /app
 COPY --from=extracted /extracted/lib/ ./lib/
@@ -89,7 +91,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "--enable-native-access=ALL-UNNAMED", "-jar", "gateway-proxy.jar"]
 
 # ADR-010 lite mode: the same jar with every store in memory - no
-# Postgres, no Redis, no ONNX download - so a single `docker run` is a
+# Postgres, no Redis, no embedding model - so a single `docker run` is a
 # working gateway. Bundles a default routing policy (an in-process echo
 # route plus OpenAI/Gemini/Anthropic routes that light up when their key
 # is set) and the cost model; mount over /app/config/routing.yaml to use
@@ -108,7 +110,28 @@ ENV SPRING_PROFILES_ACTIVE=lite \
     ROUTING_CONFIG_PATH=/app/config/routing.yaml \
     COST_MODEL_CONFIG_PATH=/app/config/cost-model.yaml
 
+# ADR-040: the semantic cache's embedding model, fetched while the image
+# is built so that a container never has to. embedding-model.lock pins
+# each file to a commit of its source repository and a SHA-256;
+# fetch-embedding-model.sh downloads them and fails the build on a
+# mismatch. Only the lock file and the script invalidate this layer.
+# Behind a proxy that cannot reach the sources, build with
+# --build-arg EMBEDDING_MODEL_MIRROR=<url serving the two files by name>;
+# the checksums apply to a mirror as well. Placed after `lite`, which does
+# not use the model, so building that target never downloads it.
+FROM eclipse-temurin:25-jdk-alpine AS embedding-model
+ARG EMBEDDING_MODEL_MIRROR=
+COPY aether-gateway/embedding-model.lock aether-gateway/fetch-embedding-model.sh /fetch/
+RUN EMBEDDING_MODEL_MIRROR="$EMBEDDING_MODEL_MIRROR" sh /fetch/fetch-embedding-model.sh /embedding-model \
+    && chmod 0555 /embedding-model && chmod 0444 /embedding-model/*
+
 # Full mode (Postgres + Redis + semantic cache) stays the last stage, so
 # a plain `docker build` without --target - docker-compose.yml, CI, the
-# k8s manifests - keeps producing exactly the image it always did.
+# k8s manifests - keeps producing the full-mode image. It carries the
+# embedding model at the path the gateway reads before anything else
+# (aether.cache.embedding.model-dir), owned by root and read-only: the
+# gateway user reads it and nothing at run time needs to write there. It
+# is not under /onnx-cache, so a volume mounted there cannot hide it.
 FROM base AS full
+COPY --from=embedding-model --chown=root:root /embedding-model/ /opt/aether/embedding-model/
+ENV AETHER_CACHE_EMBEDDING_MODEL_DIR=/opt/aether/embedding-model
