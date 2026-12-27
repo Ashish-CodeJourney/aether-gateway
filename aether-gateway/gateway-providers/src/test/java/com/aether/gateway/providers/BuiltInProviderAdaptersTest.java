@@ -5,6 +5,11 @@ import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.domain.provider.ProviderDefinition;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.providers.azure.AzureOpenAiAdapter;
@@ -26,6 +31,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -138,5 +144,66 @@ class BuiltInProviderAdaptersTest {
 
             assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).isEqualTo("Bearer sk-from-context");
         }
+    }
+
+    /**
+     * Issue #193: the one built-in type whose factory-built adapter cannot
+     * be pointed at a plain-HTTP stub, with the reason. Its adapter class
+     * is held to the same limits in {@link UpstreamFailureContractTest}.
+     */
+    private static final Map<String, String> NOT_REACHABLE_THROUGH_THE_FACTORY = Map.of(
+            "echo", "answers in-process and makes no upstream call",
+            "vertex", "the factory fetches its access token from an https token endpoint before any call");
+
+    private static final Map<String, String> CLOUD_CREDENTIALS = Map.of(
+            "AWS_ACCESS_KEY_ID", "AKIDEXAMPLE", "AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY");
+
+    static Stream<String> everyTypeThatCallsUpstream() {
+        return BuiltInProviderTypes.sorted().stream().filter(type -> !NOT_REACHABLE_THROUGH_THE_FACTORY.containsKey(type));
+    }
+
+    private static ProviderAdapterContext contextWith(UpstreamLimit limit, Duration value) {
+        return CONTEXT.withEnvironment(CLOUD_CREDENTIALS).withApiKey("sk-test")
+                .withTimeouts(UpstreamTimeouts.DEFAULTS.with(TimeoutOverrides.of(Map.of(limit, value))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("everyTypeThatCallsUpstream")
+    void everyTypeGivesUpOnASilentProviderAtTheResponseLimitTheContextCarries(String type) {
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            ProviderAdapter adapter = builtIn.create(Provider.ofType(type).at(silent.baseUrl()),
+                    contextWith(UpstreamLimit.RESPONSE, Duration.ofMillis(300))).orElseThrow();
+
+            ProviderResponse response = adapter.invoke(new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false));
+
+            assertThat(response).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+                assertThat(error.errorCode()).isEqualTo("provider_timeout");
+                assertThat(error.httpStatus()).isEqualTo(504);
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("everyTypeThatCallsUpstream")
+    void everyTypeGivesUpOnASilentStreamAtTheFirstChunkLimitTheContextCarries(String type) {
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            ProviderAdapter adapter = builtIn.create(Provider.ofType(type).at(silent.baseUrl()),
+                    contextWith(UpstreamLimit.FIRST_CHUNK, Duration.ofMillis(300))).orElseThrow();
+
+            Throwable failure = org.assertj.core.api.Assertions.catchThrowable(() -> reactor.adapter.JdkFlowAdapter
+                    .flowPublisherToFlux(adapter.invokeStreaming(new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), true)))
+                    .blockLast(Duration.ofSeconds(10)));
+
+            assertThat(failure).isInstanceOfSatisfying(ProviderStreamException.class, error -> {
+                assertThat(error.errorCode()).isEqualTo("provider_timeout");
+                assertThat(error.httpStatus()).isEqualTo(504);
+            });
+        }
+    }
+
+    @Test
+    void everyBuiltInTypeIsHeldToTheContextsLimitsOrIsListedWithTheReasonItCannotBe() {
+        assertThat(Stream.concat(everyTypeThatCallsUpstream(), NOT_REACHABLE_THROUGH_THE_FACTORY.keySet().stream()).sorted().toList())
+                .containsExactlyElementsOf(BuiltInProviderTypes.sorted());
     }
 }

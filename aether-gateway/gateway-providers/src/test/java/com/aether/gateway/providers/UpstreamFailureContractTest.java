@@ -8,27 +8,29 @@ import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.UpstreamFailureFixtures.Fixture;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.SocketPolicy;
 import okio.Buffer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.client.reactive.JdkClientHttpConnector;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Signal;
 
 import java.io.IOException;
-import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -38,6 +40,7 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Flow;
@@ -55,6 +58,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * moves on to the next provider), {@code terminal} (the error goes back
  * to the caller), or {@code raw} (an untyped exception escaped, which
  * the rule never allows).
+ *
+ * <p>Issue #193: the adapters' HTTP clients are the ones the gateway
+ * builds for them ({@link UpstreamHttp}), so the rows where a provider
+ * goes silent prove the limits the gateway really applies. Each of those
+ * rows shortens only the limit it is about and leaves the others long.
  *
  * <p>A provider type added to {@link BuiltInProviderTypes} fails this
  * test until it has a fixture in {@link UpstreamFailureFixtures}.
@@ -98,7 +106,9 @@ class UpstreamFailureContractTest {
             HTTP 422                                          | terminal 422 provider_error             | terminal 422 provider_error                           | terminal 422 provider_error
             connection refused                                | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection reset before the response              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
-            read timeout                                      | retryable 504 provider_timeout          | retryable 504 provider_timeout                        | retryable 504 provider_timeout
+            connection attempt is never answered              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
+            accepts the connection and never answers          | retryable 504 provider_timeout          | retryable 504 provider_timeout                        | retryable 504 provider_timeout
+            sends the response headers and then stalls        | retryable 504 provider_timeout          | -                                                     | retryable 504 provider_timeout
             200 with an empty body                            | retryable 502 provider_invalid_response | retryable 502 provider_invalid_response               | retryable 502 provider_invalid_response
             200 with malformed JSON                           | retryable 502 provider_invalid_response | -                                                     | retryable 502 provider_invalid_response
             200 with JSON of an unexpected shape              | retryable 502 provider_invalid_response | -                                                     | retryable 502 provider_invalid_response
@@ -106,16 +116,32 @@ class UpstreamFailureContractTest {
             stream: malformed chunk after the first           | -                                       | 1 chunk, then retryable 502 provider_invalid_response | -
             stream: connection dropped before the first chunk | -                                       | retryable 502 provider_connection_lost                | -
             stream: connection dropped after the first chunk  | -                                       | 1 chunk, then retryable 502 provider_connection_lost  | -
+            stream: stalls before the first chunk             | -                                       | retryable 504 provider_timeout                        | -
+            stream: stalls after the first chunk              | -                                       | 1 chunk, then retryable 504 provider_timeout          | -
             """;
+
+    /** A stand-in for the provider, failing in one way, that the adapter under test is pointed at. */
+    private interface Upstream extends AutoCloseable {
+
+        String baseUrl();
+
+        @Override
+        void close() throws IOException;
+    }
+
+    private interface Scenario {
+        Upstream start(Fixture fixture, Call call) throws IOException;
+    }
 
     private interface Arrangement {
         void arrange(MockWebServer server, Fixture fixture, Call call);
     }
 
-    private record FailureCase(String label, Set<Call> calls, boolean unreachable, boolean shortTimeout, Arrangement arrangement) {
+    /** {@code limit} is the one limit a silent-provider case shortens; null leaves every limit long. */
+    private record FailureCase(String label, Set<Call> calls, UpstreamLimit limit, Scenario scenario) {
 
         static FailureCase status(int status) {
-            return new FailureCase("HTTP " + status, EVERY_CALL, false, false,
+            return of("HTTP " + status, EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(new MockResponse()
                             .setResponseCode(status)
                             .setHeader("Content-Type", "application/json")
@@ -123,7 +149,71 @@ class UpstreamFailureContractTest {
         }
 
         static FailureCase of(String label, Set<Call> calls, Arrangement arrangement) {
-            return new FailureCase(label, calls, false, false, arrangement);
+            return new FailureCase(label, calls, null, (fixture, call) -> {
+                MockWebServer server = new MockWebServer();
+                arrangement.arrange(server, fixture, call);
+                server.start();
+                String url = server.url("/").toString();
+                return upstream(url.substring(0, url.length() - 1), server::close);
+            });
+        }
+
+        static FailureCase silent(String label, Set<Call> calls, UpstreamLimit limit, SilentProvider provider) {
+            return new FailureCase(label, calls, limit, (fixture, call) -> {
+                StallingProvider stalling = provider.start(fixture, call);
+                return upstream(stalling.baseUrl(), stalling::close);
+            });
+        }
+
+        UpstreamTimeouts timeouts(Call call) {
+            if (limit == null) {
+                return PATIENT;
+            }
+            UpstreamLimit shortened = limit == UpstreamLimit.RESPONSE && call == Call.STREAM ? UpstreamLimit.FIRST_CHUNK : limit;
+            return PATIENT.with(TimeoutOverrides.of(Map.of(shortened, SHORT)));
+        }
+    }
+
+    private interface SilentProvider {
+        StallingProvider start(Fixture fixture, Call call);
+    }
+
+    private interface Closing {
+        void close() throws IOException;
+    }
+
+    private static Upstream upstream(String baseUrl, Closing closing) {
+        return new Upstream() {
+            @Override
+            public String baseUrl() {
+                return baseUrl;
+            }
+
+            @Override
+            public void close() throws IOException {
+                closing.close();
+            }
+        };
+    }
+
+    private static final Duration SHORT = Duration.ofMillis(300);
+    private static final UpstreamTimeouts PATIENT = new UpstreamTimeouts(
+            Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(15));
+
+    private static Optional<UnansweredConnects> unansweredConnects;
+
+    private static synchronized Optional<UnansweredConnects> unansweredConnects() {
+        if (unansweredConnects == null) {
+            unansweredConnects = UnansweredConnects.open();
+        }
+        return unansweredConnects;
+    }
+
+    @AfterAll
+    static synchronized void releaseTheUnansweredConnects() {
+        if (unansweredConnects != null) {
+            unansweredConnects.ifPresent(UnansweredConnects::close);
+            unansweredConnects = null;
         }
     }
 
@@ -142,11 +232,18 @@ class UpstreamFailureContractTest {
             FailureCase.status(403),
             FailureCase.status(404),
             FailureCase.status(422),
-            new FailureCase("connection refused", EVERY_CALL, true, false, (server, fixture, call) -> { }),
+            new FailureCase("connection refused", EVERY_CALL, null, (fixture, call) -> upstream("http://127.0.0.1:1", () -> { })),
             FailureCase.of("connection reset before the response", EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))),
-            new FailureCase("read timeout", EVERY_CALL, false, true,
-                    (server, fixture, call) -> server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))),
+            new FailureCase("connection attempt is never answered", EVERY_CALL, UpstreamLimit.CONNECT, (fixture, call) -> {
+                Assumptions.assumeTrue(unansweredConnects().isPresent(),
+                        "this operating system refuses a connection to a full listen queue instead of leaving it unanswered");
+                return upstream(unansweredConnects().orElseThrow().baseUrl(), () -> { });
+            }),
+            FailureCase.silent("accepts the connection and never answers", EVERY_CALL, UpstreamLimit.RESPONSE,
+                    (fixture, call) -> StallingProvider.thatNeverAnswers()),
+            FailureCase.silent("sends the response headers and then stalls", NOT_STREAMED, UpstreamLimit.RESPONSE,
+                    (fixture, call) -> StallingProvider.thatStallsAfterTheHeaders("application/json")),
             FailureCase.of("200 with an empty body", EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(ok(fixture, call))),
             FailureCase.of("200 with malformed JSON", NOT_STREAMED,
@@ -167,7 +264,11 @@ class UpstreamFailureContractTest {
                             .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))),
             FailureCase.of("stream: connection dropped after the first chunk", STREAMED,
                     (server, fixture, call) -> server.enqueue(stream(fixture, fixture.wire().chunk(), fixture.wire().chunk(), fixture.wire().chunk())
-                            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))));
+                            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))),
+            FailureCase.silent("stream: stalls before the first chunk", STREAMED, UpstreamLimit.FIRST_CHUNK,
+                    (fixture, call) -> StallingProvider.thatStallsBeforeTheFirstChunk(fixture.wire().contentType())),
+            FailureCase.silent("stream: stalls after the first chunk", STREAMED, UpstreamLimit.STREAM_IDLE,
+                    (fixture, call) -> StallingProvider.thatStallsAfter(fixture.wire().contentType(), fixture.wire().chunk())));
 
     private static MockResponse ok(Fixture fixture, Call call) {
         return new MockResponse()
@@ -179,23 +280,6 @@ class UpstreamFailureContractTest {
         Buffer body = new Buffer();
         Arrays.stream(chunks).forEach(body::write);
         return ok(fixture, Call.STREAM).setBody(body);
-    }
-
-    private static final Duration PATIENT = Duration.ofSeconds(15);
-    private static final Duration SHORT = Duration.ofMillis(400);
-
-    private final HttpClient httpClient = HttpClient.newHttpClient();
-
-    private RestClient.Builder rest(Duration readTimeout) {
-        var factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(readTimeout);
-        return RestClient.builder().requestFactory(factory);
-    }
-
-    private WebClient.Builder web(Duration readTimeout) {
-        var connector = new JdkClientHttpConnector(httpClient);
-        connector.setReadTimeout(readTimeout);
-        return WebClient.builder().clientConnector(connector);
     }
 
     @Test
@@ -219,6 +303,13 @@ class UpstreamFailureContractTest {
 
             assertThat(underTest).isExactlyInstanceOf(wired.getClass()).isExactlyInstanceOf(fixture.adapterClass());
         });
+    }
+
+    @Test
+    void theRowWhereAConnectionAttemptIsNeverAnsweredIsNotSkippedOnLinuxWhereCiRuns() {
+        Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("linux"));
+
+        assertThat(unansweredConnects()).isPresent();
     }
 
     @Test
@@ -258,13 +349,9 @@ class UpstreamFailureContractTest {
     }
 
     private String observe(Fixture fixture, FailureCase failure, Call call) throws IOException {
-        try (MockWebServer server = new MockWebServer()) {
-            failure.arrangement().arrange(server, fixture, call);
-            server.start();
-            String url = server.url("/").toString();
-            String baseUrl = failure.unreachable() ? "http://127.0.0.1:1" : url.substring(0, url.length() - 1);
-            Duration timeout = failure.shortTimeout() ? SHORT : PATIENT;
-            ProviderAdapter adapter = fixture.adapter(baseUrl, rest(timeout), web(timeout));
+        try (Upstream upstream = failure.scenario().start(fixture, call)) {
+            UpstreamHttp http = UpstreamHttp.of(failure.timeouts(call));
+            ProviderAdapter adapter = fixture.adapter(upstream.baseUrl(), http.rest(), http.web());
             return switch (call) {
                 case CHAT -> observeChat(adapter);
                 case STREAM -> observeStream(adapter);
