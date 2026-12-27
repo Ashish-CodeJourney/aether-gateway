@@ -50,9 +50,14 @@ decisions that are expensive to change later.
    gateway carries as opaque JSON text, are embedded as JSON with sorted
    keys; a tool call's arguments stay a string because the application
    receives them byte for byte. Timings are stored only on request.
-4. **Compatibility rule.** A TestKit reads every format version up to
-   its own and always writes its own. A higher version is refused with a
-   message that says to upgrade or record again. Within a known version
+4. **Compatibility rule.** A newer TestKit reads every older format
+   version; an older TestKit refuses a newer one with a message naming
+   both versions. A TestKit always writes its own version. The first
+   half is held by a frozen fixture: a version 1 cassette using every
+   version 1 field (`aether-cassettes/frozen/v1-every-field.json`),
+   whose checksum is pinned and which `CassetteFormatCompatibilityTest`
+   reads and replays with the current code. A later format version adds
+   a frozen file of its own and never edits an old one. Within a known version
    reading is strict: an unknown field, a missing required field or a
    wrong type is an error, never skipped. Consequently any change to the
    format, including a new optional field, increments the version, and
@@ -66,11 +71,22 @@ decisions that are expensive to change later.
    `gateway-core` has no JSON dependency by rule, and the router's
    Jackson 3 is an `implementation` detail; depending on it would make
    Jackson's version part of every consumer's test classpath contract
-   and its default formatting part of the file format. The cost is under
-   400 lines we own, covered by the format tests.
+   and its default formatting part of the file format. The cost is about
+   500 lines we own. Because that reader is a trust boundary (a cassette
+   may be written or edited by anyone), it is held to RFC 8259 by a
+   conformance test: every escape and surrogate, numbers kept exactly as
+   written, no repeated field, no trailing content, nesting limited to
+   200 levels, every truncation and 20,000 random damages of a cassette
+   refused with a `CassetteFormatException` naming line and column, and
+   500 generated documents written, read and written again to the same
+   bytes.
 6. **Replay is the default and cannot reach the network.** A replaying
    `CassetteLlm` never invokes the adapter it stands in for; a
-   replay-only provider can be created from a name alone. A request with
+   replay-only provider can be created from a name alone. Replay does
+   not depend on the JVM's working directory either: a cassette missing
+   from a directory inside a `resources` folder is read from its
+   classpath counterpart, while recording always writes to the directory
+   and reports the absolute path. A request with
    no matching recording raises `CassetteMismatchError`, an
    `AssertionError` like the mock's unmatched request, with a field-level
    diff against the closest recording. It is never answered with another
@@ -113,7 +129,11 @@ decisions that are expensive to change later.
     wrapper (#176) needs. `@AetherReplay` and `LiveProviders` live in
     `testkit.junit` and keep one session per test in the extension
     store, like the gateway (ADR-035 decision 8). `LiveProviders` is
-    instantiated only when a run can record.
+    instantiated only when a run can record. The default cassette name
+    is the test class and method, with the invocation number for a
+    repeated or parameterized test; two test methods of the same name
+    are refused until each names its cassette, because sharing one
+    silently would replay the wrong exchange.
 11. **`SimulatedProvider`.** `madeNoExternalProviderCalls()` used to mean
     "every adapter was a `MockLlm`". A replaying cassette also makes no
     external call, and a recording one does. The gateway's log now asks

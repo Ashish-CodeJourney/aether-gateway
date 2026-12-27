@@ -232,7 +232,10 @@ class OrderAssistantReplayTest {
 
 - **Replay is the default, and replay never touches the network.** No adapter is called, the class named in `live` is not even instantiated, and no API key is needed. `madeNoExternalProviderCalls()` passes on a replaying gateway and fails on a recording one.
 - **A test without a cassette fails.** The message gives the path it looked at and how to record.
-- **One cassette per test.** The file is `<TestClass>/<method>.json`, a nested class is `Outer.Inner`, and each invocation of a repeated or parameterized test has its own (`method-1.json`, `method-2.json`). `cassette` on a method names its cassette, on a class it names the directory, and `dir` moves the root. Each test has its own session, so tests can run in parallel.
+- **One cassette per test.** The file is `<TestClass>/<method>.json`, and a nested class is `Outer.Inner`. `cassette` on a method names its cassette, on a class it names the directory, and `dir` moves the root. Each test has its own session, so tests can run in parallel.
+- **Repeated and parameterized tests** have one cassette per invocation, numbered in the order JUnit runs them: `method-1.json`, `method-2.json`. In a parameterized class the class's number comes first: `method-2-1.json`. The number is a position, not the argument, so inserting an argument in the middle moves the later invocations to other cassettes; the mismatch diff shows it, and `record-missing` fills the gap after you rename the files.
+- **Two test methods with the same name** in one class would share a cassette, so the extension refuses them until each names its own: `@AetherReplay(cassette = "...")` on the method.
+- **The working directory does not matter for replay.** A cassette that is not found in the directory is read from the test classpath (`aether-cassettes/<name>.json` for the default directory), where the build copies it. An IDE that runs a module's tests from the project root therefore still finds it. A not-found message lists both places.
 - **Provider names and retries** come from `@AetherTest` when the class has it too. `@AetherMock` cannot be combined with `@AetherReplay`: a provider answers from a mock or from a cassette, not both.
 - **Inspecting the cassette.** Take a `CassetteSession` parameter: `unusedInteractions()` lists recordings the test never asked for, and `verifyAllInteractionsUsed()` fails if there are any.
 
@@ -282,6 +285,7 @@ Any `ProviderAdapter` can be recorded, whichever provider type it speaks to. The
 | `record` | Calls the real providers for every request and replaces the cassette |
 | `record-missing` | Records if the test has no cassette yet, replays if it has one |
 
+- **Where a recording goes.** Always to the directory, never to the classpath copy. A relative directory is resolved against the JVM's working directory, so each recording publishes a JUnit report entry with the absolute path it wrote: `Recorded cassette "OrderAssistantReplayTest/cancelsAnOrder" to /home/you/shop/src/test/resources/aether-cassettes/OrderAssistantReplayTest/cancelsAnOrder.json`. If that is not your module, set `aether.testkit.cassettes.dir` to an absolute path.
 - **A cassette is written only when its test passes.** A failing test leaves the previous cassette as it was. The file is replaced in one step (written beside the target, then moved over it), so a parallel reader never sees half of one.
 - **CI only replays.** When the `CI` environment variable is set, as CI services set it, `record` and a `record-missing` that would record are refused with an error. `-Daether.testkit.record-in-ci=true` or `AETHER_TESTKIT_RECORD_IN_CI=true` overrides that, for a scheduled job whose purpose is to refresh cassettes.
 - **`mode` on the annotation** is what a test does when the command line says nothing. Leave it at `replay` in code you commit.
@@ -380,7 +384,7 @@ ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(
 
 `stream(...)` and `embed(...)` do the same for the other two operations. In replay the function is never called.
 
-**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts:
+**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts. `@AetherReplay(timings = true)` does both. With a session of your own:
 
 ```java
 VirtualClock clock = new VirtualClock();
@@ -465,12 +469,13 @@ The file is meant to be read in a code review. Fields are always written in the 
 | `interactions[].error` | A failed chat or embedding, in place of `response`: `code`, `message`, `status`, `retryable`, then when set: `attempts`, `failoverChain` |
 | `interactions[].chunks` | A stream's chunks in order: `id`, `index`, `content`, then when set: `last`, `toolCalls` (`index`, `id`, `name`, `arguments`), `finishReason`, `usage`, `thinking` |
 | `interactions[].end` | How a stream ended: `completed`, `cancelled` by the caller, or `failed`, which adds an `error`: `code`, `message`, `status`, `retryable` for a provider's failure, `exception`, `message` for any other |
-| `latencyMs`, `delaysMs` | Only with `recordTimings()`: the time a call took, and the time before each chunk |
+| `latencyMs`, `delaysMs` | Only with `recordTimings()` or `timings = true`: the time a call took, and the time before each chunk |
 
 - **Provider-neutral.** These are the gateway's own domain types, not any provider's wire format. Nothing in a cassette says which API produced it.
 - **Tool definitions, tool choice and response schemas** are written as JSON with sorted keys. A tool call's `arguments` stay a string, exactly as the provider produced them, because that is what the application receives.
+- **Strict JSON.** The file is read as RFC 8259 JSON and nothing looser: no comments, trailing commas, unescaped control characters or repeated field names, nesting at most 200 deep. Every refusal names the line and column, for example `Field "status" at interactions[0].error (line 15, column 63) must be a number.` A character that cannot stand alone in UTF-8, such as half of an emoji a provider split across two chunks, is written as a `\uXXXX` escape.
 - **Not stored:** HTTP headers, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
-- **Versions.** A TestKit reads every version up to its own and always writes its own. A cassette with a higher version is refused with a message that says to upgrade the TestKit or record again. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
+- **Versions.** A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
 
 ## What it does not do yet
 
