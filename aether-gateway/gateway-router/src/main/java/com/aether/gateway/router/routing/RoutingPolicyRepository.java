@@ -54,6 +54,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     private final ProviderBaseUrlValidator baseUrlValidator;
     private final RoutingLoadOptions options;
     private final AtomicReference<LoadedRoutingConfig> config = new AtomicReference<>();
+    private final RoutingPlaceholders placeholders;
     private final AtomicReference<Map<String, ProviderAdapter>> adapters = new AtomicReference<>(Map.of());
     private final AtomicReference<List<Supplier<Optional<ProviderProblem>>>> addressProblems = new AtomicReference<>(List.of());
 
@@ -78,6 +79,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
         this.adapterFactory = adapterFactory;
         this.options = options;
         this.baseUrlValidator = options.baseUrlValidator();
+        this.placeholders = options.placeholders();
         load(true);
     }
 
@@ -89,7 +91,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     private synchronized void load(boolean startingUp) {
         try {
             String yaml = Files.readString(configPath);
-            LoadedRoutingConfig loaded = parser.parse(yaml);
+            LoadedRoutingConfig loaded = parser.parse(yaml, placeholders);
 
             // F9.3: validated before anything below is committed - a
             // rejected provider means this whole reload is rejected and

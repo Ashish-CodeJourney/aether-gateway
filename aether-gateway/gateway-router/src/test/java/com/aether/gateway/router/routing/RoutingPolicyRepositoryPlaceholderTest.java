@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Flow;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -76,6 +77,11 @@ class RoutingPolicyRepositoryPlaceholderTest {
                 @Override
                 public ProviderResponse invoke(ChatCompletionRequest request) {
                     return new ProviderResponse.ProviderError("stub", "not called", 500, false);
+                }
+
+                @Override
+                public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                    throw new UnsupportedOperationException();
                 }
             };
         }, options);
