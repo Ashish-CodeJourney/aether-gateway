@@ -106,7 +106,15 @@ directly after the TestKit.
     failover rule (`FailureClassifier.failsOver`, issue #187) calls
     retryable: 408, 429, any 5xx, and a failure an adapter marked as
     transient, which covers `no_healthy_provider` and a stream lost
-    midway. Any other 4xx is non-transient. The
+    midway. Any other 4xx is non-transient. One exception is decided by
+    error code, because the status cannot tell it apart from a rate
+    limit: a 429 the gateway issues for something a retry cannot change
+    (`budget_exceeded`, `customer_budget_exceeded`,
+    `session_budget_exceeded`, `run_budget_exceeded`,
+    `session_turn_limit`, `run_step_limit`, `tool_loop_detected`) is
+    non-transient, so Spring AI's retry does not spend attempts on a
+    spent budget. A provider's own 429 and the gateway's `rps_exceeded`
+    and `concurrency_exceeded` stay transient. The
     cause of a streamed failure is the original
     `ProviderStreamException`. The model adds no retry of its own: by the
     time it throws, the router has retried and failed over.

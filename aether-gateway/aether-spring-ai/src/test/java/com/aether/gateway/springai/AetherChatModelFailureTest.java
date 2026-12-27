@@ -144,7 +144,7 @@ class AetherChatModelFailureTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"rps_exceeded", "concurrency_exceeded", "quota_store_unavailable"})
+    @ValueSource(strings = {"rps_exceeded", "concurrency_exceeded", "quota_store_unavailable", "session_store_unavailable"})
     void aDenialThatLiftsByItselfStaysTransient(String errorCode) {
         AetherChatModel model = chatModelOn(AetherTestGateway.builder()
                 .providers(MockLlm.named("primary").alwaysReplies("ok"))

@@ -218,8 +218,8 @@ The model throws Spring AI's two exception types, so retry and error handling wr
 
 | Exception | When |
 |---|---|
-| `AetherTransientAiException` (a `TransientAiException`) | What the router itself treats as retryable: every provider on the route failed or was unavailable (`no_healthy_provider`), a 408, 429 or 5xx, or a stream that was lost or malformed midway |
-| `AetherNonTransientAiException` (a `NonTransientAiException`) | Any other 4xx: a request the provider rejected, an unknown route (`unknown_route`), a route with no provider that can embed (`embeddings_not_supported`) |
+| `AetherTransientAiException` (a `TransientAiException`) | What the router itself treats as retryable: every provider on the route failed or was unavailable (`no_healthy_provider`), a 408, a 429 rate limit or a 5xx, or a stream that was lost or malformed midway |
+| `AetherNonTransientAiException` (a `NonTransientAiException`) | Any other 4xx: a request the provider rejected, an unknown route (`unknown_route`), a route with no provider that can embed (`embeddings_not_supported`). Also a denial the gateway would repeat on every retry, although it is a 429: see below |
 | `IllegalArgumentException` | The call itself cannot be sent: no model, or an option or content the module [does not carry](#what-it-does-not-carry) |
 
 Both exception types implement `AetherFailure`:
@@ -237,7 +237,19 @@ try {
 
 `errorCode()`, `httpStatus()` and `failoverChain()` are shortcuts into `error()`, Aether's `ProviderError`. For a streamed call the exception's cause is the router's original `ProviderStreamException`.
 
-The model does not retry. By the time it throws, the router has already retried each provider and failed over along the route, so wrapping it in another retry multiplies attempts. A 429 is transient by Spring AI's meaning of the word, but retrying it right away rarely helps; check `errorCode()` first.
+A 429 is not always a rate limit, so the error code decides which of the two it is, not the status alone:
+
+| Error code | Exception | Why |
+|---|---|---|
+| a provider's own 429 (reported as `no_healthy_provider` once every provider on the route has been tried) | transient | The provider's limit resets |
+| `rps_exceeded`, `concurrency_exceeded` | transient | The gateway's own rate and concurrency limits free up by themselves |
+| `quota_store_unavailable`, `session_store_unavailable` | transient | The store comes back |
+| `budget_exceeded`, `customer_budget_exceeded`, `session_budget_exceeded`, `run_budget_exceeded` | non-transient | A spent budget is still spent on the next attempt |
+| `session_turn_limit`, `run_step_limit`, `tool_loop_detected` | non-transient | The session or run has reached its limit |
+
+The gateway-side codes appear when a quota or session guard sits in front of the use cases, as it does in the [TestKit](testkit.md#budgets-and-quotas)'s gateway; the starter's own beans do not apply one.
+
+The model does not retry. By the time it throws, the router has already retried each provider and failed over along the route, so wrapping it in another retry multiplies attempts.
 
 ## Configuration
 
@@ -296,7 +308,7 @@ assertThat(ChatClient.create(model).prompt().user("How long do refunds take?").c
 assertThatAether(gateway).failedOverFrom("primary").to("fallback");
 ```
 
-In a Spring Boot test, declare the gateway as a bean in place of the starter, or keep the starter and register a [`ProviderAdapterFactory`](../spring-boot-starter.md#custom-provider-types) bean that returns a `MockLlm` for a provider type named in the test's `routing.yaml`. A test slice that does this for you is planned.
+In a Spring Boot test, declare the gateway as a bean in place of the starter, or keep the starter and register a [`ProviderAdapterFactory`](../spring-boot-starter.md#custom-provider-types) bean that returns a `MockLlm` for a provider type named in the test's `routing.yaml`. A test slice that does this for you is planned ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)).
 
 ## What it does not carry
 
@@ -304,7 +316,7 @@ Nothing is dropped silently: an option or content that cannot be sent is refused
 
 **Refused**
 
-- `frequencyPenalty` and `presencePenalty`. Aether's provider-neutral request has no such fields.
+- `frequencyPenalty` and `presencePenalty`. Aether's provider-neutral request has no such fields yet; adding them is tracked in [#208](https://github.com/Ashish-CodeJourney/aether-gateway/issues/208).
 - Media that is neither an image nor a PDF (audio, video, other files).
 - Media on an `AssistantMessage`.
 - A call with no model.
@@ -321,6 +333,7 @@ Nothing is dropped silently: an option or content that cannot be sent is refused
 **Not applied**
 
 - The cache, quotas, guardrails and cost tracking that the gateway composes in its HTTP layer, exactly as for the [starter](../spring-boot-starter.md#what-this-first-version-does-not-do)'s own beans.
-- Record and replay, and a Spring test slice, are planned ([#175](https://github.com/Ashish-CodeJourney/aether-gateway/issues/175), [#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)).
+- Record and replay is planned ([#175](https://github.com/Ashish-CodeJourney/aether-gateway/issues/175)).
+- A Spring test slice that swaps the providers under the `ChatModel` for scripted ones is planned ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)); until then, see [Testing](#testing).
 
 The decisions behind this page are in [ADR-037](../adr/037-spring-ai-chat-model-on-aether-routing.md).
