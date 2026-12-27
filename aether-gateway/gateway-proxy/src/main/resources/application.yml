@@ -60,6 +60,13 @@ management:
       show-details: never
       probes:
         enabled: true
+      group:
+        # GET /actuator/health/semantic-cache: whether the semantic cache
+        # has its embedding model (ready, unavailable, refused, disabled).
+        # Its own group, so readiness never depends on the model.
+        semantic-cache:
+          include: semanticCache
+          show-details: always
   health:
     # Phase 11 (M8): readiness must flip to DOWN before the pod actually
     # stops accepting connections, so the Service's endpoint controller
@@ -129,8 +136,30 @@ aether:
   quota:
     assumed-max-output-tokens: ${AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS:500}
   cache:
+    # Where the embedding model is kept once downloaded. Not used when
+    # embedding.model-dir names a directory that already holds it, as it
+    # does in the official images.
     onnx-resource-cache-dir: ${AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR:/tmp/aether-onnx-cache}
     default-threshold: ${AETHER_CACHE_DEFAULT_THRESHOLD:0.94}
+    semantic:
+      # false: exact-match caching only; the embedding model is neither
+      # loaded nor downloaded.
+      enabled: ${AETHER_CACHE_SEMANTIC_ENABLED:true}
+      # true: refuse to start when the embedding model cannot be loaded.
+      # false: start with the semantic cache off and keep retrying.
+      required: ${AETHER_CACHE_SEMANTIC_REQUIRED:false}
+      # The wait before the first background retry; it doubles each time,
+      # up to ten minutes.
+      retry-backoff: ${AETHER_CACHE_SEMANTIC_RETRY_BACKOFF:PT30S}
+    embedding:
+      # A directory holding model.onnx and tokenizer.json. With it set the
+      # gateway downloads nothing; the files must still match the checksums
+      # this release pins.
+      model-dir: ${AETHER_CACHE_EMBEDDING_MODEL_DIR:}
+      # Download the two files from <mirror-url>/model.onnx and
+      # <mirror-url>/tokenizer.json instead of their pinned sources. The
+      # same checksums apply.
+      mirror-url: ${AETHER_CACHE_EMBEDDING_MIRROR_URL:}
   cost-model:
     config-path: ${COST_MODEL_CONFIG_PATH:cost-model.yaml}
   policies:

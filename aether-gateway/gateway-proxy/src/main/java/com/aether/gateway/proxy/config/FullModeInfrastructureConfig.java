@@ -1,7 +1,8 @@
 package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.cache.CacheAdapter;
-import com.aether.gateway.cache.EmbeddingGenerator;
+import com.aether.gateway.cache.EmbeddingModelSettings;
+import com.aether.gateway.cache.ManagedEmbeddingModel;
 import com.aether.gateway.cache.PgVectorCacheStore;
 import com.aether.gateway.cache.RedisExactMatchStore;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
@@ -51,6 +52,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Optional;
 
 /**
  * ADR-010: the default, multi-replica infrastructure - Postgres for
@@ -200,29 +206,41 @@ public class FullModeInfrastructureConfig {
         return new RedisIpRateLimitAdapter(redisTemplate, anonymousIpRpsLimit);
     }
 
-    // Phase 07 (M4): F4 semantic cache. ADR-007: Spring AI usage is
-    // scoped to exactly the embedding model; the vector store and Redis
-    // exact-match layer are hand-built. warmUp() runs at startup
-    // deliberately, so the one-time ONNX model download/load happens
-    // during application boot rather than stalling the first real
-    // request.
-    @Bean
-    public EmbeddingGenerator embeddingGenerator(
-            @Value("${aether.cache.onnx-resource-cache-dir:/tmp/aether-onnx-cache}") String resourceCacheDirectory) {
-        EmbeddingGenerator generator = new EmbeddingGenerator(resourceCacheDirectory);
-        generator.warmUp();
-        return generator;
+    /**
+     * F4 semantic cache, ADR-040: the embedding model is loaded here, while
+     * the gateway starts, so no request ever waits for it. The official
+     * images carry its files ({@code aether.cache.embedding.model-dir});
+     * elsewhere they are downloaded once, pinned and checksum-verified. A
+     * model that cannot be loaded leaves the gateway running with exact-match
+     * caching only and is retried in the background, unless
+     * {@code aether.cache.semantic.required} says to stop instead.
+     */
+    @Bean(destroyMethod = "close")
+    public ManagedEmbeddingModel embeddingModel(
+            @Value("${aether.cache.semantic.enabled:true}") boolean enabled,
+            @Value("${aether.cache.semantic.required:false}") boolean required,
+            @Value("${aether.cache.semantic.retry-backoff:PT30S}") Duration retryBackoff,
+            @Value("${aether.cache.embedding.model-dir:}") String modelDirectory,
+            @Value("${aether.cache.embedding.mirror-url:}") String mirrorUrl,
+            @Value("${aether.cache.onnx-resource-cache-dir:/tmp/aether-onnx-cache}") String downloadDirectory) {
+        return ManagedEmbeddingModel.start(new EmbeddingModelSettings(
+                enabled,
+                required,
+                Optional.of(modelDirectory.strip()).filter(directory -> !directory.isEmpty()).map(Path::of),
+                Optional.of(mirrorUrl.strip()).filter(url -> !url.isEmpty()).map(URI::create),
+                Path.of(downloadDirectory),
+                retryBackoff));
     }
 
     @Bean
     public CachePort cachePort(
             StringRedisTemplate redisTemplate,
             JdbcClient jdbcClient,
-            EmbeddingGenerator embeddingGenerator) {
+            ManagedEmbeddingModel embeddingModel) {
         return new CacheAdapter(
                 new RedisExactMatchStore(redisTemplate),
                 new PgVectorCacheStore(jdbcClient),
-                embeddingGenerator);
+                embeddingModel);
     }
 
     // Phase 08 (M5): JdbcRequestLogWriter owns its own background thread

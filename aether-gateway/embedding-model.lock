@@ -1,0 +1,16 @@
+# The embedding model behind the semantic cache: all-MiniLM-L6-v2 (384
+# dimensions) as exported to ONNX by Spring AI, and its tokenizer.
+#
+# Each line pins one file: its SHA-256, its size in bytes, the name it is
+# stored under, and where it is published. The source is a commit of the
+# spring-ai repository (the v2.0.0 release), never a branch. The gateway
+# (EmbeddingModelFiles), the image build and fetch-embedding-model.sh all
+# read this file and refuse anything that does not match it.
+#
+# Changing a line changes the model: every vector already stored in a
+# deployment's cache was computed with these exact files. See
+# docs/adr/040-bundled-pinned-embedding-model.md before editing.
+#
+# sha256  bytes  name  source
+e3dde332c13808c718680e7bf74a574e7e5d06f55bd6e1527e51509dcb8206f3  90387630  model.onnx      https://media.githubusercontent.com/media/spring-projects/spring-ai/ef502dab692e26b953a75be4029dba7f1acdc88c/models/spring-ai-transformers/src/main/resources/onnx/all-MiniLM-L6-v2/model.onnx
+da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0  711661    tokenizer.json  https://raw.githubusercontent.com/spring-projects/spring-ai/ef502dab692e26b953a75be4029dba7f1acdc88c/models/spring-ai-transformers/src/main/resources/onnx/all-MiniLM-L6-v2/tokenizer.json

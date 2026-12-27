@@ -71,10 +71,10 @@ services:
       SPRING_DATA_REDIS_PORT: "6379"
       ROUTING_CONFIG_PATH: /config/routing.yaml
       COST_MODEL_CONFIG_PATH: /config/cost-model.yaml
-      # Phase 08 (M5): a named volume (below) keeps the ~90MB ONNX
-      # embedding model download (Phase 07/M4) across container
-      # restarts, instead of re-fetching it from GitHub every time.
-      AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR: /onnx-cache
+      # The image carries the semantic cache's embedding model
+      # (docs/adr/040-bundled-pinned-embedding-model.md), so nothing is
+      # downloaded when the container starts and no volume is needed
+      # for it.
       # Phase 10 (M7): F8.5 admin auth is fail-closed with no key
       # configured. This is a local-dev/demo-only default, exactly like
       # the Postgres password above - never a production secret.
@@ -96,7 +96,6 @@ services:
     volumes:
       - ./routing.docker.yaml:/config/routing.yaml:ro
       - ./aether-gateway/cost-model.yaml:/config/cost-model.yaml:ro
-      - onnx-cache:/onnx-cache
     depends_on:
       postgres:
         condition: service_healthy
@@ -141,6 +140,3 @@ services:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
       - prometheus
-
-volumes:
-  onnx-cache:

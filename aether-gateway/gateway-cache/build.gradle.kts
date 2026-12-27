@@ -1,7 +1,9 @@
 // CachePort and its pgvector/Redis implementation: Phase 07 (M4).
-// ADR-007: Spring AI is used only for the embedding model itself
-// (spring-ai-transformers, in-process ONNX, F4.3); the vector store is
-// hand-built on JdbcClient, not Spring AI's VectorStore abstraction.
+// ADR-007, ADR-040: spring-ai-transformers is here for what it brings
+// with it, ONNX Runtime and DJL's Hugging Face tokenizer at versions
+// that work together; EmbeddingGenerator runs the model with those
+// directly (in-process ONNX, F4.3). The vector store is hand-built on
+// JdbcClient, not Spring AI's VectorStore abstraction.
 
 dependencies {
     api(project(":gateway-core"))
@@ -30,8 +32,17 @@ tasks.named<Test>("integrationTest") {
 }
 
 tasks.register<JavaExec>("warmModelCache") {
-    description = "Downloads the embedding model and its native library into -PmodelCacheDir."
+    description = "Downloads the pinned embedding model and its tokenizer into -PmodelCacheDir."
     classpath = sourceSets["integrationTest"].runtimeClasspath
     mainClass.set("com.aether.gateway.cache.ModelCacheWarmer")
     args(providers.gradleProperty("modelCacheDir").getOrElse(""))
+}
+
+// One copy of the pinned model files' checksums (embedding-model.lock at
+// the Gradle root) serves the gateway, the image build and the fetch
+// script; the gateway reads it from the classpath.
+tasks.named<ProcessResources>("processResources") {
+    from(rootProject.file("embedding-model.lock")) {
+        into("com/aether/gateway/cache")
+    }
 }

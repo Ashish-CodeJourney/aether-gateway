@@ -91,7 +91,7 @@ For the semantic cache, durable Postgres/Redis state, mock providers that demons
 
 ```bash
 docker compose up -d
-# First run builds the images and downloads the embedding model; give it a minute, then:
+# First run builds the images, which takes a few minutes; then:
 curl -X POST http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"mock","messages":[{"role":"user","content":"hello"}]}'

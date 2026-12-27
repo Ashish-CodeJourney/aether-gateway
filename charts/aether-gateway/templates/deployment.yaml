@@ -127,6 +127,10 @@ spec:
             {{- with include "aether-gateway.secretEnv" (dict "root" . "name" "SPRING_DATA_REDIS_PASSWORD" "existingSecret" .Values.redis.existingSecret "key" .Values.redis.passwordKey "value" .Values.redis.password) }}
             {{- . | trim | nindent 12 }}
             {{- end }}
+            {{- /* Images after 1.6.0 read the embedding model they carry and
+                   download nothing; these two serve an image that downloads
+                   it, and give the tokenizer's native library a writable
+                   place to be unpacked. */}}
             - name: AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR
               value: /onnx-cache
             - name: DJL_CACHE_DIR

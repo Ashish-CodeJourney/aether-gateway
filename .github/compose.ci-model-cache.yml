@@ -1,9 +1,0 @@
-# CI only (the compose smoke test, via COMPOSE_FILE): the gateway's model
-# directory is one on the runner, seeded from the CI model cache, instead
-# of the named volume.
-services:
-  gateway:
-    environment:
-      DJL_CACHE_DIR: /onnx-cache/djl-cache
-    volumes:
-      - ${AETHER_CI_MODEL_CACHE:?}:/onnx-cache

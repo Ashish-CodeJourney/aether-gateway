@@ -16,6 +16,11 @@ What no longer stands is the wider reading that Aether offers no
 `ChatModel` at all: the optional `aether-spring-ai` artifact provides
 one for applications already written against Spring AI.
 
+Narrowed by [ADR-040](040-bundled-pinned-embedding-model.md): the
+embeddings are still computed in process with the same model, but the
+gateway now calls ONNX Runtime and the tokenizer itself.
+`spring-ai-transformers` remains only as the dependency that brings them.
+
 ## Context
 
 Spring AI offers convenient client abstractions for chat models, vector
