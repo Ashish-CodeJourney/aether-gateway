@@ -170,6 +170,9 @@ public final class AcceptanceEnvironment {
         gatewayEnv.put("AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS", "localhost");
         // Issue #33: audit records go to an in-process OTLP logs endpoint,
         // with body capture off for every key.
+        // Issue #197: a variable of the operator's own for routing.yaml
+        // placeholders to resolve.
+        gatewayEnv.put("ACCEPTANCE_MOCK_PRIMARY_URL", mockPrimaryBaseUrl());
         gatewayEnv.put("AETHER_AUDIT_ENABLED", "true");
         gatewayEnv.put("AETHER_AUDIT_SINK", "otlp");
         gatewayEnv.put("AETHER_AUDIT_OTLP_ENDPOINT", AuditLogReceiver.start());
