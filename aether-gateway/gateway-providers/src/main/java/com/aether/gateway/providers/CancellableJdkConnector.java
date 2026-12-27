@@ -29,7 +29,10 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -60,9 +63,35 @@ final class CancellableJdkConnector implements ClientHttpConnector {
     @Override
     public Mono<ClientHttpResponse> connect(HttpMethod method, URI uri, Function<? super ClientHttpRequest, Mono<Void>> requestCallback) {
         Request request = new Request(method, uri, buffers);
-        return requestCallback.apply(request).then(Mono.defer(() -> Mono
-                .fromFuture(() -> client.sendAsync(request.<HttpRequest>getNativeRequest(), HttpResponse.BodyHandlers.ofPublisher()))
-                .map(this::response)));
+        return requestCallback.apply(request).then(Mono.defer(() -> exchange(request.getNativeRequest())).map(this::response));
+    }
+
+    /**
+     * Cancelling makes the client fail the exchange with "request
+     * cancelled". By then nobody is listening, and Reactor logs a failure
+     * that reaches nobody as an error with a stack trace, so an exchange
+     * that was cancelled reports nothing more.
+     */
+    private Mono<HttpResponse<Flow.Publisher<List<ByteBuffer>>>> exchange(HttpRequest request) {
+        return Mono.create(sink -> {
+            AtomicBoolean cancelled = new AtomicBoolean();
+            CompletableFuture<HttpResponse<Flow.Publisher<List<ByteBuffer>>>> sent =
+                    client.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher());
+            sink.onCancel(() -> {
+                cancelled.set(true);
+                sent.cancel(true);
+            });
+            sent.whenComplete((response, failure) -> {
+                if (cancelled.get()) {
+                    return;
+                }
+                if (failure == null) {
+                    sink.success(response);
+                    return;
+                }
+                sink.error(failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure);
+            });
+        });
     }
 
     private ClientHttpResponse response(HttpResponse<Flow.Publisher<List<ByteBuffer>>> response) {
