@@ -1,0 +1,544 @@
+package com.aether.gateway.testkit.cassette;
+
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.EmbeddingOutcome;
+import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.testkit.Operation;
+import com.aether.gateway.testkit.VirtualClock;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+/**
+ * One test's use of one cassette. In replay (the default) it answers
+ * requests from the cassette and never calls a provider; a request the
+ * cassette did not record fails with a {@link CassetteMismatchError}.
+ * When recording it passes requests to the live source, keeps what came
+ * back, and writes the cassette when it is closed.
+ *
+ * <pre>{@code
+ * try (CassetteSession session = CassetteSession.builder()
+ *         .store(CassetteStore.directory(Path.of("src/test/resources/aether-cassettes")))
+ *         .name("RefundAssistantTest/answersARefundQuestion")
+ *         .mode(RecordingEnvironment.system().mode(CassetteMode.REPLAY))
+ *         .open()) {
+ *     AetherTestGateway gateway = AetherTestGateway.of(session.provider(openAiAdapter));
+ *     gateway.chat("gpt-4o", "Can I get a refund?");
+ * }
+ * }</pre>
+ *
+ * {@link #provider} gives a provider adapter for a test gateway.
+ * {@link #chat}, {@link #stream} and {@link #embed} are the same thing
+ * one level down, for recording around something that is not a provider
+ * adapter: the caller supplies the request in the gateway's types and a
+ * function that performs the live call.
+ *
+ * <p>A session is thread-safe and belongs to one test. Open one per test.
+ */
+public final class CassetteSession implements AutoCloseable {
+
+    private static final String HOW_TO_RECORD = "-D" + RecordingEnvironment.MODE_PROPERTY + "=record or " + RecordingEnvironment.MODE_VARIABLE + "=record";
+
+    private static final class Recording {
+        private final int number;
+        private final RecordedInteraction interaction;
+        private final Map<String, Object> view;
+        private boolean used;
+
+        private Recording(int number, RecordedInteraction interaction, Map<String, Object> view) {
+            this.number = number;
+            this.interaction = interaction;
+            this.view = view;
+        }
+    }
+
+    private record Candidate(Recording recording, List<RequestDiff.Difference> differences, boolean accepted) {
+
+        /** How far the prompt is from the recorded one. It ranks before the number of differing fields, so a reworded question with another temperature is closer than a different question. */
+        double promptDistance() {
+            return differences.stream().filter(RequestDiff.Difference::inPrompt).mapToDouble(RequestDiff.Difference::distance).sum();
+        }
+    }
+
+    private final String name;
+    private final CassetteStore store;
+    private final MatchRules rules;
+    private final Redaction redaction;
+    private final boolean recording;
+    private final Optional<VirtualClock> replayClock;
+    private final Optional<LongSupplier> timer;
+    private final List<Recording> recordings;
+    private final Map<Integer, RecordedInteraction> recorded = new TreeMap<>();
+    private final List<CassetteMismatchError> mismatches = new CopyOnWriteArrayList<>();
+    private int reserved;
+    private boolean closed;
+
+    private CassetteSession(Builder builder, boolean recording, List<RecordedInteraction> cassette) {
+        this.name = builder.name;
+        this.store = builder.store;
+        this.rules = builder.rules;
+        this.redaction = builder.redaction;
+        this.recording = recording;
+        this.replayClock = Optional.ofNullable(builder.replayClock);
+        this.timer = Optional.ofNullable(builder.timer);
+        this.recordings = IntStream.range(0, cassette.size())
+                .mapToObj(index -> new Recording(index + 1, cassette.get(index), rules.view(redaction.masked(requestOf(cassette.get(index))))))
+                .toList();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** The cassette's name in its store. */
+    public String name() {
+        return name;
+    }
+
+    /**
+     * Where the cassette is: the file or classpath resource it was read
+     * from, or the absolute path of the file a recording is written to.
+     */
+    public String location() {
+        return store.locate(name);
+    }
+
+    /** True when this session calls live providers and will write the cassette; false when it replays. */
+    public boolean recording() {
+        return recording;
+    }
+
+    /**
+     * A provider for a test gateway that stands in for this adapter and
+     * carries its name. Replay never invokes the adapter; recording
+     * invokes it for every call.
+     */
+    public CassetteLlm provider(ProviderAdapter live) {
+        Objects.requireNonNull(live, "live");
+        return new CassetteLlm(this, live.providerName(), Optional.of(live));
+    }
+
+    /** A replay-only provider of this name, for a test that has no live adapter at hand. It cannot record. */
+    public CassetteLlm provider(String providerName) {
+        Objects.requireNonNull(providerName, "providerName");
+        if (recording) {
+            throw new IllegalStateException("Cassette \"" + name + "\" is being recorded, and provider \"" + providerName
+                    + "\" has no live adapter to record from. Create it with provider(ProviderAdapter) instead.");
+        }
+        return new CassetteLlm(this, providerName, Optional.empty());
+    }
+
+    /**
+     * Answers a chat request: from the cassette in replay, without
+     * calling {@code live}; from {@code live} when recording, keeping the
+     * exchange. {@code provider} names the source and is stored with the
+     * recording.
+     */
+    public ProviderResponse chat(String provider, ChatCompletionRequest request, Supplier<ProviderResponse> live) {
+        if (!recording) {
+            RecordedInteraction.Chat hit = (RecordedInteraction.Chat) answerFor(Operation.CHAT, provider, InteractionCodec.request(request), request);
+            spend(hit.latency());
+            return hit.response();
+        }
+        int slot = reserve();
+        long startedAt = now();
+        ProviderResponse response = live.get();
+        file(slot, new RecordedInteraction.Chat(provider, request, response, since(startedAt)));
+        return response;
+    }
+
+    /** The streaming counterpart of {@link #chat}. In replay a request with no recording fails here, before anything is subscribed. */
+    public Flow.Publisher<StreamChunk> stream(String provider, ChatCompletionRequest request, Supplier<Flow.Publisher<StreamChunk>> live) {
+        if (!recording) {
+            RecordedInteraction.Stream hit = (RecordedInteraction.Stream) answerFor(Operation.STREAM, provider, InteractionCodec.request(request), request);
+            return new ReplayedStream(hit, replayClock);
+        }
+        int slot = reserve();
+        long startedAt = now();
+        Flow.Publisher<StreamChunk> upstream = live.get();
+        return subscriber -> upstream.subscribe(new RecordingSubscriber(subscriber, slot, provider, request, startedAt));
+    }
+
+    /** The embeddings counterpart of {@link #chat}. */
+    public EmbeddingOutcome embed(String provider, EmbeddingRequest request, Supplier<EmbeddingOutcome> live) {
+        if (!recording) {
+            RecordedInteraction.Embedding hit = (RecordedInteraction.Embedding) answerFor(Operation.EMBEDDING, provider, InteractionCodec.request(request), null);
+            spend(hit.latency());
+            return hit.outcome();
+        }
+        int slot = reserve();
+        long startedAt = now();
+        EmbeddingOutcome outcome = live.get();
+        file(slot, new RecordedInteraction.Embedding(provider, request, outcome, since(startedAt)));
+        return outcome;
+    }
+
+    /** In replay, every interaction the cassette holds; when recording, those recorded so far, in the order they began. */
+    public synchronized List<RecordedInteraction> interactions() {
+        return recording ? List.copyOf(recorded.values()) : recordings.stream().map(held -> held.interaction).toList();
+    }
+
+    /** The interactions of the cassette that no request has been answered with yet. Empty when recording. */
+    public synchronized List<RecordedInteraction> unusedInteractions() {
+        return recordings.stream().filter(held -> !held.used).map(held -> held.interaction).toList();
+    }
+
+    /** Fails if the cassette holds an interaction this session never replayed. */
+    public synchronized void verifyAllInteractionsUsed() {
+        List<Recording> unused = recordings.stream().filter(held -> !held.used).toList();
+        if (!unused.isEmpty()) {
+            throw new AssertionError("Cassette \"" + name + "\" holds " + counted(unused.size(), "interaction") + " this test never replayed:\n"
+                    + unused.stream().map(CassetteSession::summary).collect(Collectors.joining("\n"))
+                    + "\nRecord the cassette again to drop them, or remove them from the file.");
+        }
+    }
+
+    /** Every mismatch this session has thrown, so a test that swallowed one can still be failed. */
+    public List<CassetteMismatchError> mismatches() {
+        return List.copyOf(mismatches);
+    }
+
+    /** When recording, writes the cassette; in replay, does nothing. Closing twice is harmless. */
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        if (!recording) {
+            return;
+        }
+        String json = Cassette.of(List.copyOf(recorded.values())).toJson();
+        List<String> leaks = redaction.leaksIn(json);
+        if (!leaks.isEmpty()) {
+            throw new CassetteSecretException("Cassette \"" + name + "\" was not written: it would contain a secret that masking could not remove.\n"
+                    + leaks.stream().map(leak -> "  " + leak).collect(Collectors.joining("\n"))
+                    + "\nMasking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. "
+                    + "Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).");
+        }
+        store.write(name, json);
+    }
+
+    /** Ends the session without writing anything, for a recording that should not be kept, such as one from a failed test. */
+    public synchronized void discard() {
+        closed = true;
+    }
+
+    private synchronized RecordedInteraction answerFor(Operation operation, String provider, Map<String, Object> request, ChatCompletionRequest chat) {
+        Map<String, Object> masked = redaction.masked(request);
+        Map<String, Object> received = rules.view(masked);
+        ChatCompletionRequest maskedChat = chat == null ? null : InteractionCodec.chatRequest(masked, chat.stream());
+        List<Candidate> candidates = recordings.stream()
+                .filter(held -> held.interaction.operation() == operation)
+                .map(held -> candidate(held, provider, received, maskedChat))
+                .toList();
+        List<Candidate> matches = candidates.stream().filter(Candidate::accepted).toList();
+        Optional<Candidate> next = matches.stream().filter(match -> !match.recording().used).findFirst();
+        if (next.isPresent()) {
+            next.get().recording().used = true;
+            return next.get().recording().interaction;
+        }
+        CassetteMismatchError mismatch = new CassetteMismatchError(mismatchMessage(operation, provider, candidates, matches), name, provider);
+        mismatches.add(mismatch);
+        throw mismatch;
+    }
+
+    private Candidate candidate(Recording held, String provider, Map<String, Object> received, ChatCompletionRequest chat) {
+        List<RequestDiff.Difference> differences = new ArrayList<>();
+        boolean sameProvider = !rules.comparesProvider() || held.interaction.provider().equals(provider);
+        if (!sameProvider) {
+            differences.add(RequestDiff.of("provider", held.interaction.provider(), provider));
+        }
+        differences.addAll(RequestDiff.between(held.view, received));
+        boolean accepted = chat != null && rules.custom().isPresent()
+                ? sameProvider && rules.custom().get().test(chatRequestOf(held.interaction), chat)
+                : differences.isEmpty();
+        return new Candidate(held, differences, accepted);
+    }
+
+    private String mismatchMessage(Operation operation, String provider, List<Candidate> candidates, List<Candidate> matches) {
+        String what = "this " + InteractionCodec.name(operation) + " request to provider \"" + provider + "\"";
+        String footer = "\n\nThe cassette holds " + counted(recordings.size(), "interaction") + ", "
+                + recordings.stream().filter(held -> held.used).count() + " of them replayed so far. Replay never calls a provider:\n"
+                + "if the request changed on purpose, record the cassette again with " + HOW_TO_RECORD + ".";
+        if (!matches.isEmpty()) {
+            return "Cassette \"" + name + "\" has no unused recording left for " + what + ".\n\n"
+                    + "It was recorded " + counted(matches.size(), "time") + " (" + (matches.size() == 1 ? "interaction " : "interactions ")
+                    + matches.stream().map(match -> "#" + match.recording().number).collect(Collectors.joining(", "))
+                    + ") and this is request number " + (matches.size() + 1) + "." + footer;
+        }
+        String header = "No recorded interaction in cassette \"" + name + "\" matches " + what + ".\n\n";
+        Optional<Candidate> closest = candidates.stream().min(Comparator
+                .comparingDouble(Candidate::promptDistance)
+                .thenComparingInt(candidate -> candidate.differences().size())
+                .thenComparing(candidate -> candidate.recording().used)
+                .thenComparingInt(candidate -> candidate.recording().number));
+        if (closest.isEmpty()) {
+            return header + "It holds no " + InteractionCodec.name(operation) + " interaction at all." + footer;
+        }
+        List<RequestDiff.Difference> differences = closest.get().differences();
+        String rejected = rules.custom().isPresent() && operation != Operation.EMBEDDING ? "which the custom matcher rejected and " : "";
+        String closestIs = "Closest is interaction #" + closest.get().recording().number + ", " + rejected;
+        return header + (differences.isEmpty()
+                ? closestIs + "whose fields are the same."
+                : closestIs + "which differs in " + counted(differences.size(), "field") + ":\n" + RequestDiff.describe(differences)) + footer;
+    }
+
+    private synchronized int reserve() {
+        if (closed) {
+            throw new IllegalStateException("The session for cassette \"" + name + "\" is closed; a request arrived after its test ended.");
+        }
+        return ++reserved;
+    }
+
+    private void file(int slot, RecordedInteraction interaction) {
+        Map<String, Object> json = InteractionCodec.encode(interaction);
+        redaction.mask(json);
+        RecordedInteraction stored = InteractionCodec.decode(json, "interaction");
+        synchronized (this) {
+            recorded.put(slot, stored);
+        }
+    }
+
+    private void spend(Duration latency) {
+        replayClock.ifPresent(clock -> clock.advance(latency));
+    }
+
+    private long now() {
+        return timer.map(LongSupplier::getAsLong).orElse(0L);
+    }
+
+    private Duration since(long startedAt) {
+        return Duration.ofMillis((now() - startedAt) / 1_000_000);
+    }
+
+    private static Map<String, Object> requestOf(RecordedInteraction interaction) {
+        return switch (interaction) {
+            case RecordedInteraction.Chat chat -> InteractionCodec.request(chat.request());
+            case RecordedInteraction.Stream stream -> InteractionCodec.request(stream.request());
+            case RecordedInteraction.Embedding embedding -> InteractionCodec.request(embedding.request());
+        };
+    }
+
+    private static ChatCompletionRequest chatRequestOf(RecordedInteraction interaction) {
+        return switch (interaction) {
+            case RecordedInteraction.Chat chat -> chat.request();
+            case RecordedInteraction.Stream stream -> stream.request();
+            case RecordedInteraction.Embedding embedding -> throw new IllegalStateException("an embedding has no chat request");
+        };
+    }
+
+    private static String summary(Recording held) {
+        String request = switch (held.interaction) {
+            case RecordedInteraction.Embedding embedding -> counted(embedding.request().inputs().size(), "input");
+            default -> {
+                List<ChatMessage> messages = chatRequestOf(held.interaction).messages();
+                ChatMessage last = messages.get(messages.size() - 1);
+                yield last.role() + " " + quoted(last.content());
+            }
+        };
+        return "  #" + held.number + " " + InteractionCodec.name(held.interaction.operation()) + " to \"" + held.interaction.provider() + "\": " + request;
+    }
+
+    private static String quoted(String text) {
+        return "\"" + (text.length() <= 60 ? text : text.substring(0, 60) + "...") + "\"";
+    }
+
+    private static String counted(long count, String noun) {
+        return count + " " + noun + (count == 1 ? "" : "s");
+    }
+
+    /** Passes a live stream through while keeping its chunks, and files the exchange when the stream ends. */
+    private final class RecordingSubscriber implements Flow.Subscriber<StreamChunk> {
+        private final Flow.Subscriber<? super StreamChunk> downstream;
+        private final int slot;
+        private final String provider;
+        private final ChatCompletionRequest request;
+        private final List<StreamChunk> chunks = new CopyOnWriteArrayList<>();
+        private final List<Duration> delays = new CopyOnWriteArrayList<>();
+        private final AtomicLong lastEventAt;
+        private final AtomicBoolean filed = new AtomicBoolean();
+
+        private RecordingSubscriber(Flow.Subscriber<? super StreamChunk> downstream, int slot, String provider, ChatCompletionRequest request,
+                                    long startedAt) {
+            this.downstream = downstream;
+            this.slot = slot;
+            this.provider = provider;
+            this.request = request;
+            this.lastEventAt = new AtomicLong(startedAt);
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            downstream.onSubscribe(new Flow.Subscription() {
+                @Override
+                public void request(long count) {
+                    subscription.request(count);
+                }
+
+                @Override
+                public void cancel() {
+                    subscription.cancel();
+                    ended(new StreamEnd.Cancelled());
+                }
+            });
+        }
+
+        @Override
+        public void onNext(StreamChunk chunk) {
+            chunks.add(chunk);
+            if (timer.isPresent()) {
+                long at = now();
+                delays.add(Duration.ofMillis((at - lastEventAt.getAndSet(at)) / 1_000_000));
+            }
+            downstream.onNext(chunk);
+        }
+
+        @Override
+        public void onError(Throwable failure) {
+            ended(failure instanceof ProviderStreamException provider
+                    ? new StreamEnd.ProviderFailure(provider.httpStatus(), provider.errorCode(), provider.getMessage(), provider.retryable())
+                    : new StreamEnd.OtherFailure(failure.getClass().getName(), failure.getMessage()));
+            downstream.onError(failure);
+        }
+
+        @Override
+        public void onComplete() {
+            ended(new StreamEnd.Completed());
+            downstream.onComplete();
+        }
+
+        private void ended(StreamEnd end) {
+            if (filed.compareAndSet(false, true)) {
+                file(slot, new RecordedInteraction.Stream(provider, request, chunks, end, delays));
+            }
+        }
+    }
+
+    /** Configures a {@link CassetteSession}. A store and a name are required. */
+    public static final class Builder {
+
+        private CassetteStore store;
+        private String name;
+        private CassetteMode mode = CassetteMode.REPLAY;
+        private MatchRules rules = MatchRules.defaults();
+        private Redaction redaction = Redaction.defaults();
+        private RecordingEnvironment environment = RecordingEnvironment.system();
+        private VirtualClock replayClock;
+        private LongSupplier timer;
+
+        private Builder() {
+        }
+
+        /** Where the cassette is kept. */
+        public Builder store(CassetteStore cassetteStore) {
+            this.store = Objects.requireNonNull(cassetteStore, "cassetteStore");
+            return this;
+        }
+
+        /** The cassette's name in the store, such as {@code RefundAssistantTest/answersARefundQuestion}. One cassette per test. */
+        public Builder name(String cassetteName) {
+            this.name = CassetteNames.requireValid(cassetteName);
+            return this;
+        }
+
+        /**
+         * {@link CassetteMode#REPLAY} unless set: recording is always an
+         * explicit choice. To let a developer choose on the command line,
+         * pass {@code RecordingEnvironment.system().mode(CassetteMode.REPLAY)}.
+         * Recording is refused when the {@code CI} environment variable is
+         * set, unless it is forced (see {@link RecordingEnvironment}).
+         */
+        public Builder mode(CassetteMode cassetteMode) {
+            this.mode = Objects.requireNonNull(cassetteMode, "cassetteMode");
+            return this;
+        }
+
+        /** How a request is matched to a recording. {@link MatchRules#defaults()} unless set. */
+        public Builder matching(MatchRules matchRules) {
+            this.rules = Objects.requireNonNull(matchRules, "matchRules");
+            return this;
+        }
+
+        /**
+         * What a recording masks, and what replay masks in a request before
+         * comparing it. {@link Redaction#defaults()} unless set. Use the
+         * same redaction to replay a cassette as was used to record it.
+         */
+        public Builder redaction(Redaction cassetteRedaction) {
+            this.redaction = Objects.requireNonNull(cassetteRedaction, "cassetteRedaction");
+            return this;
+        }
+
+        /** Where to look for the {@code CI} variable and the switch that allows recording there. The real environment unless set. */
+        public Builder environment(RecordingEnvironment recordingEnvironment) {
+            this.environment = Objects.requireNonNull(recordingEnvironment, "recordingEnvironment");
+            return this;
+        }
+
+        /** Stores how long each call and each stream chunk took. Off by default, because timings differ on every recording. */
+        public Builder recordTimings() {
+            return recordTimings(System::nanoTime);
+        }
+
+        Builder recordTimings(LongSupplier nanoTime) {
+            this.timer = nanoTime;
+            return this;
+        }
+
+        /**
+         * Spends recorded timings on this clock during replay, so a test
+         * can assert on latency and timeouts. Share the clock with the
+         * gateway: {@code AetherTestGateway.builder().clock(clock)}.
+         * Without it replay is instant.
+         */
+        public Builder replayTimings(VirtualClock clock) {
+            this.replayClock = Objects.requireNonNull(clock, "clock");
+            return this;
+        }
+
+        public CassetteSession open() {
+            if (store == null || name == null) {
+                throw new IllegalStateException("A cassette session needs a store and a name: builder().store(...).name(...)");
+            }
+            Optional<String> content = mode == CassetteMode.RECORD ? Optional.empty() : store.read(name);
+            if (mode == CassetteMode.RECORD || (mode == CassetteMode.RECORD_MISSING && content.isEmpty())) {
+                if (environment.continuousIntegration() && !environment.recordingForcedInCi()) {
+                    throw new IllegalStateException("Refusing to record cassette \"" + name + "\": the CI environment variable is set, "
+                            + "and a CI run must only replay.\nRecord on a developer machine and commit the cassette. To record here on purpose, set -D"
+                            + RecordingEnvironment.RECORD_IN_CI_PROPERTY + "=true or " + RecordingEnvironment.RECORD_IN_CI_VARIABLE + "=true.");
+                }
+                return new CassetteSession(this, true, List.of());
+            }
+            String json = content.orElseThrow(() -> new CassetteNotFoundException(
+                    "No cassette \"" + name + "\" at " + store.searched(name) + ".\n"
+                            + "Replay never calls a provider, so there is nothing to answer with. "
+                            + "Record the cassette by running this test once with " + HOW_TO_RECORD + "."));
+            try {
+                return new CassetteSession(this, false, Cassette.parse(json).interactions());
+            } catch (CassetteFormatException unreadable) {
+                throw new CassetteFormatException(
+                        "Cassette \"" + name + "\" at " + store.locate(name) + " cannot be read. " + unreadable.getMessage(), unreadable);
+            }
+        }
+    }
+}

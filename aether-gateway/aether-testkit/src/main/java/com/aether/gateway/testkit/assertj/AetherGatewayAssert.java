@@ -132,8 +132,9 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
 
     /**
      * Every provider adapter this gateway has invoked, in any call, was a
-     * TestKit {@code MockLlm}. It fails if the gateway was given another
-     * adapter and the router reached it. It cannot see network calls made
+     * TestKit {@code MockLlm} or a cassette in replay. It fails if the
+     * gateway was given another adapter, or a cassette that is recording,
+     * and the router reached it. It cannot see network calls made
      * by code that does not go through this gateway.
      */
     public AetherGatewayAssert madeNoExternalProviderCalls() {

@@ -163,7 +163,6 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | `@DirtiesContext`. The timeout limits are settings now (`aether.routing.timeouts.*` and `timeouts:` in `routing.yaml`); retries and the circuit breaker are still fixed |
 | [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
-| [#204](https://github.com/Ashish-CodeJourney/aether-gateway/issues/204) The starter brings the SQLite JDBC driver (12 MB of the 39 MB boot jar) | none |
 | [#205](https://github.com/Ashish-CodeJourney/aether-gateway/issues/205) Internal ids in messages and Javadoc | none |
 
 The gateway bounds every provider call itself ([timeouts](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts): two minutes for an answer or a stream's first piece, one minute of silence in a stream, five minutes for a request, all configurable). `support.assistant.stream-timeout` is the application's own limit on a whole streamed reply, which the gateway does not have.

@@ -45,6 +45,36 @@ A few things to know:
 - **Only depend on the starter.** It pulls in `aether-gateway-core`, `aether-gateway-router`, `aether-gateway-providers`, `aether-gateway-cache`, `aether-gateway-quota`, `aether-gateway-observability` and `aether-gateway-sqlite` from the same group. Those are internal modules, published only because the starter needs them, and are not a stable API, with one exception: the port interfaces and domain types in `aether-gateway-core` that the [TestKit](guides/testkit.md) exposes are held stable ([ADR-035](adr/035-testkit-in-process-testing-library.md)).
 - **Local builds.** To try unreleased changes, run `./gradlew publishToMavenLocal` in `aether-gateway/` (it publishes version `0.0.0-SNAPSHOT`, or pass `-PreleaseVersion=<version>`) and add `mavenLocal()` to your repositories.
 
+## What it adds to your classpath
+
+The starter brings Aether's own modules and the library families below, and nothing else. A test in the build compares this list with the starter's runtime classpath and fails when a library from any other family appears.
+
+| Library | What it is there for |
+| --- | --- |
+| Aether's own modules | `aether-gateway-core`, `-router`, `-providers`, `-cache`, `-quota`, `-observability` and `-sqlite`. The last one is a few kilobytes of schema code for the gateway's SQLite stores and brings no driver |
+| Spring Framework and Spring Boot | `spring-web` and `spring-webflux` for the HTTP clients that call the providers, and `spring-boot-autoconfigure`. `spring-webflux` on the classpath does not make a Spring MVC application reactive: Spring Boot still picks the servlet stack when Spring MVC is present |
+| Reactor | `reactor-core`, for streamed responses |
+| Resilience4j | circuit breakers and bulkheads |
+| Micrometer | the metrics, observation and tracing APIs; no registry and no exporter |
+| Jackson and SnakeYAML | provider JSON, `routing.yaml` and `cost-model.yaml` |
+| SLF4J and JSpecify | the logging facade and nullness annotations |
+
+**No JDBC driver, no connection pool and no database or Redis client.** The cache, the quota store, the request log and the credential store the starter wires are all in memory. The internal modules also hold the gateway's SQLite, Postgres and Redis stores; the starter excludes what those need (`sqlite-jdbc`, the Postgres driver, Spring's JDBC and Redis starters, the ONNX embedding model) and does not wire them.
+
+**Upgrading from 1.6.0 or earlier.** Those releases put `org.xerial:sqlite-jdbc`, 12 MB with native libraries for every platform, on the runtime classpath by mistake; nothing in the starter used it. If your application relied on it being there, for a SQLite database of its own or because it builds one of the internal SQLite stores by hand, declare it yourself. Spring Boot manages the version:
+
+```kotlin
+runtimeOnly("org.xerial:sqlite-jdbc")
+```
+
+```xml
+<dependency>
+    <groupId>org.xerial</groupId>
+    <artifactId>sqlite-jdbc</artifactId>
+    <scope>runtime</scope>
+</dependency>
+```
+
 ## Configuration
 
 Put a `routing.yaml` on the classpath (the same format as the gateway's, see [Routing policy](/docs/design/routing-policy/)) or point at one:
@@ -214,7 +244,7 @@ See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is map
 ## What this first version does not do
 
 - **Cache and cost are not applied automatically.** The cache, quota, request log and cost model are available as beans, but the use cases do not consult them on their own: in the gateway that composition happens in the HTTP layer, which the starter leaves out. Call `CachePort` and `CostModelPort` around your own calls for now; a composed use case is a follow-up.
-- **No Redis or Postgres adapters.** The starter keeps JDBC, Redis, Postgres and the ONNX embedding model off your classpath and wires in-memory adapters only. Shared breaker hints, durable quotas and the semantic cache are a follow-up, to be auto-configured with `@ConditionalOnClass` / `@ConditionalOnBean` when the application already has those connections.
+- **No durable or shared stores.** The starter keeps JDBC drivers, Redis, Postgres and the ONNX embedding model [off your classpath](#what-it-adds-to-your-classpath) and wires in-memory adapters only. Shared breaker hints, durable quotas and the semantic cache are a follow-up, to be auto-configured with `@ConditionalOnClass` / `@ConditionalOnBean` when the application already has those connections.
 - **No Spring AI in the starter itself.** The starter does not bring Spring AI and an ArchUnit test keeps it out; a `ChatModel` and an `EmbeddingModel` on these beans come from the optional [`aether-spring-ai`](#spring-ai) module.
 - **No placeholders in `routing.yaml`.** The file is read as written: `${...}` is not resolved against the Spring environment, so a base URL, a model or the order of a chain cannot come from a property or an environment variable ([#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197)). Use one file per environment and select it with `aether.routing.location`.
 - **No hot reload endpoint.** `RoutingPolicyRepository.reload()` can be called from your own code; there is no admin API.
