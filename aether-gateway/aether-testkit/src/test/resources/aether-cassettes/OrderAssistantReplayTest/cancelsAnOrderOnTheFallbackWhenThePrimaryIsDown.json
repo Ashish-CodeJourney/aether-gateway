@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "primary",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Cancel order 42" }
+        ]
+      },
+      "error": { "code": "provider_error", "message": "Provider primary returned HTTP 503", "status": 503, "retryable": true }
+    },
+    {
+      "provider": "fallback",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Cancel order 42" }
+        ]
+      },
+      "response": {
+        "id": "msg_sample_3",
+        "object": "chat.completion",
+        "created": 1766700060,
+        "model": "claude-sonnet-4-5",
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "Order 42 is cancelled." },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 11, "completionTokens": 7, "totalTokens": 18 }
+      }
+    }
+  ]
+}

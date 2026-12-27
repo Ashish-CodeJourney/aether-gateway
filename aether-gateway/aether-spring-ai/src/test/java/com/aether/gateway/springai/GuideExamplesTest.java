@@ -3,6 +3,11 @@ package com.aether.gateway.springai;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.cassette.CassetteMismatchError;
+import com.aether.gateway.testkit.cassette.CassetteMode;
+import com.aether.gateway.testkit.cassette.CassetteSession;
+import com.aether.gateway.testkit.cassette.CassetteStore;
+import com.aether.gateway.testkit.cassette.RecordingEnvironment;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
@@ -37,6 +42,33 @@ class GuideExamplesTest {
         assertThat(ChatClient.create(model).prompt().user("How long do refunds take?").call().content())
                 .isEqualTo("Refunds take five days");
         assertThatAether(gateway).failedOverFrom("primary").to("fallback");
+    }
+
+    @Test
+    void aModelAnswersFromACassetteOfRecordedProviderTraffic() {
+        CassetteStore store = CassetteStore.inMemory();
+        try (CassetteSession recording = CassetteSession.builder().store(store).name("support/refunds").mode(CassetteMode.RECORD)
+                .environment(RecordingEnvironment.of(key -> null, key -> null)).open()) {
+            AetherTestGateway live = AetherTestGateway.of(recording.provider(MockLlm.named("primary").alwaysReplies("Refunds take five days")));
+            ChatClient.create(AetherChatModel.builder().chat(live).stream(live)
+                    .defaultOptions(AetherChatOptions.builder().model("support").build()).build())
+                    .prompt().user("How long do refunds take?").call().content();
+        }
+
+        CassetteSession session = CassetteSession.builder().store(store).name("support/refunds").open();
+        AetherTestGateway gateway = AetherTestGateway.of(session.provider("primary"));
+        ChatModel model = AetherChatModel.builder()
+                .chat(gateway)
+                .stream(gateway)
+                .defaultOptions(AetherChatOptions.builder().model("support").build())
+                .build();
+
+        assertThat(ChatClient.create(model).prompt().user("How long do refunds take?").call().content())
+                .isEqualTo("Refunds take five days");
+        assertThatAether(gateway).madeNoExternalProviderCalls();
+        session.verifyAllInteractionsUsed();
+        assertThatThrownBy(() -> ChatClient.create(model).prompt().user("How long does delivery take?").call().content())
+                .isInstanceOf(CassetteMismatchError.class);
     }
 
     @Test

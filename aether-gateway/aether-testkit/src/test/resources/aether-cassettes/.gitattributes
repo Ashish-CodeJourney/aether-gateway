@@ -1,0 +1,2 @@
+# These fixtures are compared byte for byte; keep their line endings on every platform.
+*.json text eol=lf
