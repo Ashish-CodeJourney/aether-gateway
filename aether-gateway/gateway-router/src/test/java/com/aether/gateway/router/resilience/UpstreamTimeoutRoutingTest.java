@@ -251,6 +251,107 @@ class UpstreamTimeoutRoutingTest {
         }
     }
 
+    /** A provider that answers every call at once with a failure another provider may not have. */
+    private static final class Unavailable implements ProviderAdapter {
+        private final String name;
+        private final AtomicInteger calls = new AtomicInteger();
+
+        private Unavailable(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String providerName() {
+            return name;
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            calls.incrementAndGet();
+            return new ProviderResponse.ProviderError("provider_error", "unavailable", 503, false);
+        }
+
+        @Override
+        public EmbeddingOutcome embed(EmbeddingRequest request) {
+            calls.incrementAndGet();
+            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_error", "unavailable", 503, false));
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            calls.incrementAndGet();
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(new ProviderStreamException(503, "provider_error", "unavailable", false)));
+        }
+    }
+
+    /** A provider whose stream is as long as the reader cares to read. */
+    private static final class Streaming implements ProviderAdapter {
+        private static final int CHUNKS = 1000;
+        private final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public String providerName() {
+            return PRIMARY;
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            throw new UnsupportedOperationException("streaming-only fake");
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            calls.incrementAndGet();
+            return JdkFlowAdapter.publisherToFlowPublisher(Flux.range(0, CHUNKS).map(index -> chunk("chunk " + index)));
+        }
+    }
+
+    /** A reader that takes chunks only when the test tells it to. */
+    private static final class SlowReader implements Flow.Subscriber<ProviderResponse.StreamChunk> {
+        private final AtomicInteger chunks = new AtomicInteger();
+        private final java.util.concurrent.atomic.AtomicReference<Throwable> error = new java.util.concurrent.atomic.AtomicReference<>();
+        private final AtomicBoolean completed = new AtomicBoolean();
+        private volatile Flow.Subscription subscription;
+
+        @Override
+        public void onSubscribe(Flow.Subscription upstream) {
+            subscription = upstream;
+        }
+
+        @Override
+        public void onNext(ProviderResponse.StreamChunk chunk) {
+            chunks.incrementAndGet();
+        }
+
+        @Override
+        public void onError(Throwable failure) {
+            error.set(failure);
+        }
+
+        @Override
+        public void onComplete() {
+            completed.set(true);
+        }
+    }
+
+    /** A wait before a retry that is always the same, where the real one is random. */
+    private static RetryBackoff waiting(Duration beforeEachRetry) {
+        return new RetryBackoff(0, 0) {
+            @Override
+            public long delayMillis(int attempt, java.util.Random random) {
+                return beforeEachRetry.toMillis();
+            }
+        };
+    }
+
+    private static void assertCancelledAndNothingHeldAgainst(String provider, Resilience resilience, ProviderResponse.ProviderError error) {
+        assertThat(error.errorCode()).isEqualTo("request_cancelled");
+        assertThat(error.httpStatus()).isEqualTo(499);
+        assertThat(error.retryable()).isFalse();
+        assertThat(resilience.breakerOf(provider).getNumberOfFailedCalls()).isZero();
+        assertThat(resilience.freeSlotsOf(provider)).isEqualTo(BULKHEAD_SLOTS);
+    }
+
     /** One route over the given providers, in order, with optional limits of the route's and of each provider's own. */
     private static final class Routing implements RoutingSource {
         private final Map<String, ProviderAdapter> adapters = new LinkedHashMap<>();
@@ -305,7 +406,15 @@ class UpstreamTimeoutRoutingTest {
         private final BulkheadRegistry bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(BULKHEAD_SLOTS).build());
 
         ResilientRouter chat(RoutingSource routing, UpstreamTimeouts limits, int retries) {
-            return new ResilientRouter(routing, breakers, bulkheads, new RetryBackoff(0, 0), retries, limits, null);
+            return chat(routing, limits, retries, new RetryBackoff(0, 0));
+        }
+
+        ResilientRouter chat(RoutingSource routing, UpstreamTimeouts limits, int retries, RetryBackoff backoff) {
+            return new ResilientRouter(routing, breakers, bulkheads, backoff, retries, limits, null);
+        }
+
+        ResilientEmbeddingRouter embeddings(RoutingSource routing, UpstreamTimeouts limits, int retries, RetryBackoff backoff) {
+            return new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, retries, limits, null);
         }
 
         ResilientRouter chatOn(AtomicLong clockNanos, RoutingSource routing, UpstreamTimeouts limits, int retries) {
@@ -387,7 +496,7 @@ class UpstreamTimeoutRoutingTest {
     }
 
     @Test
-    void aTimedOutProviderIsRetriedAndThenFailedOverLikeAnyOtherRetryableFailure() {
+    void aTimedOutProviderIsNotAskedAgainAndTheRequestFailsOverAtOnce() {
         Hanging primary = Hanging.named(PRIMARY);
         Healthy fallback = new Healthy(FALLBACK);
         Resilience resilience = new Resilience();
@@ -398,12 +507,11 @@ class UpstreamTimeoutRoutingTest {
 
         assertThat(response).isInstanceOfSatisfying(ProviderResponse.Completion.class,
                 served -> assertThat(served.servedByProvider()).isEqualTo(FALLBACK));
-        assertThat(primary.calls).hasValue(2);
+        assertThat(primary.calls).hasValue(1);
         assertThat(attempts.events()).containsExactly(
                 "start primary#1", "end primary#1 failed_over provider_timeout",
-                "start primary#2", "end primary#2 failed_over provider_timeout",
-                "start fallback#3", "end fallback#3 served");
-        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(2);
+                "start fallback#2", "end fallback#2 served");
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
     }
 
     @Test
@@ -589,9 +697,8 @@ class UpstreamTimeoutRoutingTest {
                 served -> assertThat(served.servedByProvider()).isEqualTo(FALLBACK));
         assertThat(attempts.events()).containsExactly(
                 "start primary#1", "end primary#1 failed_over provider_timeout",
-                "start primary#2", "end primary#2 failed_over provider_timeout",
-                "start fallback#3", "end fallback#3 served");
-        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(2);
+                "start fallback#2", "end fallback#2 served");
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
         assertThat(resilience.freeSlotsOf(PRIMARY)).isEqualTo(BULKHEAD_SLOTS);
         assertThat(Thread.currentThread().getName()).isEqualTo(callerThread);
     }
@@ -607,7 +714,7 @@ class UpstreamTimeoutRoutingTest {
 
         assertThat(response).isInstanceOfSatisfying(ProviderResponse.Completion.class,
                 served -> assertThat(served.servedByProvider()).isEqualTo(FALLBACK));
-        assertThat(primary.calls).hasValue(2);
+        assertThat(primary.calls).hasValue(1);
     }
 
     @Test
@@ -633,10 +740,10 @@ class UpstreamTimeoutRoutingTest {
         Healthy fallback = new Healthy(FALLBACK);
 
         Streamed slowToStart = drain(new Resilience()
-                .chatOn(clockNanos, Routing.of(new TakingOnTheClock(PRIMARY, clockNanos, Duration.ofMinutes(3)), fallback), UpstreamTimeouts.DEFAULTS, 0)
+                .chatOn(clockNanos, Routing.of(new TakingOnTheClock(PRIMARY, clockNanos, Duration.ofMinutes(6)), fallback), UpstreamTimeouts.DEFAULTS, 0)
                 .stream(chat(true)));
         Streamed stallsBetweenChunks = drain(new Resilience()
-                .chatOn(clockNanos, Routing.of(new TakingOnTheClock(PRIMARY, clockNanos, Duration.ofSeconds(90)), fallback), UpstreamTimeouts.DEFAULTS, 0)
+                .chatOn(clockNanos, Routing.of(new TakingOnTheClock(PRIMARY, clockNanos, Duration.ofSeconds(150)), fallback), UpstreamTimeouts.DEFAULTS, 0)
                 .stream(chat(true)));
 
         assertThat(slowToStart.contents()).containsExactly("from ", FALLBACK);
@@ -782,5 +889,251 @@ class UpstreamTimeoutRoutingTest {
         assertThat(outcome[0]).isInstanceOfSatisfying(EmbeddingOutcome.Success.class,
                 success -> assertThat(success.servedByProvider()).isEqualTo(FALLBACK));
         assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    // ---- a timeout is not tried again on the same provider ----
+
+    @Test
+    void aStreamThatDidNotStartInTimeIsNotAskedAgainAndTheRequestFailsOverAtOnce() {
+        Hanging primary = Hanging.named(PRIMARY);
+        Resilience resilience = new Resilience();
+        ResilientRouter router = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), limits(Map.of(UpstreamLimit.FIRST_CHUNK, SHORT)), 1);
+
+        Streamed streamed = drain(router.stream(chat(true)));
+
+        assertThat(streamed.contents()).containsExactly("from ", FALLBACK);
+        assertThat(primary.calls).hasValue(1);
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void anEmbeddingsProviderThatTimedOutIsNotAskedAgainAndTheRequestFailsOverAtOnce() {
+        Hanging primary = Hanging.named(PRIMARY);
+        Resilience resilience = new Resilience();
+        ResilientEmbeddingRouter router = resilience.embeddings(
+                Routing.of(primary, new Healthy(FALLBACK)), limits(Map.of(UpstreamLimit.RESPONSE, SHORT)), 1);
+
+        EmbeddingOutcome outcome = router.embed(new EmbeddingRequest("alias", List.of("hello"), null));
+
+        assertThat(outcome).isInstanceOfSatisfying(EmbeddingOutcome.Success.class,
+                served -> assertThat(served.servedByProvider()).isEqualTo(FALLBACK));
+        assertThat(primary.calls).hasValue(1);
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    // ---- a reader that is slow is not a provider that is silent ----
+
+    @Test
+    void aReaderThatStopsTakingChunksIsNotAProviderGoingSilent() throws InterruptedException {
+        Streaming primary = new Streaming();
+        Resilience resilience = new Resilience();
+        ResilientRouter router = resilience.chat(Routing.of(primary), limits(Map.of(UpstreamLimit.STREAM_IDLE, SHORT)), 0);
+        SlowReader reader = new SlowReader();
+        router.stream(chat(true)).subscribe(reader);
+
+        reader.subscription.request(1);
+        await("the first chunk arrives", () -> reader.chunks.get() == 1);
+        Thread.sleep(SHORT.multipliedBy(3));
+
+        assertThat(reader.error.get()).isNull();
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
+        reader.subscription.request(Long.MAX_VALUE);
+        await("the rest of the stream arrives", reader.completed::get);
+        assertThat(reader.chunks).hasValue(Streaming.CHUNKS);
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
+    }
+
+    @Test
+    void aReaderThatHasNotAskedForTheFirstChunkYetIsNotAProviderThatDidNotStart() throws InterruptedException {
+        Streaming primary = new Streaming();
+        Healthy fallback = new Healthy(FALLBACK);
+        Resilience resilience = new Resilience();
+        ResilientRouter router = resilience.chat(Routing.of(primary, fallback), limits(Map.of(UpstreamLimit.FIRST_CHUNK, SHORT)), 0);
+        SlowReader reader = new SlowReader();
+        router.stream(chat(true)).subscribe(reader);
+
+        Thread.sleep(SHORT.multipliedBy(3));
+        reader.subscription.request(Long.MAX_VALUE);
+
+        await("the stream arrives", reader.completed::get);
+        assertThat(reader.chunks).hasValue(Streaming.CHUNKS);
+        assertThat(fallback.calls).hasValue(0);
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
+    }
+
+    // ---- a caller that has been interrupted ----
+
+    @Test
+    void aCallerThatIsAlreadyInterruptedIsToldTheRequestWasCancelledAndNoProviderIsCalled() {
+        Healthy primary = new Healthy(PRIMARY);
+        Resilience resilience = new Resilience();
+        ResilientRouter router = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), UpstreamTimeouts.DEFAULTS, 1);
+        ProviderResponse response;
+        boolean stillInterrupted;
+
+        Thread.currentThread().interrupt();
+        try {
+            response = router.complete(chat(false));
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+
+        assertThat(response).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                error -> assertCancelledAndNothingHeldAgainst(PRIMARY, resilience, error));
+        assertThat(primary.calls).hasValue(0);
+        assertThat(stillInterrupted).as("the caller is still interrupted").isTrue();
+    }
+
+    @Test
+    void anEmbeddingsCallerThatIsAlreadyInterruptedIsToldTheRequestWasCancelledAndNoProviderIsCalled() {
+        Healthy primary = new Healthy(PRIMARY);
+        Resilience resilience = new Resilience();
+        ResilientEmbeddingRouter router = resilience.embeddings(Routing.of(primary, new Healthy(FALLBACK)), UpstreamTimeouts.DEFAULTS, 1);
+        EmbeddingOutcome outcome;
+        boolean stillInterrupted;
+
+        Thread.currentThread().interrupt();
+        try {
+            outcome = router.embed(new EmbeddingRequest("alias", List.of("hello"), null));
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+
+        assertThat(outcome).isInstanceOfSatisfying(EmbeddingOutcome.Failure.class,
+                failed -> assertCancelledAndNothingHeldAgainst(PRIMARY, resilience, failed.error()));
+        assertThat(primary.calls).hasValue(0);
+        assertThat(stillInterrupted).as("the caller is still interrupted").isTrue();
+    }
+
+    @Test
+    void aStreamAskedForByACallerThatIsAlreadyInterruptedEndsAsCancelledAndNoProviderIsCalled() {
+        Healthy primary = new Healthy(PRIMARY);
+        Resilience resilience = new Resilience();
+        ResilientRouter router = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), UpstreamTimeouts.DEFAULTS, 1);
+        Flow.Publisher<ProviderResponse.StreamChunk> stream;
+        boolean stillInterrupted;
+
+        Thread.currentThread().interrupt();
+        try {
+            stream = router.stream(chat(true));
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+        Streamed streamed = drain(stream);
+
+        assertThat(streamed.contents()).isEmpty();
+        assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
+            assertThat(failure.errorCode()).isEqualTo("request_cancelled");
+            assertThat(failure.httpStatus()).isEqualTo(499);
+        });
+        assertThat(primary.calls).hasValue(0);
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
+        assertThat(resilience.freeSlotsOf(PRIMARY)).isEqualTo(BULKHEAD_SLOTS);
+        assertThat(stillInterrupted).as("the caller is still interrupted").isTrue();
+    }
+
+    @Test
+    void aCallerInterruptedWhileWaitingToRetryIsToldAtOnceThatTheRequestWasCancelled() throws Exception {
+        Unavailable primary = new Unavailable(PRIMARY);
+        Healthy fallback = new Healthy(FALLBACK);
+        Resilience resilience = new Resilience();
+        ResilientRouter router = resilience.chat(Routing.of(primary, fallback), UpstreamTimeouts.DEFAULTS, 1, waiting(Duration.ofSeconds(30)));
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<ProviderResponse> call = threads.submit(() -> router.complete(chat(false)));
+            await("the provider has failed once", () -> primary.calls.get() == 1);
+            Thread.sleep(50);
+
+            call.cancel(true);
+        }
+
+        assertThat(primary.calls).hasValue(1);
+        assertThat(fallback.calls).hasValue(0);
+    }
+
+    @Test
+    void aCallerInterruptedWhileWaitingToRetryGetsACancelledRequestAndNotAnException() throws Exception {
+        Unavailable primary = new Unavailable(PRIMARY);
+        Resilience resilience = new Resilience();
+        ResilientRouter chat = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), UpstreamTimeouts.DEFAULTS, 1, waiting(Duration.ofSeconds(30)));
+        ResilientEmbeddingRouter embeddings = resilience.embeddings(
+                Routing.of(primary, new Healthy(FALLBACK)), UpstreamTimeouts.DEFAULTS, 1, waiting(Duration.ofSeconds(30)));
+        ProviderResponse[] response = new ProviderResponse[1];
+        EmbeddingOutcome[] outcome = new EmbeddingOutcome[1];
+
+        Thread chatCaller = Thread.ofVirtual().start(() -> response[0] = chat.complete(chat(false)));
+        await("the provider has failed once", () -> primary.calls.get() == 1);
+        Thread.sleep(50);
+        chatCaller.interrupt();
+        chatCaller.join(WELL_WITHIN_A_TEST);
+        Thread embeddingsCaller = Thread.ofVirtual().start(() -> outcome[0] = embeddings.embed(new EmbeddingRequest("alias", List.of("hello"), null)));
+        await("the provider has failed again", () -> primary.calls.get() == 2);
+        Thread.sleep(50);
+        embeddingsCaller.interrupt();
+        embeddingsCaller.join(WELL_WITHIN_A_TEST);
+
+        assertThat(response[0]).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.errorCode()).isEqualTo("request_cancelled");
+            assertThat(error.httpStatus()).isEqualTo(499);
+        });
+        assertThat(outcome[0]).isInstanceOfSatisfying(EmbeddingOutcome.Failure.class, failed -> {
+            assertThat(failed.error().errorCode()).isEqualTo("request_cancelled");
+            assertThat(failed.error().httpStatus()).isEqualTo(499);
+        });
+        assertThat(primary.calls).hasValue(2);
+    }
+
+    // ---- the wait before a retry is part of the request's time ----
+
+    @Test
+    void theWaitBeforeARetryComesOutOfTheRequestsTime() {
+        Unavailable primary = new Unavailable(PRIMARY);
+        Resilience resilience = new Resilience();
+        Routing routing = Routing.of(primary).routeLimits(Map.of(UpstreamLimit.REQUEST, Duration.ofMillis(400)));
+        ResilientRouter router = resilience.chat(routing, UpstreamTimeouts.DEFAULTS, 5, waiting(Duration.ofMillis(150)));
+
+        router.complete(chat(false));
+
+        assertThat(primary.calls).as("two waits of 150ms fit into 400ms, a third does not").hasValue(3);
+    }
+
+    @Test
+    void theWaitBeforeAStreamIsRetriedComesOutOfTheRequestsTime() {
+        Unavailable primary = new Unavailable(PRIMARY);
+        Resilience resilience = new Resilience();
+        Routing routing = Routing.of(primary).routeLimits(Map.of(UpstreamLimit.REQUEST, Duration.ofMillis(400)));
+        ResilientRouter router = resilience.chat(routing, UpstreamTimeouts.DEFAULTS, 5, waiting(Duration.ofMillis(150)));
+
+        drain(router.stream(chat(true)));
+
+        assertThat(primary.calls).as("two waits of 150ms fit into 400ms, a third does not").hasValue(3);
+    }
+
+    @Test
+    void theWaitBeforeAnEmbeddingsRetryComesOutOfTheRequestsTime() {
+        Unavailable primary = new Unavailable(PRIMARY);
+        Resilience resilience = new Resilience();
+        Routing routing = Routing.of(primary).routeLimits(Map.of(UpstreamLimit.REQUEST, Duration.ofMillis(400)));
+        ResilientEmbeddingRouter router = resilience.embeddings(routing, UpstreamTimeouts.DEFAULTS, 5, waiting(Duration.ofMillis(150)));
+
+        router.embed(new EmbeddingRequest("alias", List.of("hello"), null));
+
+        assertThat(primary.calls).as("two waits of 150ms fit into 400ms, a third does not").hasValue(3);
+    }
+
+    @Test
+    void aWaitThatWouldOutlastTheRequestsTimeIsSkippedAndTheNextProviderIsTriedAtOnce() {
+        Unavailable primary = new Unavailable(PRIMARY);
+        Healthy fallback = new Healthy(FALLBACK);
+        Resilience resilience = new Resilience();
+        Routing routing = Routing.of(primary, fallback).routeLimits(Map.of(UpstreamLimit.REQUEST, Duration.ofMillis(300)));
+        ResilientRouter router = resilience.chat(routing, UpstreamTimeouts.DEFAULTS, 3, waiting(Duration.ofSeconds(30)));
+        ProviderResponse[] response = new ProviderResponse[1];
+
+        Duration took = timed(() -> response[0] = router.complete(chat(false)));
+
+        assertThat(response[0]).isInstanceOfSatisfying(ProviderResponse.Completion.class,
+                served -> assertThat(served.servedByProvider()).isEqualTo(FALLBACK));
+        assertThat(primary.calls).hasValue(1);
+        assertThat(took).isLessThan(Duration.ofSeconds(10));
     }
 }

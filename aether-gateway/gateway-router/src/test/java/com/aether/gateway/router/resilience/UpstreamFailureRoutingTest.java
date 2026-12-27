@@ -201,10 +201,16 @@ class UpstreamFailureRoutingTest {
         }
     }
 
-    private static void assertThePrimaryWasGivenUpOnAndCountedAsFailing(Chain chain) {
-        assertThat(chain.primary().calls.get()).isEqualTo(CALLS_BEFORE_MOVING_ON);
+    /**
+     * A failing provider is asked once more before the request moves on,
+     * except after a timeout: it has already cost the request a whole
+     * limit, so the next provider is tried at once.
+     */
+    private static void assertThePrimaryWasGivenUpOnAndCountedAsFailing(Chain chain, Reported failure) {
+        int callsBeforeMovingOn = failure.code().equals("provider_timeout") ? 1 : CALLS_BEFORE_MOVING_ON;
+        assertThat(chain.primary().calls.get()).isEqualTo(callsBeforeMovingOn);
         assertThat(chain.fallback().calls.get()).isEqualTo(1);
-        assertThat(chain.primaryBreaker().getNumberOfFailedCalls()).isEqualTo(CALLS_BEFORE_MOVING_ON);
+        assertThat(chain.primaryBreaker().getNumberOfFailedCalls()).isEqualTo(callsBeforeMovingOn);
         assertThat(chain.primaryBreaker().getNumberOfSuccessfulCalls()).isZero();
     }
 
@@ -224,7 +230,7 @@ class UpstreamFailureRoutingTest {
 
         assertThat(response).isInstanceOfSatisfying(ProviderResponse.Completion.class,
                 completion -> assertThat(completion.servedByProvider()).isEqualTo("fallback"));
-        assertThePrimaryWasGivenUpOnAndCountedAsFailing(chain);
+        assertThePrimaryWasGivenUpOnAndCountedAsFailing(chain, failure);
     }
 
     @ParameterizedTest
@@ -235,7 +241,7 @@ class UpstreamFailureRoutingTest {
         Object ending = chain.stream();
 
         assertThat(ending).isEqualTo("hi from fallback");
-        assertThePrimaryWasGivenUpOnAndCountedAsFailing(chain);
+        assertThePrimaryWasGivenUpOnAndCountedAsFailing(chain, failure);
     }
 
     @ParameterizedTest
@@ -247,7 +253,7 @@ class UpstreamFailureRoutingTest {
 
         assertThat(outcome).isInstanceOfSatisfying(EmbeddingOutcome.Success.class,
                 success -> assertThat(success.servedByProvider()).isEqualTo("fallback"));
-        assertThePrimaryWasGivenUpOnAndCountedAsFailing(chain);
+        assertThePrimaryWasGivenUpOnAndCountedAsFailing(chain, failure);
     }
 
     @ParameterizedTest
