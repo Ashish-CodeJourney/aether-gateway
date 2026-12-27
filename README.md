@@ -174,7 +174,7 @@ Not every feature is equally proven, so each one carries a maturity label:
 - **OpenTelemetry GenAI tracing.** `Beta` Spans and histograms that follow the OpenTelemetry GenAI semantic conventions, exported over OTLP when configured, with per-attempt child spans.
 - **Budget forecasts and alerts.** `Stable` (forecasts) `Beta` (alerts) Month-end spend projections per key, and webhook or Slack alerts at budget thresholds.
 - **Command-line client.** `Beta` The `aether` CLI manages keys, reloads routes, reports cost and follows the request log.
-- **Spring Boot starter.** `Beta` Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`, for Spring Boot 4.1 on Java 21 or newer (releases after 1.6.0; earlier ones need Java 25); see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/).
+- **Spring Boot starter.** `Beta` Run routing, failover and resilience in-process inside an existing Spring Boot application, configured from `aether.*` properties and `routing.yaml`. Published to Maven Central as `io.github.ashish-codejourney:aether-spring-boot-starter`, for Spring Boot 4.1 on Java 21 or newer (releases after 1.6.0; earlier ones need Java 25); see [Spring Boot starter](https://ashish-codejourney.github.io/aether-gateway/docs/spring-boot-starter/). [`examples/support-assistant`](examples/support-assistant) is a sample application on the starter, tested with the TestKit, that runs with no provider key.
 
   ```kotlin
   implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")

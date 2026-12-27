@@ -1,0 +1,91 @@
+name: Sample application
+
+# Builds, tests and starts examples/support-assistant against the
+# libraries of the same commit. The sample is a separate Gradle build that
+# takes the Spring Boot starter and the TestKit by their Maven coordinates,
+# as an application outside this repository would, so the libraries are
+# first published to the runner's local Maven repository. From there on
+# only Java 21 is used: the sample is the proof that an application on
+# Java 21 can compile against, test with and run the published libraries
+# (ADR-033).
+
+on:
+  push:
+    branches: [trunk, main]
+    paths:
+      - "aether-gateway/**"
+      - "examples/support-assistant/**"
+      - ".github/scripts/sample-app-smoke.sh"
+      - ".github/workflows/sample-app.yml"
+      - "!**/*.md"
+  pull_request:
+    branches: [trunk, main]
+    paths:
+      - "aether-gateway/**"
+      - "examples/support-assistant/**"
+      - ".github/scripts/sample-app-smoke.sh"
+      - ".github/workflows/sample-app.yml"
+      - "!**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sample-app-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The version publishToMavenLocal gives an untagged build. Passed to the
+  # sample explicitly so this job keeps testing the commit after the
+  # sample's own gradle.properties moves to a released version.
+  AETHER_VERSION: 0.0.0-SNAPSHOT
+
+jobs:
+  support-assistant:
+    name: Support assistant sample (Java 21)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The libraries are built by the main build's Java 25 toolchain with
+      # --release 21; Java 21 is installed too for its Java 21 checks.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Publish the starter and the TestKit to the local Maven repository
+        working-directory: aether-gateway
+        run: ./gradlew publishToMavenLocal -PreleaseVersion="$AETHER_VERSION"
+
+      # From here on JAVA_HOME and java on the PATH are Java 21.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build and test the sample on Java 21
+        working-directory: examples/support-assistant
+        run: |
+          java -version
+          ./gradlew build -PaetherVersion="$AETHER_VERSION"
+
+      - name: Start the sample and call both endpoints
+        env:
+          EXPECT_JAVA: "21"
+        run: .github/scripts/sample-app-smoke.sh examples/support-assistant/build/libs/support-assistant-0.0.1-SNAPSHOT.jar
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-app-test-reports
+          retention-days: 7
+          path: |
+            examples/support-assistant/build/reports/tests/test/**
+            examples/support-assistant/build/test-results/test/**
