@@ -1,4 +1,10 @@
+// The starter wires in-memory stores only. The internal modules it reuses
+// also hold the gateway's durable stores, so what those need is excluded
+// here; the exclusions are written into the published POM and module
+// metadata, and StarterPublishedDependenciesTest fails if a JDBC driver or
+// a database client comes back.
 configurations.all {
+    exclude(group = "org.xerial", module = "sqlite-jdbc")
     exclude(group = "org.springframework.boot", module = "spring-boot-starter-jdbc")
     exclude(group = "org.springframework.boot", module = "spring-boot-starter-data-redis")
     exclude(group = "org.springframework.ai", module = "spring-ai-transformers")
