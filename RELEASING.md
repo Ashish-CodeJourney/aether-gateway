@@ -77,6 +77,8 @@ Pushes to `trunk` publish `edge` and `edge-lite` instead. Docker Hub credentials
 
 9. **Check Maven Central.** In the `maven-release` job log, confirm the deployment was released. Then check the Central Portal: the deployment shows as **Published** under **Deployments** on https://central.sonatype.com, and within about 30 minutes https://central.sonatype.com/artifact/io.github.ashish-codejourney/aether-spring-boot-starter lists `X.Y.Z`. If the job failed on missing secrets or a signing error, fix that and re-run only that job (`gh run rerun <run id> --job <job id>`); nothing was published.
 
+10. **Point the sample at the release.** Once the version is on Maven Central, set `aetherVersion` in `examples/support-assistant/gradle.properties` to `X.Y.Z` through a PR, and update the "Requirements" section of its README, which says how to build the libraries locally while no release fits. CI keeps testing the sample against the commit's own libraries whatever that file says.
+
 ## If the tag's CI run fails
 
 No images or Maven Central artifacts are published, because `push-images` and `maven-release` only run after every earlier job passes. Fix the problem on `trunk` through a PR, then move the tag to the fixed commit:
