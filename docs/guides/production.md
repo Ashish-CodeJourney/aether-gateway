@@ -26,7 +26,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 - [ ] **Restrict network access.** With a CNI that enforces NetworkPolicy, set `networkPolicy.enabled` in the Helm chart and scope `networkPolicy.ingress.from` to your ingress controller. A model server in the cluster needs its own rule in `networkPolicy.egress.extra`.
 - [ ] **Allow egress** from the gateway to your providers' HTTPS endpoints. Provider base URLs that resolve to private addresses are refused unless the host is in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` (`security.allowedProviderHosts` in the Helm chart); list only the [self-hosted models](providers.md#self-hosted-models-ollama-vllm-and-others) you run, as narrowly as you can.
 - [ ] **Size `AETHER_MAX_REQUEST_BODY`** (default `16MB`) and your proxy's body limit for your largest attachments.
-- [ ] **Allow long requests** in your proxy: streams and slow models can run for minutes. Set idle and read timeouts accordingly.
+- [ ] **Allow long requests** in your proxy: streams and slow models can run for minutes. Set its idle and read timeouts above the gateway's own [request budget](routing.md#timeouts) (`AETHER_ROUTING_TIMEOUTS_REQUEST`, default five minutes), so the gateway's `504 provider_timeout` reaches the client instead of the proxy's.
 
 ## Postgres and Redis
 
@@ -48,6 +48,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 - [ ] **Give the embedding model cache a volume.** In full mode every new pod downloads about 530MB before it is ready unless the cache is on a volume: `modelCache.existingClaim` in the Helm chart (ReadWriteMany to share it across nodes).
 - [ ] **Set memory limits with headroom** for native memory ([why](../design/kubernetes-deployment.md#memory-maxrampercentage-doesnt-see-native-memory)).
 - [ ] **Set every route's chain to at least two providers** for the routes that matter, so a provider outage fails over instead of failing.
+- [ ] **Set [timeouts](routing.md#timeouts) that match your models.** The defaults (`response` and `firstChunk` two minutes, `streamIdle` one, `request` five) only stop a call that would hang for ever. Give interactive routes limits in seconds so a slow provider fails over while the user is still waiting, and raise them for models that are slow by nature.
 
 ## Observability
 

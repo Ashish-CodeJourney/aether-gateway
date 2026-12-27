@@ -42,7 +42,8 @@ A stream fails over like a non-streaming request until its first chunk
 headers are only sent once a provider has produced a chunk or every
 attempt has failed. A failure before the first chunk is answered with the
 usual error envelope (`502 no_healthy_provider` when every chain member
-failed); a failure after it ends the stream with a final
+failed, `504 provider_timeout` when the request ran out of
+[time](../guides/routing.md#timeouts)); a failure after it ends the stream with a final
 `data: {"error": {...}}` event and no `[DONE]`. That event names what
 went wrong upstream, for example `provider_connection_lost` when the
 provider's connection dropped
@@ -173,7 +174,7 @@ Error responses follow the RFC 9457 problem-details shape:
 | 404 | Reference to a prompt, version or alias that does not exist |
 | 429 | Rate limit or budget exceeded |
 | 502 | Every provider in the requested model's chain is currently unavailable |
-| 504 | Gateway's own timeout budget exceeded waiting on an upstream provider |
+| 504 | `provider_timeout`: the request ran out of its time budget, or the last provider tried did not answer within its [limit](../guides/routing.md#timeouts) |
 
 A per-key 429 has `type` `.../quota_exceeded` and names the reason in
 `title`: `rps_exceeded` or `concurrency_exceeded` (retry shortly),

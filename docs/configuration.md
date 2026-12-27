@@ -57,6 +57,20 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |
 | `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where the embedding model's ONNX resources are unpacked (full mode) |
 
+## Upstream timeouts
+
+How long a call to a provider may take before it is given up as `504 provider_timeout` and the request moves on to the next provider. These are the defaults for every provider and route; a provider or a route can set its own in a `timeouts:` block in `routing.yaml` ([Timeouts](/docs/guides/routing/#timeouts)). Values are a number with a unit (`30s`, `2m`, `500ms`) or an ISO-8601 duration (`PT30S`), longer than zero and at most `1h`; anything else stops the gateway from starting. Read at startup.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_ROUTING_TIMEOUTS_CONNECT` | `aether.routing.timeouts.connect` | `5s` | Opening the connection to a provider. Running out is `502 provider_unreachable` |
+| `AETHER_ROUTING_TIMEOUTS_RESPONSE` | `aether.routing.timeouts.response` | `2m` | A call that is not streamed, chat or embeddings: the whole answer |
+| `AETHER_ROUTING_TIMEOUTS_FIRST_CHUNK` | `aether.routing.timeouts.first-chunk` | `2m` | A streamed call: its first chunk |
+| `AETHER_ROUTING_TIMEOUTS_STREAM_IDLE` | `aether.routing.timeouts.stream-idle` | `1m` | A streamed call: the longest silence between two chunks |
+| `AETHER_ROUTING_TIMEOUTS_REQUEST` | `aether.routing.timeouts.request` | `5m` | One request across all its attempts, retries and failovers included. For a stream, until its first chunk |
+
+The Spring Boot starter reads the same `aether.routing.timeouts.*` properties.
+
 ## Payload limits and tool-result screening
 
 `aether.payload-limits.default` and `aether.tool-screening.default-mode` apply to keys with no setting of their own, and to anonymous traffic. See [payload limits](/docs/guides/cost/#payload-limits-for-long-agent-conversations) and [tool-result screening](/docs/guides/security/#tool-result-screening-prompt-injection).

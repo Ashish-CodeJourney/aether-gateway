@@ -16,6 +16,9 @@ cannot be hot-reloaded.
 providers:
   <provider-name>:
     baseUrl: <http base URL the ProviderAdapter for this name calls>
+    timeouts:             # optional; limits for calls to this provider
+      connect: 2s
+      response: 5m        # also firstChunk, streamIdle
 
 routes:
   - alias: <model name clients request, e.g. "mock" or "fast-chat">
@@ -26,6 +29,11 @@ routes:
       - provider: <provider-name>
         model: <model name>
         # weight omitted here: this entry is a strict, order-only fallback
+    timeouts:             # optional; limits for requests through this route
+      request: 30s        # the whole request, across every attempt
+      response: 10s       # one non-streamed attempt
+      firstChunk: 5s      # a stream's first chunk
+      streamIdle: 15s     # silence between two chunks
     cache:                # optional; absent means caching is off for this route
       enabled: true
       semantic: false     # optional, default true; false = exact-match only
@@ -67,6 +75,11 @@ routes:
   each other on every request (F2.5); entries **without** a `weight` are
   strict, order-preserved fallbacks, always tried after every weighted
   entry, regardless of their position in the YAML list.
+- **`timeouts`** on a provider or a chain route bound calls in time; a
+  limit left out is inherited (route, then provider, then the global
+  `aether.routing.timeouts.*`). The limits, their defaults and what
+  happens when one is reached are in the
+  [routing guide](../guides/routing.md#timeouts) (ADR-038).
 - A chain member's circuit breaker is keyed by `provider:model` (F3.1),
   not by provider alone, so a bad model on an otherwise-healthy provider
   does not trip the breaker for that provider's other models.

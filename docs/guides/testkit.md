@@ -128,6 +128,8 @@ llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 
 Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds, and `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.
 
+The gateway's [limits on upstream calls](routing.md#timeouts) apply on that clock, with their default values. A reply scripted to take longer than two minutes, a stream whose first chunk comes later than that, or one with more than a minute between two chunks is a `provider_timeout`, as it would be in production, and so is an attempt that takes longer than what is left of `timeoutBudget` (five minutes unless you set it). A call that runs out of time ends as `504 provider_timeout`. One difference from production: the clock still advances by the mock's whole scripted latency, where a real gateway would have stopped waiting at the limit, so `duration()` of such a call reads longer than it would be. Per-route and per-provider limits cannot be set on the test gateway yet.
+
 ## The test gateway
 
 `AetherTestGateway.of(primary, fallback)` routes every model name to those providers in that order. The builder gives more control:

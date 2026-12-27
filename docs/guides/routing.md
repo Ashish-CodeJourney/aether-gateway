@@ -1,6 +1,6 @@
 ---
 title: Routing
-description: "Cost-aware tiered routing, A/B traffic splits between routes and prompt versions, and shadow traffic."
+description: "Which provider failures fail over, timeouts on upstream calls, cost-aware tiered routing, A/B traffic splits between routes and prompt versions, and shadow traffic."
 sidebar:
   order: 3
 ---
@@ -18,7 +18,7 @@ One rule decides whether a failed provider call is retried and then handed to th
 | Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529` and the rest) | `provider_error` with that status | Yes |
 | Answered any other `4xx` | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
 | Could not be reached: DNS, connect or TLS failure, or the connection closed before any response | `502 provider_unreachable` | Yes |
-| Did not answer in time | `504 provider_timeout` | Yes |
+| Was connected to and did not answer within its [limit](#timeouts) | `504 provider_timeout` | Yes |
 | Answered `200` with an empty body, a body that is not valid JSON or not in the provider's format, or a stream chunk that cannot be parsed | `502 provider_invalid_response` | Yes |
 | Dropped the connection while the response or stream was being read | `502 provider_connection_lost` | Yes |
 | Reported an error inside a stream it had answered with `200` (Anthropic's `error` event, a Bedrock exception frame) | `provider_error` with the status of that error type, for example `529` for `overloaded_error` | By its status, as above |
@@ -28,7 +28,7 @@ A failure that is retried counts against that provider's circuit breaker; a `500
 
 A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure still counts against the provider's circuit breaker.
 
-When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
+When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. There are two exceptions, both `504 provider_timeout`: the last provider called did not answer in time, or the request ran out of its [time budget](#timeouts). The message names the provider and the limit. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
 
 ### Since 1.6.0
 
@@ -43,9 +43,73 @@ A dashboard or alert keyed on `provider_unreachable` now counts only providers t
 
 ### Known limits
 
-- The gateway's own HTTP clients have no connect or read timeout, so a provider that accepts a request and never answers holds the call instead of failing over with `provider_timeout` ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)).
 - An error object sent inside a `200` stream is recognised for Anthropic and Bedrock only; a stream that ends cleanly without its final chunk counts as success; a response blocked by a provider's content filter is reported as `provider_invalid_response` and fails over; a non-standard terminal `4xx` is not passed through cleanly ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
 - A provider's `Retry-After` is not carried or honoured: retries use the gateway's own backoff ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)).
+
+## Timeouts
+
+No call to a provider is unbounded. A provider that accepts a request and then says nothing is cut off, recorded as `504 provider_timeout`, counted against its circuit breaker, and the request moves on to the next provider in the chain. The same limits apply to every provider type and to chat completions, streams and embeddings.
+
+| Limit | What it bounds | Default |
+|---|---|---|
+| `connect` | Opening the connection to the provider. Running out is `502 provider_unreachable`: the provider never had the request | `5s` |
+| `response` | A call that is not streamed (chat or embeddings): the whole answer, from the start of the attempt | `2m` |
+| `firstChunk` | A streamed call: its first chunk, from the start of the attempt | `2m` |
+| `streamIdle` | A streamed call: the longest silence between two chunks | `1m` |
+| `request` | The whole request across every attempt, retries and failovers included. For a stream, until its first chunk | `5m` |
+
+Every attempt gets its own limit or what is left of `request`, whichever is shorter. The defaults are generous on purpose: a reasoning model can be silent for a minute before its first token, so they only stop a call that would otherwise hang. **Set shorter limits on routes that serve fast models**, because a timed-out attempt is retried once on the same provider like any other retryable failure: with the defaults a silent provider holds a request for up to four minutes before the next one is tried.
+
+### Setting limits
+
+The defaults for the whole gateway are [properties](../configuration.md#upstream-timeouts) (`AETHER_ROUTING_TIMEOUTS_RESPONSE=90s`, and so on). A provider and a chain route can each set their own in `routing.yaml`:
+
+```yaml
+providers:
+  local-llama:
+    type: ollama
+    baseUrl: http://ollama.internal:11434
+    timeouts:
+      connect: 1s          # on the same network: fail fast
+      response: 10m        # a slow machine
+      firstChunk: 5m
+
+routes:
+  - alias: autocomplete
+    chain:
+      - { provider: groq, model: llama-3.1-8b-instant }
+      - { provider: openai, model: gpt-4o-mini }
+    timeouts:
+      request: 10s         # the whole request, however many providers it tries
+      response: 3s
+      firstChunk: 2s
+      streamIdle: 5s
+```
+
+- **Precedence.** A route's value wins over its provider's, and a provider's over the global one.
+- **Where each limit goes.** A provider sets `connect`, `response`, `firstChunk` and `streamIdle`. A route sets `request`, `response`, `firstChunk` and `streamIdle`. `request` on a provider and `connect` on a route are errors. A [tiered](#cost-aware-tiered-routing) or [A/B](#ab-traffic-split-between-routes) route has no chain of its own; set limits on the chain routes it chooses between.
+- **Values.** A number with a unit (`400ms`, `30s`, `2m`, `1h`) or an ISO-8601 duration (`PT30S`). A bare number is refused, since its unit would be a guess. A limit must be longer than zero and at most `1h`. The two-word names may also be written `first_chunk` and `stream_idle`.
+- **Validation and reload.** A block with an unknown limit, an unreadable value or one out of range stops the gateway from starting, and a reload that contains one is refused while the previous limits keep serving. `POST /admin/routes/reload` applies changed limits without a restart.
+
+### What happens at a limit
+
+- **A call that is not streamed** is cut at `response`. The upstream HTTP call is cancelled and its connection closed.
+- **A stream** that has not sent its first chunk by `firstChunk` is cut and fails over like any other failure before the first chunk. One that goes silent for `streamIdle` after that ends with the final `error` event, code `provider_timeout`, because the client already has part of an answer.
+- **A client that disconnects** cancels the upstream call it was waiting for, streamed or not. Nothing is recorded against the provider.
+- **The provider's bulkhead slot** comes back when its call has really ended, so a hung provider cannot fill its bulkhead with calls nobody is waiting for.
+
+### Upgrading from 1.6.0
+
+Up to 1.6.0 nothing bounded an upstream call. The only limit was a request budget of ten seconds that was checked between attempts, never during one, so a provider that accepted a request and did not answer held it until the client gave up ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)). If you are upgrading:
+
+- **Slow calls that used to finish may now be cut.** A non-streamed call that takes longer than two minutes, a stream whose first chunk takes longer than two minutes, or one that pauses for more than a minute between chunks now ends as `provider_timeout`. Raise the limit on the route or the provider for models that need it.
+- **A request that runs out of time answers `504 provider_timeout`**, as does a chain whose last provider timed out. Both used to be `502 no_healthy_provider`.
+- **The request budget is five minutes, not ten seconds**, and is enforced while a provider is being waited for.
+- **Upstream calls use the JDK's HTTP client** in place of Reactor Netty. Tuning that was done through Reactor Netty system properties no longer applies; the JDK client reads `jdk.httpclient.*`.
+
+### Custom provider types
+
+An adapter built by your own [`ProviderAdapterFactory`](providers.md) is bounded by the gateway like any other: an attempt that outlives its limit is abandoned, its thread is interrupted, and the request moves on. To have the adapter's own HTTP client close its connection at the same moment, read the limits from `context.timeouts()` when the factory builds it (they already include that provider's `timeouts:` block) and honour thread interruption. An adapter that ignores both keeps its bulkhead slot until its call returns. Do the I/O of `invokeStreaming` on subscription, not in the method itself: the gateway bounds the stream, not the call that creates it.
 
 ## Cost-aware tiered routing
 
