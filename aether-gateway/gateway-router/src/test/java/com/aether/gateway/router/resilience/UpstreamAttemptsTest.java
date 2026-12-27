@@ -223,6 +223,19 @@ class UpstreamAttemptsTest {
     }
 
     @Test
+    void aStreamThatSkipsAProviderWhoseCircuitIsOpenDoesNotCountIt() {
+        Provider primary = new Provider("primary", NEVER);
+        Gateway gateway = gatewayOn(primary, new Provider("fallback", NEVER));
+        gateway.breakers().circuitBreaker("primary:m").transitionToForcedOpenState();
+
+        StreamAttribution attribution = attributionAfterReading(gateway.chat().stream(chat("smart")));
+
+        assertThat(attribution.servedByProvider()).isEqualTo("fallback");
+        assertThat(primary.calls()).hasValue(0);
+        assertThat(attribution.upstreamAttempts()).isEqualTo(1);
+    }
+
+    @Test
     void aStreamThatEveryProviderFailedCountsEveryTry() {
         Gateway gateway = gatewayOn(new Provider("primary", ALWAYS), new Provider("fallback", ALWAYS));
 
