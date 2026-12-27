@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 /**
@@ -51,6 +52,7 @@ final class ProviderAddressGuard {
     private final ProviderBaseUrlValidator validator;
     private final InstantSource clock;
     private final Consumer<String> warnings;
+    private final ReentrantLock rechecking = new ReentrantLock();
     private volatile Checked last;
 
     private ProviderAddressGuard(String providerName, String baseUrl, ProviderBaseUrlValidator validator, InstantSource clock,
@@ -75,17 +77,23 @@ final class ProviderAddressGuard {
         return new ProviderAddressGuard(providerName, baseUrl, validator, clock, warnings, new Verdict(State.UNVERIFIED, detail));
     }
 
+    // One caller at a time makes the lookup; the others go by the last
+    // verdict instead of queueing behind a resolver that may be slow. For
+    // a host that was never verified that verdict is "not callable", so
+    // waiting is never what lets a call through.
     Verdict check() {
         Checked current = last;
-        if (clock.instant().isBefore(current.nextCheck())) {
+        if (clock.instant().isBefore(current.nextCheck()) || !rechecking.tryLock()) {
             return current.verdict();
         }
-        synchronized (this) {
+        try {
             Instant now = clock.instant();
             if (!now.isBefore(last.nextCheck())) {
                 last = recheck(last.verdict(), now);
             }
             return last.verdict();
+        } finally {
+            rechecking.unlock();
         }
     }
 

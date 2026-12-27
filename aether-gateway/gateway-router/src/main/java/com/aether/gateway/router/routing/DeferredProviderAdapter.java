@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.Flow;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -27,7 +28,8 @@ import java.util.function.Supplier;
  * {@link ProviderAddressGuard#RETRY_AFTER}; until it succeeds nothing is
  * sent and every call answers {@code 502 provider_unreachable}. The
  * build runs the same checks it ran at load, so a token endpoint that
- * turns out to be on a forbidden address is still refused.
+ * turns out to be on a forbidden address is still refused. One caller
+ * at a time tries the build; the others are answered at once.
  */
 final class DeferredProviderAdapter implements ProviderAdapter {
 
@@ -35,6 +37,7 @@ final class DeferredProviderAdapter implements ProviderAdapter {
     private final Supplier<ProviderAdapter> build;
     private final InstantSource clock;
     private final Consumer<String> warnings;
+    private final ReentrantLock building = new ReentrantLock();
     private volatile ProviderAdapter built;
     private volatile Pending pending;
 
@@ -61,15 +64,17 @@ final class DeferredProviderAdapter implements ProviderAdapter {
         if (built != null) {
             return Optional.of(built);
         }
-        if (clock.instant().isBefore(pending.nextAttempt())) {
+        if (clock.instant().isBefore(pending.nextAttempt()) || !building.tryLock()) {
             return Optional.empty();
         }
-        synchronized (this) {
+        try {
             Instant now = clock.instant();
             if (built == null && !now.isBefore(pending.nextAttempt())) {
                 tryToBuild(now);
             }
             return Optional.ofNullable(built);
+        } finally {
+            building.unlock();
         }
     }
 
@@ -79,13 +84,19 @@ final class DeferredProviderAdapter implements ProviderAdapter {
             built = build.get();
         } catch (UnresolvableProviderHostException e) {
             pending = new Pending(ProviderProblem.Kind.ADDRESS_UNVERIFIED, e.getMessage(), nextAttempt);
+        } catch (SsrfProtectionException e) {
+            stillNotBuilt(ProviderProblem.Kind.ADDRESS_REFUSED, e.getMessage(), nextAttempt);
         } catch (RuntimeException e) {
-            if (!e.getMessage().equals(pending.detail())) {
-                warnings.accept("Provider '" + providerName + "' cannot be built: " + e.getMessage()
-                        + ". Requests routed to it fail with provider_unreachable and move to the next provider in the chain.");
-            }
-            pending = new Pending(ProviderProblem.Kind.ADDRESS_REFUSED, String.valueOf(e.getMessage()), nextAttempt);
+            stillNotBuilt(ProviderProblem.Kind.ADDRESS_UNVERIFIED, "Provider '" + providerName + "' could not be built: " + e, nextAttempt);
         }
+    }
+
+    private void stillNotBuilt(ProviderProblem.Kind kind, String detail, Instant nextAttempt) {
+        if (!detail.equals(pending.detail())) {
+            warnings.accept(detail + ". The provider is not called: requests routed to it fail with provider_unreachable"
+                    + " and move to the next provider in the chain.");
+        }
+        pending = new Pending(kind, detail, nextAttempt);
     }
 
     private UpstreamFailure unreachable() {

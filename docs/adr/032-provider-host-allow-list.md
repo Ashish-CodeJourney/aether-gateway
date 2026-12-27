@@ -209,10 +209,9 @@ start adds no new unchecked path.
 The guard and the HTTP client still resolve separately, so the addresses a
 connection uses are not guaranteed to be the ones the guard verified:
 
-- **Clients on the JDK resolver** (the JDK `HttpClient`, Apache HttpClient 5,
-  Jetty and the `HttpURLConnection` factory, which an application on the
-  starter may get depending on its classpath) share `InetAddress`'s cache
-  with the guard. While an entry is cached (30 seconds by default for a
+- **Clients on the JDK resolver** (the JDK `HttpClient`, Apache HttpClient 5
+  and Jetty, one of which an application on the starter gets depending on
+  its classpath) share `InetAddress`'s cache with the guard. While an entry is cached (30 seconds by default for a
   successful lookup, and longer when `networkaddress.cache.ttl` says so) both
   see the same addresses. The cache ignores the record's TTL, so an attacker
   who controls the name's DNS gets at most one chance per cache lifetime to
@@ -226,8 +225,12 @@ connection uses are not guaranteed to be the ones the guard verified:
   answers chosen per query). The guard does not prevent this. It is the same
   exposure as before this change, not a new one: before, the same attacker
   only had to change the record once after load.
-- **Redirects** are not followed by the provider adapters, so a redirect to
-  an internal address is not a way round the check.
+- **Redirects.** The adapters do not set a redirect policy, so the client
+  library's default applies. Reactor Netty and the JDK `HttpClient`, the two
+  the gateway itself can end up on, do not follow redirects. Apache
+  HttpClient 5 and Jetty, which an application on the starter may have, do,
+  and the address a redirect leads to is not checked. That was already so
+  before this change and is part of what an owned client factory would fix.
 
 Who can mount it: someone who both controls the DNS answer for a provider
 host and can get that host into `routing.yaml`, or who takes over the DNS of
@@ -262,7 +265,10 @@ accepted and documented here and in the providers guide.
   gauge.
 - The first call after each 30 second interval pays for one name lookup per
   provider, on the calling thread. With the JDK's cache this is usually a
-  cache hit.
+  cache hit. Only that one call waits: calls that arrive while the lookup is
+  in progress go by the last verdict, so a slow resolver does not queue the
+  traffic of a verified provider, and never lets a call through to a host
+  that has not been verified.
 - A test that loads a real-provider routing file no longer needs network
   access.
 
