@@ -12,7 +12,15 @@ public record AetherProperties(
         @DefaultValue Credentials credentials,
         @DefaultValue Security security) {
 
-    public record Routing(@DefaultValue("classpath:routing.yaml") String location) {
+    /**
+     * With {@code failOnMissingCredentials} the application
+     * does not start when a provider in routing.yaml has no credentials
+     * (a key variable that is unset or blank, a stored credential that
+     * does not resolve); by default it starts, warns once per provider
+     * and passes such a provider over at request time.
+     */
+    public record Routing(@DefaultValue("classpath:routing.yaml") String location,
+                          @DefaultValue("false") boolean failOnMissingCredentials) {
     }
 
     public record CostModel(String location) {

@@ -19,6 +19,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `SPRING_DATA_REDIS_HOST` / `SPRING_DATA_REDIS_PORT` | `spring.data.redis.host` / `port` | `localhost` / `6379` | Redis (full mode) |
 | `SPRING_PROFILES_ACTIVE=lite` | `aether.mode` | `full` | `lite` runs one process with no Postgres, Redis or ONNX model (see [lite mode](/docs/design/lite-mode)). `GET /actuator/info` reports the mode |
 | `ROUTING_CONFIG_PATH` | `aether.routing.config-path` | `routing.yaml` | Routes and providers file |
+| `AETHER_ROUTING_FAIL_ON_MISSING_CREDENTIALS` | `aether.routing.fail-on-missing-credentials` | `false` | What to do when a provider in `routing.yaml` has [no credentials](/docs/guides/providers/#missing-credentials): a key variable that is unset or blank, or a stored credential that does not resolve. `false`: start, log one warning per provider, and pass that provider over at request time. `true`: refuse to start, and reject a reload with 400, naming every such provider and variable. Recommended `true` in production |
 | `COST_MODEL_CONFIG_PATH` | `aether.cost-model.config-path` | `cost-model.yaml` | Prices file |
 | `POLICIES_CONFIG_PATH` | `aether.policies.config-path` | `policies.yaml` | [Policy rules](/docs/guides/security/#policy-rules) file |
 | `AETHER_REQUEST_LOG_PARTITION_MONTHS_AHEAD` | `aether.request-log.partition-months-ahead` | `6` | Months of `request_log` partitions kept created ahead of the current one (full mode). The table has no default partition, so running out stops request logging |

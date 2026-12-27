@@ -22,6 +22,13 @@ import java.util.function.Function;
  * admin API applies to the next request with no restart; the underlying
  * adapter is rebuilt only when the key's SHA-256 digest changes. The
  * plaintext key exists only in memory, inside the built adapter.
+ *
+ * <p>What a missing credential means depends on whose it is. A
+ * caller's own mapped credential that has gone fails the call,
+ * so the request is never quietly billed to another key. The provider's
+ * own ({@link #passingOverWhenMissing}) answers
+ * {@code provider_credentials_missing}, and the router moves on to the
+ * next chain member.
  */
 public final class StoredCredentialProviderAdapter implements ProviderAdapter {
 
@@ -32,14 +39,28 @@ public final class StoredCredentialProviderAdapter implements ProviderAdapter {
     private final String credentialsRef;
     private final Function<String, Optional<String>> secrets;
     private final Function<String, ProviderAdapter> build;
+    private final boolean passOverWhenMissing;
     private final AtomicReference<Built> current = new AtomicReference<>();
 
     public StoredCredentialProviderAdapter(String providerName, String credentialsRef,
                                            Function<String, Optional<String>> secrets, Function<String, ProviderAdapter> build) {
+        this(providerName, credentialsRef, secrets, build, false);
+    }
+
+    private StoredCredentialProviderAdapter(String providerName, String credentialsRef, Function<String, Optional<String>> secrets,
+                                            Function<String, ProviderAdapter> build, boolean passOverWhenMissing) {
         this.providerName = providerName;
         this.credentialsRef = credentialsRef;
         this.secrets = secrets;
         this.build = build;
+        this.passOverWhenMissing = passOverWhenMissing;
+    }
+
+    /** For the credential a provider itself references: one that does not exist, or cannot be read, is a provider with no credentials. */
+    public static StoredCredentialProviderAdapter passingOverWhenMissing(String providerName, String credentialsRef,
+                                                                         Function<String, Optional<String>> secrets,
+                                                                         Function<String, ProviderAdapter> build) {
+        return new StoredCredentialProviderAdapter(providerName, credentialsRef, secrets, build, true);
     }
 
     @Override
@@ -73,8 +94,11 @@ public final class StoredCredentialProviderAdapter implements ProviderAdapter {
     }
 
     private ProviderAdapter delegate() {
-        String secret = secrets.apply(credentialsRef)
-                .orElseThrow(() -> new ProviderCredentialUnavailableException(providerName, credentialsRef));
+        Optional<String> stored = passOverWhenMissing ? secretIfReadable() : secrets.apply(credentialsRef);
+        if (stored.isEmpty() && passOverWhenMissing) {
+            return new CredentialsMissingProviderAdapter(providerName);
+        }
+        String secret = stored.orElseThrow(() -> new ProviderCredentialUnavailableException(providerName, credentialsRef));
         byte[] digest = sha256(secret);
         Built built = current.get();
         if (built != null && MessageDigest.isEqual(built.digest(), digest)) {
@@ -83,6 +107,14 @@ public final class StoredCredentialProviderAdapter implements ProviderAdapter {
         Built fresh = new Built(digest, build.apply(secret));
         current.set(fresh);
         return fresh.adapter();
+    }
+
+    private Optional<String> secretIfReadable() {
+        try {
+            return secrets.apply(credentialsRef);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     private static byte[] sha256(String secret) {

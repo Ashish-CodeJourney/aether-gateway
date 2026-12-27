@@ -25,6 +25,14 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
     /** The connection was lost while the response was being read, for example in the middle of a stream. */
     public static final String CONNECTION_LOST = "provider_connection_lost";
 
+    /**
+     * The provider was not called because the gateway has no
+     * credentials for it. The router passes over such a provider without
+     * retrying it or counting the attempt against its circuit breaker.
+     */
+    public static final String CREDENTIALS_MISSING = "provider_credentials_missing";
+
+    private static final int UNAUTHORIZED = 401;
     private static final int BAD_GATEWAY = 502;
     private static final int GATEWAY_TIMEOUT = 504;
 
@@ -51,6 +59,10 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
 
     public static UpstreamFailure connectionLost(String message) {
         return new UpstreamFailure(BAD_GATEWAY, CONNECTION_LOST, message, true);
+    }
+
+    public static UpstreamFailure credentialsMissing(String message) {
+        return new UpstreamFailure(UNAUTHORIZED, CREDENTIALS_MISSING, message, false);
     }
 
     /** A stream failure an adapter has already classified, unchanged. */

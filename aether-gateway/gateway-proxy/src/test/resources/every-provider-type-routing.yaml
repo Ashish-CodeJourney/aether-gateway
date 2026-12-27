@@ -51,6 +51,12 @@ providers:
     type: vertex
     region: us-central1
     project: p1
+    credentials: default
+    baseUrl: https://8.8.8.8
+  vertex-static:
+    type: vertex
+    region: us-central1
+    project: p1
     baseUrl: https://8.8.8.8
   vertex-gemini:
     type: vertex

@@ -37,6 +37,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 ## Secrets and provider credentials
 
 - [ ] **Provider keys come from environment variables or stored credentials**, never from `routing.yaml`. In Kubernetes, put them in a Secret managed by your secrets tooling (External Secrets, Sealed Secrets, Vault), not the dev values in `k8s/05-secret.yaml`. The Helm chart loads them from `providerKeys.existingSecret`; don't use its inline `providerKeys.values`, `adminKey.value` or `postgres.password`, which end up in the release history.
+- [ ] **Set `AETHER_ROUTING_FAIL_ON_MISSING_CREDENTIALS=true`** so a deployment whose Secret is missing a provider key fails to start instead of starting with that provider [passed over](providers.md#missing-credentials) on every request. The failed rollout leaves the previous pods serving. Leave it `false` only if you deliberately ship one `routing.yaml` to environments that hold different keys.
 - [ ] **For [stored provider credentials](security.md#stored-provider-credentials)**, set the master key from a file or AWS KMS (`AETHER_CREDENTIALS_MASTER_KEY_SOURCE=file` or `aws-kms`) rather than a plain env var, and back it up: without it the stored credentials can't be decrypted.
 - [ ] **Bedrock and Vertex use workload identity** where possible ([cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex)).
 
@@ -52,7 +53,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 ## Observability
 
 - [ ] **Scrape `/actuator/prometheus`** (`k8s/14-gateway-servicemonitor.yaml` or the chart's `serviceMonitor.enabled` for the Prometheus Operator) and import the Grafana dashboard ([Observability](observability.md)).
-- [ ] **Alert on** error rate, circuit breaker state, latency, spend and quota refusals.
+- [ ] **Alert on** error rate, circuit breaker state, latency, spend and quota refusals, and on `aether_gateway_provider_credentials_missing > 0`.
 - [ ] **Export traces** with the standard `OTEL_*` variables if you run an OpenTelemetry collector.
 - [ ] **Configure [budget alerts](../configuration.md#budget-alerts)** and, if you need an audit trail outside the gateway, [audit export](observability.md#audit-export-to-object-storage-or-otlp).
 

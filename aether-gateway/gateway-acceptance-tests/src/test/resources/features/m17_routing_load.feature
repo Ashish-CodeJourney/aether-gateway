@@ -32,3 +32,22 @@ Feature: Routing configuration is checked when it is loaded
     Then the reload is rejected as a bad request
     And the rejection says "Route 'incomplete' chain member 1 (provider 'echo') requires 'model'"
     And a chat completion through the "mock" route is still served
+
+  @m17 @issue-198
+  Scenario: A provider whose key variable is not set is passed over to the next provider and shown as having no credentials
+    Given an operator adds an "openai" provider named "keyless" whose key variable "AETHER_ACCEPTANCE_KEY_NEVER_SET" is not set
+    And an operator adds a route "keyless-first" that tries "keyless" before "mock-fallback"
+    When the operator reloads the routing policy
+    Then the reload is accepted
+    And a chat completion through the "keyless-first" route is served by "mock-fallback" after passing over "keyless"
+    And provider health shows "keyless" with missing credentials, naming "AETHER_ACCEPTANCE_KEY_NEVER_SET"
+    And provider health shows "mock-fallback" with credentials
+
+  @m17 @issue-198
+  Scenario: When the only provider of a route has no credentials the caller is told so without a call upstream
+    Given an operator adds an "openai" provider named "keyless" whose key variable "AETHER_ACCEPTANCE_KEY_NEVER_SET" is not set
+    And an operator adds a route "keyless-only" that tries only "keyless"
+    When the operator reloads the routing policy
+    Then the reload is accepted
+    And a chat completion through the "keyless-only" route is refused with status 401 and code "provider_credentials_missing"
+    And the refusal does not name "AETHER_ACCEPTANCE_KEY_NEVER_SET"

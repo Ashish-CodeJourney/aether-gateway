@@ -83,6 +83,7 @@ Put a `routing.yaml` on the classpath (the same format as the gateway's, see [Ro
 aether:
   routing:
     location: classpath:routing.yaml   # default; any Spring resource location, e.g. file:/etc/aether/routing.yaml
+    fail-on-missing-credentials: false # true: do not start when a provider's key variable is unset
   cost-model:
     location: classpath:cost-model.yaml   # optional; no CostModelPort bean without it
   cache:
@@ -97,6 +98,8 @@ aether:
 ```
 
 A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others).
+
+A provider whose key variable is not set does not stop the application. At startup it logs one `WARN` per such provider, naming the provider and the variable (logger `com.aether.gateway.router.routing.RoutingPolicyRepository`), and at request time that provider is passed over: the next one in the chain is tried, and if there is none the call returns `401 provider_credentials_missing`. Set `aether.routing.fail-on-missing-credentials=true` to fail the context instead, which is the safer choice in production. `RoutingPolicyRepository.providerProblems()` lists the providers concerned at any time. See [missing credentials](/docs/guides/providers/#missing-credentials) for what is checked per provider type.
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 
