@@ -107,6 +107,20 @@ aether:
     backoff: ${AETHER_BUDGET_ALERTS_BACKOFF:PT1S}
   routing:
     config-path: ${ROUTING_CONFIG_PATH:routing.yaml}
+    # Issue #193 (ADR-038): how long a call to a provider may take before
+    # it is given up as 504 provider_timeout and the request moves on to
+    # the next provider. These are the limits for every provider and
+    # route that does not set its own `timeouts:` in routing.yaml. They
+    # are generous on purpose: a reasoning model can be silent for a
+    # minute before its first token, so they only have to stop a call
+    # that would otherwise hang for ever. Each must be longer than zero
+    # and at most 1h.
+    timeouts:
+      connect: ${AETHER_ROUTING_TIMEOUTS_CONNECT:5s}
+      response: ${AETHER_ROUTING_TIMEOUTS_RESPONSE:2m}
+      first-chunk: ${AETHER_ROUTING_TIMEOUTS_FIRST_CHUNK:2m}
+      stream-idle: ${AETHER_ROUTING_TIMEOUTS_STREAM_IDLE:1m}
+      request: ${AETHER_ROUTING_TIMEOUTS_REQUEST:5m}
   quota:
     assumed-max-output-tokens: ${AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS:500}
   cache:

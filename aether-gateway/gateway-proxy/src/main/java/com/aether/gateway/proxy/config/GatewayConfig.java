@@ -18,6 +18,8 @@ import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.providers.BuiltInProviderAdapters;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
+import com.aether.gateway.router.routing.GlobalTimeouts;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.ProviderConfig;
 import com.aether.gateway.observability.CostModelRepository;
@@ -174,6 +176,21 @@ public class GatewayConfig {
     private int anthropicAutoCacheSystemMinChars;
 
     /**
+     * Issue #193 (ADR-038): how long a call to a provider may take, for
+     * every provider and route that does not set its own in routing.yaml.
+     * A value that cannot be a limit stops the gateway from starting.
+     */
+    @Bean
+    public UpstreamTimeouts upstreamTimeouts(
+            @Value("${aether.routing.timeouts.connect}") Duration connect,
+            @Value("${aether.routing.timeouts.response}") Duration response,
+            @Value("${aether.routing.timeouts.first-chunk}") Duration firstChunk,
+            @Value("${aether.routing.timeouts.stream-idle}") Duration streamIdle,
+            @Value("${aether.routing.timeouts.request}") Duration request) {
+        return GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request);
+    }
+
+    /**
      * Issue #170 (ADR-034): every provider in routing.yaml is built by
      * the same {@link ProviderAdapterResolver} the Spring Boot starter
      * uses. {@link ProviderAdapterFactory} beans are asked first, in
@@ -189,11 +206,12 @@ public class GatewayConfig {
             com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
             com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings,
             ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
-            ObjectProvider<ProviderAdapterContext> providerAdapterContext) {
+            ObjectProvider<ProviderAdapterContext> providerAdapterContext,
+            UpstreamTimeouts upstreamTimeouts) {
         ProviderAdapterResolver adapters = new ProviderAdapterResolver(
                 providerAdapterFactories.orderedStream().toList(),
                 new BuiltInProviderAdapters(new BuiltInProviderAdapters.Settings(anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars)),
-                providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext),
+                providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext).withTimeouts(upstreamTimeouts),
                 providerCredentialVault::reveal)
                 .passingBlankApiKeysThrough();
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
@@ -224,6 +242,7 @@ public class GatewayConfig {
             CircuitBreakerRegistry circuitBreakerRegistry,
             BulkheadRegistry bulkheadRegistry,
             RetryBackoff retryBackoff,
+            UpstreamTimeouts upstreamTimeouts,
             ObjectProvider<BreakerHintGateway> breakerHintGateway) {
         return new ResilientRouter(
                 routingPolicyRepository,
@@ -231,7 +250,7 @@ public class GatewayConfig {
                 bulkheadRegistry,
                 retryBackoff,
                 1,
-                Duration.ofSeconds(10),
+                upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
     }
 
@@ -253,6 +272,7 @@ public class GatewayConfig {
             CircuitBreakerRegistry circuitBreakerRegistry,
             BulkheadRegistry bulkheadRegistry,
             RetryBackoff retryBackoff,
+            UpstreamTimeouts upstreamTimeouts,
             ObjectProvider<BreakerHintGateway> breakerHintGateway) {
         return new ResilientEmbeddingRouter(
                 routingPolicyRepository,
@@ -260,7 +280,7 @@ public class GatewayConfig {
                 bulkheadRegistry,
                 retryBackoff,
                 1,
-                Duration.ofSeconds(10),
+                upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
     }
 

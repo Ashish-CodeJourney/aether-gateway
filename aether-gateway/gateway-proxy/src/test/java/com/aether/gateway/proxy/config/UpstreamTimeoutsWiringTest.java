@@ -207,6 +207,7 @@ class UpstreamTimeoutsWiringTest {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header(headerName, headerValue)
                 .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(30))
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
     }

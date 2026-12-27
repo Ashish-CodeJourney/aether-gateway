@@ -67,7 +67,7 @@ final class TimeoutsYaml {
         try {
             return TimeoutOverrides.of(limits);
         } catch (IllegalArgumentException outOfRange) {
-            throw new IllegalArgumentException(owner + ": " + outOfRange.getMessage(), outOfRange);
+            throw new IllegalArgumentException(owner + ": " + outOfRange.getMessage());
         }
     }
 
@@ -94,10 +94,10 @@ final class TimeoutsYaml {
             try {
                 return Duration.parse(text);
             } catch (DateTimeParseException notIso) {
-                throw notADuration(owner, limit, text, notIso);
+                throw notADuration(owner, limit, text);
             }
         }
-        throw notADuration(owner, limit, text, null);
+        throw notADuration(owner, limit, text);
     }
 
     private static BigDecimal nanosIn(String unit) {
@@ -109,8 +109,8 @@ final class TimeoutsYaml {
         });
     }
 
-    private static IllegalArgumentException notADuration(String owner, UpstreamLimit limit, String text, Exception cause) {
+    private static IllegalArgumentException notADuration(String owner, UpstreamLimit limit, String text) {
         return new IllegalArgumentException(owner + ": timeouts." + limit.key() + " is '" + text
-                + "', which is not a duration with a unit; " + HOW_TO_WRITE_ONE, cause);
+                + "', which is not a duration with a unit; " + HOW_TO_WRITE_ONE);
     }
 }

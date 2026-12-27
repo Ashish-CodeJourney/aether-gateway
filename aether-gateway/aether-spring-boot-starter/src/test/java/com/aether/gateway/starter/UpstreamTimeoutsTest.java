@@ -222,30 +222,54 @@ class UpstreamTimeoutsTest {
     }
 
     @Test
-    void anAdapterThatNeverReturnsIsCutAtItsRoutesLimitAndTheRequestFailsOverOnEveryKindOfCall() throws IOException {
+    void anAdapterThatNeverReturnsIsCutAtItsRoutesLimitAndTheChatRequestFailsOver() throws IOException {
         HangingType type = new HangingType();
 
         runner.withPropertyValues("aether.routing.location=file:" + routing(HANGING_THEN_ECHO))
                 .withBean(ProviderAdapterFactory.class, () -> type)
                 .run(context -> {
                     ProviderResponse chat = context.getBean(ChatCompletionUseCase.class).complete(chat("fails-over", false));
-                    List<ProviderResponse.StreamChunk> streamed = JdkFlowAdapter
-                            .flowPublisherToFlux(context.getBean(ChatStreamUseCase.class).stream(chat("fails-over", true)))
-                            .collectList().block(WELL_WITHIN_A_TEST);
-                    EmbeddingOutcome embedded = context.getBean(EmbeddingUseCase.class)
-                            .embed(new EmbeddingRequest("fails-over", List.of("hello"), null));
 
                     assertThat(chat).isInstanceOfSatisfying(ProviderResponse.Completion.class, completion -> {
                         assertThat(completion.servedByProvider()).isEqualTo("echo");
                         assertThat(completion.failoverChain()).containsExactly("hanging", "echo");
                     });
+                    assertThat(type.cancelled.get()).isPositive();
+                });
+    }
+
+    @Test
+    void aStreamThatNeverStartsIsCutAtItsRoutesLimitAndTheRequestFailsOver() throws IOException {
+        HangingType type = new HangingType();
+
+        runner.withPropertyValues("aether.routing.location=file:" + routing(HANGING_THEN_ECHO))
+                .withBean(ProviderAdapterFactory.class, () -> type)
+                .run(context -> {
+                    List<ProviderResponse.StreamChunk> streamed = JdkFlowAdapter
+                            .flowPublisherToFlux(context.getBean(ChatStreamUseCase.class).stream(chat("fails-over", true)))
+                            .collectList().block(WELL_WITHIN_A_TEST);
+
                     assertThat(streamed).isNotEmpty();
+                    assertThat(type.cancelled.get()).isPositive();
+                });
+    }
+
+    @Test
+    void anEmbeddingsCallThatNeverReturnsIsCutAtItsRoutesLimit() throws IOException {
+        HangingType type = new HangingType();
+
+        runner.withPropertyValues("aether.routing.location=file:" + routing(HANGING_THEN_ECHO))
+                .withBean(ProviderAdapterFactory.class, () -> type)
+                .run(context -> {
+                    EmbeddingOutcome embedded = context.getBean(EmbeddingUseCase.class)
+                            .embed(new EmbeddingRequest("fails-over", List.of("hello"), null));
+
                     // echo has no embeddings, so nobody is left once the hanging provider is cut
                     assertThat(embedded).isInstanceOfSatisfying(EmbeddingOutcome.Failure.class, failure -> {
                         assertThat(failure.error().errorCode()).isEqualTo("provider_timeout");
                         assertThat(failure.error().failoverChain()).containsExactly("hanging", "echo");
                     });
-                    assertThat(type.cancelled.get()).isGreaterThanOrEqualTo(3);
+                    assertThat(type.cancelled.get()).isPositive();
                 });
     }
 

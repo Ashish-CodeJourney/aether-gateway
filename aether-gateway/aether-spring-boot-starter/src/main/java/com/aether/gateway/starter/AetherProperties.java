@@ -12,7 +12,34 @@ public record AetherProperties(
         @DefaultValue Credentials credentials,
         @DefaultValue Security security) {
 
-    public record Routing(@DefaultValue("classpath:routing.yaml") String location) {
+    public record Routing(@DefaultValue("classpath:routing.yaml") String location, @DefaultValue Timeouts timeouts) {
+
+        @org.springframework.boot.context.properties.bind.ConstructorBinding
+        public Routing {
+            timeouts = timeouts == null ? Timeouts.DEFAULTS : timeouts;
+        }
+
+        public Routing(String location) {
+            this(location, Timeouts.DEFAULTS);
+        }
+    }
+
+    /**
+     * Issue #193: how long a call to a provider may take, for every
+     * provider and route that does not set its own in routing.yaml. A
+     * limit left unset keeps its default: {@code connect} 5s,
+     * {@code response} 2m, {@code first-chunk} 2m, {@code stream-idle} 1m
+     * and {@code request} 5m.
+     */
+    public record Timeouts(java.time.Duration connect, java.time.Duration response, java.time.Duration firstChunk,
+                           java.time.Duration streamIdle, java.time.Duration request) {
+
+        static final Timeouts DEFAULTS = new Timeouts(null, null, null, null, null);
+
+        /** The limits in force; throws naming the property when one is zero, negative or longer than an hour. */
+        public com.aether.gateway.core.domain.timeout.UpstreamTimeouts limits() {
+            return com.aether.gateway.router.routing.GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request);
+        }
     }
 
     public record CostModel(String location) {

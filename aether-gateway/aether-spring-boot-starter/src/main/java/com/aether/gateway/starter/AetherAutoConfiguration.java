@@ -43,7 +43,6 @@ import java.time.InstantSource;
 public class AetherAutoConfiguration {
 
     private static final int MAX_RETRIES_PER_PROVIDER = 1;
-    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(10);
 
     @Bean
     @ConditionalOnMissingBean
@@ -100,15 +99,19 @@ public class AetherAutoConfiguration {
         return new RoutingPolicyRepository(
                 ResourcePaths.resolve(resourceLoader, properties.routing().location()),
                 ProviderAdapters.resolver(properties.providers().anthropic(), providerAdapterFactories.orderedStream().toList(),
-                        providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext), vault::reveal),
+                        providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext)
+                                .withTimeouts(properties.routing().timeouts().limits()),
+                        vault::reveal),
                 AllowedProviderHosts.of(properties.security().allowedProviderHosts()));
     }
 
     @Bean
     @ConditionalOnMissingBean
     public ResilientRouter aetherResilientRouter(
-            RoutingPolicyRepository routing, CircuitBreakerRegistry breakers, BulkheadRegistry bulkheads, RetryBackoff backoff) {
-        return new ResilientRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, ATTEMPT_TIMEOUT, null);
+            AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
+            BulkheadRegistry bulkheads, RetryBackoff backoff) {
+        return new ResilientRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER,
+                properties.routing().timeouts().limits(), null);
     }
 
     @Bean
@@ -126,8 +129,10 @@ public class AetherAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public EmbeddingUseCase aetherEmbeddingUseCase(
-            RoutingPolicyRepository routing, CircuitBreakerRegistry breakers, BulkheadRegistry bulkheads, RetryBackoff backoff) {
-        return new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, ATTEMPT_TIMEOUT, null);
+            AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
+            BulkheadRegistry bulkheads, RetryBackoff backoff) {
+        return new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER,
+                properties.routing().timeouts().limits(), null);
     }
 
     @Bean

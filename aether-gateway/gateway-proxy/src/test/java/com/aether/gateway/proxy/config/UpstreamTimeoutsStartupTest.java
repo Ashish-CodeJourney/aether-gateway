@@ -1,6 +1,5 @@
 package com.aether.gateway.proxy.config;
 
-import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.proxy.AetherGatewayApplication;
