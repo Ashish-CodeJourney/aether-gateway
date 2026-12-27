@@ -179,8 +179,12 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 ChatCompletionRequest downstreamRequest = request.withModel(member.model());
                 Supplier<ProviderResponse> decorated = Bulkhead.decorateSupplier(
                         bulkhead, () -> BreakerCalls.execute(breaker, () -> {
-                            context.callsUpstream();
                             ProviderResponse r = adapter.invoke(downstreamRequest);
+                            // Issue #198: a provider with no credentials
+                            // answers without calling anything.
+                            if (!hasNoCredentials(r)) {
+                                context.callsUpstream();
+                            }
                             if (r instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                                 throw new ProviderCallFailedException(error);
                             }
@@ -458,6 +462,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 // back unrecorded and the next member is tried, as in
                 // complete().
                 boolean lastMember = index == order.size() - 1;
+                upstreamCalls.decrementAndGet();
                 streamAttempt.ended(contextFor(index).movedOn(providerFailure.errorCode(), false));
                 streamAttempt.abandon();
                 if (lastMember) {

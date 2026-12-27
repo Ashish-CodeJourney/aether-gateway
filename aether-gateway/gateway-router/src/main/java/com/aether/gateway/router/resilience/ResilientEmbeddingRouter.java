@@ -149,8 +149,10 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 // Retryable failures are thrown inside the decorated call
                 // purely so the breaker counts them, as in ResilientRouter.
                 Supplier<EmbeddingOutcome> decorated = Bulkhead.decorateSupplier(bulkhead, () -> BreakerCalls.execute(breaker, () -> {
-                    attempts.calls++;
                     EmbeddingOutcome result = adapter.embed(downstreamRequest);
+                    if (!hasNoCredentials(result)) {
+                        attempts.calls++;
+                    }
                     if (result instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                         throw new ProviderCallFailedException(failure.error());
                     }
