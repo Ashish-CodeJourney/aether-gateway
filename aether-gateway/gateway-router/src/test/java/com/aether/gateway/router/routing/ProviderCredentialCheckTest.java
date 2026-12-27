@@ -23,6 +23,7 @@ import java.util.concurrent.Flow;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Issue #198: which providers in a routing file have no credentials to
@@ -178,19 +179,29 @@ class ProviderCredentialCheckTest {
     }
 
     @Test
-    void aProviderWithNoCredentialsIsNotBuiltAndAnswersEveryCallWithoutGoingUpstream() {
+    void aProviderWithNoCredentialsAnswersEveryCallWithoutGoingUpstream() {
         ProviderConfig provider = provider("type: openai\napiKeyEnvVar: MY_KEY");
 
         ProviderAdapter adapter = resolver(Map.of()).apply(provider);
 
         assertThat(adapter).isInstanceOf(CredentialsMissingProviderAdapter.class);
         assertThat(adapter.providerName()).isEqualTo("p");
-        assertThat(built).isEmpty();
         assertThat(adapter.invoke(chat())).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
             assertThat(error.errorCode()).isEqualTo("provider_credentials_missing");
             assertThat(error.httpStatus()).isEqualTo(401);
             assertThat(error.message()).isEqualTo("No credentials configured for provider 'p'");
         });
+    }
+
+    @Test
+    void aTypeNoFactoryKnowsIsStillRefusedWhenItsKeyVariableIsNotSet() {
+        ProviderAdapterResolver nothingRecognised = new ProviderAdapterResolver(List.of(), (provider, context) -> Optional.empty(),
+                new ProviderAdapterContext(Map.of(), Path.of("/nonexistent-home"), Clock.systemUTC(), (description, url) -> { }),
+                name -> Optional.empty());
+
+        assertThatThrownBy(() -> nothingRecognised.apply(provider("type: opnai\nbaseUrl: https://8.8.8.8\napiKeyEnvVar: MY_KEY")))
+                .isInstanceOf(UnknownProviderTypeException.class)
+                .hasMessageContaining("Provider 'p' has unknown type 'opnai'");
     }
 
     @Test

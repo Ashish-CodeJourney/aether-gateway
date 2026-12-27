@@ -186,6 +186,7 @@ public class GatewayConfig {
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath,
             @Value("${aether.security.allowed-provider-hosts:}") String allowedProviderHosts,
+            @Value("${aether.routing.fail-on-missing-credentials:false}") boolean failOnMissingCredentials,
             com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
             com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings,
             ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
@@ -194,11 +195,15 @@ public class GatewayConfig {
                 providerAdapterFactories.orderedStream().toList(),
                 new BuiltInProviderAdapters(new BuiltInProviderAdapters.Settings(anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars)),
                 providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext),
-                providerCredentialVault::reveal)
-                .passingBlankApiKeysThrough();
+                providerCredentialVault::reveal);
+        org.slf4j.Logger routingLog = org.slf4j.LoggerFactory.getLogger(RoutingPolicyRepository.class);
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
                 providerConfig -> bringYourOwnKey(providerConfig, adapters, providerCredentialVault, providerKeyMappings),
-                com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts));
+                com.aether.gateway.router.routing.RoutingLoadOptions.defaults()
+                        .allowing(com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts))
+                        .checkingCredentialsWith(adapters::missingCredentials)
+                        .failingOnMissingCredentials(failOnMissingCredentials)
+                        .reportingWarningsTo(routingLog::warn));
     }
 
     // Issue #115: an API key mapped to a stored credential for this

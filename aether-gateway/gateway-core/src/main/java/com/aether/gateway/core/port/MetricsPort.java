@@ -18,6 +18,13 @@ public interface MetricsPort {
     /** F3.8/F6.1: current breaker state per (provider, model), for the breaker-state-timeline dashboard panel. */
     void recordBreakerState(String provider, String model, String state);
 
+    /**
+     * Issue #198: whether the gateway has no credentials for a provider
+     * in the routing policy, for the {@code aether_gateway_provider_credentials_missing} gauge.
+     */
+    default void recordProviderCredentialsMissing(String provider, boolean missing) {
+    }
+
     void streamStarted();
 
     void streamEnded();

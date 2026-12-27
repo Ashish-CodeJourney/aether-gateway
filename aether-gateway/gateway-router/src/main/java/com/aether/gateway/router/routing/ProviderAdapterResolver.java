@@ -26,7 +26,7 @@ import java.util.stream.Stream;
  * Before this resolver such a type was silently built as {@code mock}.
  *
  * <p>Issue #198: a provider whose credentials are missing
- * ({@link #missingCredentials}) is not built. It gets a stand-in that
+ * ({@link #missingCredentials}) is not used. It gets a stand-in that
  * answers {@code provider_credentials_missing} without calling upstream,
  * so the router moves on instead of sending a request with no key and
  * ending the chain on the provider's 401.
@@ -80,10 +80,11 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
             return StoredCredentialProviderAdapter.passingOverWhenMissing(provider.name(), provider.credentialsRef(), storedCredentials,
                     apiKey -> withApiKey(provider, apiKey));
         }
-        if (missingCredentials(provider).isPresent()) {
-            return new CredentialsMissingProviderAdapter(provider.name());
-        }
-        return withApiKey(provider, context.environmentVariable(provider.apiKeyEnvVar()).orElse(null));
+        // Built even when it will not be used, so a type no factory
+        // knows still stops the load (ADR-034) whether or not its key
+        // variable happens to be set.
+        ProviderAdapter built = withApiKey(provider, context.environmentVariable(provider.apiKeyEnvVar()).orElse(null));
+        return missingCredentials(provider).isPresent() ? new CredentialsMissingProviderAdapter(provider.name()) : built;
     }
 
     /** The provider's adapter calling upstream with {@code apiKey} instead of the provider's own key. */

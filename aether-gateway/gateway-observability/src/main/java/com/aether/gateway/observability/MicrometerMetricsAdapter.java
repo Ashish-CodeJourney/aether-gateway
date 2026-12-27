@@ -38,6 +38,7 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     // tag combination is cached and registered exactly once, then
     // mutated in place on every subsequent call.
     private final Map<String, AtomicReference<Double>> breakerStateGauges = new ConcurrentHashMap<>();
+    private final Map<String, AtomicReference<Double>> credentialsMissingGauges = new ConcurrentHashMap<>();
 
     public MicrometerMetricsAdapter(MeterRegistry registry) {
         this.registry = registry;
@@ -144,6 +145,16 @@ public class MicrometerMetricsAdapter implements MetricsPort {
             });
             value.set(candidate.equals(state) ? 1.0 : 0.0);
         }
+    }
+
+    @Override
+    public void recordProviderCredentialsMissing(String provider, boolean missing) {
+        String name = nullToUnknown(provider);
+        credentialsMissingGauges.computeIfAbsent(name, k -> {
+            var ref = new AtomicReference<>(0.0);
+            registry.gauge("aether_gateway_provider_credentials_missing", Tags.of("provider", name), ref, AtomicReference::get);
+            return ref;
+        }).set(missing ? 1.0 : 0.0);
     }
 
     @Override

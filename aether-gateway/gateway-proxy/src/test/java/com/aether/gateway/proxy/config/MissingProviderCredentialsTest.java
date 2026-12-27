@@ -64,7 +64,7 @@ class MissingProviderCredentialsTest {
     @Test
     void theGatewayStartsWarnsOnceServesFromTheNextProviderAndShowsTheGap(@TempDir Path tempDir, CapturedOutput output) throws IOException {
         try (ConfigurableApplicationContext context = start(tempDir)) {
-            ProviderResponse response = context.getBean(ResilientRouter.class)
+            ProviderResponse response = context.getBean("resilientRouter", ResilientRouter.class)
                     .complete(new ChatCompletionRequest("chat", List.of(new ChatMessage("user", "hello")), false));
 
             assertThat(response).isInstanceOfSatisfying(ProviderResponse.Completion.class, completion -> {

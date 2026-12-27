@@ -14,6 +14,7 @@ import com.aether.gateway.providers.mock.MockProviderAdapter;
 import com.aether.gateway.providers.ollama.OllamaAdapter;
 import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
 import com.aether.gateway.providers.vertex.VertexAdapter;
+import com.aether.gateway.router.credentials.CredentialsMissingProviderAdapter;
 import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
 import com.aether.gateway.router.routing.CloudSettings;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
@@ -112,6 +113,12 @@ class ProviderAdapterWiringCharacterisationTest {
                 type: vertex
                 region: us-central1
                 project: p1
+                credentials: default
+                baseUrl: https://8.8.8.8
+              vertex-static:
+                type: vertex
+                region: us-central1
+                project: p1
                 baseUrl: https://8.8.8.8
               vertex-gemini:
                 type: vertex
@@ -158,35 +165,53 @@ class ProviderAdapterWiringCharacterisationTest {
                 ProviderAdapterResolver.systemContext().withEnvironment(env).withUserHome(home), storedCredentials);
     }
 
+    private static final boolean NEEDS_CREDENTIALS = true;
+    private static final boolean CALLED_WITHOUT = false;
+
+    /** Every variable a provider in {@link #EVERY_TYPE} names, itself or by its type's default. */
+    private static final Map<String, String> EVERY_VARIABLE_SET = Map.ofEntries(
+            Map.entry("AZURE_OPENAI_API_KEY", "k"), Map.entry("AZURE_TENANT_ID", "t"), Map.entry("AZURE_CLIENT_ID", "c"),
+            Map.entry("AZURE_CLIENT_SECRET", "s"), Map.entry("AWS_ACCESS_KEY_ID", "AKID"), Map.entry("AWS_SECRET_ACCESS_KEY", "s"),
+            Map.entry("OPENROUTER_API_KEY", "k"), Map.entry("MISTRAL_API_KEY", "k"), Map.entry("DEEPSEEK_API_KEY", "k"),
+            Map.entry("XAI_API_KEY", "k"), Map.entry("TOGETHER_API_KEY", "k"), Map.entry("GROQ_API_KEY", "k"),
+            Map.entry("COHERE_API_KEY", "k"));
+
+    /**
+     * The adapter each provider gets when its credentials are present,
+     * and whether it is replaced by {@link CredentialsMissingProviderAdapter}
+     * when no variable is set (issue #198). {@code vertex-static} names
+     * no service account, so it has no credentials in either case.
+     */
     static Stream<Arguments> adapterForEveryProvider() {
         return Stream.of(
-                Arguments.of("untyped", MockProviderAdapter.class),
-                Arguments.of("mock", MockProviderAdapter.class),
-                Arguments.of("echo", EchoProviderAdapter.class),
-                Arguments.of("ollama", OllamaAdapter.class),
-                Arguments.of("gemini", GeminiAdapter.class),
-                Arguments.of("anthropic", AnthropicAdapter.class),
-                Arguments.of("openai", OpenAiCompatibleAdapter.class),
-                Arguments.of("openai-compatible", OpenAiCompatibleAdapter.class),
-                Arguments.of("gemini-at-its-own-endpoint", GeminiAdapter.class),
-                Arguments.of("anthropic-at-its-own-endpoint", AnthropicAdapter.class),
-                Arguments.of("openai-at-its-own-endpoint", OpenAiCompatibleAdapter.class),
-                Arguments.of("azure-api-key", AzureOpenAiAdapter.class),
-                Arguments.of("azure-managed-identity", AzureOpenAiAdapter.class),
-                Arguments.of("azure-client-secret", AzureOpenAiAdapter.class),
-                Arguments.of("bedrock-static", BedrockAdapter.class),
-                Arguments.of("bedrock-default-chain", BedrockAdapter.class),
-                Arguments.of("bedrock-converse", BedrockConverseAdapter.class),
-                Arguments.of("vertex-claude", VertexAdapter.class),
-                Arguments.of("vertex-gemini", VertexAdapter.class),
-                Arguments.of("openrouter", OpenAiCompatibleAdapter.class),
-                Arguments.of("mistral", OpenAiCompatibleAdapter.class),
-                Arguments.of("deepseek", OpenAiCompatibleAdapter.class),
-                Arguments.of("xai", OpenAiCompatibleAdapter.class),
-                Arguments.of("together", OpenAiCompatibleAdapter.class),
-                Arguments.of("groq", OpenAiCompatibleAdapter.class),
-                Arguments.of("cohere", OpenAiCompatibleAdapter.class),
-                Arguments.of("stored", StoredCredentialProviderAdapter.class));
+                Arguments.of("untyped", MockProviderAdapter.class, CALLED_WITHOUT),
+                Arguments.of("mock", MockProviderAdapter.class, CALLED_WITHOUT),
+                Arguments.of("echo", EchoProviderAdapter.class, CALLED_WITHOUT),
+                Arguments.of("ollama", OllamaAdapter.class, CALLED_WITHOUT),
+                Arguments.of("gemini", GeminiAdapter.class, CALLED_WITHOUT),
+                Arguments.of("anthropic", AnthropicAdapter.class, CALLED_WITHOUT),
+                Arguments.of("openai", OpenAiCompatibleAdapter.class, CALLED_WITHOUT),
+                Arguments.of("openai-compatible", OpenAiCompatibleAdapter.class, CALLED_WITHOUT),
+                Arguments.of("gemini-at-its-own-endpoint", GeminiAdapter.class, CALLED_WITHOUT),
+                Arguments.of("anthropic-at-its-own-endpoint", AnthropicAdapter.class, CALLED_WITHOUT),
+                Arguments.of("openai-at-its-own-endpoint", OpenAiCompatibleAdapter.class, CALLED_WITHOUT),
+                Arguments.of("azure-api-key", AzureOpenAiAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("azure-managed-identity", AzureOpenAiAdapter.class, CALLED_WITHOUT),
+                Arguments.of("azure-client-secret", AzureOpenAiAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("bedrock-static", BedrockAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("bedrock-default-chain", BedrockAdapter.class, CALLED_WITHOUT),
+                Arguments.of("bedrock-converse", BedrockConverseAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("vertex-claude", VertexAdapter.class, CALLED_WITHOUT),
+                Arguments.of("vertex-static", CredentialsMissingProviderAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("vertex-gemini", VertexAdapter.class, CALLED_WITHOUT),
+                Arguments.of("openrouter", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("mistral", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("deepseek", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("xai", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("together", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("groq", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("cohere", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("stored", StoredCredentialProviderAdapter.class, CALLED_WITHOUT));
     }
 
     @ParameterizedTest
@@ -194,9 +219,28 @@ class ProviderAdapterWiringCharacterisationTest {
     void everyProviderInARoutingFileGetsTheAdapterOfItsType(String provider, Class<? extends ProviderAdapter> adapterType) {
         ProviderConfig config = new RoutingYamlParser().parse(EVERY_TYPE).providers().get(provider);
 
-        ProviderAdapter adapter = wiring(Map.of()).apply(config);
+        ProviderAdapter adapter = wiring(EVERY_VARIABLE_SET).apply(config);
 
         assertThat(adapter).isExactlyInstanceOf(adapterType);
+        assertThat(adapter.providerName()).isEqualTo(provider);
+    }
+
+    @Test
+    void theProvidersReplacedWhenNoVariableIsSetAreTheOnesTheGatewayReplaces() {
+        assertThat(adapterForEveryProvider().filter(row -> (boolean) row.get()[2]).map(row -> (String) row.get()[0]))
+                .containsExactlyInAnyOrder("azure-api-key", "azure-client-secret", "bedrock-static", "bedrock-converse", "vertex-static",
+                        "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere");
+    }
+
+    @ParameterizedTest
+    @MethodSource("adapterForEveryProvider")
+    void aProviderWhoseCredentialVariablesAreUnsetIsReplacedByOneThatNeverCallsUpstream(
+            String provider, Class<? extends ProviderAdapter> adapterType, boolean needsCredentials) {
+        ProviderConfig config = new RoutingYamlParser().parse(EVERY_TYPE).providers().get(provider);
+
+        ProviderAdapter adapter = wiring(Map.of()).apply(config);
+
+        assertThat(adapter).isExactlyInstanceOf(needsCredentials ? CredentialsMissingProviderAdapter.class : adapterType);
         assertThat(adapter.providerName()).isEqualTo(provider);
     }
 
@@ -232,17 +276,31 @@ class ProviderAdapterWiringCharacterisationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"openai", "openai-compatible", "ollama", "groq"})
-    void aBearerKeyProviderSendsNoAuthorizationWhenItsVariableIsUnsetOrBlank(String type) throws IOException, InterruptedException {
+    @ValueSource(strings = {"openai", "openai-compatible", "ollama", "groq", "gemini", "anthropic"})
+    void aProviderIsNotCalledWhenTheKeyVariableItNamesIsUnsetOrBlank(String type) throws IOException {
         try (MockWebServer server = new MockWebServer()) {
-            server.enqueue(json(OPENAI_REPLY));
-            server.enqueue(json(OPENAI_REPLY));
             ProviderConfig config = new ProviderConfig("p", baseUrl(server), type, "MY_KEY");
 
-            wiring(Map.of()).apply(config).invoke(chat());
-            wiring(Map.of("MY_KEY", "  ")).apply(config).invoke(chat());
+            ProviderResponse unset = wiring(Map.of()).apply(config).invoke(chat());
+            ProviderResponse blank = wiring(Map.of("MY_KEY", "  ")).apply(config).invoke(chat());
 
-            assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).isNull();
+            assertThat(List.of(unset, blank)).allSatisfy(response -> assertThat(response)
+                    .isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+                        assertThat(error.httpStatus()).isEqualTo(401);
+                        assertThat(error.errorCode()).isEqualTo("provider_credentials_missing");
+                    }));
+            assertThat(server.getRequestCount()).isZero();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"openai", "openai-compatible", "ollama"})
+    void aBearerKeyProviderThatNamesNoKeyVariableIsCalledWithNoAuthorization(String type) throws IOException, InterruptedException {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(json(OPENAI_REPLY));
+
+            wiring(Map.of()).apply(new ProviderConfig("p", baseUrl(server), type, null)).invoke(chat());
+
             assertThat(server.takeRequest(5, TimeUnit.SECONDS).getHeader("Authorization")).isNull();
         }
     }
@@ -287,16 +345,12 @@ class ProviderAdapterWiringCharacterisationTest {
     }
 
     @Test
-    void aGeminiProviderSendsNoKeyParameterWhenItsVariableIsUnsetOrBlank() throws IOException, InterruptedException {
+    void aGeminiProviderThatNamesNoKeyVariableIsCalledWithNoKeyParameter() throws IOException, InterruptedException {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(json(GEMINI_REPLY));
-            server.enqueue(json(GEMINI_REPLY));
-            ProviderConfig config = new ProviderConfig("p", baseUrl(server), "gemini", "MY_KEY");
 
-            wiring(Map.of()).apply(config).invoke(chat());
-            wiring(Map.of("MY_KEY", "  ")).apply(config).invoke(chat());
+            wiring(Map.of()).apply(new ProviderConfig("p", baseUrl(server), "gemini", null)).invoke(chat());
 
-            assertThat(server.takeRequest(5, TimeUnit.SECONDS).getRequestUrl().queryParameterNames()).doesNotContain("key");
             assertThat(server.takeRequest(5, TimeUnit.SECONDS).getRequestUrl().queryParameterNames()).doesNotContain("key");
         }
     }
@@ -335,22 +389,24 @@ class ProviderAdapterWiringCharacterisationTest {
     }
 
     @Test
-    void aBedrockProviderWithoutStaticCredentialsIsBuiltAndFailsEachCallInstead() throws IOException {
+    void aBedrockProviderWithoutStaticCredentialsLoadsAndIsPassedOverOnEachCall() throws IOException {
         try (MockWebServer server = new MockWebServer()) {
             ProviderAdapter adapter = wiring(Map.of("MY_KEY_ID", "AKID")).apply(new ProviderConfig("p", baseUrl(server), "bedrock", null,
                     new CloudSettings("us-east-1", null, "MY_KEY_ID", "MY_SECRET", "MY_TOKEN", null, null, "static")));
 
-            assertThat(adapter.invoke(chat())).isInstanceOf(ProviderResponse.ProviderError.class);
+            assertThat(adapter.invoke(chat())).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                    error -> assertThat(error.errorCode()).isEqualTo("provider_credentials_missing"));
             assertThat(server.getRequestCount()).isZero();
         }
     }
 
     @Test
-    void aVertexProviderWithoutAServiceAccountIsBuiltAndFailsEachCallInstead() throws IOException {
+    void aVertexProviderWithoutAServiceAccountLoadsAndIsPassedOverOnEachCall() throws IOException {
         try (MockWebServer server = new MockWebServer()) {
             ProviderAdapter adapter = wiring(Map.of()).apply(vertexWithServiceAccountFrom(server, "MY_SERVICE_ACCOUNT"));
 
-            assertThat(adapter.invoke(chat())).isInstanceOf(ProviderResponse.ProviderError.class);
+            assertThat(adapter.invoke(chat())).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                    error -> assertThat(error.errorCode()).isEqualTo("provider_credentials_missing"));
             assertThat(server.getRequestCount()).isZero();
         }
     }
