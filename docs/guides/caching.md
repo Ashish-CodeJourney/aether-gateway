@@ -9,6 +9,8 @@ The gateway caches whole responses (exact match, plus semantic match where a rou
 
 Caching is configured per route in `routing.yaml` (`cache.semantic: false` makes a route exact-only, with no embeddings); see [Routing policy](../design/routing-policy.md).
 
+Semantic matching needs the gateway's embedding model, which the full-mode image carries. Without it the gateway still runs and semantic routes fall back to exact matches; `GET /actuator/health/semantic-cache` reports which is the case ([the embedding model](production.md#the-embedding-model)). `AETHER_CACHE_SEMANTIC_ENABLED=false` turns semantic matching off for every route.
+
 ## Controlling the cache per request
 
 [Stable](feature-status.md#stable) for exact-match caching · [Experimental](feature-status.md#experimental) for semantic matching, which misses its accuracy targets ([cache correctness](../design/cache-correctness.md)).

@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,8 @@ public final class AcceptanceEnvironment {
     private static Process mockPrimaryProcess;
     private static Process mockFallbackProcess;
     private static Process gatewayProcess;
+    private static Map<String, String> gatewayEnvironment = Map.of();
+    private static final List<Process> extraGatewayProcesses = new ArrayList<>();
     private static int mockPrimaryPort;
     private static int mockFallbackPort;
     private static int gatewayPort;
@@ -127,8 +130,7 @@ public final class AcceptanceEnvironment {
         // gateway-cache's CacheAdapterIntegrationTest), so the
         // acceptance suite reuses the already-downloaded model instead
         // of re-fetching the ~90MB file on every run.
-        gatewayEnv.put("AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR",
-                Path.of(System.getProperty("java.io.tmpdir"), "aether-onnx-cache").toString());
+        gatewayEnv.put("AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR", embeddingModelCacheDirectory().toString());
         // Phase 08 (M5): the checked-in cost-model.yaml, by absolute
         // path - the default relative path ("cost-model.yaml") would
         // resolve against this JVM's own working directory
@@ -176,6 +178,7 @@ public final class AcceptanceEnvironment {
         gatewayEnv.put("AETHER_AUDIT_ENABLED", "true");
         gatewayEnv.put("AETHER_AUDIT_SINK", "otlp");
         gatewayEnv.put("AETHER_AUDIT_OTLP_ENDPOINT", AuditLogReceiver.start());
+        gatewayEnvironment = Map.copyOf(gatewayEnv);
         gatewayProcess = startJar(System.getProperty("gateway.proxy.jar"), gatewayEnv);
         waitForHealthy(gatewayBaseUrl());
 
@@ -183,6 +186,8 @@ public final class AcceptanceEnvironment {
     }
 
     public static synchronized void stop() {
+        extraGatewayProcesses.forEach(Process::destroy);
+        extraGatewayProcesses.clear();
         if (gatewayProcess != null) {
             gatewayProcess.destroy();
         }
@@ -214,6 +219,39 @@ public final class AcceptanceEnvironment {
 
     public static String gatewayBaseUrl() {
         return "http://localhost:" + gatewayPort;
+    }
+
+    /** Where the suite's gateway keeps the embedding model it downloads (full mode). */
+    public static Path embeddingModelCacheDirectory() {
+        return Path.of(System.getProperty("java.io.tmpdir"), "aether-onnx-cache");
+    }
+
+    /**
+     * Issue #217: another gateway process over the same Postgres, Redis,
+     * providers and routing policy as the suite's own, on its own port,
+     * with the given settings changed. It is not waited for: a scenario
+     * may expect it to refuse to start.
+     */
+    public static synchronized ExtraGateway startExtraGateway(Map<String, String> overrides) throws IOException {
+        int port = findFreePort();
+        Map<String, String> environment = new HashMap<>(gatewayEnvironment);
+        environment.putAll(overrides);
+        environment.put("GATEWAY_PORT", String.valueOf(port));
+        Process process = startJar(System.getProperty("gateway.proxy.jar"), environment);
+        extraGatewayProcesses.add(process);
+        return new ExtraGateway(process, "http://localhost:" + port);
+    }
+
+    /** A gateway started by {@link #startExtraGateway}; stopped with the suite if a scenario does not stop it. */
+    public record ExtraGateway(Process process, String baseUrl) {
+
+        public void awaitHealthy() throws InterruptedException {
+            waitForHealthy(baseUrl);
+        }
+
+        public void stop() {
+            process.destroy();
+        }
     }
 
     /** Test-only fixed admin key; see the F8.5 comment where it's passed to the spawned gateway process. */

@@ -18,6 +18,7 @@ Under Docker Compose, Grafana (`http://localhost:3000`) ships a dashboard (reque
 | `GET /healthz` | `200 ok` whenever the HTTP server is up. Checks nothing else, needs no key. Used by the image's Docker `HEALTHCHECK` |
 | `GET /actuator/health` | `UP`/`DOWN` from health indicators (Postgres and Redis in full mode), details hidden |
 | `/actuator/health/liveness`, `/actuator/health/readiness` | Kubernetes probes. Readiness turns `DOWN` as soon as graceful shutdown starts, so a draining pod leaves the Service first |
+| `GET /actuator/health/semantic-cache` | Whether the semantic cache's [embedding model](production.md#the-embedding-model) is loaded. Always `UP`, so it never fails a probe; the answer is in `details.state`: `ready`, `loading`, `unavailable` (not loaded, retrying), `refused` (a file failed its checksum, not retrying) or `disabled` (lite mode, or `AETHER_CACHE_SEMANTIC_ENABLED=false`) |
 
 ## Metrics reference
 
@@ -55,6 +56,7 @@ Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `
 | `aether_gateway_optimisation_tokens_saved_total` | counter | `step` | Estimated prompt tokens the step removed (characters / 4, before minus after; always 0 for `output_cap`, which bounds output instead) |
 | `aether_gateway_session_rejections_total` | counter | `reason` (`session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected`, `session_store_unavailable`) | Agent-session turns refused |
 | `aether_gateway_tier_decisions_total` | counter | `route`, `classified`, `tier`, `source` | Tiered-routing decisions |
+| `aether_gateway_semantic_cache_state` | gauge | `state` (`ready`, `loading`, `unavailable`, `refused`, `disabled`) | `1` for the current state of the semantic cache's [embedding model](production.md#the-embedding-model), `0` for the others. Alert on `unavailable` or `refused` staying at `1` |
 | `aether_gateway_cache_verifications_total` | counter | `route`, `outcome` (`confirmed`, `rejected`, `timeout`, `error`) | [Cache judge](caching.md#verified-semantic-cache) verdicts on semantic near-matches |
 | `aether_gateway_cache_verification_duration` | timer | `route` | Cache judge latency |
 | `aether_gateway_tier_savings_usd_total` | counter | `route` | Estimated USD tiered routes saved against always using the strong tier |

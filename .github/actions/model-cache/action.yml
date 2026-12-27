@@ -1,9 +1,10 @@
-# The embedding model and DJL's native library, which tests would otherwise
-# download on every run. The key covers what decides which files are
-# fetched: the Spring AI version (version catalog) and the two sources that
-# name model URLs. Files are stored by URL, so restoring an older entry is
-# safe. To discard every entry, raise the v1 below (CONTRIBUTING.md,
-# "CI reliability").
+# The embedding model files, which tests that run outside a container
+# would otherwise download on every run (the images carry their own copy).
+# The key covers what decides which files are fetched: the lock file that
+# pins the model, the Spring AI version (version catalog) and the two
+# sources that name model URLs. Every file is checked against its pinned
+# SHA-256 when it is read, so restoring an older entry is safe. To discard
+# every entry, raise the v1 below (CONTRIBUTING.md, "CI reliability").
 name: Embedding model cache
 description: Restores the embedding model cache and, on a miss, fills it with retries.
 
@@ -20,29 +21,16 @@ inputs:
       Needs Java and Gradle already set up. Empty skips it.
     required: false
     default: ""
-  restore-only:
-    description: Restore an entry another job fills, and never save one.
-    required: false
-    default: "false"
 
 runs:
   using: composite
   steps:
     - name: Restore the embedding model, saving it after the job
       id: cache
-      if: inputs.restore-only != 'true'
       uses: actions/cache@v4
       with:
         path: ${{ inputs.path }}
-        key: models-v1-${{ inputs.name }}-${{ runner.os }}-${{ hashFiles('aether-gateway/gradle/libs.versions.toml', 'aether-gateway/gateway-cache/src/main/java/com/aether/gateway/cache/EmbeddingGenerator.java', 'aether-gateway/gateway-bench/src/integrationTest/java/com/aether/gateway/bench/EmbeddingModelComparisonExperimentTest.java') }}
-        restore-keys: models-v1-${{ inputs.name }}-${{ runner.os }}-
-
-    - name: Restore the embedding model
-      if: inputs.restore-only == 'true'
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ inputs.path }}
-        key: models-v1-${{ inputs.name }}-${{ runner.os }}-${{ hashFiles('aether-gateway/gradle/libs.versions.toml', 'aether-gateway/gateway-cache/src/main/java/com/aether/gateway/cache/EmbeddingGenerator.java', 'aether-gateway/gateway-bench/src/integrationTest/java/com/aether/gateway/bench/EmbeddingModelComparisonExperimentTest.java') }}
+        key: models-v1-${{ inputs.name }}-${{ runner.os }}-${{ hashFiles('aether-gateway/embedding-model.lock', 'aether-gateway/gradle/libs.versions.toml', 'aether-gateway/gateway-cache/src/main/java/com/aether/gateway/cache/EmbeddingGenerator.java', 'aether-gateway/gateway-bench/src/integrationTest/java/com/aether/gateway/bench/EmbeddingModelComparisonExperimentTest.java') }}
         restore-keys: models-v1-${{ inputs.name }}-${{ runner.os }}-
 
     - name: Download the embedding model

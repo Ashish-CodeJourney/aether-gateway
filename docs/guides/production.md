@@ -46,7 +46,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 - [ ] **Run at least two replicas** behind the Service, with the PodDisruptionBudget in `k8s/11-gateway-pdb.yaml`. The Helm chart defaults to three replicas and a PodDisruptionBudget, and takes `topologySpreadConstraints` to spread them across zones.
 - [ ] **Keep the graceful-drain settings**: the readiness probe on `/actuator/health/readiness`, the `preStop` sleep and `terminationGracePeriodSeconds: 50`, so rolling updates don't cut in-flight streams. The Helm chart sets all three ([Kubernetes deployment](../design/kubernetes-deployment.md#the-graceful-drain-chain)).
 - [ ] **Autoscale on in-flight streams, not CPU.** `k8s/12-gateway-hpa.yaml` (`autoscaling.enabled` in the Helm chart) scales on `aether_gateway_in_flight_streams` and needs Prometheus Adapter.
-- [ ] **Give the embedding model cache a volume.** In full mode every new pod downloads about 530MB before it is ready unless the cache is on a volume: `modelCache.existingClaim` in the Helm chart (ReadWriteMany to share it across nodes).
+- [ ] **Know where the embedding model comes from.** Full-mode images after 1.6.0 carry it, so a pod needs no outbound access and no volume to start. An image up to 1.6.0 downloads about 530MB before it is ready unless the cache is on a volume (`modelCache.existingClaim` in the Helm chart). Running the jar without the image: see [the embedding model](#the-embedding-model).
 - [ ] **Set memory limits with headroom** for native memory ([why](../design/kubernetes-deployment.md#memory-maxrampercentage-doesnt-see-native-memory)).
 - [ ] **Set every route's chain to at least two providers** for the routes that matter, so a provider outage fails over instead of failing.
 
@@ -54,8 +54,48 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 
 - [ ] **Scrape `/actuator/prometheus`** (`k8s/14-gateway-servicemonitor.yaml` or the chart's `serviceMonitor.enabled` for the Prometheus Operator) and import the Grafana dashboard ([Observability](observability.md)).
 - [ ] **Alert on** error rate, circuit breaker state, latency, spend and quota refusals, and on `aether_gateway_provider_credentials_missing > 0` and `aether_gateway_provider_address_unverified > 0`. A mistyped provider host [no longer stops the gateway from starting](providers.md#when-a-provider-host-does-not-resolve), so the second gauge is how you find one.
+- [ ] **Alert on the semantic cache being off** if you rely on it: `aether_gateway_semantic_cache_state{state="unavailable"} == 1` or `{state="refused"} == 1`. The gateway keeps serving without the model, so nothing else will tell you.
 - [ ] **Export traces** with the standard `OTEL_*` variables if you run an OpenTelemetry collector.
 - [ ] **Configure [budget alerts](../configuration.md#budget-alerts)** and, if you need an audit trail outside the gateway, [audit export](observability.md#audit-export-to-object-storage-or-otlp).
+
+## The embedding model
+
+The semantic cache embeds prompts with one small model, `all-MiniLM-L6-v2`, run inside the gateway. It is two files, `model.onnx` (90 MB) and `tokenizer.json`. Each release pins them by SHA-256 in [`aether-gateway/embedding-model.lock`](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/aether-gateway/embedding-model.lock), and the gateway loads only files that match ([ADR-040](../adr/040-bundled-pinned-embedding-model.md)). Lite mode has no semantic cache and no model.
+
+**In the full-mode image** (after 1.6.0) the files are at `/opt/aether/embedding-model`, read-only, and `AETHER_CACHE_EMBEDDING_MODEL_DIR` points there. The gateway makes no network connection for the model, so it starts in an air-gapped cluster or behind an egress policy that allows only your providers. The model adds 91 MB to the image (628 MB to 719 MB uncompressed); the lite image is unchanged.
+
+**Without the image** (the jar on a host, or your own image) the gateway looks in this order:
+
+1. `AETHER_CACHE_EMBEDDING_MODEL_DIR`, when set. Only that directory is read and nothing is downloaded.
+2. Otherwise `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR`, where an earlier start kept its download.
+3. Otherwise it downloads the two files, from `AETHER_CACHE_EMBEDDING_MIRROR_URL` when set and from their pinned sources on GitHub when not, verifies them and keeps them in that directory.
+
+To prepare the directory on a machine with network access, use the script next to the lock file, from a checkout of the release you run:
+
+```bash
+aether-gateway/fetch-embedding-model.sh /opt/aether/embedding-model
+```
+
+It downloads both files, retries transport failures, and exits with status 2 without keeping anything if a file does not match its checksum. Or copy the directory out of the image:
+
+```bash
+docker create --name aether-model ashishvaghelaa/aether-gateway-proxy:<version>
+docker cp aether-model:/opt/aether/embedding-model ./embedding-model
+docker rm aether-model
+```
+
+Copy the directory to the host, then start the gateway with `AETHER_CACHE_EMBEDDING_MODEL_DIR` set to it. When you copy files into a directory a running gateway is already retrying, copy to another name and rename. A file that is shorter than expected and changed within the last minute is taken for a copy in progress and tried again; one that has been left short is refused.
+
+**A mirror.** If hosts can reach an internal artifact server but not GitHub, serve the two files from one base URL and set `AETHER_CACHE_EMBEDDING_MIRROR_URL=https://artifacts.example.com/aether/embedding-model`. The gateway requests `<url>/model.onnx` and `<url>/tokenizer.json`, and the checksums still apply. The same works when building the image behind a proxy (`docker build --build-arg EMBEDDING_MODEL_MIRROR=<url>`) and for the script (`EMBEDDING_MODEL_MIRROR=<url>`).
+
+**When the model cannot be loaded** the gateway starts anyway. Routes with a semantic cache serve exact matches only, chat is unaffected and readiness stays `UP`. The gateway logs one warning with the cause, and retries in the background (after `AETHER_CACHE_SEMANTIC_RETRY_BACKOFF`, doubling up to 10 minutes) until the model loads; no restart is needed. The state is in `GET /actuator/health/semantic-cache` and in the `aether_gateway_semantic_cache_state` metric ([health checks](observability.md#health-checks)).
+
+- Set `AETHER_CACHE_SEMANTIC_REQUIRED=true` if you would rather the gateway refused to start without the model.
+- Set `AETHER_CACHE_SEMANTIC_ENABLED=false` if you do not use the semantic cache: the model is then neither loaded nor downloaded.
+
+**A file that fails its checksum** is refused, logged at `ERROR`, and not retried: the state is `refused` until the file is replaced and the gateway restarted. Treat it as you would any artifact that is not what it claims to be, and find out where the file came from. See [troubleshooting](troubleshooting.md#the-semantic-cache-is-off).
+
+The gateway also unpacks the tokenizer's native library from its own jar at startup, into `DJL_CACHE_DIR` if set, else `~/.djl.ai`, else the temporary directory. That needs a writable directory (the Helm chart mounts one) but no network.
 
 ## Backups
 

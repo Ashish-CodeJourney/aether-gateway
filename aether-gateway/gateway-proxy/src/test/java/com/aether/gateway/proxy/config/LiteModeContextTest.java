@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.cache.EmbeddingGenerator;
+import com.aether.gateway.cache.ManagedEmbeddingModel;
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.core.port.ApiKeyAdminPort;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
@@ -76,6 +77,7 @@ class LiteModeContextTest {
         assertThat(context.getBeansOfType(RedisConnectionFactory.class)).isEmpty();
         assertThat(context.getBeansOfType(StringRedisTemplate.class)).isEmpty();
         assertThat(context.getBeansOfType(EmbeddingGenerator.class)).isEmpty();
+        assertThat(context.getBeansOfType(ManagedEmbeddingModel.class)).isEmpty();
         assertThat(context.getBeansOfType(BreakerHintGateway.class)).isEmpty();
         assertThat(context.getBeansOfType(RequestLogPartitionScheduler.class)).isEmpty();
     }
@@ -113,6 +115,30 @@ class LiteModeContextTest {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("\"mode\":\"lite\"");
+    }
+
+    @Test
+    void theSemanticCacheHealthGroupSaysTheSemanticCacheIsOffInLiteMode() throws Exception {
+        HttpResponse<String> response = get("/actuator/health/semantic-cache", null);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"status\":\"UP\"").contains("\"state\":\"disabled\"");
+    }
+
+    @Test
+    void theOverallHealthEndpointStillShowsNoDetails() throws Exception {
+        HttpResponse<String> response = get("/actuator/health", null);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("{\"groups\":[\"liveness\",\"readiness\",\"semantic-cache\"],\"status\":\"UP\"}");
+    }
+
+    @Test
+    void readinessDoesNotDependOnTheSemanticCache() throws Exception {
+        HttpResponse<String> response = get("/actuator/health/readiness", null);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).doesNotContain("semanticCache");
     }
 
     @Test

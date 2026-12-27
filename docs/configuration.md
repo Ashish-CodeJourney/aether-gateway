@@ -57,7 +57,12 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS` | `aether.quota.assumed-max-output-tokens` | `500` | Output tokens assumed when reserving quota for a request that sets no `max_tokens` |
 | `AETHER_SESSION_TOOL_LOOP_THRESHOLD` | `aether.session.tool-loop-threshold` | `5` | Repeats of the same tool call that count as a loop in an [agent session](/docs/guides/agents/#agent-sessions-and-runaway-guards); `0` turns detection off |
 | `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |
-| `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where the embedding model's ONNX resources are unpacked (full mode) |
+| `AETHER_CACHE_SEMANTIC_ENABLED` | `aether.cache.semantic.enabled` | `true` | `false` turns semantic matching off on every route (full mode): caching is exact-match only and the embedding model is neither loaded nor downloaded |
+| `AETHER_CACHE_SEMANTIC_REQUIRED` | `aether.cache.semantic.required` | `false` | `true` refuses to start when the [embedding model](/docs/guides/production/#the-embedding-model) cannot be loaded. `false` starts with semantic matching off and retries in the background |
+| `AETHER_CACHE_SEMANTIC_RETRY_BACKOFF` | `aether.cache.semantic.retry-backoff` | `PT30S` | Wait before the first background retry of a model that could not be loaded; it doubles each time, up to 10 minutes |
+| `AETHER_CACHE_EMBEDDING_MODEL_DIR` | `aether.cache.embedding.model-dir` | empty (`/opt/aether/embedding-model` in the full-mode image) | Directory holding `model.onnx` and `tokenizer.json`. When set, the gateway reads the model from there and makes no network connection for it. The files must match the checksums the release pins |
+| `AETHER_CACHE_EMBEDDING_MIRROR_URL` | `aether.cache.embedding.mirror-url` | empty | Base URL to download `model.onnx` and `tokenizer.json` from instead of their pinned sources, when no model directory is set. The same checksums apply |
+| `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where a downloaded embedding model is kept (full mode). Not used when `AETHER_CACHE_EMBEDDING_MODEL_DIR` is set, as it is in the full-mode image |
 
 ## Payload limits and tool-result screening
 

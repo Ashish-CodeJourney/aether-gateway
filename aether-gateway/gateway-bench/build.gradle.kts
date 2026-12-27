@@ -31,9 +31,9 @@ dependencies {
 
     // Experiment runners only (real embedding model against the real corpus).
     integrationTestImplementation(project(":gateway-cache"))
-    // Experiment 3 (embedding model comparison) constructs a second,
-    // non-default TransformersEmbeddingModel directly - EmbeddingGenerator
-    // (gateway-cache) only ever wires up the product default (MiniLM-L6).
+    // Experiment 3 (embedding model comparison) downloads a second model
+    // through Spring AI's ResourceCacheService and runs it with the same
+    // EmbeddingGenerator (gateway-cache) as the product default (MiniLM-L6).
     integrationTestImplementation(libs.spring.ai.transformers)
     // Experiment 4 (HNSW parameter tuning) needs direct pgvector index
     // control (m, ef_search) against a real Testcontainers Postgres,

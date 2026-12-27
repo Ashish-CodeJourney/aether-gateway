@@ -149,10 +149,12 @@ extraEnvFrom: []
 extraVolumes: []
 extraVolumeMounts: []
 
-# Where the ONNX embedding model and its native library are cached (full
-# mode). They are downloaded on a cold start (~90MB and ~440MB). The
-# default emptyDir survives container restarts but not rescheduling. A
-# claim keeps the download across rescheduling; a ReadWriteMany claim
+# A writable directory at /onnx-cache (full mode). Images after 1.6.0 carry
+# the semantic cache's embedding model, so a pod downloads nothing at
+# startup and the default emptyDir is all this needs to be. A claim matters
+# only where the gateway downloads the model itself: an image up to 1.6.0,
+# or AETHER_CACHE_EMBEDDING_MODEL_DIR set to empty in extraEnv. There a
+# claim keeps the download across rescheduling, and a ReadWriteMany claim
 # lets replicas on different nodes share one copy.
 modelCache:
   existingClaim: ""
@@ -257,10 +259,9 @@ terminationGracePeriodSeconds: 50
 preStopSleepSeconds: 10
 
 # readiness and liveness are suspended until the startup probe succeeds.
-# A cold start in full mode downloads the embedding model first, so the
-# startup budget is 5 minutes (k8s/ allows 200s, with one cache shared by
-# every replica; here each pod has its own unless modelCache.existingClaim
-# is set).
+# The startup budget is 5 minutes. Images after 1.6.0 carry the embedding
+# model and start in seconds; the budget is kept for images up to 1.6.0,
+# which download the model before they are ready.
 startupProbe:
   httpGet:
     path: /actuator/health/readiness

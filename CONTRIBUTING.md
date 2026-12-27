@@ -162,7 +162,8 @@ is cached, retried, or both:
 | --- | --- | --- |
 | Gradle distribution, plugins and dependencies in jobs | `gradle/actions/setup-gradle` (`gradle-*` entries, written by trunk, read by pull requests) | `gh cache list`, then `gh cache delete <key>` |
 | The same inside image builds | the `deps` stage of each Dockerfile, part of the `type=gha` layer cache; only Gradle build files invalidate it | `gh cache delete` the `buildkit-*` and `index-*` entries, or build with `--no-cache` |
-| Embedding model, tokenizer and DJL's PyTorch library | `models-v1-<name>-<os>-<hash>`: version catalog, `EmbeddingGenerator`, the model comparison test | raise `v1` in `.github/actions/model-cache/action.yml` |
+| Embedding model and tokenizer, for tests that run outside a container | `models-v1-<name>-<os>-<hash>`: `embedding-model.lock`, version catalog, `EmbeddingGenerator`, the model comparison test | raise `v1` in `.github/actions/model-cache/action.yml` |
+| The same two files inside the full-mode image | the `embedding-model` stage of `gateway-proxy/Dockerfile`, part of the `type=gha` layer cache; only `embedding-model.lock` and `fetch-embedding-model.sh` invalidate it | as for the `deps` stage |
 | Kubernetes schemas (chart validation) | `kubeconform-schemas-v1-<hash of chart-validate.sh>` | raise `v1` in `.github/workflows/chart.yml` |
 | Ollama models (nightly live run) | `ollama-<version>-models-<tags>` | change a tag, or delete the entry |
 | npm and pip packages | `setup-node` and `setup-python`, keyed on lockfile or requirements | `gh cache delete` |
@@ -171,8 +172,10 @@ Retries are for transport failures only (I/O errors, timeouts, 408, 429,
 5xx) and are bounded:
 
 - Gradle repositories: the `systemProp.` settings in `gradle.properties`.
-- Model and tokenizer downloads: `RetryingModelResource` retries and names
-  the URL when it gives up; a 4xx fails at once.
+- Model and tokenizer downloads: `RetryingModelResource` (in the gateway)
+  and `fetch-embedding-model.sh` (in the image build) retry and name the
+  URL when they give up; a 4xx fails at once. A file that fails its
+  checksum is never retried.
 - Commands that download (dependency resolution in images, `docker compose
   pull`, `ollama pull`): `aether-gateway/gradle/retry-transport.sh`. It also
   retries Gradle's "plugin ... was not found". Never wrap tests in it.

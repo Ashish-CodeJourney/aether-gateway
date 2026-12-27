@@ -78,22 +78,16 @@ spec:
               value: /config/routing.yaml
             - name: COST_MODEL_CONFIG_PATH
               value: /config/cost-model.yaml
+            # Images after 1.6.0 carry the semantic cache's embedding
+            # model and download nothing at startup
+            # (docs/adr/040-bundled-pinned-embedding-model.md). The image
+            # pinned above is 1.6.0, which still downloads the model and
+            # DJL's PyTorch library on a cold start; these two settings
+            # keep both on the onnx-cache volume so a restart does not
+            # fetch them again. With a newer image they are harmless, and
+            # they and the volume can be removed.
             - name: AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR
               value: /onnx-cache
-            # Found live: spring-ai-transformers' own resource cache
-            # (above) only covers the tokenizer/model *files*. The
-            # underlying DJL PyTorch engine downloads a separate native
-            # library on every startup (ai.djl.pytorch.jni.LibUtils),
-            # and DJL_CACHE_DIR isn't set anywhere else, so it falls
-            # back to ${user.home} -> not writable (the "aether" user
-            # has no home directory, Dockerfile has no -m on useradd)
-            # -> ${java.io.tmpdir}, i.e. the container's own ephemeral
-            # filesystem. That meant *every* pod restart re-downloaded
-            # this native library from scratch regardless of the
-            # onnx-cache volume above, which is what kept the crash
-            # loop going even after pre-caching the tokenizer/model.
-            # Pointing it at the same persistent volume fixes it the
-            # same way, for the same reason.
             - name: DJL_CACHE_DIR
               value: /onnx-cache/djl-cache
             - name: AETHER_ADMIN_API_KEY
@@ -128,8 +122,8 @@ spec:
           # docker-compose.yml never set an explicit memory limit, so
           # this never surfaced there - the JVM's -XX:MaxRAMPercentage=75
           # (baked into the image) sizes its heap off the *container's*
-          # memory limit, and the ONNX/PyTorch native memory the
-          # embedding model needs on top of that heap
+          # memory limit, and the native memory the embedding model
+          # needs on top of that heap
           # pushed the total past 2Gi during model load. Same class of
           # bug as the earlier Dockerfile/Alpine findings: only
           # caught by actually running under the real target
@@ -145,13 +139,12 @@ spec:
             preStop:
               exec:
                 command: ["sh", "-c", "sleep 10"]
-          # First boot needs to download the ~90MB ONNX embedding model
-          # into the onnx-cache volume, which can
-          # comfortably exceed a normal liveness window - without a
-          # startupProbe, the liveness probe below would kill the
-          # container mid-download on every cold start, restart it, and
-          # repeat forever. readiness/liveness are suspended until this
-          # succeeds (real Kubernetes behaviour, not a workaround).
+          # readiness and liveness are suspended until this succeeds.
+          # The 1.6.0 image pinned above downloads the embedding model
+          # into the onnx-cache volume on a cold start, which can exceed
+          # a liveness window: without a startupProbe the liveness probe
+          # would kill the container mid-download, restart it, and repeat.
+          # Images after 1.6.0 carry the model and start in seconds.
           startupProbe:
             httpGet:
               path: /actuator/health/readiness
@@ -175,19 +168,12 @@ spec:
           configMap:
             name: gateway-config
         - name: onnx-cache
-          # hostPath, not emptyDir: these manifests target a single-node
-          # kind cluster, so every replica lands on the same node
-          # and can share one cached ~90MB ONNX model download instead
-          # of each independently re-downloading it from GitHub on
-          # every cold start - found live, while setting up the
-          # proof test, when 3-4 replicas downloading
-          # simultaneously over an occasionally flaky
-          # network turned a normally-quick cold start into repeated
-          # startupProbe timeouts and restarts. A real multi-node
-          # cluster would need a ReadWriteMany-capable shared volume
-          # (or, better, bake the model into the image at build time)
-          # for the same effect - disclosed, not silently assumed to
-          # generalize past this single-node proof-test cluster.
+          # Only the 1.6.0 image pinned above needs this: hostPath, not
+          # emptyDir, because these manifests target a single-node kind
+          # cluster, so every replica lands on the same node and shares
+          # one downloaded copy of the model instead of each fetching it
+          # from GitHub on every cold start. Images after 1.6.0 carry
+          # the model, on every node, with no shared volume.
           hostPath:
             path: /var/aether-onnx-cache
             type: DirectoryOrCreate

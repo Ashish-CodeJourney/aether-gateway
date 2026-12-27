@@ -82,6 +82,11 @@ to prevent.
 
 ## Startup: two separate caches, not one
 
+> This section describes images up to 1.6.0, which the manifests in `k8s/`
+> still pin. Later images carry the embedding model, download nothing at
+> startup and no longer use PyTorch, so neither cache is needed:
+> [ADR-040](../adr/040-bundled-pinned-embedding-model.md).
+
 The semantic cache's embedding model (`spring-ai-transformers` +
 `TransformersEmbeddingModel`) needs two independent things from the
 network on cold start, and only one of them was originally covered:

@@ -43,7 +43,28 @@ The admin API wants `X-Aether-Admin-Key: <AETHER_ADMIN_API_KEY>`. If `AETHER_ADM
 - `temperature` is above `0.3`.
 - The route has `cache.enabled: false`.
 
-`MISS` means it was consulted and had nothing: the prompt differs (exact match is on the whole request), the entry expired (`cache.ttl`), or, in lite mode, the process restarted. A semantic near-match needs the full stack and `cache.semantic: true`. See [Caching](caching.md) and [response headers](api.md#response-headers).
+`MISS` means it was consulted and had nothing: the prompt differs (exact match is on the whole request), the entry expired (`cache.ttl`), or, in lite mode, the process restarted. A semantic near-match needs the full stack, `cache.semantic: true` and a loaded embedding model (next section). See [Caching](caching.md) and [response headers](api.md#response-headers).
+
+## The semantic cache is off
+
+Paraphrases that used to return `SEMANTIC_HIT` return `MISS`, while identical requests still return `EXACT_HIT`. The gateway started without its embedding model, or was told not to use it. Ask it:
+
+```bash
+curl http://localhost:8080/actuator/health/semantic-cache
+# {"components":{"semanticCache":{"details":{"state":"unavailable","semanticMatching":false,"retrying":true},"status":"UP"}},"status":"UP"}
+```
+
+| `state` | Meaning | What to do |
+|---|---|---|
+| `ready` | The model is loaded | Nothing; the miss has another cause (threshold, `cache.semantic: false`, entry expired) |
+| `loading` | First attempt in progress | Wait a few seconds |
+| `unavailable` | The model could not be loaded; the gateway retries in the background | Read the startup warning `The semantic cache is off: ...` for the cause. Usually the host cannot reach GitHub: use the full-mode image, which carries the model, or set `AETHER_CACHE_EMBEDDING_MODEL_DIR` or `AETHER_CACHE_EMBEDDING_MIRROR_URL` ([the embedding model](production.md#the-embedding-model)). It turns on by itself once a retry succeeds |
+| `refused` | A model file did not match the SHA-256 the release pins. Not retried | Read the `ERROR` line: it names the file, where it came from, and both checksums. Replace the file with a verified copy and restart. If it came from a mirror or a shared volume, find out how it changed |
+| `disabled` | Lite mode, or `AETHER_CACHE_SEMANTIC_ENABLED=false` | Expected |
+
+The cause is in the log only, not in the health response. Responses stored while the model was missing stay exact-match entries until they expire.
+
+If the gateway refuses to start with `aether.cache.semantic.required is true and the embedding model could not be loaded`, the same causes apply; unset `AETHER_CACHE_SEMANTIC_REQUIRED` to start without the model.
 
 ## 429 refusals
 
