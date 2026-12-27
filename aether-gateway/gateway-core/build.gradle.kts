@@ -19,3 +19,15 @@ dependencies {
     testImplementation(project(":gateway-sqlite"))
     testImplementation(project(":gateway-admin"))
 }
+
+// The conventions tests read the production sources of every module
+// (string literals shown to users, Javadoc of the published API) and the
+// documentation pages that messages link to.
+tasks.test {
+    inputs.files(fileTree(rootDir) { include("*/src/main/java/**/*.java") })
+        .withPropertyName("productionSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootProject.file("../docs"))
+        .withPropertyName("documentation")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
