@@ -25,6 +25,7 @@ final class Failures {
     }
 
     private static boolean isTransient(ProviderResponse.ProviderError error) {
-        return error.retryable() || FailureClassifier.isRetryable(error.httpStatus()) || error.httpStatus() >= 500;
+        boolean rejectedRequest = error.httpStatus() >= 400 && error.httpStatus() < 500;
+        return error.retryable() || FailureClassifier.isRetryable(error.httpStatus()) || !rejectedRequest;
     }
 }

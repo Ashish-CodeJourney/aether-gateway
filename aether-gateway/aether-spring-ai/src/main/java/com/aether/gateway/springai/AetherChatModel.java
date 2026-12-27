@@ -1,5 +1,6 @@
 package com.aether.gateway.springai;
 
+import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
@@ -7,6 +8,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
 
 import java.util.Objects;
 
@@ -42,6 +44,18 @@ public final class AetherChatModel implements ChatModel {
             case ProviderResponse.ProviderError error -> throw Failures.from(error);
             case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("a call that is not streamed returned a stream chunk");
         };
+    }
+
+    /**
+     * Each response is one chunk of the answer, emitted when the provider
+     * sends it. Nothing is sent to a provider until the result is
+     * subscribed to, every subscription is a call of its own, and
+     * cancelling the subscription cancels the provider call.
+     */
+    @Override
+    public Flux<ChatResponse> stream(Prompt prompt) {
+        ChatCompletionRequest request = ChatRequests.from(prompt, optionsFor(prompt), true);
+        return Flux.defer(() -> ChatStreams.from(stream.stream(request)));
     }
 
     @Override
