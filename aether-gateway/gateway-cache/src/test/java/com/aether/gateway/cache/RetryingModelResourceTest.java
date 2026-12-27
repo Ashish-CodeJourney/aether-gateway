@@ -44,6 +44,7 @@ class RetryingModelResourceTest {
                 } else if (status == -1) {
                     exchange.sendResponseHeaders(200, MODEL.length);
                     exchange.getResponseBody().write(MODEL, 0, 4);
+                    exchange.getResponseBody().flush();
                 } else {
                     exchange.sendResponseHeaders(status, status == 200 ? MODEL.length : -1);
                     if (status == 200) {
