@@ -23,6 +23,7 @@ import com.aether.gateway.proxy.AetherGatewayApplication;
 import com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter;
 import com.aether.gateway.router.credentials.CredentialsMissingProviderAdapter;
 import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
+import com.aether.gateway.router.routing.AddressCheckedProviderAdapter;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import org.junit.jupiter.api.Test;
@@ -128,8 +129,16 @@ class ProviderAdapterWiringCharacterisationTest {
         ProviderAdapter registered = routing.adapterFor(provider).orElseThrow();
 
         assertThat(registered.providerName()).isEqualTo(provider);
-        assertThat(registered instanceof BringYourOwnKeyProviderAdapter).isEqualTo(bringsOwnKey);
+        assertThat(unguarded(registered) instanceof BringYourOwnKeyProviderAdapter).isEqualTo(bringsOwnKey);
         assertThat(providerDefault(registered)).isExactlyInstanceOf(adapterType);
+    }
+
+    @ParameterizedTest
+    @MethodSource("adapterForEveryProvider")
+    void everyProviderWithAnAddressIsReachedOnlyThroughItsAddressCheck(String provider) {
+        boolean hasNoAddress = List.of("untyped", "mock", "echo").contains(provider);
+
+        assertThat(routing.adapterFor(provider).orElseThrow() instanceof AddressCheckedProviderAdapter).isEqualTo(!hasNoAddress);
     }
 
     @Test
@@ -156,7 +165,7 @@ class ProviderAdapterWiringCharacterisationTest {
         var structuredOutput = new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false, null, List.of(), null,
                 null, null, new ResponseFormat.JsonSchema("answer", "{\"type\":\"object\"}", true));
 
-        assertThat(routing.adapterFor("deepseek").orElseThrow().invoke(structuredOutput))
+        assertThat(unguarded(routing.adapterFor("deepseek").orElseThrow()).invoke(structuredOutput))
                 .isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> assertThat(error.httpStatus()).isEqualTo(400));
     }
 
@@ -188,9 +197,15 @@ class ProviderAdapterWiringCharacterisationTest {
     }
 
     private static ProviderAdapter providerDefault(ProviderAdapter registered) {
-        return registered instanceof BringYourOwnKeyProviderAdapter
-                ? (ProviderAdapter) ReflectionTestUtils.getField(registered, "providerDefault")
-                : registered;
+        ProviderAdapter unguarded = unguarded(registered);
+        return unguarded instanceof BringYourOwnKeyProviderAdapter
+                ? (ProviderAdapter) ReflectionTestUtils.getField(unguarded, "providerDefault")
+                : unguarded;
+    }
+
+    /** Issue #199: what the address check lets calls through to, so these tests do not depend on DNS. */
+    private static ProviderAdapter unguarded(ProviderAdapter registered) {
+        return registered instanceof AddressCheckedProviderAdapter checked ? checked.delegate() : registered;
     }
 
     private static ChatCompletionRequest chat() {

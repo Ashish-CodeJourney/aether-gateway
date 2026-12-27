@@ -96,7 +96,8 @@ class ProvidersControllerTest {
                 .jsonPath("$[0].address_detail").isEqualTo("Provider 'openai' base URL host could not be resolved: api.openai.com")
                 .jsonPath("$[0].credentials").isEqualTo("ok")
                 .jsonPath("$[1].address").isEqualTo("refused")
-                .jsonPath("$[1].address_detail").value(org.hamcrest.Matchers.containsString("10.1.2.3"));
+                .jsonPath("$[1].address_detail").isEqualTo(
+                        "Provider 'local' base URL resolves to a private/reserved address (10.1.2.3), rejected per F9.3");
     }
 
     @Test
