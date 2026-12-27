@@ -519,7 +519,11 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
             Bulkhead bulkhead = bulkheadRegistry.bulkhead(member.provider());
             if (!bulkhead.tryAcquirePermission()) {
-                return fromMember(index + 1);
+                // An interrupted caller is refused a slot whether or not
+                // one is free, so the refusal says nothing about the provider.
+                return Thread.currentThread().isInterrupted()
+                        ? cancelledBeforeCalling(member, attemptNumber)
+                        : fromMember(index + 1);
             }
             // tryAcquirePermission(), not getState(): it evaluates
             // Resilience4j's lazy OPEN -> HALF_OPEN transition, so a
@@ -640,6 +644,12 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
             return Mono.delay(wait.get())
                     .thenMany(Flux.defer(() -> attempt(index, member, adapter, breaker, attemptNumber + 1)));
+        }
+
+        private Flux<ProviderResponse.StreamChunk> cancelledBeforeCalling(ChainMember member, int attemptNumber) {
+            settle(null, attemptNumber);
+            ProviderResponse.ProviderError error = cancelledWhileCalling(member);
+            return Flux.error(new ProviderStreamException(error.httpStatus(), error.errorCode(), error.message(), false));
         }
 
         private Flux<ProviderResponse.StreamChunk> allMembersFailed() {
