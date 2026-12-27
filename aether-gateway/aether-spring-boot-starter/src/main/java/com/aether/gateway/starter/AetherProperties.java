@@ -24,7 +24,7 @@ public record AetherProperties(
     public record Providers(@DefaultValue Anthropic anthropic) {
     }
 
-    /** Issue #115: the master key that seals stored provider credentials; unset disables {@code credentialsRef}. */
+    /** The master key that seals stored provider credentials; unset disables {@code credentialsRef}. */
     public record Credentials(String masterKey, @DefaultValue("primary") String masterKeyId, String retiredMasterKeys,
                               @DefaultValue("PT30S") java.time.Duration cacheTtl) {
         @Override
@@ -34,7 +34,7 @@ public record AetherProperties(
     }
 
     /**
-     * Issue #166: {@code allowedProviderHosts} lists the host names, IP
+     * {@code allowedProviderHosts} lists the host names, IP
      * addresses and CIDR ranges a provider base URL may use even though
      * they are private (a local Ollama or vLLM); empty allows none.
      */

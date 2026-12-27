@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.util.List;
 
-/** F8.1 (partial, read-only in M3): the subset of api_key columns quota enforcement and policy rules need. */
+/** The subset of an API key's settings that quota enforcement and policy rules need. */
 public record ApiKeyContext(
         String keyId,
         Integer rpsLimit,

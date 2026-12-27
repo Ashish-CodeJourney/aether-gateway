@@ -15,11 +15,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * F6.2: persists request log entries asynchronously. {@link #log} only
+ * Persists request log entries asynchronously. {@link #log} only
  * ever offers to an in-memory queue and returns immediately - the
  * actual JDBC write happens on a single dedicated background thread, so
  * a slow or unavailable database can never add latency to the request
- * path this entry describes (the phase's single biggest named risk).
+ * path this entry describes.
  * The queue is bounded: under sustained overload, this adapter drops
  * the oldest entries and logs a warning rather than growing without
  * bound and risking an OOM, since losing observability data is a far

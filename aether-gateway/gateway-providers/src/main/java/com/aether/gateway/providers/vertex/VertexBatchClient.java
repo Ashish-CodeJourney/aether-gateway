@@ -28,7 +28,7 @@ import java.util.function.Supplier;
 import java.util.stream.StreamSupport;
 
 /**
- * Issue #26: Vertex AI batch prediction. Batch input is translated to the
+ * Vertex AI batch prediction. Batch input is translated to the
  * publisher's request format (Gemini's {@code GenerateContentRequest} or
  * Claude's Messages body), written as JSONL to the configured Cloud
  * Storage bucket, and a {@code batchPredictionJobs} job reads it from

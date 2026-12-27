@@ -12,6 +12,6 @@ public interface RoutingSource {
 
     Optional<ProviderAdapter> adapterFor(String providerName);
 
-    /** F8.2: the full current routing policy, for the admin API's read-only {@code GET /admin/routes}. */
+    /** The full current routing policy, for the admin API's read-only {@code GET /admin/routes}. */
     Map<String, RouteConfig> allRoutes();
 }

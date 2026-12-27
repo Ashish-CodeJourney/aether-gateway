@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * Issue #115: a provider whose API key lives in the encrypted credential
+ * A provider whose API key lives in the encrypted credential
  * store. The key is looked up on every call, so a rotation through the
  * admin API applies to the next request with no restart; the underlying
  * adapter is rebuilt only when the key's SHA-256 digest changes. The

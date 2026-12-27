@@ -4,7 +4,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.Base64;
 
-/** Issue #115: a 256-bit AES master key and the id stored alongside everything sealed with it. */
+/** A 256-bit AES master key and the id stored alongside everything sealed with it. */
 public final class MasterKey {
 
     private static final int KEY_BYTES = 32;

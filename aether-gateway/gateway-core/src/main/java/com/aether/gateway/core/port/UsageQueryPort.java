@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** F8.4: {@code GET /admin/usage?from=&to=&groupBy=key|provider|model|route}, built on Phase 08's request log. */
+/** Usage totals from the request log, as served by {@code GET /admin/usage?from=&to=&groupBy=key|provider|model|route|customer|feature}. */
 public interface UsageQueryPort {
     default List<UsageAggregate> query(Instant from, Instant to, String groupBy) {
         return query(from, to, groupBy, Optional.empty());

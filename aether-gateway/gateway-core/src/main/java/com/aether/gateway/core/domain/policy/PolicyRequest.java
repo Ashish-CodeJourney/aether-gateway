@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.policy;
 import java.util.Set;
 
 /**
- * Issue #32: the facts about a request that policy rules can match on.
+ * The facts about a request that policy rules can match on.
  * Parameters are null when the client did not set them. {@code providers}
  * and {@code models} are every provider and upstream model the route can
  * dispatch to (its whole fallback chain); empty when the route is unknown.

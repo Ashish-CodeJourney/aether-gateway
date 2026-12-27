@@ -5,7 +5,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Issue #115: redacts common provider-key shapes from text bound for a
+ * Redacts common provider-key shapes from text bound for a
  * log - OpenAI/Anthropic/OpenRouter {@code sk-} keys, Google {@code AIza}
  * keys and {@code ya29.} tokens, AWS access key ids, Groq and xAI keys,
  * this gateway's own {@code aeth_} keys, bearer tokens and

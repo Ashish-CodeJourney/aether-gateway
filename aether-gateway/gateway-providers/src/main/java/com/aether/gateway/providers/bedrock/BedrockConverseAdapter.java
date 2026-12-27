@@ -58,7 +58,7 @@ public class BedrockConverseAdapter implements ProviderAdapter {
 
     private final java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches;
 
-    /** Issue #26: Bedrock batch inference in Converse format, when an S3 location and service role are configured. */
+    /** Bedrock batch inference in Converse format, when an S3 location and service role are configured. */
     @Override
     public java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches() {
         return batches;

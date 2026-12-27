@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 /**
- * F2.2 (Phase 12/M9): local Ollama serving. Ollama's own wire format
+ * Local Ollama serving. Ollama's own wire format
  * (POST {@code /api/chat}), not OpenAI's - no "delta"/"chunk" streaming
  * envelope, just its own response object repeated per NDJSON line with
  * {@code done=false} until the final line. Proves the {@link ProviderAdapter}

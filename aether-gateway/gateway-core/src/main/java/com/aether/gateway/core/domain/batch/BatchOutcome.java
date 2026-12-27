@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.batch;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 
 /**
- * Issue #26: the result of one batch line from a provider whose batch
+ * The result of one batch line from a provider whose batch
  * output is not OpenAI's: either a {@code response}, or an error with an
  * HTTP-like {@code status}, a {@code code} and a {@code message}.
  */

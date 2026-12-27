@@ -1,6 +1,6 @@
 package com.aether.gateway.core.domain.policy;
 
-/** Issue #32: request parameters a {@code force} rule overrides; null leaves the client's value alone. */
+/** Request parameters a {@code force} rule overrides; null leaves the client's value alone. */
 public record ForcedParameters(Double temperature, Integer maxTokens, Double topP) {
 
     public static final ForcedParameters NONE = new ForcedParameters(null, null, null);

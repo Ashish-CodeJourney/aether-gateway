@@ -21,7 +21,7 @@ import java.util.stream.IntStream;
  * produce the same bytes. Values are {@link Map} (insertion-ordered),
  * {@link List}, {@link String}, {@link Num}, {@link Boolean} and
  * {@code null}. TestKit keeps its own instead of a JSON library so that
- * it adds no dependency to a consumer's test classpath (ADR-036).
+ * it adds no dependency to a consumer's test classpath.
  *
  * <p>The reader accepts the JSON grammar of RFC 8259 and nothing more,
  * with three limits of its own: a field may appear only once in an

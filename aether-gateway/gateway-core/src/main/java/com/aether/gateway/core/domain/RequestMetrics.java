@@ -1,11 +1,10 @@
 package com.aether.gateway.core.domain;
 
 /**
- * F6.1: the tag set and measurements recorded for one completed
+ * The tag set and measurements recorded for one completed
  * request. {@code apiKeyId} is deliberately the raw id string (not
- * cardinality-limited further) - Phase 08's own risk note accepts this
- * as a known, non-blocking-for-now scale concern rather than a solved
- * problem.
+ * cardinality-limited further), a known scale concern: the number of
+ * metric series can grow with the number of API keys.
  */
 public record RequestMetrics(
         String provider,

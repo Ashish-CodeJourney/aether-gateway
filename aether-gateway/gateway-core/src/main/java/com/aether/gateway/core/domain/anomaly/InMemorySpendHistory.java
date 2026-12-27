@@ -8,7 +8,7 @@ import java.util.NavigableMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 
-/** Issue #116: spend history for one gateway instance (lite mode); forgotten on restart. */
+/** Spend history for one gateway instance (lite mode); forgotten on restart. */
 public class InMemorySpendHistory implements SpendHistoryPort {
 
     private final long fineRetention;

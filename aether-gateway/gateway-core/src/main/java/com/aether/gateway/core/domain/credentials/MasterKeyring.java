@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Issue #115: turns the master-key settings into a {@link CredentialCipher}.
+ * Turns the master-key settings into a {@link CredentialCipher}.
  * {@code retired} is a comma-separated list of {@code id:base64} entries
  * kept only so rows sealed under them can be read and re-encrypted.
  * Error messages name entries by position, never by content.

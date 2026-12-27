@@ -2,7 +2,7 @@ package com.aether.gateway.core.port;
 
 import com.aether.gateway.core.domain.IpAllowlist;
 
-/** Issue #116: the addresses each key may be used from; {@link IpAllowlist#NONE} when nothing is stored. */
+/** The addresses each key may be used from; {@link IpAllowlist#NONE} when nothing is stored. */
 public interface IpAllowlistStorePort {
 
     IpAllowlistStorePort EMPTY = new IpAllowlistStorePort() {

@@ -1,7 +1,7 @@
 package com.aether.gateway.core.domain.optimise;
 
 /**
- * Issue #113: a route's opt-in cost optimisations. Every step is off by default.
+ * A route's opt-in cost optimisations. Every step is off by default.
  * {@code outputCap} is the {@code max_tokens} applied when the client sent none;
  * {@code compactToolSchemasAboveBytes} is the size above which a tool definition
  * loses its schema descriptions and examples.

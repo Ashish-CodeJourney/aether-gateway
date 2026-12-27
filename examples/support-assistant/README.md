@@ -165,7 +165,6 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | tests written around the ten second budget; `@DirtiesContext` |
 | [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
-| [#205](https://github.com/Ashish-CodeJourney/aether-gateway/issues/205) Internal ids in messages and Javadoc | none |
 
 Known gaps in the gateway itself that the sample inherits: provider calls have no timeouts of their own ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)), so `support.assistant.stream-timeout` bounds a streamed reply in the application, and a non-streamed call to a provider that never answers is not bounded at all.
 

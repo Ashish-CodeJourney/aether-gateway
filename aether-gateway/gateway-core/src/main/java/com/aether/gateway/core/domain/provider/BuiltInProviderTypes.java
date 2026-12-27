@@ -11,11 +11,11 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
- * Issue #170: the provider {@code type} names in routing.yaml that the
+ * The provider {@code type} names in routing.yaml that the
  * gateway builds an adapter for itself. Any other name belongs to a
  * registered {@link com.aether.gateway.core.port.ProviderAdapterFactory}.
  *
- * <p>Issue #196: each type also declares, in {@link #settings()}, where
+ * <p>Each type also declares, in {@link #settings()}, where
  * its base URL comes from and which settings it requires.
  */
 public final class BuiltInProviderTypes {

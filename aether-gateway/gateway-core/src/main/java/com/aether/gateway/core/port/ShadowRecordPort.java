@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-/** Issue #29: mirrored requests' records, the shadow budget's spend, and per-route totals for the console. */
+/** Mirrored requests' records, the shadow budget's spend, and per-route totals for the console. */
 public interface ShadowRecordPort {
 
     void save(ShadowRecord record);

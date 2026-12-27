@@ -4,7 +4,7 @@ import com.aether.gateway.core.domain.ApiKeyContext;
 
 import java.util.Optional;
 
-/** F8.1 (read-only slice needed by M3): looks up quota limits for a presented API key. */
+/** Looks up the quota limits and tags of a presented API key; empty when the key is not recognised. */
 public interface ApiKeyLookupPort {
     Optional<ApiKeyContext> findByRawKey(String rawKey);
 }

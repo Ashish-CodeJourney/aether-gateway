@@ -22,7 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Issue #115: envelope encryption with AWS KMS. The master key is stored
+ * Envelope encryption with AWS KMS. The master key is stored
  * only as a KMS-wrapped blob ({@code CiphertextBlob} from
  * {@code aws kms encrypt} or {@code generate-data-key}); at startup one
  * SigV4-signed {@code Decrypt} call unwraps it, using the standard AWS

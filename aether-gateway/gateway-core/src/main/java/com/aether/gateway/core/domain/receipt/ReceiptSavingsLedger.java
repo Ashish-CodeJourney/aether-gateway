@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * Issue #108: running totals of every signed receipt issued, per API key,
+ * Running totals of every signed receipt issued, per API key,
  * since the gateway started. The figures are exactly the receipts' own, so
  * a key's total is the sum of the receipts its holder can verify.
  */

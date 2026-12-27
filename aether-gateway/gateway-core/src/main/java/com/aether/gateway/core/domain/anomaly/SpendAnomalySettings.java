@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.Objects;
 
 /**
- * Issue #116: a key is anomalous when its spend over the detection window
+ * A key is anomalous when its spend over the detection window
  * is at least {@code minSpendUsd} and more than {@code multiplier} times
  * its baseline spend for a window of the same length.
  */

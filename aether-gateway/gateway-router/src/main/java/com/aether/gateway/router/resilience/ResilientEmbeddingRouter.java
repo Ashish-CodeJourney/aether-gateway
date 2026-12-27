@@ -211,7 +211,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     }
 
     private static EmbeddingOutcome.Failure failure(String code, String message, int status, List<String> chain, int calls) {
-        return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain));
+        return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain, calls));
     }
 
     private Duration elapsedSince(long startNanos) {

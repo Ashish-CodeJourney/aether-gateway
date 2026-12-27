@@ -42,16 +42,19 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * F2 + F3: resolves a route, walks its attempt order (F2.5's weighted
- * members first, then F2.3's strict fallbacks), and for each candidate
- * applies a circuit breaker keyed by (provider, model) (F3.1, not
- * provider alone) plus a bulkhead keyed by provider (F3.4), retrying
- * transient failures with full-jitter backoff up to a cap (F3.3) before
- * failing over to the next chain member (F3.2). A request-level timeout
- * budget is spent across every attempt, including failovers (F3.7).
- * Terminal failures (F3.5) return immediately with no retry or failover.
+ * Resolves a route, walks its attempt order (weighted members first, then
+ * the strict fallbacks), and for each candidate applies a circuit breaker
+ * keyed by (provider, model), not provider alone, plus a bulkhead keyed by
+ * provider, retrying transient failures with full-jitter backoff up to a
+ * cap before failing over to the next chain member. A request-level timeout
+ * budget is spent across every attempt, including failovers. Terminal
+ * failures return immediately with no retry or failover.
  */
 public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase {
+
+    // What the deprecated attemptCount has always said for a request no
+    // route matched; no provider is called, so upstreamAttempts is 0.
+    private static final int UNKNOWN_ROUTE_ATTEMPT_COUNT = 1;
 
     private final RoutingSource routingSource;
     private final CircuitBreakerRegistry breakerRegistry;
@@ -77,7 +80,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     /**
-     * {@code nanoClock} is the monotonic clock the timeout budget (F3.7)
+     * {@code nanoClock} is the monotonic clock the timeout budget
      * is measured on: {@code System::nanoTime} in production, a virtual
      * clock in tests that simulate a slow provider without sleeping.
      */
@@ -116,6 +119,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         TimeoutBudget budget = new TimeoutBudget(totalTimeoutBudget);
         List<String> attempted = new java.util.ArrayList<>();
         AtomicInteger attemptNumbers = new AtomicInteger();
+        AtomicInteger upstreamCalls = new AtomicInteger();
 
         for (int index = 0; index < order.size(); index++) {
             ChainMember member = order.get(index);
@@ -140,7 +144,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             Bulkhead bulkhead = bulkheadRegistry.bulkhead(member.provider());
             attempted.add(member.provider());
 
-            AttemptContext context = new AttemptContext(attempts, attemptNumbers, index == order.size() - 1);
+            AttemptContext context = new AttemptContext(attempts, attemptNumbers, upstreamCalls, index == order.size() - 1);
             ProviderResponse outcome = attemptWithRetry(request, member, adapter, breaker, bulkhead, budget, attempted, context);
             if (outcome != null) {
                 return outcome;
@@ -149,7 +153,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             // breaker rejected the call, or bulkhead was full); move to the next member.
         }
 
-        return allUnavailable(request.model(), attempted);
+        return allUnavailable(request.model(), attempted, upstreamCalls.get());
     }
 
     private ProviderResponse attemptWithRetry(
@@ -174,6 +178,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 ChatCompletionRequest downstreamRequest = request.withModel(member.model());
                 Supplier<ProviderResponse> decorated = Bulkhead.decorateSupplier(
                         bulkhead, () -> breaker.executeSupplier(() -> {
+                            context.callsUpstream();
                             ProviderResponse r = adapter.invoke(downstreamRequest);
                             if (r instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                                 throw new ProviderCallFailedException(error);
@@ -215,7 +220,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
 
             inFlight.ended(outcomeOf(response));
-            return attributeResponse(response, member.provider(), attempt + 1, attemptedProviders);
+            return attributeResponse(response, member.provider(), attempt + 1, attemptedProviders, context.upstreamCalls().get());
         }
         return null;
     }
@@ -232,10 +237,19 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 : failure.getClass().getSimpleName();
     }
 
-    private record AttemptContext(ProviderAttemptObserver attempts, AtomicInteger numbers, boolean lastMember) {
+    /**
+     * {@code numbers} counts the attempts reported to the observer, which
+     * include one turned away by an open circuit or a full bulkhead;
+     * {@code upstreamCalls} counts only the calls that reached a provider.
+     */
+    private record AttemptContext(ProviderAttemptObserver attempts, AtomicInteger numbers, AtomicInteger upstreamCalls, boolean lastMember) {
 
         ProviderAttemptObserver.InFlightAttempt start(ChainMember member) {
             return attempts.started(new ProviderAttempt(member.provider(), member.model(), numbers.incrementAndGet()));
+        }
+
+        void callsUpstream() {
+            upstreamCalls.incrementAndGet();
         }
 
         AttemptOutcome movedOn(String errorType, boolean budgetExhausted) {
@@ -243,14 +257,16 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         }
     }
 
-    /** F6.1/request_log: attaches which provider actually served the request and the failover chain so far, once known. */
-    private ProviderResponse attributeResponse(ProviderResponse response, String servedByProvider, int attemptCount, List<String> attemptedProviders) {
+    /** Attaches which provider actually served the request and the failover chain so far, once known. */
+    private ProviderResponse attributeResponse(ProviderResponse response, String servedByProvider, int triesOnThisProvider,
+                                               List<String> attemptedProviders, int upstreamAttempts) {
         List<String> failoverChain = List.copyOf(attemptedProviders);
         return switch (response) {
             case ProviderResponse.Completion completion ->
-                    new ProviderResponse.Completion(completion.response(), servedByProvider, attemptCount, failoverChain);
+                    new ProviderResponse.Completion(completion.response(), servedByProvider, triesOnThisProvider, failoverChain, upstreamAttempts);
             case ProviderResponse.ProviderError error ->
-                    new ProviderResponse.ProviderError(error.errorCode(), error.message(), error.httpStatus(), error.retryable(), attemptCount, failoverChain);
+                    new ProviderResponse.ProviderError(error.errorCode(), error.message(), error.httpStatus(), error.retryable(),
+                            triesOnThisProvider, failoverChain, upstreamAttempts);
             case ProviderResponse.StreamChunk chunk -> chunk;
         };
     }
@@ -287,7 +303,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
     private Flux<ProviderResponse.StreamChunk> unknownRouteStream(String model, AtomicReference<StreamAttribution> attribution) {
         ProviderResponse.ProviderError error = unknownRoute(model);
-        attribution.set(new StreamAttribution(null, error.attemptCount(), error.failoverChain()));
+        attribution.set(new StreamAttribution(null, UNKNOWN_ROUTE_ATTEMPT_COUNT, error.failoverChain(), error.upstreamAttempts()));
         return Flux.error(new ProviderStreamException(error.httpStatus(), error.errorCode(), error.message(), false));
     }
 
@@ -315,6 +331,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         private final List<String> attempted = new ArrayList<>();
         private final ProviderAttemptObserver attempts;
         private final AtomicInteger attemptNumbers = new AtomicInteger();
+        private final AtomicInteger upstreamCalls = new AtomicInteger();
 
         StreamWalk(ChatCompletionRequest request, List<ChainMember> order, AtomicReference<StreamAttribution> attribution,
                    ProviderAttemptObserver attempts) {
@@ -325,7 +342,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         }
 
         private AttemptContext contextFor(int index) {
-            return new AttemptContext(attempts, attemptNumbers, index == order.size() - 1);
+            return new AttemptContext(attempts, attemptNumbers, upstreamCalls, index == order.size() - 1);
         }
 
         Flux<ProviderResponse.StreamChunk> fromMember(int index) {
@@ -361,7 +378,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 }
                 return fromMember(index + 1);
             }
-            StreamAttempt streamAttempt = new StreamAttempt(breaker, bulkhead, contextFor(index).start(member), nanoClock);
+            AttemptContext context = contextFor(index);
+            StreamAttempt streamAttempt = new StreamAttempt(breaker, bulkhead, context.start(member), nanoClock);
+            context.callsUpstream();
             Flow.Publisher<ProviderResponse.StreamChunk> upstream;
             try {
                 upstream = adapter.invokeStreaming(request.withModel(member.model()));
@@ -437,13 +456,13 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         }
 
         private Flux<ProviderResponse.StreamChunk> allMembersFailed() {
-            ProviderResponse.ProviderError error = allUnavailable(request.model(), attempted);
-            attribution.set(new StreamAttribution(null, error.attemptCount(), error.failoverChain()));
+            ProviderResponse.ProviderError error = allUnavailable(request.model(), attempted, upstreamCalls.get());
+            attribution.set(new StreamAttribution(null, attempted.size(), error.failoverChain(), error.upstreamAttempts()));
             return Flux.error(new ProviderStreamException(error.httpStatus(), error.errorCode(), error.message(), false));
         }
 
-        private void settle(String servedByProvider, int attemptCount) {
-            attribution.set(new StreamAttribution(servedByProvider, attemptCount, attempted));
+        private void settle(String servedByProvider, int triesOnThisProvider) {
+            attribution.set(new StreamAttribution(servedByProvider, triesOnThisProvider, attempted, upstreamCalls.get()));
         }
     }
 
@@ -559,14 +578,14 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
     private ProviderResponse.ProviderError unknownRoute(String model) {
         return new ProviderResponse.ProviderError(
-                "unknown_route", "No route configured for model " + model, 400, false);
+                "unknown_route", "No route configured for model " + model, 400, false, UNKNOWN_ROUTE_ATTEMPT_COUNT, List.of(), 0);
     }
 
-    private ProviderResponse.ProviderError allUnavailable(String model, List<String> attempted) {
+    private ProviderResponse.ProviderError allUnavailable(String model, List<String> attempted, int upstreamAttempts) {
         return new ProviderResponse.ProviderError(
                 "no_healthy_provider",
                 "All providers unavailable for model " + model + " (attempted: " + attempted + ")",
-                502, false, attempted.size(), attempted);
+                502, false, attempted.size(), attempted, upstreamAttempts);
     }
 
     private Duration elapsedSince(long startNanos) {
