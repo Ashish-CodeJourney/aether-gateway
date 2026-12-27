@@ -71,6 +71,15 @@ class SupportAssistantTest {
     }
 
     @Test
+    void failsOverOnAnInternalServerErrorToo() {
+        primary.alwaysFails(Failure.serverError());
+        fallback.alwaysReplies("Our stores open at 9am.");
+
+        assertThat(assistant().answer("When do you open?").provider()).isEqualTo("fallback");
+        assertThatAether(gateway).failedOverFrom("primary").to("fallback");
+    }
+
+    @Test
     void retriesARateLimitedProviderAndAnswersFromIt() {
         primary.when(anyRequest()).thenFail(Failure.rateLimited()).thenReply("Yes, we ship worldwide.");
 
