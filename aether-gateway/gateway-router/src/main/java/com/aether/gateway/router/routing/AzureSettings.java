@@ -58,6 +58,7 @@ public record AzureSettings(String apiVersion, Map<String, String> deployments, 
                 (String) providerMap.getOrDefault("clientSecretEnvVar", "AZURE_CLIENT_SECRET"));
     }
 
+    /** Null when the provider names neither; the settings its type requires are checked before this is read. */
     static String baseUrl(String providerName, Map<String, Object> providerMap) {
         Object endpoint = providerMap.get("endpoint");
         if (endpoint instanceof String url && !url.isBlank()) {
@@ -71,9 +72,6 @@ public record AzureSettings(String apiVersion, Map<String, String> deployments, 
             }
             return "https://" + name + ".openai.azure.com";
         }
-        if (providerMap.containsKey("baseUrl")) {
-            return (String) providerMap.get("baseUrl");
-        }
-        throw new IllegalArgumentException("Provider '" + providerName + "' of type azure-openai requires 'resource' or 'endpoint'");
+        return (String) providerMap.get("baseUrl");
     }
 }

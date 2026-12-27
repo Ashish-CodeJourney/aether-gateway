@@ -21,6 +21,12 @@ providers:
   openai-compatible:
     type: openai-compatible
     baseUrl: https://8.8.8.8
+  gemini-at-its-own-endpoint:
+    type: gemini
+  anthropic-at-its-own-endpoint:
+    type: anthropic
+  openai-at-its-own-endpoint:
+    type: openai
   azure-api-key:
     type: azure-openai
     endpoint: https://8.8.8.8

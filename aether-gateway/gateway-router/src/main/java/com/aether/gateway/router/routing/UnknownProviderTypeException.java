@@ -8,7 +8,7 @@ import java.util.Collection;
  * A rejected configuration, like {@link SsrfProtectionException}: the
  * load or reload is refused and the previous policy keeps serving.
  */
-public class UnknownProviderTypeException extends IllegalArgumentException {
+public class UnknownProviderTypeException extends RoutingConfigurationException {
 
     public UnknownProviderTypeException(String providerName, String type, Collection<String> builtInTypes) {
         super("Provider '" + providerName + "' has unknown type '" + type + "'. Built-in types: "
