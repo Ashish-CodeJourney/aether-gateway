@@ -355,7 +355,7 @@ class AetherTestGatewayTest {
         assertThat(result.completed()).isFalse();
         assertThat(fallback.callCount()).isZero();
         assertThat(gateway.lastCall().succeeded()).isFalse();
-        assertThat(gateway.lastCall().errorCode()).contains("provider_error");
+        assertThat(gateway.lastCall().errorCode()).contains("provider_connection_lost");
         assertThat(gateway.lastCall().servedBy()).contains("primary");
     }
 

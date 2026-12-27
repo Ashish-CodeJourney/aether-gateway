@@ -1,7 +1,7 @@
 package com.aether.gateway.testkit;
 
 import com.aether.gateway.core.domain.ProviderResponse;
-import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 
 import java.time.Duration;
 import java.util.Map;
@@ -10,18 +10,25 @@ import java.util.Optional;
 /**
  * A provider failure to simulate. Each one is turned into exactly what a
  * real adapter hands the router for the same fault, so retries, failover
- * and circuit breakers react as they do in production:
+ * and circuit breakers react as they do in production. The classification
+ * is the gateway's own ({@link UpstreamFailure}), the same for every
+ * provider and for a chat call, a stream and an embeddings call:
  *
  * <ul>
  *   <li>an HTTP status becomes a {@code provider_error} carrying that
- *       status. A chat call treats 429, 503 and 504 as retryable; a
- *       streaming call treats 429 and every 5xx as retryable.</li>
- *   <li>a timeout or a connection reset becomes a retryable
- *       {@code provider_unreachable} (502).</li>
+ *       status: retryable for 408, 429 and every 5xx, terminal for any
+ *       other 4xx.</li>
+ *   <li>a timeout becomes a retryable {@code provider_timeout} (504).</li>
+ *   <li>a connection reset becomes a retryable
+ *       {@code provider_unreachable} (502) before any response, and a
+ *       retryable {@code provider_connection_lost} (502) once a stream
+ *       has started.</li>
  *   <li>a malformed response becomes a retryable
- *       {@code provider_unreachable} (502) for a chat call, and a
- *       {@link MalformedStreamException} for a stream.</li>
+ *       {@code provider_invalid_response} (502).</li>
  * </ul>
+ *
+ * A retryable failure fails over when it happens before the first chunk
+ * of a stream; after it, the caller gets the error.
  *
  * Instances are immutable; every modifier returns a new one.
  */
@@ -73,7 +80,7 @@ public final class Failure {
         return status(429);
     }
 
-    /** HTTP 500. Terminal for a chat call (no failover), retryable for a stream, as the real adapters classify it. */
+    /** HTTP 500. Retryable, like every 5xx. */
     public static Failure serverError() {
         return status(500);
     }
@@ -93,7 +100,7 @@ public final class Failure {
 
     /** The provider does not answer; the call gives up after {@code after}, which passes on the virtual clock. */
     public static Failure timeout(Duration after) {
-        return of(Kind.TIMEOUT, 502, Durations.requireNotNegative(after, "a timeout"));
+        return of(Kind.TIMEOUT, 504, Durations.requireNotNegative(after, "a timeout"));
     }
 
     /** The connection is refused or reset before any response arrives. */
@@ -101,7 +108,7 @@ public final class Failure {
         return of(Kind.CONNECTION_RESET, 502, Duration.ZERO);
     }
 
-    /** The provider answers 200 with a body that cannot be parsed. */
+    /** The provider answers 200 with a body, or a stream chunk, that cannot be parsed. */
     public static Failure malformedResponse() {
         return of(Kind.MALFORMED, 502, Duration.ZERO);
     }
@@ -112,9 +119,11 @@ public final class Failure {
     }
 
     /**
-     * Overrides whether the failure counts as retryable, the way an
-     * adapter does for a status only its own provider uses (Anthropic's
-     * 529, for example).
+     * Overrides the adapter's retryable flag, the way an adapter marks a
+     * terminal status retryable for a signal of its own provider (a 409
+     * while a model is still loading, for example). The router fails over
+     * when the flag is set or the status is one the shared rule retries,
+     * so {@code retryable(false)} does not make a 503 terminal.
      */
     public Failure retryable(boolean isRetryable) {
         return new Failure(kind, status, latency, Optional.of(isRetryable), message, retryAfter);
@@ -152,35 +161,39 @@ public final class Failure {
     }
 
     ProviderResponse.ProviderError toProviderError(String providerName) {
-        return switch (kind) {
-            case STATUS -> new ProviderResponse.ProviderError(
-                    "provider_error", statusMessage(providerName), status, retryable.orElse(status == 429 || status == 503 || status == 504));
-            case TIMEOUT, CONNECTION_RESET -> new ProviderResponse.ProviderError(
-                    "provider_unreachable", ioMessage(providerName), 502, retryable.orElse(true));
-            case MALFORMED -> new ProviderResponse.ProviderError(
-                    "provider_unreachable", malformedMessage(providerName), 502, retryable.orElse(true));
-        };
+        return beforeAnyResponse(providerName).asProviderError();
     }
 
     RuntimeException toStreamFailure(String providerName) {
-        return switch (kind) {
-            case STATUS -> new ProviderStreamException(
-                    status, "provider_error", statusMessage(providerName), retryable.orElse(status == 429 || status >= 500));
-            case TIMEOUT, CONNECTION_RESET -> new ProviderStreamException(
-                    502, "provider_unreachable", ioMessage(providerName), retryable.orElse(true));
-            case MALFORMED -> new MalformedStreamException(malformedMessage(providerName));
-        };
+        return beforeAnyResponse(providerName).asStreamException();
     }
 
     RuntimeException toMidStreamFailure(String providerName) {
-        return switch (kind) {
+        return flagged(switch (kind) {
             case STATUS -> throw new IllegalStateException("an HTTP status cannot fail a stream that has started");
-            case TIMEOUT, CONNECTION_RESET -> new ProviderStreamException(
-                    200, "provider_error",
-                    "200 OK from " + mock(providerName) + ", but response failed with cause: java.io.IOException: " + ioCause(),
-                    retryable.orElse(false));
-            case MALFORMED -> new MalformedStreamException(malformedMessage(providerName));
-        };
+            case TIMEOUT -> UpstreamFailure.timedOut(lostMessage(providerName));
+            case CONNECTION_RESET -> UpstreamFailure.connectionLost(lostMessage(providerName));
+            case MALFORMED -> UpstreamFailure.invalidResponse(malformedMessage(providerName));
+        }).asStreamException();
+    }
+
+    private UpstreamFailure beforeAnyResponse(String providerName) {
+        return flagged(switch (kind) {
+            case STATUS -> UpstreamFailure.httpStatus(status, statusMessage(providerName));
+            case TIMEOUT -> UpstreamFailure.timedOut(ioMessage(providerName));
+            case CONNECTION_RESET -> UpstreamFailure.unreachable(ioMessage(providerName));
+            case MALFORMED -> UpstreamFailure.invalidResponse(malformedMessage(providerName));
+        });
+    }
+
+    private UpstreamFailure flagged(UpstreamFailure classified) {
+        return retryable
+                .map(flag -> new UpstreamFailure(classified.httpStatus(), classified.errorCode(), classified.message(), flag))
+                .orElse(classified);
+    }
+
+    private String lostMessage(String providerName) {
+        return message.orElse("200 OK from " + mock(providerName) + ", but response failed with cause: java.io.IOException: " + ioCause());
     }
 
     private String statusLine() {

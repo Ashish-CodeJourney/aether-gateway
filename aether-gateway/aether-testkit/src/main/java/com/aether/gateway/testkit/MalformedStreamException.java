@@ -1,12 +1,15 @@
 package com.aether.gateway.testkit;
 
 /**
- * What a stream fails with when the provider sends a chunk that cannot be
- * parsed. A real adapter lets its JSON parser's exception through, which
- * is not a {@code ProviderStreamException}, so the router ends the stream
- * with it and does not fail over. This class stands in for that parser
- * exception.
+ * No longer thrown. A stream chunk that cannot be parsed used to leave a
+ * real adapter as its JSON parser's exception, and this class stood in
+ * for it. Since issue #187 every adapter reports it as a
+ * {@code ProviderStreamException} with code
+ * {@code provider_invalid_response}, and so does {@link Failure#malformedResponse()}.
+ *
+ * @deprecated assert on the {@code ProviderStreamException} instead.
  */
+@Deprecated
 public final class MalformedStreamException extends RuntimeException {
 
     public MalformedStreamException(String message) {
