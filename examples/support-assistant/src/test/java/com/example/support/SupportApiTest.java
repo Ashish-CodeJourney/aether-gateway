@@ -7,6 +7,8 @@ import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.Reply;
 import com.aether.gateway.testkit.Streaming;
 import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The whole application: the HTTP endpoints, the starter's own router and
@@ -33,6 +36,9 @@ class SupportApiTest {
 
     @Autowired
     MockProviders providers;
+
+    @Autowired
+    JsonMapper json;
 
     @Test
     void answersAQuestionWithTheProviderUsageAndCostOfTheAnswer() {
@@ -126,6 +132,13 @@ class SupportApiTest {
     void rejectsABlankQuestion() {
         assertThat(ask("/support/answers", " ")).hasStatus(400);
         assertThat(providers.named("primary").callCount()).isZero();
+    }
+
+    @Test
+    void writesAnUnknownCostAsNull() {
+        SupportAnswer unpriced = new SupportAnswer("Hi!", "primary", "unlisted-model", 1, List.of(), TokenUsage.NONE, Optional.empty());
+
+        assertThat(json.writeValueAsString(unpriced)).contains("\"estimatedCostUsd\":null");
     }
 
     private MvcTestResult ask(String path, String question) {
