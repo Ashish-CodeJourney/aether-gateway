@@ -19,11 +19,15 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import javax.sql.DataSource;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -167,6 +171,99 @@ class CacheAdapterIntegrationTest {
 
         assertThat(paraphraseOfExactOnlyEntry).isInstanceOf(CacheDecision.Miss.class);
         assertThat(paraphraseOfSemanticEntry).isInstanceOf(CacheDecision.SemanticHit.class);
+    }
+
+    /** A gateway whose first attempt to load the model failed, with the retry held back until {@code arrive} runs. */
+    private static ManagedEmbeddingModel modelThatArrivesLater(CountDownLatch arrive) {
+        AtomicInteger attempts = new AtomicInteger();
+        return ManagedEmbeddingModel.start(
+                new EmbeddingModelSettings(
+                        true, false, Optional.empty(), Optional.empty(), Path.of("unused"), Duration.ofMillis(10)),
+                () -> {
+                    if (attempts.getAndIncrement() == 0) {
+                        throw new IOException("Could not download the model: HTTP 503");
+                    }
+                    arrive.await();
+                    return embeddingGenerator;
+                });
+    }
+
+    private CacheAdapter adapterOver(ManagedEmbeddingModel model) {
+        return new CacheAdapter(new RedisExactMatchStore(redisTemplate), new PgVectorCacheStore(jdbcClient), model);
+    }
+
+    @Test
+    void withoutTheModelASemanticRouteStillStoresAndServesAnIdenticalRequest() {
+        String namespace = "ns-" + UUID.randomUUID();
+        var request = requestFor("What's the capital of France?");
+        try (ManagedEmbeddingModel model = modelThatArrivesLater(new CountDownLatch(1))) {
+            CacheAdapter adapter = adapterOver(model);
+            adapter.store(namespace, request, "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+            CacheDecision identical = adapter.lookup(namespace, request, SEMANTIC, false);
+            CacheDecision paraphrase =
+                    adapter.lookup(namespace, requestFor("Can you tell me France's capital city?"), SEMANTIC, false);
+
+            assertThat(identical).isInstanceOf(CacheDecision.ExactHit.class);
+            assertThat(((CacheDecision.ExactHit) identical).responseBodyJson()).isEqualTo("{\"answer\":\"Paris\"}");
+            assertThat(paraphrase).isInstanceOf(CacheDecision.Miss.class);
+        }
+    }
+
+    @Test
+    void anEntryStoredWithoutTheModelSurvivesInPostgresAsAnExactMatchEntry() {
+        String namespace = "ns-" + UUID.randomUUID();
+        var request = requestFor("How many moons does Mars have?");
+        try (ManagedEmbeddingModel model = modelThatArrivesLater(new CountDownLatch(1))) {
+            CacheAdapter adapter = adapterOver(model);
+            adapter.store(namespace, request, "{\"answer\":\"two\"}", Duration.ofMinutes(10), SEMANTIC);
+            redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();
+
+            assertThat(adapter.lookup(namespace, request, SEMANTIC, false)).isInstanceOf(CacheDecision.ExactHit.class);
+            assertThat(adapter.countEntries(namespace)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void whenTheModelArrivesSemanticMatchingTurnsOnForWhatIsStoredFromThenOn() throws InterruptedException {
+        String namespace = "ns-" + UUID.randomUUID();
+        CountDownLatch arrive = new CountDownLatch(1);
+        try (ManagedEmbeddingModel model = modelThatArrivesLater(arrive)) {
+            CacheAdapter adapter = adapterOver(model);
+            adapter.store(namespace, requestFor("What's the capital of France?"), "{\"answer\":\"Paris\"}",
+                    Duration.ofMinutes(10), SEMANTIC);
+
+            arrive.countDown();
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (model.status().state() != ManagedEmbeddingModel.State.READY) {
+                assertThat(System.nanoTime()).as("the model did not load within 10 s").isLessThan(deadline);
+                Thread.sleep(10);
+            }
+            adapter.store(namespace, requestFor("How does photosynthesis work?"), "{\"answer\":\"sunlight\"}",
+                    Duration.ofMinutes(10), SEMANTIC);
+
+            CacheDecision storedAfter =
+                    adapter.lookup(namespace, requestFor("Can you explain the process of photosynthesis?"), SEMANTIC, false);
+            CacheDecision storedBefore =
+                    adapter.lookup(namespace, requestFor("Can you tell me France's capital city?"), SEMANTIC, false);
+
+            assertThat(storedAfter).isInstanceOf(CacheDecision.SemanticHit.class);
+            assertThat(storedBefore)
+                    .as("an entry stored without an embedding is only ever an exact match")
+                    .isInstanceOf(CacheDecision.Miss.class);
+        }
+    }
+
+    @Test
+    void withTheSemanticCacheDisabledASemanticRouteCachesExactMatchesOnly() {
+        String namespace = "ns-" + UUID.randomUUID();
+        var request = requestFor("What's the capital of France?");
+        CacheAdapter adapter = adapterOver(ManagedEmbeddingModel.disabled());
+        adapter.store(namespace, request, "{\"answer\":\"Paris\"}", Duration.ofMinutes(10), SEMANTIC);
+
+        assertThat(adapter.lookup(namespace, request, SEMANTIC, false)).isInstanceOf(CacheDecision.ExactHit.class);
+        assertThat(adapter.lookup(namespace, requestFor("Can you tell me France's capital city?"), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.Miss.class);
     }
 
     private ChatCompletionRequest requestFor(String content) {
