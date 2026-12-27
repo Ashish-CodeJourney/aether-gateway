@@ -30,4 +30,7 @@ tasks.test {
     inputs.dir(rootProject.file("../docs"))
         .withPropertyName("documentation")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("build.gradle.kts"))
+        .withPropertyName("publishedModules")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
