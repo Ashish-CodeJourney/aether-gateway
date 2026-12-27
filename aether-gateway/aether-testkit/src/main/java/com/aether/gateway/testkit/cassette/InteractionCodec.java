@@ -49,6 +49,9 @@ import java.util.stream.IntStream;
  */
 final class InteractionCodec {
 
+    /** Embedded JSON sits several levels down in a cassette, and the whole file must stay within the reader's limit. */
+    private static final int EMBEDDED_MAX_DEPTH = Json.MAX_DEPTH - 8;
+
     /** Builds a JSON object, leaving out members that have no value. */
     private static final class Members {
         private final Map<String, Object> members = new LinkedHashMap<>();
@@ -109,7 +112,10 @@ final class InteractionCodec {
     }
 
     static RecordedInteraction decode(Object value, String path) {
-        Fields fields = Fields.of(value, path);
+        return decode(Fields.of(value, path));
+    }
+
+    static RecordedInteraction decode(Fields fields) {
         String provider = fields.string("provider");
         Operation operation = operation(fields);
         Fields request = fields.object("request");
@@ -154,7 +160,7 @@ final class InteractionCodec {
 
     private static Object embedded(String jsonText) {
         try {
-            return Json.sorted(Json.parse(jsonText));
+            return Json.sorted(Json.parse(jsonText, EMBEDDED_MAX_DEPTH));
         } catch (Json.SyntaxException notJson) {
             return jsonText;
         }
@@ -340,6 +346,14 @@ final class InteractionCodec {
                         + ", but is " + Json.quote(written)));
     }
 
+    private static Duration wholeMillis(Fields fields, String key, Json.Num millis) {
+        try {
+            return Duration.ofMillis(millis.decimal().longValueExact());
+        } catch (ArithmeticException fractional) {
+            throw fields.mistyped(key, "an array of whole numbers");
+        }
+    }
+
     private static Duration latency(Fields fields) {
         return fields.optionalInteger("latencyMs").map(Duration::ofMillis).orElse(Duration.ZERO);
     }
@@ -348,7 +362,7 @@ final class InteractionCodec {
         try {
             return built.get();
         } catch (IllegalArgumentException | NullPointerException rejected) {
-            throw new CassetteFormatException("Invalid value at " + fields.path() + ": " + rejected.getMessage() + ".", rejected);
+            throw new CassetteFormatException("Invalid value" + fields.here() + ": " + rejected.getMessage() + ".", rejected);
         }
     }
 
@@ -361,7 +375,7 @@ final class InteractionCodec {
 
     private static <T> List<T> eachObject(Fields fields, String key, Function<Fields, T> decoder) {
         return each(fields, key, (element, path) -> {
-            Fields member = Fields.of(element, path);
+            Fields member = fields.within(element, path);
             T decoded = decoder.apply(member);
             member.done();
             return decoded;
@@ -389,13 +403,13 @@ final class InteractionCodec {
             List<String> tools = each(request, "tools", (tool, path) -> unembedded(tool));
             String toolChoice = request.has("toolChoice") ? unembedded(request.raw("toolChoice")) : null;
             Double temperature = request.optionalDecimal("temperature").orElse(null);
-            Integer maxTokens = request.optionalInteger("maxTokens").map(Long::intValue).orElse(null);
+            Integer maxTokens = request.optionalSmallInteger("maxTokens").orElse(null);
             List<String> stop = request.strings("stop");
             Double topP = request.optionalDecimal("topP").orElse(null);
-            Integer topK = request.optionalInteger("topK").map(Long::intValue).orElse(null);
+            Integer topK = request.optionalSmallInteger("topK").orElse(null);
             Long seed = request.optionalInteger("seed").orElse(null);
             ThinkingConfig thinking = request.optionalObject("thinking")
-                    .map(config -> inObject(config, budget -> valid(budget, () -> new ThinkingConfig((int) budget.integer("budgetTokens")))))
+                    .map(config -> inObject(config, budget -> valid(budget, () -> new ThinkingConfig(budget.smallInteger("budgetTokens")))))
                     .orElse(null);
             ResponseFormat format = request.optionalObject("responseFormat").map(InteractionCodec::responseFormat).orElse(ResponseFormat.TEXT);
             return valid(request, () -> new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking,
@@ -472,10 +486,10 @@ final class InteractionCodec {
                 .<EmbeddingOutcome>map(response -> inObject(response, success -> {
                     String model = success.optionalString("model").orElse(null);
                     List<Embedding> data = eachObject(success, "data", InteractionCodec::embedding);
-                    int promptTokens = (int) success.integer("promptTokens");
+                    int promptTokens = success.smallInteger("promptTokens");
                     return new EmbeddingOutcome.Success(new EmbeddingResponse(model, data, promptTokens),
                             success.optionalString("servedBy").orElse(null), success.optionalString("servedModel").orElse(null),
-                            success.optionalInteger("attempts").map(Long::intValue).orElse(1), success.strings("failoverChain"));
+                            success.optionalSmallInteger("attempts").orElse(1), success.strings("failoverChain"));
                 }))
                 .orElseGet(() -> new EmbeddingOutcome.Failure(error(fields.object("error"))));
     }
@@ -487,12 +501,8 @@ final class InteractionCodec {
     }
 
     private static Embedding embedding(Fields embedding) {
-        int index = (int) embedding.integer("index");
-        List<Object> vector = embedding.list("vector");
-        if (vector.stream().anyMatch(component -> !(component instanceof Json.Num))) {
-            throw embedding.mistyped("vector", "an array of numbers");
-        }
-        return new Embedding(index, vector.stream().map(component -> ((Json.Num) component).decimal().floatValue()).toList());
+        int index = embedding.smallInteger("index");
+        return new Embedding(index, embedding.numbers("vector").stream().map(Json.Num::floatValue).toList());
     }
 
     private static ProviderResponse.Completion completion(Fields fields) {
@@ -502,49 +512,45 @@ final class InteractionCodec {
             long created = response.optionalInteger("created").orElse(0L);
             String model = response.optionalString("model").orElse(null);
             List<ChatCompletionChoice> choices = eachObject(response, "choices", choice -> new ChatCompletionChoice(
-                    (int) choice.integer("index"),
+                    choice.smallInteger("index"),
                     inObject(choice.object("message"), InteractionCodec::message),
                     choice.optionalString("finishReason").orElse(null)));
             Usage usage = response.optionalObject("usage").map(InteractionCodec::usage).orElse(null);
             return new ProviderResponse.Completion(new ChatCompletionResponse(id, object, created, model, choices, usage),
                     response.optionalString("servedBy").orElse(null),
-                    response.optionalInteger("attempts").map(Long::intValue).orElse(1),
+                    response.optionalSmallInteger("attempts").orElse(1),
                     response.strings("failoverChain"));
         });
     }
 
     private static Usage usage(Fields fields) {
         return inObject(fields, usage -> new Usage(
-                (int) usage.integer("promptTokens"), (int) usage.integer("completionTokens"), (int) usage.integer("totalTokens"),
-                usage.optionalInteger("cacheWriteTokens").map(Long::intValue).orElse(0),
-                usage.optionalInteger("cacheReadTokens").map(Long::intValue).orElse(0)));
+                usage.smallInteger("promptTokens"), usage.smallInteger("completionTokens"), usage.smallInteger("totalTokens"),
+                usage.optionalSmallInteger("cacheWriteTokens").orElse(0),
+                usage.optionalSmallInteger("cacheReadTokens").orElse(0)));
     }
 
     private static ProviderResponse.ProviderError error(Fields fields) {
         return inObject(fields, error -> new ProviderResponse.ProviderError(
-                error.string("code"), error.optionalString("message").orElse(null), (int) error.integer("status"), error.flag("retryable"),
-                error.optionalInteger("attempts").map(Long::intValue).orElse(1), error.strings("failoverChain")));
+                error.string("code"), error.optionalString("message").orElse(null), error.smallInteger("status"), error.flag("retryable"),
+                error.optionalSmallInteger("attempts").orElse(1), error.strings("failoverChain")));
     }
 
     private static RecordedInteraction.Stream stream(String provider, ChatCompletionRequest request, Fields fields) {
         List<StreamChunk> chunks = eachObject(fields, "chunks", chunk -> new StreamChunk(
                 chunk.optionalString("id").orElse(null),
-                (int) chunk.integer("index"),
+                chunk.smallInteger("index"),
                 chunk.optionalString("content").orElse(null),
                 chunk.optionalFlag("last").orElse(false),
                 eachObject(chunk, "toolCalls", delta -> new ToolCallDelta(
-                        (int) delta.integer("index"), delta.optionalString("id").orElse(null),
+                        delta.smallInteger("index"), delta.optionalString("id").orElse(null),
                         delta.optionalString("name").orElse(null), delta.optionalString("arguments").orElse(null))),
                 chunk.optionalString("finishReason").orElse(null),
                 chunk.optionalObject("usage").map(InteractionCodec::usage).orElse(null),
                 chunk.optionalObject("thinking").map(block -> inObject(block, InteractionCodec::thinkingBlock)).orElse(null)));
         StreamEnd end = streamEnd(fields);
-        List<Object> delays = fields.list("delaysMs");
-        if (delays.stream().anyMatch(delay -> !(delay instanceof Json.Num))) {
-            throw fields.mistyped("delaysMs", "an array of numbers");
-        }
-        return valid(fields, () -> new RecordedInteraction.Stream(provider, request, chunks, end,
-                delays.stream().map(delay -> Duration.ofMillis(((Json.Num) delay).decimal().longValue())).toList()));
+        List<Duration> delays = fields.numbers("delaysMs").stream().map(delay -> wholeMillis(fields, "delaysMs", delay)).toList();
+        return valid(fields, () -> new RecordedInteraction.Stream(provider, request, chunks, end, delays));
     }
 
     private static StreamEnd streamEnd(Fields fields) {
@@ -554,7 +560,7 @@ final class InteractionCodec {
             case "cancelled" -> new StreamEnd.Cancelled();
             case "failed" -> inObject(fields.object("error"), error -> error.has("exception")
                     ? new StreamEnd.OtherFailure(error.string("exception"), error.optionalString("message").orElse(null))
-                    : new StreamEnd.ProviderFailure((int) error.integer("status"), error.string("code"),
+                    : new StreamEnd.ProviderFailure(error.smallInteger("status"), error.string("code"),
                             error.optionalString("message").orElse(null), error.flag("retryable")));
             default -> throw fields.mistyped("end", "one of completed, cancelled, failed, but is " + Json.quote(end));
         };
@@ -564,7 +570,7 @@ final class InteractionCodec {
         return inObject(fields, request -> {
             String model = request.string("model");
             List<String> inputs = request.strings("inputs");
-            Integer dimensions = request.optionalInteger("dimensions").map(Long::intValue).orElse(null);
+            Integer dimensions = request.optionalSmallInteger("dimensions").orElse(null);
             return valid(request, () -> new EmbeddingRequest(model, inputs, dimensions));
         });
     }

@@ -2,13 +2,18 @@ package com.aether.gateway.testkit.cassette;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * The JSON a cassette is made of: a strict reader and a writer whose
@@ -17,6 +22,14 @@ import java.util.stream.Collectors;
  * {@link List}, {@link String}, {@link Num}, {@link Boolean} and
  * {@code null}. TestKit keeps its own instead of a JSON library so that
  * it adds no dependency to a consumer's test classpath (ADR-036).
+ *
+ * <p>The reader accepts the JSON grammar of RFC 8259 and nothing more,
+ * with three limits of its own: a field may appear only once in an
+ * object, containers nest at most {@value #MAX_DEPTH} deep, and a
+ * number's exponent has at most four digits. Every refusal names the
+ * line and column. The writer escapes control characters and unpaired
+ * surrogates, so its output is always valid UTF-8 and reads back to the
+ * same value.
  */
 final class Json {
 
@@ -35,15 +48,30 @@ final class Json {
         }
 
         static Num of(double value) {
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("JSON has no number for " + value);
+            }
             return new Num(Double.toString(value));
         }
 
         static Num of(float value) {
+            if (!Float.isFinite(value)) {
+                throw new IllegalArgumentException("JSON has no number for " + value);
+            }
             return new Num(Float.toString(value));
         }
 
         BigDecimal decimal() {
             return new BigDecimal(text);
+        }
+
+        /** The nearest double, sign of zero included, which a {@link BigDecimal} would lose. */
+        double doubleValue() {
+            return Double.parseDouble(text);
+        }
+
+        float floatValue() {
+            return Float.parseFloat(text);
         }
 
         @Override
@@ -68,22 +96,65 @@ final class Json {
         }
     }
 
+    /** Where a value begins in the text it was read from, both counted from 1. */
+    record Position(int line, int column) {
+        @Override
+        public String toString() {
+            return "line " + line + ", column " + column;
+        }
+    }
+
+    /**
+     * A parsed document and where each of its values is. A position is
+     * keyed by the value's path, written as a cassette error writes it:
+     * {@code interactions[0].request.model}, and the empty string for
+     * the document itself. A field's position is that of its name. The
+     * numbers of an array have none, so that an embedding vector costs
+     * nothing to locate.
+     */
+    record Document(Object value, Map<String, Position> positions) {
+    }
+
+    /** How deep objects and arrays may nest. Far beyond any cassette, and well within the stack. */
+    static final int MAX_DEPTH = 200;
+
     private static final int INDENT = 2;
+    private static final int LONGEST_EXPONENT = 4;
+    private static final Pattern EXPONENT = Pattern.compile("[eE][+-]?(\\d+)$");
 
     private final String text;
+    private final int maxDepth;
+    private final Map<String, Position> positions;
     private int position;
+    private int depth;
+    private int[] lineStarts;
 
-    private Json(String text) {
+    private Json(String text, int maxDepth, Map<String, Position> positions) {
         this.text = text;
+        this.maxDepth = maxDepth;
+        this.positions = positions;
     }
 
     static Object parse(String text) {
-        Json reader = new Json(text);
-        reader.skipSpace();
-        Object value = reader.value();
-        reader.skipSpace();
-        if (reader.position != text.length()) {
-            throw reader.error("unexpected content after the document");
+        return parse(text, MAX_DEPTH);
+    }
+
+    /** Parses a document that will itself be nested inside another, so that the whole stays within {@link #MAX_DEPTH}. */
+    static Object parse(String text, int maxDepth) {
+        return new Json(text, maxDepth, null).document();
+    }
+
+    static Document read(String text) {
+        Map<String, Position> positions = new HashMap<>();
+        return new Document(new Json(text, MAX_DEPTH, positions).document(), positions);
+    }
+
+    private Object document() {
+        skipSpace();
+        Object value = value(positions == null ? null : "");
+        skipSpace();
+        if (position != text.length()) {
+            throw error("unexpected content after the document");
         }
         return value;
     }
@@ -138,7 +209,8 @@ final class Json {
 
     static String quote(String value) {
         StringBuilder out = new StringBuilder(value.length() + 2).append('"');
-        value.chars().forEach(c -> {
+        for (int index = 0; index < value.length(); index++) {
+            char c = value.charAt(index);
             switch (c) {
                 case '"' -> out.append("\\\"");
                 case '\\' -> out.append("\\\\");
@@ -148,14 +220,17 @@ final class Json {
                 case '\b' -> out.append("\\b");
                 case '\f' -> out.append("\\f");
                 default -> {
-                    if (c < 0x20) {
-                        out.append(String.format("\\u%04x", c));
+                    boolean pair = Character.isHighSurrogate(c) && index + 1 < value.length() && Character.isLowSurrogate(value.charAt(index + 1));
+                    if (pair) {
+                        out.append(c).append(value.charAt(++index));
+                    } else if (c < 0x20 || Character.isSurrogate(c)) {
+                        out.append(String.format("\\u%04x", (int) c));
                     } else {
-                        out.append((char) c);
+                        out.append(c);
                     }
                 }
             }
-        });
+        }
         return out.append('"').toString();
     }
 
@@ -222,13 +297,18 @@ final class Json {
         return members.stream().noneMatch(Json::isContainer);
     }
 
-    private Object value() {
+    private Object value(String path) {
         if (position >= text.length()) {
             throw error("unexpected end of the document");
         }
-        return switch (text.charAt(position)) {
-            case '{' -> object();
-            case '[' -> array();
+        char first = text.charAt(position);
+        boolean number = first == '-' || (first >= '0' && first <= '9');
+        if (positions != null && !number) {
+            positions.putIfAbsent(path, here());
+        }
+        return switch (first) {
+            case '{' -> nested(() -> object(path));
+            case '[' -> nested(() -> array(path));
             case '"' -> string();
             case 't' -> literal("true", Boolean.TRUE);
             case 'f' -> literal("false", Boolean.FALSE);
@@ -237,7 +317,17 @@ final class Json {
         };
     }
 
-    private Map<String, Object> object() {
+    private <T> T nested(Supplier<T> container) {
+        if (depth == maxDepth) {
+            throw error("nested more than " + maxDepth + " levels deep");
+        }
+        depth++;
+        T read = container.get();
+        depth--;
+        return read;
+    }
+
+    private Map<String, Object> object(String path) {
         position++;
         Map<String, Object> members = new LinkedHashMap<>();
         skipSpace();
@@ -250,14 +340,20 @@ final class Json {
             if (!peek('"')) {
                 throw error("expected a field name");
             }
+            int keyAt = position;
             String key = string();
             if (members.containsKey(key)) {
-                throw error("field \"" + key + "\" appears twice");
+                position = keyAt;
+                throw error("field " + quote(key) + " appears twice");
+            }
+            String memberPath = path == null ? null : path.isEmpty() ? key : path + "." + key;
+            if (positions != null) {
+                positions.put(memberPath, positionOf(keyAt));
             }
             skipSpace();
             expect(':');
             skipSpace();
-            members.put(key, value());
+            members.put(key, value(memberPath));
             skipSpace();
             if (peek(',')) {
                 position++;
@@ -268,7 +364,7 @@ final class Json {
         }
     }
 
-    private List<Object> array() {
+    private List<Object> array(String path) {
         position++;
         List<Object> elements = new ArrayList<>();
         skipSpace();
@@ -278,7 +374,7 @@ final class Json {
         }
         while (true) {
             skipSpace();
-            elements.add(value());
+            elements.add(value(path == null ? null : path + "[" + elements.size() + "]"));
             skipSpace();
             if (peek(',')) {
                 position++;
@@ -290,12 +386,16 @@ final class Json {
     }
 
     private String string() {
-        position++;
+        int openedAt = position++;
         StringBuilder out = new StringBuilder();
         while (position < text.length()) {
             char c = text.charAt(position++);
             if (c == '"') {
                 return out.toString();
+            }
+            if (c < 0x20) {
+                position--;
+                throw error(String.format("control character U+%04X in a string must be written as an escape", (int) c));
             }
             if (c != '\\') {
                 out.append(c);
@@ -313,28 +413,29 @@ final class Json {
                 case 'b' -> out.append('\b');
                 case 'f' -> out.append('\f');
                 case 'u' -> out.append(unicodeEscape());
-                default -> throw error("unknown escape \\" + escaped);
+                default -> {
+                    position -= 2;
+                    throw error("unknown escape \\" + escaped);
+                }
             }
         }
+        position = openedAt;
         throw error("a string is not closed");
     }
 
     private char unicodeEscape() {
-        if (position + 4 > text.length()) {
-            throw error("incomplete \\u escape");
+        String digits = text.substring(position, Math.min(position + 4, text.length()));
+        if (digits.length() < 4 || !digits.chars().allMatch(digit -> Character.digit(digit, 16) >= 0)) {
+            position -= 2;
+            throw error("\\u must be followed by four hexadecimal digits");
         }
-        try {
-            char decoded = (char) Integer.parseInt(text.substring(position, position + 4), 16);
-            position += 4;
-            return decoded;
-        } catch (NumberFormatException notHex) {
-            throw error("bad \\u escape");
-        }
+        position += 4;
+        return (char) Integer.parseInt(digits, 16);
     }
 
     private Object literal(String word, Object value) {
         if (!text.startsWith(word, position)) {
-            throw error("unexpected character '" + text.charAt(position) + "'");
+            throw unexpectedCharacter();
         }
         position += word.length();
         return value;
@@ -346,11 +447,27 @@ final class Json {
             position++;
         }
         String lexeme = text.substring(start, position);
-        if (!Num.LEXEME.matcher(lexeme).matches()) {
-            position = start;
-            throw error(lexeme.isEmpty() ? "unexpected character '" + text.charAt(start) + "'" : "bad number " + lexeme);
+        position = start;
+        if (lexeme.isEmpty()) {
+            throw unexpectedCharacter();
         }
+        if (!Num.LEXEME.matcher(lexeme).matches()) {
+            throw error("bad number " + lexeme);
+        }
+        Matcher exponent = EXPONENT.matcher(lexeme);
+        if (exponent.find() && exponent.group(1).length() > LONGEST_EXPONENT) {
+            throw error("number " + lexeme + " has an exponent of more than four digits");
+        }
+        position = start + lexeme.length();
         return new Num(lexeme);
+    }
+
+    private SyntaxException unexpectedCharacter() {
+        char c = text.charAt(position);
+        if (c == '\ufeff') {
+            return error("unexpected character U+FEFF (a byte order mark; save the file without one)");
+        }
+        return error("unexpected character " + (c > 0x20 && c < 0x7f ? "'" + c + "'" : String.format("U+%04X", (int) c)));
     }
 
     private boolean peek(char c) {
@@ -370,8 +487,22 @@ final class Json {
         }
     }
 
+    private Position here() {
+        return positionOf(position);
+    }
+
+    private Position positionOf(int offset) {
+        if (lineStarts == null) {
+            lineStarts = IntStream.concat(IntStream.of(0), IntStream.range(0, text.length()).filter(index -> text.charAt(index) == '\n').map(index -> index + 1))
+                    .toArray();
+        }
+        int end = Math.min(offset, text.length());
+        int found = Arrays.binarySearch(lineStarts, end);
+        int line = found >= 0 ? found : -found - 2;
+        return new Position(line + 1, end - lineStarts[line] + 1);
+    }
+
     private SyntaxException error(String message) {
-        long line = text.substring(0, Math.min(position, text.length())).chars().filter(c -> c == '\n').count() + 1;
-        return new SyntaxException(message + " on line " + line);
+        return new SyntaxException(message + " at " + here());
     }
 }

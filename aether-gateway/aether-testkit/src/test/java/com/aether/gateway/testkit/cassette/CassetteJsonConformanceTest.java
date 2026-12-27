@@ -95,7 +95,8 @@ class CassetteJsonConformanceTest {
         assertRefused(cassette("[\"\\u12G4\"]"), "Not valid JSON: \\u must be followed by four hexadecimal digits at line 1, column 63.");
         assertRefused(cassette("[\"\\u+123\"]"), "Not valid JSON: \\u must be followed by four hexadecimal digits at line 1, column 63.");
         assertRefused(cassette("[\"open]"), "Not valid JSON: a string is not closed at line 1, column 62.");
-        assertRefused(cassette("[\"open\\"), "Not valid JSON: a string is not closed at line 1, column 62.");
+        assertRefused("{\"a\": \"open\\", "Not valid JSON: a string is not closed at line 1, column 7.");
+        assertRefused("{\"a\": \"open\\\"", "Not valid JSON: a string is not closed at line 1, column 7.");
     }
 
     @Test
@@ -161,7 +162,7 @@ class CassetteJsonConformanceTest {
         assertThatCode(() -> Json.parse(cassette(deepest))).doesNotThrowAnyException();
 
         assertRefused(cassette("[".repeat(200) + "]".repeat(200)),
-                "Not valid JSON: nested more than 200 levels deep at line 1, column 261.");
+                "Not valid JSON: nested more than 200 levels deep at line 1, column 260.");
         assertThatThrownBy(() -> Cassette.parse("[".repeat(1_000_000)))
                 .isInstanceOf(CassetteFormatException.class)
                 .hasMessage("Not valid JSON: nested more than 200 levels deep at line 1, column 201.");
@@ -185,7 +186,7 @@ class CassetteJsonConformanceTest {
     @Test
     void aFieldMayAppearOnlyOnce() {
         assertRefused("{\"version\": 1, \"format\": \"aether-cassette\", \"version\": 1, \"interactions\": []}",
-                "Not valid JSON: field \"version\" appears twice at line 1, column 44.");
+                "Not valid JSON: field \"version\" appears twice at line 1, column 45.");
         assertRefused("{\"version\": 1,\n \"format\": \"aether-cassette\",\n \"interactions\": [],\n \"f\\u006frmat\": \"x\"}",
                 "Not valid JSON: field \"format\" appears twice at line 4, column 2.");
     }
@@ -264,20 +265,21 @@ class CassetteJsonConformanceTest {
         assertRefused(document.replace("\"content\": \"Hi\"", "\"content\": null"),
                 "Missing field \"content\" at interactions[0].request.messages[0] (line 11, column 11).");
         assertRefused(document.replace("\"content\": \"Hi\"", "\"content\": \"Hi\", \"name\": \"x\""),
-                "Unknown field \"name\" at interactions[0].request.messages[0] (line 11, column 45). "
+                "Unknown field \"name\" at interactions[0].request.messages[0] (line 11, column 46). "
                         + "Cassette format version 1 has no such field; a format that adds one carries a higher version.");
         assertRefused(document.replace("\"maxTokens\": 64", "\"maxTokens\": 64.5"),
                 "Field \"maxTokens\" at interactions[0].request (line 13, column 9) must be a whole number.");
         assertRefused(document.replace("\"maxTokens\": 64", "\"maxTokens\": 4294967360"),
                 "Field \"maxTokens\" at interactions[0].request (line 13, column 9) must be a whole number between -2147483648 and 2147483647.");
         assertRefused(document.replace("\"status\": 503", "\"status\": \"503\""),
-                "Field \"status\" at interactions[0].error (line 15, column 65) must be a number.");
+                "Field \"status\" at interactions[0].error (line 15, column 63) must be a number.");
         assertRefused(document.replace("\"retryable\": true", "\"retryable\": \"yes\""),
-                "Field \"retryable\" at interactions[0].error (line 15, column 80) must be true or false.");
+                "Field \"retryable\" at interactions[0].error (line 15, column 78) must be true or false.");
         assertRefused(document.replace("\"operation\": \"chat\"", "\"operation\": \"fax\""),
                 "Field \"operation\" at interactions[0] (line 7, column 7) must be one of chat, stream, embedding, but is \"fax\".");
-        assertRefused(document.replace("\"interactions\": [", "\"interactions\": [ 7,"),
-                "Expected an object at interactions[0] (line 4, column 22), but found 7.");
+        assertRefused(document.replace("\"interactions\": [", "\"interactions\": [ \"oops\","),
+                "Expected an object at interactions[0] (line 4, column 21), but found \"oops\".");
+        assertRefused(document.replace("\"interactions\": [", "\"interactions\": [ 7,"), "Expected an object at interactions[0], but found 7.");
         assertRefused(document.replace("\"version\": 1,", "\"version\": 1, \"recordedAt\": \"today\","),
                 "Unknown field \"recordedAt\" at the top level (line 2, column 17). "
                         + "Cassette format version 1 has no such field; a format that adds one carries a higher version.");

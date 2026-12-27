@@ -1,5 +1,6 @@
 package com.aether.gateway.testkit.cassette;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,23 +35,23 @@ public record Cassette(List<RecordedInteraction> interactions) {
 
     /** Reads a cassette file's content. Fails with a {@link CassetteFormatException} that says what is wrong and where. */
     public static Cassette parse(String json) {
-        Object document;
+        Json.Document document;
         try {
-            document = Json.parse(json);
+            document = Json.read(json);
         } catch (Json.SyntaxException invalid) {
             throw new CassetteFormatException("Not valid JSON: " + invalid.getMessage() + ".", invalid);
         }
-        if (!(document instanceof Map<?, ?> top)) {
+        if (!(document.value() instanceof Map<?, ?> top)) {
             throw new CassetteFormatException("Not an Aether cassette: the file must hold a JSON object.");
         }
         requireReadableVersion(top);
-        Fields root = Fields.of(document, "");
+        Fields root = Fields.of(document.value(), "", document.positions());
         root.integer("version");
         root.string("format");
         List<Object> recorded = root.list("interactions");
         root.done();
         return new Cassette(IntStream.range(0, recorded.size())
-                .mapToObj(index -> InteractionCodec.decode(recorded.get(index), "interactions[" + index + "]"))
+                .mapToObj(index -> InteractionCodec.decode(root.within(recorded.get(index), root.elementPath("interactions", index))))
                 .toList());
     }
 
@@ -77,11 +78,11 @@ public record Cassette(List<RecordedInteraction> interactions) {
                     ? "Not an Aether cassette: the \"format\" field is missing."
                     : "Not an Aether cassette: \"format\" is " + Json.compact(format) + ", expected \"" + FORMAT + "\".");
         }
-        int written = number.decimal().intValue();
-        if (written < 1) {
-            throw new CassetteFormatException("Cassette format version " + written + " is not valid: versions start at 1.");
+        if (number.decimal().signum() <= 0) {
+            throw new CassetteFormatException("Cassette format version " + number + " is not valid: versions start at 1.");
         }
-        if (written > FORMAT_VERSION) {
+        Json.Num written = number;
+        if (number.decimal().compareTo(BigDecimal.valueOf(FORMAT_VERSION)) > 0) {
             throw new CassetteFormatException("Cassette format version " + written + " is newer than this aether-testkit reads (version "
                     + FORMAT_VERSION + "). Upgrade aether-testkit, or record the cassette again.");
         }

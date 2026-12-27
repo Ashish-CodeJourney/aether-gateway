@@ -304,8 +304,8 @@ class CassetteFormatTest {
 
         assertThatThrownBy(() -> Cassette.parse(withComment))
                 .isInstanceOf(CassetteFormatException.class)
-                .hasMessage("Unknown field \"comment\" at interactions[0].request. Cassette format version 1 has no such field; "
-                        + "a format that adds one carries a higher version.");
+                .satisfies(refused -> assertThat(withoutPosition(refused)).isEqualTo("Unknown field \"comment\" at interactions[0].request. Cassette format version 1 has no such field; "
+                        + "a format that adds one carries a higher version."));
     }
 
     @Test
@@ -314,19 +314,24 @@ class CassetteFormatTest {
                 {"provider": "primary", "operation": "chat", "request": {"model": "gpt-4o", "messages": [{"role": "user"}]},
                  "error": {"code": "provider_error", "message": "down", "status": 503, "retryable": true}}""")))
                 .isInstanceOf(CassetteFormatException.class)
-                .hasMessage("Missing field \"content\" at interactions[0].request.messages[0].");
+                .satisfies(refused -> assertThat(withoutPosition(refused)).isEqualTo("Missing field \"content\" at interactions[0].request.messages[0]."));
         assertThatThrownBy(() -> Cassette.parse(v1("""
                 {"provider": "primary", "operation": "chat", "request": {"model": "gpt-4o", "messages": "hi"},
                  "error": {"code": "provider_error", "message": "down", "status": 503, "retryable": true}}""")))
                 .isInstanceOf(CassetteFormatException.class)
-                .hasMessage("Field \"messages\" at interactions[0].request must be an array.");
+                .satisfies(refused -> assertThat(withoutPosition(refused)).isEqualTo("Field \"messages\" at interactions[0].request must be an array."));
         assertThatThrownBy(() -> Cassette.parse(v1("""
                 {"provider": "primary", "operation": "fax", "request": {"model": "gpt-4o", "messages": []}}""")))
                 .isInstanceOf(CassetteFormatException.class)
-                .hasMessage("Field \"operation\" at interactions[0] must be one of chat, stream, embedding, but is \"fax\".");
+                .satisfies(refused -> assertThat(withoutPosition(refused)).isEqualTo("Field \"operation\" at interactions[0] must be one of chat, stream, embedding, but is \"fax\"."));
         assertThatThrownBy(() -> Cassette.parse(v1("""
                 {"provider": "primary", "operation": "chat", "request": {"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]}}""")))
                 .isInstanceOf(CassetteFormatException.class)
-                .hasMessage("A chat interaction needs either \"response\" or \"error\" at interactions[0].");
+                .satisfies(refused -> assertThat(withoutPosition(refused)).isEqualTo("A chat interaction needs either \"response\" or \"error\" at interactions[0]."));
+    }
+
+    /** The message without its line and column, which CassetteJsonConformanceTest pins. */
+    private static String withoutPosition(Throwable refused) {
+        return refused.getMessage().replaceFirst(" \\(line \\d+, column \\d+\\)", "");
     }
 }

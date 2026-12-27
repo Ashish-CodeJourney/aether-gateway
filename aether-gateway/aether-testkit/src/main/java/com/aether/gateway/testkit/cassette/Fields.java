@@ -17,19 +17,31 @@ final class Fields {
 
     private final Map<String, Object> members;
     private final String path;
+    private final Map<String, Json.Position> positions;
     private final Set<String> read = new HashSet<>();
 
-    private Fields(Map<String, Object> members, String path) {
+    private Fields(Map<String, Object> members, String path, Map<String, Json.Position> positions) {
         this.members = members;
         this.path = path;
+        this.positions = positions;
+    }
+
+    /** The fields of a value that was not read from a file, so that an error can name a path but no position. */
+    static Fields of(Object value, String path) {
+        return of(value, path, Map.of());
     }
 
     @SuppressWarnings("unchecked")
-    static Fields of(Object value, String path) {
+    static Fields of(Object value, String path, Map<String, Json.Position> positions) {
         if (!(value instanceof Map<?, ?> map)) {
-            throw new CassetteFormatException("Expected an object" + at(path) + ", but found " + Json.compact(value) + ".");
+            throw new CassetteFormatException("Expected an object" + at(path, path, positions) + ", but found " + Json.compact(value) + ".");
         }
-        return new Fields((Map<String, Object>) map, path);
+        return new Fields((Map<String, Object>) map, path, positions);
+    }
+
+    /** The fields of a value inside this one, such as an element of one of its arrays. */
+    Fields within(Object value, String valuePath) {
+        return of(value, valuePath, positions);
     }
 
     String path() {
@@ -71,8 +83,34 @@ final class Fields {
         });
     }
 
+    int smallInteger(String key) {
+        return optionalSmallInteger(key).orElseThrow(() -> missing(key));
+    }
+
+    /** A whole number that fits an {@code int}; one that does not is refused instead of being cut down. */
+    Optional<Integer> optionalSmallInteger(String key) {
+        return optional(key, Json.Num.class, "a number").map(number -> {
+            try {
+                return number.decimal().intValueExact();
+            } catch (ArithmeticException unfit) {
+                throw mistyped(key, number.decimal().stripTrailingZeros().scale() > 0
+                        ? "a whole number"
+                        : "a whole number between " + Integer.MIN_VALUE + " and " + Integer.MAX_VALUE);
+            }
+        });
+    }
+
     Optional<Double> optionalDecimal(String key) {
-        return optional(key, Json.Num.class, "a number").map(number -> number.decimal().doubleValue());
+        return optional(key, Json.Num.class, "a number").map(Json.Num::doubleValue);
+    }
+
+    /** The numbers of an array field. */
+    List<Json.Num> numbers(String key) {
+        List<Object> elements = list(key);
+        if (elements.stream().anyMatch(element -> !(element instanceof Json.Num))) {
+            throw mistyped(key, "an array of numbers");
+        }
+        return elements.stream().map(Json.Num.class::cast).toList();
     }
 
     boolean flag(String key) {
@@ -88,7 +126,7 @@ final class Fields {
     }
 
     Optional<Fields> optionalObject(String key) {
-        return optional(key, Map.class, "an object").map(member -> Fields.of(member, pathOf(key)));
+        return optional(key, Map.class, "an object").map(member -> within(member, pathOf(key)));
     }
 
     /** The elements of an array field; an absent field is an empty array. */
@@ -113,21 +151,26 @@ final class Fields {
         List<String> unknown = members.keySet().stream().filter(key -> !read.contains(key)).toList();
         if (!unknown.isEmpty()) {
             throw new CassetteFormatException("Unknown field " + unknown.stream().map(Json::quote).collect(Collectors.joining(", "))
-                    + at(path) + ". Cassette format version " + Cassette.FORMAT_VERSION
+                    + at(path, pathOf(unknown.get(0)), positions) + ". Cassette format version " + Cassette.FORMAT_VERSION
                     + " has no such field; a format that adds one carries a higher version.");
         }
     }
 
     CassetteFormatException mistyped(String key, String expected) {
-        return new CassetteFormatException("Field \"" + key + "\"" + at(path) + " must be " + expected + ".");
+        return new CassetteFormatException("Field \"" + key + "\"" + at(path, pathOf(key), positions) + " must be " + expected + ".");
     }
 
     CassetteFormatException invalid(String problem) {
-        return new CassetteFormatException(problem + at(path) + ".");
+        return new CassetteFormatException(problem + here() + ".");
+    }
+
+    /** {@code " at <path> (line L, column C)"} for this object, to end a message with. */
+    String here() {
+        return at(path, path, positions);
     }
 
     private CassetteFormatException missing(String key) {
-        return new CassetteFormatException("Missing field \"" + key + "\"" + at(path) + ".");
+        return new CassetteFormatException("Missing field \"" + key + "\"" + here() + ".");
     }
 
     private <T> Optional<T> optional(String key, Class<T> type, String expected) {
@@ -142,7 +185,9 @@ final class Fields {
         return Optional.of(type.cast(value));
     }
 
-    private static String at(String path) {
-        return path.isEmpty() ? " at the top level" : " at " + path;
+    /** Names the object a problem is in, and the line and column of the value it is about when the document came from a file. */
+    private static String at(String path, String about, Map<String, Json.Position> positions) {
+        Json.Position position = positions.get(about);
+        return (path.isEmpty() ? " at the top level" : " at " + path) + (position == null ? "" : " (" + position + ")");
     }
 }
