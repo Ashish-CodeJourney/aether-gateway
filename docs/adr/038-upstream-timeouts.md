@@ -93,6 +93,13 @@ What was missing was anything that produced it.
    bounded by the router; its request moves on, and its bulkhead slot is
    given back when its call really ends.
 
+   *Fetching a cloud credential is part of the attempt.* The Bedrock,
+   Vertex AI and Azure OpenAI adapters may have to fetch credentials or a
+   token before they can call the provider. For a stream they do it when
+   the stream is subscribed to, on a thread of its own, so a slow
+   credential source is cut at `firstChunk` and fails over like a slow
+   provider, and the fetch is given up on when the caller goes away.
+
 6. **Silence is counted only while someone is waiting for the
    provider.** The limits on a stream measure the provider, not the
    reader. At both layers the clock for the first chunk and for the gap
@@ -172,7 +179,16 @@ What was missing was anything that produced it.
     cancelled, the breaker gets its permission back without a success
     or a failure being recorded, no other provider is tried, and the
     thread stays interrupted. A cancelled stream already behaved this
-    way.
+    way. An interrupted thread is refused a bulkhead slot even when one
+    is free; a stream takes that refusal as the cancellation it is, not
+    as a full bulkhead.
+
+    A credential fetch that is interrupted is cancelled in the same way,
+    and what it came back with is not kept. An interrupt closes the
+    connection to a metadata server, which looks like a machine that has
+    none. Remembering that as "no credentials" would pass the provider
+    over for every caller for minutes, so nothing is stored and the next
+    caller fetches again.
 
 12. **Batch calls have a limit of their own.** A batch uploads its input
     and downloads its results as whole files, which takes far longer
