@@ -1,9 +1,9 @@
 package com.aether.gateway.proxy.config;
 
-import com.aether.gateway.core.port.RoutingPort;
 import com.aether.gateway.core.port.RoutingReloadUseCase;
 import com.aether.gateway.proxy.AetherGatewayApplication;
 import com.aether.gateway.router.routing.RoutingConfigurationException;
+import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -50,7 +50,7 @@ class RoutingFilePlaceholdersTest {
     }
 
     private static String modelOfTheChatRoute(ConfigurableApplicationContext context) {
-        return context.getBean(RoutingPort.class).routeFor("chat").orElseThrow().chain().get(0).model();
+        return context.getBean(RoutingPolicyRepository.class).routeFor("chat").orElseThrow().chain().get(0).model();
     }
 
     @Test

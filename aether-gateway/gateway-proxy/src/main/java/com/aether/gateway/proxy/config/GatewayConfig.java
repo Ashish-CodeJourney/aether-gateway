@@ -187,6 +187,8 @@ public class GatewayConfig {
             @Value("${aether.routing.config-path}") String routingConfigPath,
             @Value("${aether.security.allowed-provider-hosts:}") String allowedProviderHosts,
             @Value("${aether.routing.fail-on-missing-credentials:false}") boolean failOnMissingCredentials,
+            @Value("${aether.security.allowed-routing-placeholders:}") java.util.List<String> allowedRoutingPlaceholders,
+            Environment routingEnvironment,
             com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
             com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings,
             ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
@@ -203,6 +205,8 @@ public class GatewayConfig {
                         .allowing(com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts))
                         .checkingCredentialsWith(adapters::missingCredentials)
                         .failingOnMissingCredentials(failOnMissingCredentials)
+                        .resolvingPlaceholdersWith(name -> java.util.Optional.ofNullable(routingEnvironment.getProperty(name)))
+                        .allowingOnlyPlaceholders(allowedRoutingPlaceholders)
                         .reportingWarningsTo(routingLog::warn));
     }
 
