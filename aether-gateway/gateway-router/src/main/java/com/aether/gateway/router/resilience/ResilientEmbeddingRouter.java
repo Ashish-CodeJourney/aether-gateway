@@ -90,6 +90,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         private final List<String> providers = new ArrayList<>();
         private int calls;
         private boolean anySupported;
+        private EmbeddingOutcome.Failure lastHadNoCredentials;
+    }
+
+    private static boolean hasNoCredentials(EmbeddingOutcome outcome) {
+        return outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.isMissingCredentials(failure.error());
     }
 
     @Override
@@ -110,12 +115,17 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 continue;
             }
             attempts.providers.add(member.provider());
+            attempts.lastHadNoCredentials = null;
             Optional<EmbeddingOutcome> outcome = attemptMember(request.withModel(member.model()), member, adapter.get(), budget, attempts);
             if (outcome.isPresent()) {
                 return outcome.get();
             }
         }
 
+        if (attempts.lastHadNoCredentials != null) {
+            ProviderResponse.ProviderError error = attempts.lastHadNoCredentials.error();
+            return failure(error.errorCode(), error.message(), error.httpStatus(), attempts.providers, attempts.calls);
+        }
         if (!attempts.anySupported && !attempts.providers.isEmpty()) {
             return failure(EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED,
                     "Route " + request.model() + " has no provider that supports embeddings (attempted: " + attempts.providers + ")",
@@ -138,14 +148,14 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             try {
                 // Retryable failures are thrown inside the decorated call
                 // purely so the breaker counts them, as in ResilientRouter.
-                Supplier<EmbeddingOutcome> decorated = Bulkhead.decorateSupplier(bulkhead, () -> breaker.executeSupplier(() -> {
+                Supplier<EmbeddingOutcome> decorated = Bulkhead.decorateSupplier(bulkhead, () -> BreakerCalls.execute(breaker, () -> {
                     attempts.calls++;
                     EmbeddingOutcome result = adapter.embed(downstreamRequest);
                     if (result instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                         throw new ProviderCallFailedException(failure.error());
                     }
                     return result;
-                }));
+                }, ResilientEmbeddingRouter::hasNoCredentials));
                 outcome = decorated.get();
             } catch (ProviderCallFailedException e) {
                 outcome = new EmbeddingOutcome.Failure(e.error);
@@ -163,6 +173,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 return Optional.empty();
             }
             attempts.anySupported = true;
+            if (hasNoCredentials(outcome)) {
+                // Issue #198: nothing was called, so nothing to retry.
+                attempts.lastHadNoCredentials = (EmbeddingOutcome.Failure) outcome;
+                return Optional.empty();
+            }
             if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                 retries++;
                 if (retries > maxRetriesPerProvider || budget.isExhausted()) {

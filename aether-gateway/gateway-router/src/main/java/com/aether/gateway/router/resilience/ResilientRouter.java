@@ -13,6 +13,7 @@ import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.RouteResolver;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TimeoutBudget;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
@@ -173,13 +174,13 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 // plain return values and count as breaker successes.
                 ChatCompletionRequest downstreamRequest = request.withModel(member.model());
                 Supplier<ProviderResponse> decorated = Bulkhead.decorateSupplier(
-                        bulkhead, () -> breaker.executeSupplier(() -> {
+                        bulkhead, () -> BreakerCalls.execute(breaker, () -> {
                             ProviderResponse r = adapter.invoke(downstreamRequest);
                             if (r instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                                 throw new ProviderCallFailedException(error);
                             }
                             return r;
-                        }));
+                        }, ResilientRouter::hasNoCredentials));
                 response = decorated.get();
             } catch (ProviderCallFailedException e) {
                 response = e.error;
@@ -200,6 +201,13 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
             budget.spend(elapsedSince(start));
 
+            if (hasNoCredentials(response)) {
+                // Issue #198: nothing was called, so there is nothing to
+                // retry; the next member has credentials of its own.
+                inFlight.ended(context.movedOn(UpstreamFailure.CREDENTIALS_MISSING, false));
+                return context.lastMember() ? attributeResponse(response, member.provider(), attempt + 1, attemptedProviders) : null;
+            }
+
             if (response instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)) {
                 attempt++;
                 boolean memberExhausted = attempt > maxRetriesPerProvider || budget.isExhausted();
@@ -218,6 +226,10 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             return attributeResponse(response, member.provider(), attempt + 1, attemptedProviders);
         }
         return null;
+    }
+
+    private static boolean hasNoCredentials(ProviderResponse response) {
+        return response instanceof ProviderResponse.ProviderError error && FailureClassifier.isMissingCredentials(error);
     }
 
     private static AttemptOutcome outcomeOf(ProviderResponse response) {
@@ -365,6 +377,13 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             Flow.Publisher<ProviderResponse.StreamChunk> upstream;
             try {
                 upstream = adapter.invokeStreaming(request.withModel(member.model()));
+            } catch (ProviderStreamException e) {
+                if (!FailureClassifier.isMissingCredentials(e)) {
+                    streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
+                    streamAttempt.abandon();
+                    throw e;
+                }
+                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
             } catch (RuntimeException e) {
                 streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
                 streamAttempt.abandon();
@@ -412,6 +431,19 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 streamAttempt.fail(failure);
                 settle(null, attemptNumber);
                 return Flux.error(failure);
+            }
+            if (FailureClassifier.isMissingCredentials(providerFailure)) {
+                // Issue #198: nothing was called. The permission goes
+                // back unrecorded and the next member is tried, as in
+                // complete().
+                boolean lastMember = index == order.size() - 1;
+                streamAttempt.ended(contextFor(index).movedOn(providerFailure.errorCode(), false));
+                streamAttempt.abandon();
+                if (lastMember) {
+                    settle(null, attemptNumber);
+                    return Flux.error(providerFailure);
+                }
+                return Flux.defer(() -> fromMember(index + 1));
             }
             if (!FailureClassifier.failsOver(providerFailure)) {
                 // Not the provider's fault: counts as a breaker success,

@@ -38,4 +38,20 @@ public final class FailureClassifier {
     public static boolean failsOver(ProviderStreamException failure) {
         return failure.retryable() || isRetryable(failure.httpStatus());
     }
+
+    /**
+     * Issue #198: the gateway has no credentials for this provider, so
+     * nothing was sent upstream. Unlike a 401 the provider itself
+     * answered, this says nothing about the request: the router moves
+     * on to the next chain member, without retrying and without
+     * counting the attempt for or against the provider's breaker.
+     */
+    public static boolean isMissingCredentials(ProviderResponse.ProviderError error) {
+        return UpstreamFailure.CREDENTIALS_MISSING.equals(error.errorCode());
+    }
+
+    /** The streaming counterpart of {@link #isMissingCredentials(ProviderResponse.ProviderError)}. */
+    public static boolean isMissingCredentials(ProviderStreamException failure) {
+        return UpstreamFailure.CREDENTIALS_MISSING.equals(failure.errorCode());
+    }
 }
