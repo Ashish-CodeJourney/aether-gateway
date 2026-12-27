@@ -219,8 +219,8 @@ class RoutingPolicyRepositoryTest {
     void aBuiltInNetworkProviderWithNoBaseUrlIsStillRefusedBeforeAnyAdapterIsBuilt() throws IOException {
         Path path = writeRoutingYaml("""
                 providers:
-                  openai:
-                    type: openai
+                  self-hosted:
+                    type: openai-compatible
                 routes: []
                 """);
         java.util.List<String> built = new java.util.ArrayList<>();
@@ -228,7 +228,8 @@ class RoutingPolicyRepositoryTest {
         assertThatThrownBy(() -> new RoutingPolicyRepository(path, cfg -> {
             built.add(cfg.name());
             return STUB_ADAPTER;
-        })).isInstanceOf(RuntimeException.class);
+        })).isInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Provider 'self-hosted' of type 'openai-compatible' requires 'baseUrl'");
         assertThat(built).isEmpty();
     }
 
@@ -310,5 +311,39 @@ class RoutingPolicyRepositoryTest {
                 .isInstanceOf(SsrfProtectionException.class)
                 .hasMessageContaining("cannot be allow-listed");
         assertThat(built).isEmpty();
+    }
+
+    @Test
+    void aReloadThatDropsARequiredProviderSettingIsRejectedAndThePreviousConfigKeepsServing() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  good:
+                    baseUrl: https://8.8.8.8
+                    type: openai-compatible
+                routes: []
+                """);
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(path, cfg -> STUB_ADAPTER);
+
+        Files.writeString(path, """
+                providers:
+                  good:
+                    type: openai-compatible
+                  added:
+                    baseUrl: https://8.8.4.4
+                    type: openai-compatible
+                routes: []
+                """);
+
+        assertThatThrownBy(repository::reload)
+                .isInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Provider 'good' of type 'openai-compatible' requires 'baseUrl'");
+        assertThat(repository.adapterFor("good")).isPresent();
+        assertThat(repository.adapterFor("added")).isEmpty();
+    }
+
+    @Test
+    void anUnknownProviderTypeIsARoutingConfigurationError() {
+        assertThat(new UnknownProviderTypeException("p", "antropic", java.util.List.of("anthropic")))
+                .isInstanceOf(RoutingConfigurationException.class);
     }
 }
