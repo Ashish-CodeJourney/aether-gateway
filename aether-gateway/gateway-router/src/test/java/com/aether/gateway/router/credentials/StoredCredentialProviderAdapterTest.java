@@ -81,4 +81,38 @@ class StoredCredentialProviderAdapterTest {
                 .hasMessageContaining("openai-team-a");
         assertThat(builds).isEmpty();
     }
+
+    @Test
+    void aProvidersOwnMissingCredentialAnswersCredentialsMissingOnEveryKindOfCallSoTheChainMovesOn() {
+        stored.set(null);
+        StoredCredentialProviderAdapter adapter = StoredCredentialProviderAdapter.passingOverWhenMissing("openai-team-a", "team-a-key",
+                ref -> Optional.ofNullable(stored.get()),
+                key -> {
+                    builds.add(key);
+                    return new KeyedAdapter("openai-team-a", key, keysUsed);
+                });
+
+        assertThat(adapter.invoke(REQUEST)).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.errorCode()).isEqualTo("provider_credentials_missing");
+            assertThat(error.message()).isEqualTo("No credentials configured for provider 'openai-team-a'");
+        });
+        assertThat(adapter.embed(new com.aether.gateway.core.domain.EmbeddingRequest("m", List.of("hi"), null)))
+                .isInstanceOfSatisfying(com.aether.gateway.core.domain.EmbeddingOutcome.Failure.class,
+                        failure -> assertThat(failure.error().errorCode()).isEqualTo("provider_credentials_missing"));
+        assertThat(adapter.batches()).isEmpty();
+        assertThat(adapter.countInputTokens(REQUEST)).isEmpty();
+        assertThat(builds).isEmpty();
+    }
+
+    @Test
+    void aProvidersOwnCredentialThatCannotBeReadIsPassedOverTheSameWay() {
+        StoredCredentialProviderAdapter adapter = StoredCredentialProviderAdapter.passingOverWhenMissing("openai-team-a", "team-a-key",
+                ref -> {
+                    throw new com.aether.gateway.core.domain.credentials.CredentialStorageDisabledException();
+                },
+                key -> new KeyedAdapter("openai-team-a", key, keysUsed));
+
+        assertThat(adapter.invoke(REQUEST)).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                error -> assertThat(error.errorCode()).isEqualTo("provider_credentials_missing"));
+    }
 }

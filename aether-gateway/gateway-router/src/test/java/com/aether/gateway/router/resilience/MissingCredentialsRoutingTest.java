@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MissingCredentialsRoutingTest {
 
-    private static final String REASON = "Provider 'keyless' has no credentials: environment variable KEYLESS_API_KEY (apiKeyEnvVar) is not set";
+    private static final String REASON = "No credentials configured for provider 'keyless'";
 
     private static final class Provider implements ProviderAdapter {
         private final String name;
@@ -163,7 +163,7 @@ class MissingCredentialsRoutingTest {
     }
 
     private static ProviderAdapter keyless() {
-        return new CredentialsMissingProviderAdapter("keyless", REASON);
+        return new CredentialsMissingProviderAdapter("keyless");
     }
 
     private static void assertNothingWasRecordedOn(CircuitBreaker breaker) {

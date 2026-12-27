@@ -88,19 +88,9 @@ class ProviderAdapterResolverTest {
     }
 
     @Test
-    void aProviderWhoseKeyVariableIsUnsetBlankOrUnnamedHasNoApiKey() {
-        assertThat(resolver(Map.of()).apply(provider("openai"))).extracting("apiKey").isNull();
-        assertThat(resolver(Map.of("MY_KEY", "  ")).apply(provider("openai"))).extracting("apiKey").isNull();
+    void aProviderThatNamesNoKeyVariableIsBuiltWithNoApiKey() {
         assertThat(resolver(Map.of("MY_KEY", "sk-env")).apply(new ProviderConfig("p", "https://8.8.8.8", "openai", null)))
                 .extracting("apiKey").isNull();
-    }
-
-    @Test
-    void theGatewayStillHandsABlankKeyVariableToTheAdapterUnchanged() {
-        ProviderAdapterResolver asTheGatewayAlwaysHas = resolver(Map.of("MY_KEY", "  ")).passingBlankApiKeysThrough();
-
-        assertThat(asTheGatewayAlwaysHas.apply(provider("gemini"))).extracting("apiKey").isEqualTo("  ");
-        assertThat(resolver(Map.of()).passingBlankApiKeysThrough().apply(provider("gemini"))).extracting("apiKey").isNull();
     }
 
     @Test
