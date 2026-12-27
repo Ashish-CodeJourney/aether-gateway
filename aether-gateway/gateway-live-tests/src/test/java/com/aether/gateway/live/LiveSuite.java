@@ -153,7 +153,7 @@ final class LiveSuite {
         if (skipReason.isPresent()) {
             return Outcome.skipped(skipReason.get());
         }
-        LiveChecks.run(check, target);
+        LiveChecks.run(check, provider, target);
         return new Outcome(LiveResult.Status.PASS, "");
     }
 

@@ -43,7 +43,7 @@ class LiveSummaryScriptTest {
         Path results = Files.createDirectory(directory.resolve("results"));
         Files.writeString(results.resolve("openai.tsv"), String.join("\n",
                 "openai\tchat\tpass\t", "openai\tstreaming\tpass\t", "openai\ttool-call\tfail\tthe reply carries no tool call",
-                "openai\tembeddings\tpass\t", "openai\tusage\tpass\t", "openai\tbatch\tskipped\topt-in: set AETHER_LIVE_BATCH=1", ""));
+                "openai\terror\tpass\t", "openai\tembeddings\tpass\t", "openai\tusage\tpass\t", "openai\tbatch\tskipped\topt-in: set AETHER_LIVE_BATCH=1", ""));
         Files.writeString(results.resolve("anthropic.tsv"), "anthropic\t*\tskipped\tnot configured: set AETHER_LIVE_ANTHROPIC_API_KEY\n");
 
         Rendered rendered = render(results, directory);
@@ -51,13 +51,13 @@ class LiveSummaryScriptTest {
         String header = "| Provider | " + Arrays.stream(LiveCheck.values()).map(LiveCheck::label).collect(Collectors.joining(" | ")) + " |";
         assertThat(rendered.markdown().lines()).contains(
                 header,
-                "| `anthropic` | skipped | skipped | skipped | skipped | skipped | skipped |",
-                "| `openai` | pass | pass | **FAIL** | pass | pass | skipped |");
+                "| `anthropic` | skipped | skipped | skipped | skipped | skipped | skipped | skipped |",
+                "| `openai` | pass | pass | **FAIL** | pass | pass | pass | skipped |");
         assertThat(rendered.markdown())
                 .contains("openai / tool-call: the reply carries no tool call")
                 .contains("anthropic: not configured: set AETHER_LIVE_ANTHROPIC_API_KEY")
                 .contains("openai / batch: opt-in: set AETHER_LIVE_BATCH=1");
-        assertThat(rendered.outputs().lines()).containsExactlyInAnyOrder("passed=4", "failed=1", "skipped=7");
+        assertThat(rendered.outputs().lines()).containsExactlyInAnyOrder("passed=5", "failed=1", "skipped=8");
     }
 
     @Test
@@ -68,9 +68,9 @@ class LiveSummaryScriptTest {
         Rendered rendered = render(results, directory);
 
         assertThat(rendered.markdown().lines())
-                .contains("| `groq` | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |");
+                .contains("| `groq` | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |");
         assertThat(rendered.markdown()).contains("groq: the suite did not report results (see the job log)");
-        assertThat(rendered.outputs().lines()).contains("passed=0", "failed=6");
+        assertThat(rendered.outputs().lines()).contains("passed=0", "failed=7");
     }
 
     @Test
@@ -83,6 +83,20 @@ class LiveSummaryScriptTest {
         int detail = markdown.indexOf("@someone");
         assertThat(markdown.substring(0, detail).split("```", -1).length % 2).as("the detail sits inside a fenced block").isZero();
         assertThat(markdown.lines().filter(line -> line.startsWith("|"))).noneMatch(line -> line.contains("@someone"));
+    }
+
+    @Test
+    void a_row_that_reports_only_some_checks_shows_a_dash_for_the_rest_and_counts_only_what_ran(@TempDir Path directory) throws Exception {
+        Path results = Files.createDirectory(directory.resolve("results"));
+        Files.writeString(results.resolve("ollama-gateway.tsv"), String.join("\n",
+                "ollama-gateway\tchat\tpass\t", "ollama-gateway\tstreaming\tpass\t",
+                "ollama-gateway\terror\tfail\tthe gateway answered HTTP 200 for a model Ollama does not have", ""));
+
+        Rendered rendered = render(results, directory);
+
+        assertThat(rendered.markdown().lines()).contains("| `ollama-gateway` | pass | pass | - | **FAIL** | - | - | - |");
+        assertThat(rendered.markdown()).contains("ollama-gateway / error: the gateway answered HTTP 200 for a model Ollama does not have");
+        assertThat(rendered.outputs().lines()).containsExactlyInAnyOrder("passed=2", "failed=1", "skipped=0");
     }
 
     @Test

@@ -6,24 +6,29 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.BiFunction;
-import java.util.stream.Stream;
 
 /**
  * One provider type the suite can verify. {@code requiredEnv} is what must
- * be set for it to run at all; {@code optionalSecretEnv} is read when set
- * and is just as secret. {@code defaultEmbeddingModel} is null when the
- * provider has no embedding model that works without account-specific
- * setup, so its embeddings check waits for one to be named.
- * {@code mockable} says mock-provider can stand in for it in a dry run,
- * which it can for anything that speaks the OpenAI wire format.
+ * be set for it to run at all; {@code secretEnv} names the variables that
+ * hold credentials, required or optional, which are scrubbed from every
+ * result and reach the workflow only from repository secrets. The two
+ * differ for a provider that needs no credential: Ollama requires the
+ * address of a server and has no secret. {@code defaultEmbeddingModel} is
+ * null when the provider has no embedding model that works without
+ * account-specific setup, so its embeddings check waits for one to be
+ * named. {@code mockable} says mock-provider can stand in for it in a dry
+ * run, which it can for anything that speaks the OpenAI wire format.
+ * {@code forcedToolChoice} says the provider can be made to call a tool;
+ * where it cannot, the tool-call check asks for the tool in the prompt and
+ * leaves the choice to the model.
  */
-record LiveProvider(String id, List<String> requiredEnv, List<String> optionalSecretEnv, String defaultModel,
-                    boolean embeddings, String defaultEmbeddingModel, boolean mockable,
+record LiveProvider(String id, List<String> requiredEnv, List<String> secretEnv, String defaultModel,
+                    boolean embeddings, String defaultEmbeddingModel, boolean mockable, boolean forcedToolChoice,
                     BiFunction<LiveEnv, GuardedHttp, ProviderAdapter> adapter) {
 
     LiveProvider {
         requiredEnv = List.copyOf(requiredEnv);
-        optionalSecretEnv = List.copyOf(optionalSecretEnv);
+        secretEnv = List.copyOf(secretEnv);
     }
 
     String adapterName() {
@@ -40,10 +45,6 @@ record LiveProvider(String id, List<String> requiredEnv, List<String> optionalSe
 
     String embeddingModelEnv() {
         return envPrefix() + "_EMBEDDING_MODEL";
-    }
-
-    List<String> secretEnv() {
-        return Stream.concat(requiredEnv.stream(), optionalSecretEnv.stream()).toList();
     }
 
     LiveTarget resolve(LiveEnv env, GuardedHttp http) {

@@ -5,6 +5,7 @@ enum LiveCheck {
     CHAT("chat"),
     STREAMING("streaming"),
     TOOL_CALL("tool-call"),
+    ERROR("error"),
     EMBEDDINGS("embeddings"),
     USAGE("usage"),
     BATCH("batch");
