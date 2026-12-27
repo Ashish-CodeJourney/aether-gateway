@@ -47,7 +47,7 @@ final class TimeoutsYaml {
 
     static void refuseOnARouteWithoutAChain(String alias, Object block) {
         if (block != null) {
-            throw new IllegalArgumentException("Route '" + alias
+            throw new RoutingConfigurationException("Route '" + alias
                     + "' sets timeouts, but only chain routes have them: set them on the routes it chooses between");
         }
     }
@@ -57,7 +57,7 @@ final class TimeoutsYaml {
             return TimeoutOverrides.NONE;
         }
         if (!(block instanceof Map<?, ?> entries)) {
-            throw new IllegalArgumentException(owner + " has a timeouts block that is not a map of limits to durations");
+            throw new RoutingConfigurationException(owner + " has a timeouts block that is not a map of limits to durations");
         }
         Map<UpstreamLimit, Duration> limits = new EnumMap<>(UpstreamLimit.class);
         entries.forEach((key, value) -> {
@@ -67,7 +67,7 @@ final class TimeoutsYaml {
         try {
             return TimeoutOverrides.of(limits);
         } catch (IllegalArgumentException outOfRange) {
-            throw new IllegalArgumentException(owner + ": " + outOfRange.getMessage());
+            throw new RoutingConfigurationException(owner + ": " + outOfRange.getMessage());
         }
     }
 
@@ -76,10 +76,10 @@ final class TimeoutsYaml {
         UpstreamLimit limit = List.of(UpstreamLimit.values()).stream()
                 .filter(candidate -> candidate.key().toLowerCase(Locale.ROOT).equals(wanted))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(owner + " has unknown timeouts." + key + " (expected one of "
+                .orElseThrow(() -> new RoutingConfigurationException(owner + " has unknown timeouts." + key + " (expected one of "
                         + allowed.stream().map(UpstreamLimit::key).collect(Collectors.joining(", ")) + ")"));
         if (belongsElsewhere.containsKey(limit)) {
-            throw new IllegalArgumentException(owner + " cannot set timeouts." + limit.key() + ": " + belongsElsewhere.get(limit));
+            throw new RoutingConfigurationException(owner + " cannot set timeouts." + limit.key() + ": " + belongsElsewhere.get(limit));
         }
         return limit;
     }
@@ -109,8 +109,8 @@ final class TimeoutsYaml {
         });
     }
 
-    private static IllegalArgumentException notADuration(String owner, UpstreamLimit limit, String text) {
-        return new IllegalArgumentException(owner + ": timeouts." + limit.key() + " is '" + text
+    private static RoutingConfigurationException notADuration(String owner, UpstreamLimit limit, String text) {
+        return new RoutingConfigurationException(owner + ": timeouts." + limit.key() + " is '" + text
                 + "', which is not a duration with a unit; " + HOW_TO_WRITE_ONE);
     }
 }

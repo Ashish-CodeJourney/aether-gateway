@@ -89,7 +89,7 @@ routes:
 - **Precedence.** A route's value wins over its provider's, and a provider's over the global one.
 - **Where each limit goes.** A provider sets `connect`, `response`, `firstChunk` and `streamIdle`. A route sets `request`, `response`, `firstChunk` and `streamIdle`. `request` on a provider and `connect` on a route are errors. A [tiered](#cost-aware-tiered-routing) or [A/B](#ab-traffic-split-between-routes) route has no chain of its own; set limits on the chain routes it chooses between.
 - **Values.** A number with a unit (`400ms`, `30s`, `2m`, `1h`) or an ISO-8601 duration (`PT30S`). A bare number is refused, since its unit would be a guess. A limit must be longer than zero and at most `1h`. The two-word names may also be written `first_chunk` and `stream_idle`.
-- **Validation and reload.** A block with an unknown limit, an unreadable value or one out of range stops the gateway from starting, and a reload that contains one is refused while the previous limits keep serving. `POST /admin/routes/reload` applies changed limits without a restart.
+- **Validation and reload.** A block with an unknown limit, an unreadable value or one out of range stops the gateway from starting, and a reload that contains one is refused with `400` and the reason, naming the provider or the route, while the previous limits keep serving. `POST /admin/routes/reload` applies changed limits without a restart.
 
 ### What happens at a limit
 
