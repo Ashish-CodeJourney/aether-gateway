@@ -35,3 +35,12 @@ tasks.register<JavaExec>("warmModelCache") {
     mainClass.set("com.aether.gateway.cache.ModelCacheWarmer")
     args(providers.gradleProperty("modelCacheDir").getOrElse(""))
 }
+
+// One copy of the pinned model files' checksums (embedding-model.lock at
+// the Gradle root) serves the gateway, the image build and the fetch
+// script; the gateway reads it from the classpath.
+tasks.named<ProcessResources>("processResources") {
+    from(rootProject.file("embedding-model.lock")) {
+        into("com/aether/gateway/cache")
+    }
+}

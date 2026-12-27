@@ -21,10 +21,8 @@ class EmbeddingModelManifestTest {
             assertThat(file.size()).isPositive();
             assertThat(file.source().getScheme()).isEqualTo("https");
             assertThat(file.source().getPath())
-                    .as("a commit, never a branch that can move")
-                    .containsPattern("/[0-9a-f]{40}/")
-                    .doesNotContain("/main/")
-                    .doesNotContain("/refs/heads/");
+                    .as("the revision is a commit, never a branch that can move")
+                    .matches("(/media)?/spring-projects/spring-ai/[0-9a-f]{40}/.+/" + file.name());
         });
     }
 

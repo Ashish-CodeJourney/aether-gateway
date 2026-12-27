@@ -136,11 +136,21 @@ class RetryingModelResourceTest {
     }
 
     @Test
-    void theEmbeddingGeneratorReportsTheUrlItCouldNotDownload(@TempDir Path cacheDirectory) throws IOException {
-        String url = serve(404);
+    void aBodyLongerThanExpectedIsAbandonedAndNotRetried() throws IOException {
+        String url = serve(200);
 
-        assertThatThrownBy(() -> new EmbeddingGenerator(cacheDirectory.toString(), url, url))
-                .isInstanceOf(IllegalStateException.class)
-                .hasStackTraceContaining("Could not download " + url + ": HTTP 404 (not retried)");
+        assertThatThrownBy(() -> new RetryingModelResource(url, FAST, MODEL.length - 1).getInputStream())
+                .isInstanceOf(RetryingModelResource.TooLargeException.class)
+                .hasMessageContaining(url);
+        assertThat(requests).hasValue(1);
+    }
+
+    @Test
+    void aBodyOfExactlyTheExpectedSizeIsDownloaded() throws IOException {
+        String url = serve(200);
+
+        try (InputStream stream = new RetryingModelResource(url, FAST, MODEL.length).getInputStream()) {
+            assertThat(stream.readAllBytes()).isEqualTo(MODEL);
+        }
     }
 }
