@@ -24,7 +24,7 @@ Feature: Upstream timeouts: a provider that stops answering does not hang the re
     Given the primary provider accepts requests and does not answer for 60 seconds
     When a client requests embeddings from the route "impatient-embeddings"
     Then the impatient request succeeded within 8 seconds
-    And the impatient request was served by "mock-fallback" after trying "mock-primary"
+    And the impatient embeddings request was served by "mock-fallback" after more than 1 attempt
 
   @m17 @issue-193
   Scenario: With no other provider to try, the client gets a 504 provider_timeout instead of waiting

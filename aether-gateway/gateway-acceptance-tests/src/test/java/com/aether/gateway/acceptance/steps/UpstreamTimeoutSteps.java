@@ -77,6 +77,14 @@ public class UpstreamTimeoutSteps {
                 .hasValueSatisfying(chain -> assertThat(chain.split(",")).startsWith(triedFirst).contains(servedBy));
     }
 
+    /** An embeddings response names who served it and how many calls that took, but carries no failover chain. */
+    @Then("the impatient embeddings request was served by {string} after more than {int} attempt")
+    public void theImpatientEmbeddingsRequestWasServedByAfterMoreThanAttempts(String servedBy, int attempts) {
+        assertThat(lastResponse.headers().firstValue("X-Aether-Provider")).hasValue(servedBy);
+        assertThat(lastResponse.headers().firstValue("X-Aether-Attempts"))
+                .hasValueSatisfying(count -> assertThat(Integer.parseInt(count)).isGreaterThan(attempts));
+    }
+
     @Then("the impatient stream is delivered in full")
     public void theImpatientStreamIsDeliveredInFull() {
         assertThat(lastResponse.headers().firstValue("Content-Type"))
