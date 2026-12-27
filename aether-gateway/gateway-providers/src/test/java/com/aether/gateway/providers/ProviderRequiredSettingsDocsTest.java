@@ -1,5 +1,7 @@
-package com.aether.gateway.core.domain.provider;
+package com.aether.gateway.providers;
 
+import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
+import com.aether.gateway.core.domain.provider.ProviderTypeSettings;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -14,7 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Issue #196: the "Required settings per provider type" table in the
  * providers guide is exactly what {@link BuiltInProviderTypes#settings()}
  * says, row for row, so the page cannot promise a default the loader
- * does not apply or leave out a setting it insists on.
+ * does not apply or leave out a setting it insists on. It lives next
+ * to {@link ProviderSupportMatrixTest} because this module's test task
+ * already re-runs when the guide changes.
  */
 class ProviderRequiredSettingsDocsTest {
 
