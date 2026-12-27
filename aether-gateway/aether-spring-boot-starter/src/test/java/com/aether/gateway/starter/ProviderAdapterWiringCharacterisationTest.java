@@ -78,6 +78,12 @@ class ProviderAdapterWiringCharacterisationTest {
               openai-compatible:
                 type: openai-compatible
                 baseUrl: https://8.8.8.8
+              gemini-at-its-own-endpoint:
+                type: gemini
+              anthropic-at-its-own-endpoint:
+                type: anthropic
+              openai-at-its-own-endpoint:
+                type: openai
               azure-api-key:
                 type: azure-openai
                 endpoint: https://8.8.8.8
@@ -162,6 +168,9 @@ class ProviderAdapterWiringCharacterisationTest {
                 Arguments.of("anthropic", AnthropicAdapter.class),
                 Arguments.of("openai", OpenAiCompatibleAdapter.class),
                 Arguments.of("openai-compatible", OpenAiCompatibleAdapter.class),
+                Arguments.of("gemini-at-its-own-endpoint", GeminiAdapter.class),
+                Arguments.of("anthropic-at-its-own-endpoint", AnthropicAdapter.class),
+                Arguments.of("openai-at-its-own-endpoint", OpenAiCompatibleAdapter.class),
                 Arguments.of("azure-api-key", AzureOpenAiAdapter.class),
                 Arguments.of("azure-managed-identity", AzureOpenAiAdapter.class),
                 Arguments.of("azure-client-secret", AzureOpenAiAdapter.class),
@@ -189,6 +198,19 @@ class ProviderAdapterWiringCharacterisationTest {
 
         assertThat(adapter).isExactlyInstanceOf(adapterType);
         assertThat(adapter.providerName()).isEqualTo(provider);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "gemini-at-its-own-endpoint,    https://generativelanguage.googleapis.com",
+            "anthropic-at-its-own-endpoint, https://api.anthropic.com/v1",
+            "openai-at-its-own-endpoint,    https://api.openai.com/v1",
+            "groq,                          https://api.groq.com/openai/v1"})
+    void aHostedProviderThatNamesNoBaseUrlIsBuiltForItsVendorsEndpoint(String provider, String endpoint) {
+        ProviderConfig config = new RoutingYamlParser().parse(EVERY_TYPE).providers().get(provider);
+
+        assertThat(config.baseUrl()).isEqualTo(endpoint);
+        assertThat(wiring(Map.of()).apply(config).providerName()).isEqualTo(provider);
     }
 
     @Test

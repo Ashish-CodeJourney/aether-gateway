@@ -5,6 +5,8 @@ import com.aether.gateway.core.domain.RouteCacheConfig;
 import com.aether.gateway.core.domain.canary.CanaryMode;
 import com.aether.gateway.core.domain.optimise.OptimisationSettings;
 import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
+import com.aether.gateway.core.domain.provider.ProviderTypeSettings;
 import com.aether.gateway.core.domain.experiment.AbArm;
 import com.aether.gateway.core.domain.experiment.AbPolicy;
 import com.aether.gateway.core.domain.experiment.AbStickiness;
@@ -65,8 +67,23 @@ public class RoutingYamlParser {
         return credentialsRef;
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * Issue #196: everything this parser refuses is a
+     * {@link RoutingConfigurationException}, so a reload answers 400
+     * with the reason whichever rule the file broke.
+     */
     public LoadedRoutingConfig parse(String yamlText) {
+        try {
+            return parseYaml(yamlText);
+        } catch (RoutingConfigurationException e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            throw new RoutingConfigurationException(e.getMessage(), e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private LoadedRoutingConfig parseYaml(String yamlText) {
         Yaml yaml = new Yaml();
         Map<String, Object> root = yaml.load(yamlText);
         if (root == null) {
@@ -76,9 +93,10 @@ public class RoutingYamlParser {
         Map<String, ProviderConfig> providers = new LinkedHashMap<>();
         Map<String, Object> providersRaw = (Map<String, Object>) root.getOrDefault("providers", Map.of());
         for (var entry : providersRaw.entrySet()) {
-            Map<String, Object> providerMap = (Map<String, Object>) entry.getValue();
+            Map<String, Object> providerMap = entry.getValue() == null ? Map.of() : (Map<String, Object>) entry.getValue();
             String type = (String) providerMap.getOrDefault("type", "mock");
             String credentialsRef = credentialsRef(entry.getKey(), type, providerMap);
+            requireSettingsOfType(entry.getKey(), type, providerMap);
             AzureSettings azure = AzureSettings.parse(entry.getKey(), type, providerMap);
             String apiKeyEnvVar = credentialsRef != null || (azure != AzureSettings.NONE && !azure.usesApiKey())
                     ? null
@@ -86,7 +104,7 @@ public class RoutingYamlParser {
             CloudSettings cloud = CloudProviderDefaults.cloudSettings(entry.getKey(), type, providerMap);
             String baseUrl = AzureSettings.TYPE.equals(type)
                     ? AzureSettings.baseUrl(entry.getKey(), providerMap)
-                    : (String) providerMap.getOrDefault("baseUrl", defaultBaseUrl(type, cloud.region()));
+                    : explicitBaseUrl(providerMap).orElseGet(() -> defaultBaseUrl(type, cloud.region()));
             providers.put(entry.getKey(), new ProviderConfig(entry.getKey(), baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, azure,
                     ProviderTimeouts.of(TimeoutsYaml.ofProvider(entry.getKey(), providerMap.get("timeouts")))));
         }
@@ -95,6 +113,10 @@ public class RoutingYamlParser {
         List<Map<String, Object>> routesRaw = (List<Map<String, Object>>) root.getOrDefault("routes", List.of());
         for (Map<String, Object> routeMap : routesRaw) {
             String alias = (String) routeMap.get("alias");
+            if (alias == null || alias.isBlank()) {
+                throw new RoutingConfigurationException(
+                        "Route " + (routesRaw.indexOf(routeMap) + 1) + " in routing.yaml requires 'alias', the model name clients ask for");
+            }
             String strategy = (String) routeMap.getOrDefault("strategy", "chain");
             switch (strategy) {
                 case "chain" -> routes.put(alias, parseChainRoute(alias, routeMap));
@@ -140,8 +162,8 @@ public class RoutingYamlParser {
         List<Map<String, Object>> chainRaw = (List<Map<String, Object>>) routeMap.getOrDefault("chain", List.of());
         List<ChainMember> chain = chainRaw.stream()
                 .map(m -> new ChainMember(
-                        (String) m.get("provider"),
-                        (String) m.get("model"),
+                        requiredOfChainMember(alias, chainRaw.indexOf(m) + 1, m, "provider"),
+                        requiredOfChainMember(alias, chainRaw.indexOf(m) + 1, m, "model"),
                         (Integer) m.get("weight")))
                 .toList();
         RouteCacheConfig cacheConfig = parseCacheConfig(alias, (Map<String, Object>) routeMap.get("cache"));
@@ -331,7 +353,39 @@ public class RoutingYamlParser {
     }
 
     private static String defaultBaseUrl(String type, String region) {
-        String presetBaseUrl = OpenAiCompatiblePresetDefaults.baseUrl(type);
-        return presetBaseUrl != null ? presetBaseUrl : CloudProviderDefaults.baseUrl(type, region);
+        return BuiltInProviderTypes.settingsOf(type)
+                .flatMap(ProviderTypeSettings::defaultBaseUrl)
+                .orElseGet(() -> CloudProviderDefaults.baseUrl(type, region));
+    }
+
+    private static Optional<String> explicitBaseUrl(Map<String, Object> providerMap) {
+        return Optional.ofNullable((String) providerMap.get("baseUrl")).filter(baseUrl -> !baseUrl.isBlank());
+    }
+
+    /**
+     * Issue #196: checked against the one table the providers guide is
+     * printed from. An {@code azure-openai} provider written before
+     * {@code resource} and {@code endpoint} existed may still name its
+     * address as {@code baseUrl}.
+     */
+    private static void requireSettingsOfType(String providerName, String type, Map<String, Object> providerMap) {
+        if (AzureSettings.TYPE.equals(type) && explicitBaseUrl(providerMap).isPresent()) {
+            return;
+        }
+        BuiltInProviderTypes.settingsOf(type).flatMap(settings -> settings.firstMissing(providerMap)).ifPresent(missing -> {
+            String typeName = providerMap.containsKey("type") ? "'" + type + "'" : "'" + type + "' (the default when 'type' is not set)";
+            throw new RoutingConfigurationException("Provider '" + providerName + "' of type " + typeName
+                    + " requires " + missing.names() + ": " + missing.meaning());
+        });
+    }
+
+    private static String requiredOfChainMember(String alias, int position, Map<String, Object> member, String key) {
+        Object value = member.get(key);
+        if (value == null || String.valueOf(value).isBlank()) {
+            String provider = "model".equals(key) ? " (provider '" + member.get("provider") + "')" : "";
+            throw new RoutingConfigurationException(
+                    "Route '" + alias + "' chain member " + position + provider + " requires '" + key + "'");
+        }
+        return String.valueOf(value);
     }
 }
