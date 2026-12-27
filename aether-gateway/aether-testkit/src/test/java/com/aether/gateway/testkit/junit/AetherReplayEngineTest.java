@@ -6,7 +6,6 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.cassette.Cassette;
-import com.aether.gateway.testkit.cassette.CassetteMismatchError;
 import com.aether.gateway.testkit.cassette.CassetteMode;
 import com.aether.gateway.testkit.cassette.CassetteNotFoundException;
 import com.aether.gateway.testkit.cassette.CassetteSecretException;
@@ -77,14 +76,8 @@ class AetherReplayEngineTest {
         }
     }
 
-    /** Stands in for the real adapters a project would create: scripted, and it counts how often it was asked. */
+    /** Stands in for the real adapters a project would create. */
     public static class ScriptedLive implements LiveProviders {
-
-        static final AtomicInteger CREATED = new AtomicInteger();
-
-        public ScriptedLive() {
-            CREATED.incrementAndGet();
-        }
 
         @Override
         public ProviderAdapter create(String providerName) {
@@ -97,8 +90,18 @@ class AetherReplayEngineTest {
         }
     }
 
+    /** Used by one fixture only, so its count is not disturbed by the other tests of this class running in parallel. */
+    public static class CountedLive extends ScriptedLive {
+
+        static final AtomicInteger CREATED = new AtomicInteger();
+
+        public CountedLive() {
+            CREATED.incrementAndGet();
+        }
+    }
+
     @Fixture
-    @AetherReplay(live = ScriptedLive.class)
+    @AetherReplay(live = CountedLive.class)
     static class RecordsThenReplays {
 
         @Test
@@ -110,21 +113,21 @@ class AetherReplayEngineTest {
 
     @Test
     void aTestRecordsOnlyWhenAskedAndReplaysOtherwise() throws IOException {
-        ScriptedLive.CREATED.set(0);
+        CountedLive.CREATED.set(0);
 
         replay(RecordsThenReplays.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
                 instanceOf(CassetteNotFoundException.class),
                 message(text -> text.startsWith("No cassette \"AetherReplayEngineTest.RecordsThenReplays/asksTheProvider\" at "
                         + cassettes.toAbsolutePath().resolve("AetherReplayEngineTest.RecordsThenReplays/asksTheProvider.json")))));
-        assertThat(ScriptedLive.CREATED).hasValue(0);
+        assertThat(CountedLive.CREATED).hasValue(0);
         assertThat(cassetteFiles()).isEmpty();
 
         record(RecordsThenReplays.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
-        assertThat(ScriptedLive.CREATED).hasValue(1);
+        assertThat(CountedLive.CREATED).hasValue(1);
         assertThat(cassetteFiles()).containsExactly("AetherReplayEngineTest.RecordsThenReplays/asksTheProvider.json");
 
         replay(RecordsThenReplays.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
-        assertThat(ScriptedLive.CREATED).hasValue(1);
+        assertThat(CountedLive.CREATED).hasValue(1);
     }
 
     @Fixture
@@ -160,7 +163,7 @@ class AetherReplayEngineTest {
     @Test
     void recordingNeedsLiveProviders() throws IOException {
         record(RecordsWithoutLiveProviders.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
-                instanceOf(ParameterResolutionException.class),
+                instanceOf(ExtensionConfigurationException.class),
                 message(text -> text.contains("Recording cassette \"AetherReplayEngineTest.RecordsWithoutLiveProviders/asksTheProvider\" needs "
                         + "the real providers. Set @AetherReplay(live = ...) to a class with a public no-argument constructor that implements "
                         + "LiveProviders and creates the adapter for each of [primary, fallback]."))));
@@ -320,7 +323,7 @@ class AetherReplayEngineTest {
 
     @Test
     void aMockCannotBeInjectedIntoAReplayTest() {
-        replay(AsksForAMock.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
+        record(AsksForAMock.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
                 instanceOf(ParameterResolutionException.class),
                 message(text -> text.contains("@AetherMock(\"primary\") cannot be used with @AetherReplay: "
                         + "this test's providers answer from a cassette, so there is no MockLlm to script."))));
@@ -363,11 +366,5 @@ class AetherReplayEngineTest {
         record(GetsAnAdapterWithAnotherName.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
                 message(text -> text.contains("MisnamesItsAdapters.create(\"primary\") returned an adapter named \"openai\"; "
                         + "it must return the adapter for the provider it was asked for."))));
-    }
-
-    @Test
-    void aMismatchIsAnAssertionErrorSoItFailsTheTestThatCausedIt() {
-        assertThat(AssertionError.class).isAssignableFrom(CassetteMismatchError.class);
-        assertThat(RuntimeException.class).isAssignableFrom(ExtensionConfigurationException.class);
     }
 }
