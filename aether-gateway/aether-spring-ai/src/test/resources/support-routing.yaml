@@ -1,0 +1,12 @@
+providers:
+  primary:
+    type: scripted
+  fallback:
+    type: scripted
+routes:
+  - alias: support
+    chain:
+      - provider: primary
+        model: support-large
+      - provider: fallback
+        model: support-small
