@@ -45,7 +45,7 @@ public record AetherProperties(
      * {@code allowedProviderHosts} lists the host names, IP
      * addresses and CIDR ranges a provider base URL may use even though
      * they are private (a local Ollama or vLLM); empty allows none.
-     * Issue #197: {@code allowedRoutingPlaceholders}, when not empty,
+     * {@code allowedRoutingPlaceholders}, when not empty,
      * lists the only variables a placeholder in the routing file may use.
      */
     public record Security(@DefaultValue java.util.List<String> allowedProviderHosts,

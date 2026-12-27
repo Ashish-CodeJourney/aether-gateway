@@ -77,7 +77,7 @@ public class RoutingYamlParser {
     }
 
     /**
-     * Issue #197: {@code placeholders} decides whether {@code ${NAME}} in
+     * {@code placeholders} decides whether {@code ${NAME}} in
      * a text setting is resolved (the routing file the gateway is
      * configured with) or refused (everything else).
      */

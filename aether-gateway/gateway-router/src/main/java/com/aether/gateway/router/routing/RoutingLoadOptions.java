@@ -71,7 +71,7 @@ public final class RoutingLoadOptions {
     }
 
     /**
-     * Issue #197, ADR-039: resolves {@code ${NAME}} and
+     * Resolves {@code ${NAME}} and
      * {@code ${NAME:default}} in the text settings of the routing file
      * with {@code lookup} (empty for a variable that is not set). Without
      * this a placeholder in the file is a configuration error. Whatever
@@ -84,7 +84,7 @@ public final class RoutingLoadOptions {
     }
 
     /**
-     * Issue #197: when {@code names} is not empty, the only variables a
+     * When {@code names} is not empty, the only variables a
      * placeholder in the routing file may use
      * ({@code aether.security.allowed-routing-placeholders}).
      */
