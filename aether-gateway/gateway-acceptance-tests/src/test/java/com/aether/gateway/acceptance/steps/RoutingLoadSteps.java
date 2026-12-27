@@ -233,6 +233,6 @@ public class RoutingLoadSteps {
         if (originalRoutingYaml == null) {
             originalRoutingYaml = current;
         }
-        Files.writeString(path, current.replaceFirst(anchor, replacement));
+        Files.writeString(path, current.replaceFirst(anchor, java.util.regex.Matcher.quoteReplacement(replacement)));
     }
 }
