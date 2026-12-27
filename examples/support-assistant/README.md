@@ -157,7 +157,7 @@ This sample was written from the public guides alone, to find what a new user tr
 
 | Issue | Workaround in the sample |
 |---|---|
-| [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` fails with a `NullPointerException` at startup | every provider in `routing-providers.yaml` has a `baseUrl` |
+| [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` failed with a `NullPointerException` at startup | fixed in the release after 1.6.0: `anthropic` and `openai` default to their vendor's endpoint, and a type that needs a `baseUrl` says so by name. The providers in `routing-providers.yaml` keep theirs |
 | [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` takes no `${...}` placeholders | one routing file per profile, one route per starting provider |
 | [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable is silent at startup and ends the chain with a 401 | documented above |
 | [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that does not resolve stops the application from starting | `ProvidersProfileTest` skips itself without DNS |

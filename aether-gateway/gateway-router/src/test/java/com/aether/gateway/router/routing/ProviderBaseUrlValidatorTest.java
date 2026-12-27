@@ -265,4 +265,13 @@ class ProviderBaseUrlValidatorTest {
             throw new IllegalArgumentException(address, e);
         }
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.NullAndEmptySource
+    @org.junit.jupiter.params.provider.ValueSource(strings = "  ")
+    void aProviderWithNoBaseUrlAtAllIsRefusedWithAMessageNotANullPointerException(String baseUrl) {
+        assertThatThrownBy(() -> new ProviderBaseUrlValidator().validate("nameless", baseUrl))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("Provider 'nameless' has no base URL");
+    }
 }

@@ -15,7 +15,7 @@ final class CloudProviderDefaults {
     static CloudSettings cloudSettings(String providerName, String type, Map<String, Object> providerMap) {
         return switch (type) {
             case "bedrock", "bedrock-converse" -> new CloudSettings(
-                    required(providerName, providerMap, "region"),
+                    (String) providerMap.get("region"),
                     null,
                     (String) providerMap.getOrDefault("awsAccessKeyIdEnvVar", "AWS_ACCESS_KEY_ID"),
                     (String) providerMap.getOrDefault("awsSecretAccessKeyEnvVar", "AWS_SECRET_ACCESS_KEY"),
@@ -26,8 +26,8 @@ final class CloudProviderDefaults {
                     (String) providerMap.get("batchStorageUri"),
                     (String) providerMap.get("batchRoleArn"));
             case "vertex" -> new CloudSettings(
-                    required(providerName, providerMap, "region"),
-                    required(providerName, providerMap, "project"),
+                    (String) providerMap.get("region"),
+                    (String) providerMap.get("project"),
                     null,
                     null,
                     null,
@@ -65,13 +65,5 @@ final class CloudProviderDefaults {
                     + "'; expected one of " + CREDENTIAL_MODES);
         }
         return (String) mode;
-    }
-
-    private static String required(String providerName, Map<String, Object> providerMap, String key) {
-        Object value = providerMap.get(key);
-        if (!(value instanceof String text) || text.isBlank()) {
-            throw new IllegalArgumentException("Provider '" + providerName + "' of this type requires '" + key + "'");
-        }
-        return text;
     }
 }

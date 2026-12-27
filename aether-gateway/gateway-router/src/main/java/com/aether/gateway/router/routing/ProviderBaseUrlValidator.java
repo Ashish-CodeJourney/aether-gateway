@@ -65,6 +65,9 @@ public class ProviderBaseUrlValidator {
     }
 
     public void validate(String providerName, String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new SsrfProtectionException("Provider '" + providerName + "' has no base URL");
+        }
         String host;
         try {
             host = URI.create(baseUrl).getHost();

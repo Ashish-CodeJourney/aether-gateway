@@ -121,20 +121,25 @@ The starter keeps the ciphertext in memory by default; define your own `Provider
 
 The starter builds the same adapters as the gateway for every provider `type` in `routing.yaml`:
 
-| `type` | Adapter | Credentials |
-| --- | --- | --- |
-| `openai`, `openai-compatible`, `groq` | OpenAI-compatible Chat Completions | `apiKeyEnvVar` |
-| `anthropic` | Anthropic Messages | `apiKeyEnvVar` |
-| `gemini` | Gemini API | `apiKeyEnvVar` |
-| `ollama` | Ollama | `apiKeyEnvVar` (optional) |
-| `bedrock` | Claude on Bedrock (InvokeModel) | `credentials: static` (the `aws*EnvVar` settings) or `credentials: default` (AWS default chain) |
-| `bedrock-converse` | Any Bedrock model through the Converse API | `credentials: static` or `credentials: default` |
-| `vertex` | Vertex AI; `publisher: anthropic` (default) for Claude, `publisher: google` for Gemini | `credentials: static` (`serviceAccountEnvVar`) or `credentials: default` (Google Application Default Credentials) |
-| `echo` | in-process echo, for tests | none |
+| `type` | Adapter | `baseUrl` | Credentials |
+| --- | --- | --- | --- |
+| `openai` | OpenAI-compatible Chat Completions | optional; `https://api.openai.com/v1` | `apiKeyEnvVar` |
+| `openai-compatible` | The same adapter, for a server you name | **required** | `apiKeyEnvVar` (optional) |
+| `groq` | The same adapter with Groq's limits | optional; `https://api.groq.com/openai/v1` | `apiKeyEnvVar` (default `GROQ_API_KEY`) |
+| `anthropic` | Anthropic Messages | optional; `https://api.anthropic.com/v1` | `apiKeyEnvVar` |
+| `gemini` | Gemini API | optional; `https://generativelanguage.googleapis.com` | `apiKeyEnvVar` |
+| `ollama` | Ollama | **required**, for example `http://localhost:11434` | `apiKeyEnvVar` (optional) |
+| `bedrock` | Claude on Bedrock (InvokeModel) | optional; from `region` (required) | `credentials: static` (the `aws*EnvVar` settings) or `credentials: default` (AWS default chain) |
+| `bedrock-converse` | Any Bedrock model through the Converse API | optional; from `region` (required) | `credentials: static` or `credentials: default` |
+| `vertex` | Vertex AI; `publisher: anthropic` (default) for Claude, `publisher: google` for Gemini | optional; from `region` (required, as is `project`) | `credentials: static` (`serviceAccountEnvVar`) or `credentials: default` (Google Application Default Credentials) |
+| `echo` | in-process echo, for tests | not used | none |
+| `mock` (or no `type`) | client for the repository's `mock-provider` test server | **required** | none |
 
 The OpenAI-compatible presets (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `cohere`) and `azure-openai` are built the same way; see [Providers](/docs/guides/providers/). The gateway and the starter share one built-in factory for all of them, so a type means the same thing in both.
 
-A provider with no `type` is a `mock` provider, a client for the repository's `mock-provider` test server that needs that server's `baseUrl`; for a stand-in that needs no server use `echo`. A `type` that neither the built-in factory nor one of your own factories recognises is a configuration error: the application fails to start (and `RoutingPolicyRepository.reload()` throws, leaving the previous routing in place), and the error lists the built-in types. Earlier versions built such a provider as the mock adapter, so a typo like `antropic` only showed up as failing requests. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
+A provider that leaves out a setting its type requires is a configuration error: the application fails to start with a message naming the provider, its type and the setting, for example `Provider 'local' of type 'ollama' requires 'baseUrl'`. That includes a provider with no `type`, which is a `mock` provider and needs the `mock-provider` server's `baseUrl`; for a stand-in that needs no server use `echo`. The full table, presets included, is [Required settings per provider type](/docs/guides/providers/#required-settings-per-provider-type).
+
+A `type` that neither the built-in factory nor one of your own factories recognises is a configuration error: the application fails to start (and `RoutingPolicyRepository.reload()` throws, leaving the previous routing in place), and the error lists the built-in types. Earlier versions built such a provider as the mock adapter, so a typo like `antropic` only showed up as failing requests. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
 
 ### Custom provider types
 
