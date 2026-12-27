@@ -5,6 +5,7 @@ import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAeth
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
@@ -14,6 +15,8 @@ import com.aether.gateway.testkit.junit.AetherMock;
 import com.aether.gateway.testkit.junit.AetherTest;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 @AetherTest(maxRetriesPerProvider = 1)
@@ -80,6 +83,40 @@ class SupportAssistantStreamingTest {
 
         assertThat(pieces).containsExactly("one ", "two ");
         assertThat(fallback.callCount()).isZero();
+    }
+
+    @Test
+    void stopsReadingTheStreamWhenTheListenerFails() {
+        primary.alwaysReplies(Reply.text("one two three four").streamedAs(Streaming.byWord()));
+
+        assertThatThrownBy(() -> assistant().stream("Count to four", piece -> {
+            pieces.add(piece);
+            if (pieces.size() == 2) {
+                throw new IllegalStateException("the customer closed the page");
+            }
+        })).isInstanceOf(IllegalStateException.class).hasMessage("the customer closed the page");
+
+        assertThat(pieces).containsExactly("one ", "two ");
+    }
+
+    @Test
+    void givesUpOnAStreamThatGoesSilent() {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        ChatStreamUseCase silent = request -> subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+            @Override
+            public void request(long n) {
+            }
+
+            @Override
+            public void cancel() {
+                cancelled.set(true);
+            }
+        });
+
+        assertThatThrownBy(() -> Assistants.assistantOn(gateway, silent).stream("Hello?", pieces::add))
+                .isInstanceOf(AssistantUnavailableException.class)
+                .hasMessageContaining("no reply");
+        assertThat(cancelled).isTrue();
     }
 
     private SupportAssistant assistant() {
