@@ -21,10 +21,11 @@ class UpstreamTimeoutsTest {
         UpstreamTimeouts defaults = UpstreamTimeouts.DEFAULTS;
 
         assertThat(defaults.connect()).isEqualTo(Duration.ofSeconds(5));
-        assertThat(defaults.response()).isEqualTo(Duration.ofMinutes(2));
-        assertThat(defaults.firstChunk()).isEqualTo(Duration.ofMinutes(2));
-        assertThat(defaults.streamIdle()).isEqualTo(Duration.ofMinutes(1));
-        assertThat(defaults.request()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(defaults.response()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(defaults.firstChunk()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(defaults.streamIdle()).isEqualTo(Duration.ofMinutes(2));
+        assertThat(defaults.request()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(defaults.batchTransfer()).isEqualTo(Duration.ofMinutes(30));
     }
 
     @Test
@@ -34,7 +35,7 @@ class UpstreamTimeoutsTest {
                 UpstreamLimit.STREAM_IDLE, Duration.ofSeconds(15))));
 
         assertThat(resolved).isEqualTo(new UpstreamTimeouts(
-                Duration.ofSeconds(5), Duration.ofSeconds(20), Duration.ofMinutes(2), Duration.ofSeconds(15), Duration.ofMinutes(5)));
+                Duration.ofSeconds(5), Duration.ofSeconds(20), Duration.ofMinutes(5), Duration.ofSeconds(15), Duration.ofMinutes(10)));
     }
 
     @Test
@@ -63,7 +64,7 @@ class UpstreamTimeoutsTest {
         UpstreamTimeouts widened = UpstreamTimeouts.DEFAULTS.atLeast(longestAnyRouteAsksFor);
 
         assertThat(widened.response()).isEqualTo(Duration.ofMinutes(10));
-        assertThat(widened.streamIdle()).isEqualTo(Duration.ofMinutes(1));
+        assertThat(widened.streamIdle()).isEqualTo(Duration.ofMinutes(2));
         assertThat(widened.connect()).isEqualTo(Duration.ofSeconds(5));
     }
 
@@ -120,6 +121,16 @@ class UpstreamTimeoutsTest {
     }
 
     @Test
+    void aBatchTransferHasALimitOfItsOwnThatAnOverrideCanReplace() {
+        UpstreamTimeouts limits = defaultsWith(UpstreamLimit.BATCH_TRANSFER, Duration.ofMinutes(45));
+
+        assertThat(limits.batchTransfer()).isEqualTo(Duration.ofMinutes(45));
+        assertThat(limits.response()).isEqualTo(UpstreamTimeouts.DEFAULTS.response());
+        assertThat(new UpstreamTimeouts(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+                Duration.ofSeconds(1)).batchTransfer()).isEqualTo(UpstreamTimeouts.DEFAULTS.batchTransfer());
+    }
+
+    @Test
     void readsEachLimitByName() {
         UpstreamTimeouts defaults = UpstreamTimeouts.DEFAULTS;
 
@@ -128,6 +139,7 @@ class UpstreamTimeoutsTest {
         assertThat(defaults.get(UpstreamLimit.FIRST_CHUNK)).isEqualTo(defaults.firstChunk());
         assertThat(defaults.get(UpstreamLimit.STREAM_IDLE)).isEqualTo(defaults.streamIdle());
         assertThat(defaults.get(UpstreamLimit.REQUEST)).isEqualTo(defaults.request());
+        assertThat(defaults.get(UpstreamLimit.BATCH_TRANSFER)).isEqualTo(defaults.batchTransfer());
     }
 
     @Test
@@ -137,6 +149,7 @@ class UpstreamTimeoutsTest {
         assertThat(UpstreamLimit.FIRST_CHUNK.key()).isEqualTo("firstChunk");
         assertThat(UpstreamLimit.STREAM_IDLE.key()).isEqualTo("streamIdle");
         assertThat(UpstreamLimit.REQUEST.key()).isEqualTo("request");
+        assertThat(UpstreamLimit.BATCH_TRANSFER.key()).isEqualTo("batchTransfer");
     }
 
     @Test
