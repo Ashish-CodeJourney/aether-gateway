@@ -1,6 +1,6 @@
-# CI only (the compose smoke test, via COMPOSE_FILE): keeps the gateway's
-# model download in a directory of the runner, which actions/cache saves,
-# instead of the named volume.
+# CI only (the compose smoke test, via COMPOSE_FILE): the gateway's model
+# directory is one on the runner, seeded from the CI model cache, instead
+# of the named volume.
 services:
   gateway:
     environment:

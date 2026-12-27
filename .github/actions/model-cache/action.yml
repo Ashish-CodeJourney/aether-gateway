@@ -20,13 +20,26 @@ inputs:
       Needs Java and Gradle already set up. Empty skips it.
     required: false
     default: ""
+  restore-only:
+    description: Restore an entry another job fills, and never save one.
+    required: false
+    default: "false"
 
 runs:
   using: composite
   steps:
-    - name: Restore the embedding model
+    - name: Restore the embedding model, saving it after the job
       id: cache
+      if: inputs.restore-only != 'true'
       uses: actions/cache@v4
+      with:
+        path: ${{ inputs.path }}
+        key: models-v1-${{ inputs.name }}-${{ runner.os }}-${{ hashFiles('aether-gateway/gradle/libs.versions.toml', 'aether-gateway/gateway-cache/src/main/java/com/aether/gateway/cache/EmbeddingGenerator.java', 'aether-gateway/gateway-bench/src/integrationTest/java/com/aether/gateway/bench/EmbeddingModelComparisonExperimentTest.java') }}
+        restore-keys: models-v1-${{ inputs.name }}-${{ runner.os }}-
+
+    - name: Restore the embedding model
+      if: inputs.restore-only == 'true'
+      uses: actions/cache/restore@v4
       with:
         path: ${{ inputs.path }}
         key: models-v1-${{ inputs.name }}-${{ runner.os }}-${{ hashFiles('aether-gateway/gradle/libs.versions.toml', 'aether-gateway/gateway-cache/src/main/java/com/aether/gateway/cache/EmbeddingGenerator.java', 'aether-gateway/gateway-bench/src/integrationTest/java/com/aether/gateway/bench/EmbeddingModelComparisonExperimentTest.java') }}
