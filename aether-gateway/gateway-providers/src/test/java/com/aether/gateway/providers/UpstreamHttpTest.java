@@ -10,6 +10,7 @@ import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
 import org.junit.jupiter.api.Test;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.Disposable;
+import reactor.core.publisher.Hooks;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -48,6 +49,14 @@ class UpstreamHttpTest {
 
     private static ChatCompletionRequest request(boolean stream) {
         return new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), stream);
+    }
+
+    private static void awaitConnections(StallingProvider provider, int connections) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (provider.connectionsAccepted() < connections && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        Thread.sleep(100);
     }
 
     private static void awaitClosedByTheCaller(StallingProvider provider, int connections) throws InterruptedException {
@@ -136,6 +145,49 @@ class UpstreamHttpTest {
 
             assertThat(chunks).hasSize(1);
             awaitClosedByTheCaller(stalled, 1);
+        }
+    }
+
+    /**
+     * Cancelling a call makes the HTTP client fail it with "request
+     * cancelled". Nobody is left to hear that failure, and Reactor logs a
+     * failure nobody hears as an error with a stack trace: one per
+     * timed-out stream and per client that went away, were it passed on.
+     */
+    @Test
+    void aStreamCutBeforeItsResponseStartedLeavesNoFailureBehindForReactorToLog() throws InterruptedException {
+        List<Throwable> dropped = new CopyOnWriteArrayList<>();
+        Hooks.onErrorDropped(dropped::add);
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            org.assertj.core.api.Assertions.catchThrowable(() -> JdkFlowAdapter
+                    .flowPublisherToFlux(adapter(silent, with(UpstreamLimit.FIRST_CHUNK, Duration.ofMillis(200))).invokeStreaming(request(true)))
+                    .blockLast(Duration.ofSeconds(10)));
+            awaitClosedByTheCaller(silent, 1);
+            Thread.sleep(300);
+
+            assertThat(dropped).isEmpty();
+        } finally {
+            Hooks.resetOnErrorDropped();
+        }
+    }
+
+    @Test
+    void aStreamTheSubscriberCancelsBeforeItsResponseStartedClosesItsConnectionAndLeavesNoFailureBehind() throws InterruptedException {
+        List<Throwable> dropped = new CopyOnWriteArrayList<>();
+        Hooks.onErrorDropped(dropped::add);
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            Disposable subscription = JdkFlowAdapter
+                    .flowPublisherToFlux(adapter(silent, UpstreamTimeouts.DEFAULTS).invokeStreaming(request(true)))
+                    .subscribe(ignored -> { }, ignored -> { });
+            awaitConnections(silent, 1);
+
+            subscription.dispose();
+
+            awaitClosedByTheCaller(silent, 1);
+            Thread.sleep(300);
+            assertThat(dropped).isEmpty();
+        } finally {
+            Hooks.resetOnErrorDropped();
         }
     }
 
