@@ -188,6 +188,9 @@ public final class GoogleApplicationDefaultCredentials implements AccessTokens {
                     .body(JsonNode.class);
             return Optional.of(OAuthTokens.fromOAuthResponse(response, now));
         } catch (RestClientException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw e;
+            }
             return Optional.empty();
         }
     }

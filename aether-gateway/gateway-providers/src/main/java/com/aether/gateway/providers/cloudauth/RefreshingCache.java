@@ -66,7 +66,7 @@ public final class RefreshingCache<T> implements Supplier<T> {
             if (current != null && clock.instant().isBefore(minus(current.expiresAt(), STALE))) {
                 return current.value();
             }
-            Expiring<T> fresh = fetch.get();
+            Expiring<T> fresh = fetchUnlessInterrupted();
             cached.set(fresh);
             return fresh.value();
         } finally {
@@ -74,9 +74,34 @@ public final class RefreshingCache<T> implements Supplier<T> {
         }
     }
 
+    /**
+     * What a fetch came back with once its thread has been interrupted
+     * says nothing about the source: the interrupt closes the connection,
+     * which a source may read as "nothing there". It is never stored, and
+     * the call ends as cancelled with the thread still interrupted.
+     */
+    private Expiring<T> fetchUnlessInterrupted() {
+        Expiring<T> fresh;
+        try {
+            fresh = fetch.get();
+        } catch (RuntimeException failure) {
+            throw Thread.currentThread().isInterrupted() ? interruptedWhileFetching(failure) : failure;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            throw interruptedWhileFetching(null);
+        }
+        return fresh;
+    }
+
+    private static CancellationException interruptedWhileFetching(RuntimeException failure) {
+        var cancelled = new CancellationException("interrupted while credentials were being fetched");
+        cancelled.initCause(failure);
+        return cancelled;
+    }
+
     private void refreshQuietly() {
         try {
-            cached.set(fetch.get());
+            cached.set(fetchUnlessInterrupted());
         } catch (RuntimeException keepCurrentValue) {
         } finally {
             refreshing.set(false);
