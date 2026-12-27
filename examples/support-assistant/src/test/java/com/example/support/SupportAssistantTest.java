@@ -146,8 +146,8 @@ class SupportAssistantTest {
 
     /**
      * Each timeout takes four seconds of the virtual clock and none of the
-     * real one. Two attempts fit in the router's ten second budget for the
-     * whole chain, so the fallback is still tried.
+     * real one. The primary is tried twice, far inside the gateway's
+     * limits on one attempt and on the whole request, then the fallback.
      */
     @Test
     @Timeout(value = 2, unit = TimeUnit.SECONDS)

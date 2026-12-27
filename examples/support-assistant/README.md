@@ -146,7 +146,7 @@ Two things in them are worth copying:
 - **`Assistants.assistantOn(gateway)`**: the assistant depends on the `ChatCompletionUseCase` and `ChatStreamUseCase` ports, and `AetherTestGateway` implements both, so a plain unit test hands it the test gateway and gets the real failover, retries, circuit breakers and timeout budget.
 - **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The starter's circuit breakers live as long as the context, so `SupportApiTest` starts a fresh one for every test (`@DirtiesContext`).
 
-The timeout test uses a four second timeout on purpose. The router's budget for the whole chain is ten seconds, so two attempts on the primary leave time for the fallback; a single thirty second timeout would use the budget up and the fallback would never be tried.
+The timeout test scripts a four second timeout. The primary is tried twice, so the virtual clock moves on eight seconds before the fallback answers, and the test itself takes milliseconds. The gateway's own [limits](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts) (two minutes for one attempt, five for the whole request) are far from being reached.
 
 ## Rough edges
 
@@ -160,13 +160,13 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable is silent at startup and ends the chain with a 401 | documented above |
 | [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that does not resolve stops the application from starting | `ProvidersProfileTest` skips itself without DNS |
 | [#200](https://github.com/Ashish-CodeJourney/aether-gateway/issues/200) The cost of a call needs the upstream model, an undocumented observer and a hand-written price list | `AttemptLog`, `Turn`, `cost-model.yaml` |
-| [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | tests written around the ten second budget; `@DirtiesContext` |
+| [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | `@DirtiesContext`. The timeout limits are settings now (`aether.routing.timeouts.*` and `timeouts:` in `routing.yaml`); retries and the circuit breaker are still fixed |
 | [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
 | [#204](https://github.com/Ashish-CodeJourney/aether-gateway/issues/204) The starter brings the SQLite JDBC driver (12 MB of the 39 MB boot jar) | none |
 | [#205](https://github.com/Ashish-CodeJourney/aether-gateway/issues/205) Internal ids in messages and Javadoc | none |
 
-Known gaps in the gateway itself that the sample inherits: provider calls have no timeouts of their own ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)), so `support.assistant.stream-timeout` bounds a streamed reply in the application, and a non-streamed call to a provider that never answers is not bounded at all.
+The gateway bounds every provider call itself ([timeouts](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts): two minutes for an answer or a stream's first piece, one minute of silence in a stream, five minutes for a request, all configurable). `support.assistant.stream-timeout` is the application's own limit on a whole streamed reply, which the gateway does not have.
 
 ## What it is not
 
