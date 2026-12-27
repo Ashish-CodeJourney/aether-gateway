@@ -3,7 +3,7 @@ package com.aether.gateway.bench;
 import com.aether.gateway.cache.EmbeddingGenerator;
 import com.aether.gateway.cache.RetryingModelResource;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.transformers.TransformersEmbeddingModel;
+import org.springframework.ai.transformers.ResourceCacheService;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -50,18 +50,13 @@ class EmbeddingModelComparisonExperimentTest {
 
         Path mpnetCacheDir = Path.of(System.getProperty("java.io.tmpdir"), "aether-onnx-cache-test-mpnet");
         Files.createDirectories(mpnetCacheDir);
-        TransformersEmbeddingModel mpnetModel = new TransformersEmbeddingModel();
-        mpnetModel.setResourceCacheDirectory(mpnetCacheDir.toString());
-        mpnetModel.setTokenizerResource(new RetryingModelResource(
-                "https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/tokenizer.json"));
-        mpnetModel.setModelResource(new RetryingModelResource(
-                "https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/onnx/model.onnx"));
-        try {
-            mpnetModel.afterPropertiesSet();
-        } catch (Exception e) {
-            throw new IllegalStateException("Failed to initialize the comparison embedding model", e);
-        }
-        mpnetModel.embed("warm up");
+        ResourceCacheService mpnetFiles = new ResourceCacheService(mpnetCacheDir.toString());
+        EmbeddingGenerator mpnetModel = new EmbeddingGenerator(
+                mpnetFiles.getCachedResource(new RetryingModelResource(
+                        "https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/onnx/model.onnx")).getContentAsByteArray(),
+                mpnetFiles.getCachedResource(new RetryingModelResource(
+                        "https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/tokenizer.json")).getContentAsByteArray());
+        mpnetModel.warmUp();
 
         Result miniLmResult = measure(nearDuplicatePairs, adversarialPairs, miniLm::embed);
         Result mpnetResult = measure(nearDuplicatePairs, adversarialPairs, mpnetModel::embed);
