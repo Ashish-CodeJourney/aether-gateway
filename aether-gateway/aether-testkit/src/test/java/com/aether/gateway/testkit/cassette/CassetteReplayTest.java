@@ -14,7 +14,9 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.StreamResult;
 import com.aether.gateway.testkit.VirtualClock;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -433,6 +435,35 @@ class CassetteReplayTest {
                         No cassette "RefundTest/answers" at RefundTest/answers (in memory).
                         Replay never calls a provider, so there is nothing to answer with. \
                         Record the cassette by running this test once with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.""");
+    }
+
+    @Test
+    void replayDoesNotDependOnTheWorkingDirectoryBecauseACassetteIsAlsoFoundOnTheClasspath(@TempDir Path notTheModule) {
+        Path directory = notTheModule.resolve("src/test/resources/aether-cassettes");
+        CassetteStore store = CassetteStore.directory(directory);
+
+        CassetteSession session = CassetteSession.builder().store(store).name(Recorded.SAMPLE).open();
+
+        assertThat(session.interactions()).hasSize(4);
+        assertThat(session.chat("primary", Recorded.ask("Cancel order 42"), neverLive())).isInstanceOf(ProviderResponse.ProviderError.class);
+        assertThatThrownBy(() -> CassetteSession.builder().store(store).name("sample/never-recorded").open())
+                .isInstanceOf(CassetteNotFoundException.class)
+                .hasMessage("No cassette \"sample/never-recorded\" at " + directory.toAbsolutePath().resolve("sample/never-recorded.json")
+                        + " or on the classpath as aether-cassettes/sample/never-recorded.json.\n"
+                        + "Replay never calls a provider, so there is nothing to answer with. "
+                        + "Record the cassette by running this test once with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.");
+    }
+
+    @Test
+    void recordMissingReplaysACassetteThatIsOnlyOnTheClasspath(@TempDir Path notTheModule) {
+        CassetteSession session = CassetteSession.builder()
+                .store(CassetteStore.directory(notTheModule.resolve("src/test/resources/aether-cassettes")))
+                .name(Recorded.SAMPLE)
+                .mode(CassetteMode.RECORD_MISSING)
+                .open();
+
+        assertThat(session.recording()).isFalse();
+        assertThat(notTheModule).isEmptyDirectory();
     }
 
     @Test

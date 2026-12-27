@@ -53,6 +53,52 @@ class CassetteStoreTest {
     }
 
     @Test
+    void aCassetteMissingFromAResourcesDirectoryIsReadFromTheClasspath() {
+        Path whereTheWorkingDirectoryIsNotTheModule = root.resolve("src/test/resources/aether-cassettes");
+        CassetteStore store = CassetteStore.directory(whereTheWorkingDirectoryIsNotTheModule);
+
+        assertThat(store.read(Recorded.SAMPLE)).contains(Recorded.resource(Recorded.SAMPLE));
+        assertThat(store.locate(Recorded.SAMPLE)).isEqualTo("classpath:aether-cassettes/sample/order-lookup.json");
+        assertThat(store.read("sample/no-such-cassette")).isEmpty();
+        assertThat(store.locate("sample/no-such-cassette"))
+                .isEqualTo(whereTheWorkingDirectoryIsNotTheModule.toAbsolutePath().resolve("sample/no-such-cassette.json").toString());
+        assertThat(store.searched("sample/no-such-cassette"))
+                .isEqualTo(whereTheWorkingDirectoryIsNotTheModule.toAbsolutePath().resolve("sample/no-such-cassette.json")
+                        + " or on the classpath as aether-cassettes/sample/no-such-cassette.json");
+    }
+
+    @Test
+    void theClasspathCounterpartIsTheDirectoryBelowResources() {
+        assertThat(CassetteStore.directory(root.resolve("src/test/resources/aether-cassettes/sample")).read("order-lookup"))
+                .contains(Recorded.resource(Recorded.SAMPLE));
+        assertThat(CassetteStore.directory(root.resolve("src/integrationTest/resources")).read("aether-cassettes/sample/order-lookup"))
+                .contains(Recorded.resource(Recorded.SAMPLE));
+    }
+
+    @Test
+    void aDirectoryThatIsNotUnderResourcesHasNoClasspathCounterpart() {
+        CassetteStore store = CassetteStore.directory(root.resolve("aether-cassettes"));
+
+        assertThat(store.read(Recorded.SAMPLE)).isEmpty();
+        assertThat(store.searched(Recorded.SAMPLE)).isEqualTo(store.locate(Recorded.SAMPLE))
+                .isEqualTo(root.toAbsolutePath().resolve("aether-cassettes/sample/order-lookup.json").toString());
+        assertThat(CassetteStore.inMemory().searched("a/b")).isEqualTo("a/b (in memory)");
+    }
+
+    @Test
+    void theFileInTheDirectoryWinsOverTheClasspathAndWritingAlwaysGoesToTheDirectory() throws IOException {
+        Path directory = root.resolve("src/test/resources/aether-cassettes");
+        CassetteStore store = CassetteStore.directory(directory);
+
+        store.write(Recorded.SAMPLE, "recorded again");
+
+        assertThat(directory.resolve("sample/order-lookup.json")).hasContent("recorded again");
+        assertThat(store.read(Recorded.SAMPLE)).contains("recorded again");
+        assertThat(store.locate(Recorded.SAMPLE)).isEqualTo(directory.toAbsolutePath().resolve("sample/order-lookup.json").toString());
+        assertThat(filesUnder(root)).containsExactly("src/test/resources/aether-cassettes/sample/order-lookup.json");
+    }
+
+    @Test
     void writingReplacesTheCassetteAndLeavesNoTemporaryFileBehind() throws IOException {
         CassetteStore store = CassetteStore.directory(root);
 

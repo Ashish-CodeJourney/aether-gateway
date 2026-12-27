@@ -2,6 +2,7 @@ package com.aether.gateway.testkit.junit;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
@@ -17,16 +18,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.platform.engine.reporting.ReportEntry;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.junit.platform.testkit.engine.EngineTestKit;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -341,6 +349,218 @@ class AetherReplayEngineTest {
         assertThat(cassetteFiles()).containsExactly("refunds/inheritsTheSettings.json", "refunds/usesTheClassDirectory.json", "shared/happy-path.json");
         assertThat(Files.readString(cassettes.resolve("refunds/usesTheClassDirectory.json")))
                 .contains("\"provider\": \"openai\"").contains("\"id\": \"[REDACTED]\"");
+    }
+
+    @Fixture
+    @AetherReplay(cassette = "sample")
+    static class ReplaysACheckedInCassette {
+
+        @Test
+        @AetherReplay(cassette = "sample/order-lookup")
+        void replaysFromTheClasspath(AetherTestGateway gateway) {
+            assertThat(gateway.chat("gpt-4o", "Cancel order 42").text()).isEqualTo("Order 42 is cancelled.");
+        }
+
+        @Test
+        void hasNoCassetteAnywhere(AetherTestGateway gateway) {
+        }
+    }
+
+    @Test
+    void replayFindsACassetteOnTheClasspathWhenTheWorkingDirectoryIsNotTheModules() {
+        Path directory = cassettes.resolve("not-the-module/src/test/resources/aether-cassettes");
+
+        EngineExecutionResults results = run(ReplaysACheckedInCassette.class, Map.of("aether.testkit.cassettes.dir", directory.toString()));
+
+        results.testEvents().assertStatistics(stats -> stats.succeeded(1).failed(1));
+        results.testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
+                instanceOf(CassetteNotFoundException.class),
+                message(text -> text.startsWith("No cassette \"sample/hasNoCassetteAnywhere\" at "
+                        + directory.toAbsolutePath().resolve("sample/hasNoCassetteAnywhere.json")
+                        + " or on the classpath as aether-cassettes/sample/hasNoCassetteAnywhere.json.\n"))));
+    }
+
+    @Test
+    void aRecordingRunReportsTheAbsolutePathItWroteEachCassetteTo() {
+        EngineExecutionResults results = record(RecordsThenReplays.class);
+
+        assertThat(results.testEvents().reportingEntryPublished().stream()
+                .map(event -> event.getRequiredPayload(ReportEntry.class).getKeyValuePairs()))
+                .containsExactly(Map.of("aether-testkit", "Recorded cassette \"AetherReplayEngineTest.RecordsThenReplays/asksTheProvider\" to "
+                        + cassettes.toAbsolutePath().resolve("AetherReplayEngineTest.RecordsThenReplays/asksTheProvider.json")));
+        assertThat(replay(RecordsThenReplays.class).testEvents().reportingEntryPublished().count()).isZero();
+    }
+
+    @Fixture
+    @AetherReplay(live = ScriptedLive.class)
+    static class OverloadsATestMethod {
+
+        @Test
+        void asks(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "one");
+        }
+
+        @Test
+        void asks(AetherTestGateway gateway, CassetteSession session) {
+            gateway.chat("gpt-4o", "two");
+        }
+
+        @Test
+        void asksSomethingElse(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "three");
+        }
+    }
+
+    @Test
+    void overloadedTestMethodsDoNotSilentlyShareACassette() throws IOException {
+        EngineExecutionResults results = record(OverloadsATestMethod.class);
+
+        results.testEvents().assertStatistics(stats -> stats.succeeded(1).failed(2));
+        results.testEvents().assertThatEvents().haveExactly(2, finishedWithFailure(
+                instanceOf(ExtensionConfigurationException.class),
+                message("AetherReplayEngineTest.OverloadsATestMethod has 2 test methods named \"asks\", and they would share the cassette "
+                        + "\"AetherReplayEngineTest.OverloadsATestMethod/asks\". Name a cassette for each: @AetherReplay(cassette = \"...\") on the method.")));
+        assertThat(cassetteFiles()).containsExactly("AetherReplayEngineTest.OverloadsATestMethod/asksSomethingElse.json");
+    }
+
+    @Fixture
+    @AetherReplay(live = ScriptedLive.class)
+    static class NamesACassetteForEachOverload {
+
+        @Test
+        @AetherReplay(cassette = "overloads/alone", live = ScriptedLive.class)
+        void asks(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "one");
+        }
+
+        @Test
+        @AetherReplay(cassette = "overloads/with-session", live = ScriptedLive.class)
+        void asks(AetherTestGateway gateway, CassetteSession session) {
+            gateway.chat("gpt-4o", "two");
+        }
+    }
+
+    @Test
+    void overloadedTestMethodsCanEachNameTheirCassette() throws IOException {
+        record(NamesACassetteForEachOverload.class).testEvents().assertStatistics(stats -> stats.succeeded(2));
+        replay(NamesACassetteForEachOverload.class).testEvents().assertStatistics(stats -> stats.succeeded(2));
+
+        assertThat(cassetteFiles()).containsExactly("overloads/alone.json", "overloads/with-session.json");
+    }
+
+    @Fixture
+    @AetherReplay(live = ScriptedLive.class)
+    static class AsksOncePerArgument {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"refund", "delivery", "invoice"})
+        void asksAbout(String topic, AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "Tell me about my " + topic);
+        }
+    }
+
+    @Test
+    void aParameterizedTestHasOneCassettePerInvocationNumberedInOrder() throws IOException {
+        record(AsksOncePerArgument.class).testEvents().assertStatistics(stats -> stats.succeeded(3));
+        replay(AsksOncePerArgument.class).testEvents().assertStatistics(stats -> stats.succeeded(3));
+
+        assertThat(cassetteFiles()).containsExactly(
+                "AetherReplayEngineTest.AsksOncePerArgument/asksAbout-1.json",
+                "AetherReplayEngineTest.AsksOncePerArgument/asksAbout-2.json",
+                "AetherReplayEngineTest.AsksOncePerArgument/asksAbout-3.json");
+        assertThat(Files.readString(cassettes.resolve("AetherReplayEngineTest.AsksOncePerArgument/asksAbout-2.json")))
+                .contains("\"content\": \"Tell me about my delivery\"");
+    }
+
+    @Fixture
+    @ParameterizedClass
+    @ValueSource(strings = {"en", "de"})
+    @AetherReplay(live = ScriptedLive.class)
+    static class RunsOncePerLanguage {
+
+        @Parameter
+        String language;
+
+        @Test
+        void greets(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "Greet me in " + language);
+        }
+
+        @RepeatedTest(2)
+        void greetsAgain(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "Greet me again in " + language);
+        }
+    }
+
+    @Test
+    void aParameterizedClassHasOneCassettePerClassInvocationAndTest() throws IOException {
+        record(RunsOncePerLanguage.class).testEvents().assertStatistics(stats -> stats.succeeded(6));
+        replay(RunsOncePerLanguage.class).testEvents().assertStatistics(stats -> stats.succeeded(6));
+
+        assertThat(cassetteFiles()).containsExactly(
+                "AetherReplayEngineTest.RunsOncePerLanguage/greets-1.json",
+                "AetherReplayEngineTest.RunsOncePerLanguage/greets-2.json",
+                "AetherReplayEngineTest.RunsOncePerLanguage/greetsAgain-1-1.json",
+                "AetherReplayEngineTest.RunsOncePerLanguage/greetsAgain-1-2.json",
+                "AetherReplayEngineTest.RunsOncePerLanguage/greetsAgain-2-1.json",
+                "AetherReplayEngineTest.RunsOncePerLanguage/greetsAgain-2-2.json");
+        assertThat(Files.readString(cassettes.resolve("AetherReplayEngineTest.RunsOncePerLanguage/greets-2.json")))
+                .contains("\"content\": \"Greet me in de\"");
+    }
+
+    /** A live provider that takes real time to answer, which is what a recording measures. */
+    public static class SlowLive implements LiveProviders {
+        @Override
+        public ProviderAdapter create(String providerName) {
+            MockLlm answers = MockLlm.named(providerName).alwaysReplies("slow answer");
+            return new ProviderAdapter() {
+                @Override
+                public String providerName() {
+                    return providerName;
+                }
+
+                @Override
+                public ProviderResponse invoke(ChatCompletionRequest request) {
+                    try {
+                        Thread.sleep(20);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return answers.invoke(request);
+                }
+
+                @Override
+                public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                    return answers.invokeStreaming(request);
+                }
+            };
+        }
+    }
+
+    @Fixture
+    @AetherReplay(live = SlowLive.class, timings = true)
+    static class RecordsAndReplaysTimings {
+
+        static final Set<Duration> REPLAYED = ConcurrentHashMap.newKeySet();
+
+        @Test
+        void asksASlowProvider(AetherTestGateway gateway, CassetteSession session) {
+            gateway.chat("gpt-4o", "Take your time");
+            if (!session.recording()) {
+                REPLAYED.add(gateway.lastCall().duration());
+            }
+        }
+    }
+
+    @Test
+    void timingsAreRecordedAndSpentOnTheGatewaysClockWhenAskedFor() throws IOException {
+        RecordsAndReplaysTimings.REPLAYED.clear();
+
+        record(RecordsAndReplaysTimings.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
+        replay(RecordsAndReplaysTimings.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
+
+        assertThat(Files.readString(cassettes.resolve("AetherReplayEngineTest.RecordsAndReplaysTimings/asksASlowProvider.json"))).contains("\"latencyMs\": ");
+        assertThat(RecordsAndReplaysTimings.REPLAYED).singleElement().satisfies(spent -> assertThat(spent).isGreaterThanOrEqualTo(Duration.ofMillis(20)));
     }
 
     @Fixture
