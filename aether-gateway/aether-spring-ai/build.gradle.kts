@@ -41,3 +41,14 @@ tasks.withType<Test>().matching { it.name == "test" || it.name == "testJava21" }
     inputs.file(pom).withPropertyName("publishedPom").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("aether.springai.pom", pom.get().asFile.absolutePath)
 }
+
+// SpringAiDocumentationTest reads the documentation.
+tasks.withType<Test>().configureEach {
+    inputs.files(
+        rootProject.file("../docs/configuration.md"),
+        rootProject.file("../docs/guides/spring-ai.md"),
+        rootProject.file("../docs/adr/007-spring-ai-scope-embeddings-only.md"),
+        rootProject.file("../docs/adr/037-spring-ai-chat-model-on-aether-routing.md"),
+        rootProject.file("../docs-site/astro.config.mjs"),
+    ).withPropertyName("documentation").withPathSensitivity(PathSensitivity.RELATIVE)
+}
