@@ -115,7 +115,7 @@ For the semantic cache, durable state, several replicas and Grafana, run from th
 
 ```bash
 docker compose up -d
-curl http://localhost:8080/actuator/health   # {"status":"UP", ...} after ~30s (first run downloads a ~90MB embedding model)
+curl http://localhost:8080/actuator/health   # {"status":"UP", ...} after ~30s
 ```
 
 | Service | Port | Purpose |
