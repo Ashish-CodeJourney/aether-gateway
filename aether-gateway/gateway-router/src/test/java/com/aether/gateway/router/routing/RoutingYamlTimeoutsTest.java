@@ -113,7 +113,8 @@ class RoutingYamlTimeoutsTest {
     @ValueSource(strings = {"30", "soon", "10 parsecs", "5d", "-", "s", "1e3s"})
     void aDurationThatCannotBeReadIsRefusedNamingTheRouteTheLimitAndTheValue(String written) {
         assertThatThrownBy(() -> routeTimeouts("timeouts:\n  response: \"" + written + "\"\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Route 'chat'")
                 .hasMessageContaining("timeouts.response")
                 .hasMessageContaining(written)
@@ -123,7 +124,8 @@ class RoutingYamlTimeoutsTest {
     @Test
     void aBareNumberIsRefusedBecauseItsUnitIsAnyonesGuess() {
         assertThatThrownBy(() -> providerTimeouts("timeouts:\n  connect: 5\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Provider 'openai'")
                 .hasMessageContaining("timeouts.connect")
                 .hasMessageContaining("unit");
@@ -133,7 +135,8 @@ class RoutingYamlTimeoutsTest {
     @ValueSource(strings = {"0s", "0ms", "-5s", "PT0S", "61m", "2h", "PT24H"})
     void aLimitOfZeroBelowZeroOrOverAnHourIsRefusedWhenTheFileIsLoaded(String written) {
         assertThatThrownBy(() -> providerTimeouts("timeouts:\n  response: \"" + written + "\"\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Provider 'openai'")
                 .hasMessageContaining("timeouts.response")
                 .hasMessageContaining("longer than zero and at most 1h");
@@ -142,12 +145,14 @@ class RoutingYamlTimeoutsTest {
     @Test
     void anUnknownLimitIsRefusedNamingTheOnesThatExist() {
         assertThatThrownBy(() -> providerTimeouts("timeouts:\n  read: 5s\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Provider 'openai'")
                 .hasMessageContaining("timeouts.read")
                 .hasMessageContaining("connect, response, firstChunk, streamIdle");
         assertThatThrownBy(() -> routeTimeouts("timeouts:\n  total: 5s\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Route 'chat'")
                 .hasMessageContaining("timeouts.total")
                 .hasMessageContaining("request, response, firstChunk, streamIdle");
@@ -156,7 +161,8 @@ class RoutingYamlTimeoutsTest {
     @Test
     void aWholeRequestLimitOnAProviderIsRefusedBecauseItBelongsToARoute() {
         assertThatThrownBy(() -> providerTimeouts("timeouts:\n  request: 30s\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Provider 'openai'")
                 .hasMessageContaining("timeouts.request")
                 .hasMessageContaining("route");
@@ -165,7 +171,8 @@ class RoutingYamlTimeoutsTest {
     @Test
     void aConnectLimitOnARouteIsRefusedBecauseItBelongsToAProvider() {
         assertThatThrownBy(() -> routeTimeouts("timeouts:\n  connect: 2s\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Route 'chat'")
                 .hasMessageContaining("timeouts.connect")
                 .hasMessageContaining("provider");
@@ -174,7 +181,8 @@ class RoutingYamlTimeoutsTest {
     @Test
     void aBlockThatIsNotAMapIsRefused() {
         assertThatThrownBy(() -> routeTimeouts("timeouts: 30s\n"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Route 'chat'")
                 .hasMessageContaining("timeouts");
     }
@@ -197,11 +205,13 @@ class RoutingYamlTimeoutsTest {
                 """;
 
         assertThatThrownBy(() -> parser.parse(tiered))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Route 'smart'")
                 .hasMessageContaining("chain routes");
         assertThatThrownBy(() -> parser.parse(ab))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasNoCause()
                 .hasMessageContaining("Route 'split'")
                 .hasMessageContaining("chain routes");
     }
