@@ -311,4 +311,88 @@ class RoutingPolicyRepositoryTest {
                 .hasMessageContaining("cannot be allow-listed");
         assertThat(built).isEmpty();
     }
+
+    @Test
+    void reportsEachProvidersOwnLimitsAndAppliesAChangeToThemOnReload() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  good:
+                    baseUrl: https://8.8.8.8
+                    type: openai-compatible
+                    timeouts: { response: 30s }
+                routes: []
+                """);
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(path, cfg -> STUB_ADAPTER);
+        assertThat(repository.timeoutsFor("good").get(com.aether.gateway.core.domain.timeout.UpstreamLimit.RESPONSE))
+                .contains(java.time.Duration.ofSeconds(30));
+        assertThat(repository.timeoutsFor("unknown").isEmpty()).isTrue();
+
+        Files.writeString(path, """
+                providers:
+                  good:
+                    baseUrl: https://8.8.8.8
+                    type: openai-compatible
+                    timeouts: { response: 45s }
+                routes: []
+                """);
+        repository.reload();
+
+        assertThat(repository.timeoutsFor("good").get(com.aether.gateway.core.domain.timeout.UpstreamLimit.RESPONSE))
+                .contains(java.time.Duration.ofSeconds(45));
+    }
+
+    @Test
+    void aReloadWithAnInvalidLimitIsRejectedAndThePreviousLimitsKeepServing() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  good:
+                    baseUrl: https://8.8.8.8
+                    type: openai-compatible
+                    timeouts: { response: 30s }
+                routes: []
+                """);
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(path, cfg -> STUB_ADAPTER);
+
+        Files.writeString(path, """
+                providers:
+                  good:
+                    baseUrl: https://8.8.8.8
+                    type: openai-compatible
+                    timeouts: { response: 0s }
+                routes: []
+                """);
+
+        assertThatThrownBy(repository::reload)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Provider 'good'")
+                .hasMessageContaining("timeouts.response");
+        assertThat(repository.timeoutsFor("good").get(com.aether.gateway.core.domain.timeout.UpstreamLimit.RESPONSE))
+                .contains(java.time.Duration.ofSeconds(30));
+    }
+
+    @Test
+    void theAdapterFactoryIsHandedEachProvidersLimitsSoItsConnectionsUseThem() throws IOException {
+        Path path = writeRoutingYaml("""
+                providers:
+                  good:
+                    baseUrl: https://8.8.8.8
+                    type: openai-compatible
+                    timeouts: { connect: 2s }
+                routes:
+                  - alias: deep
+                    chain:
+                      - { provider: good, model: m }
+                    timeouts: { response: 10m }
+                """);
+        java.util.List<ProviderConfig> built = new java.util.ArrayList<>();
+
+        new RoutingPolicyRepository(path, cfg -> {
+            built.add(cfg);
+            return STUB_ADAPTER;
+        });
+
+        var connection = built.getFirst().timeouts().connection(com.aether.gateway.core.domain.timeout.UpstreamTimeouts.DEFAULTS);
+        assertThat(connection.connect()).isEqualTo(java.time.Duration.ofSeconds(2));
+        assertThat(connection.response()).isEqualTo(java.time.Duration.ofMinutes(10));
+    }
 }

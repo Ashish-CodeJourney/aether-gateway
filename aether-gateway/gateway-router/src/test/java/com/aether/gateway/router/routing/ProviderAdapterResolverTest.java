@@ -212,4 +212,33 @@ class ProviderAdapterResolverTest {
     private static ChatCompletionRequest chat() {
         return new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false);
     }
+
+    @Test
+    void everyFactoryCustomOrBuiltInIsHandedTheLimitsResolvedForTheProvider() {
+        java.util.List<com.aether.gateway.core.domain.timeout.UpstreamTimeouts> seen = new ArrayList<>();
+        ProviderAdapterFactory custom = (provider, context) -> {
+            seen.add(context.timeouts());
+            return Optional.of(new Built("custom", provider.name(), provider.type(), provider.baseUrl(), context.apiKey()));
+        };
+        var global = com.aether.gateway.core.domain.timeout.UpstreamTimeouts.DEFAULTS.with(
+                com.aether.gateway.core.domain.timeout.TimeoutOverrides.of(Map.of(
+                        com.aether.gateway.core.domain.timeout.UpstreamLimit.STREAM_IDLE, java.time.Duration.ofSeconds(40))));
+        ProviderAdapterResolver resolver = new ProviderAdapterResolver(List.of(custom), BUILT_IN,
+                context(Map.of()).withTimeouts(global), NO_STORED_CREDENTIALS);
+        ProviderTimeouts providerLimits = new ProviderTimeouts(
+                com.aether.gateway.core.domain.timeout.TimeoutOverrides.of(Map.of(
+                        com.aether.gateway.core.domain.timeout.UpstreamLimit.CONNECT, java.time.Duration.ofSeconds(2))),
+                com.aether.gateway.core.domain.timeout.TimeoutOverrides.of(Map.of(
+                        com.aether.gateway.core.domain.timeout.UpstreamLimit.RESPONSE, java.time.Duration.ofMinutes(10))));
+
+        resolver.apply(provider("fake-test").withTimeouts(providerLimits));
+        resolver.withApiKey(provider("fake-test").withTimeouts(providerLimits), "sk-byok");
+        resolver.apply(provider("fake-test"));
+
+        assertThat(seen.get(0).connect()).isEqualTo(java.time.Duration.ofSeconds(2));
+        assertThat(seen.get(0).response()).isEqualTo(java.time.Duration.ofMinutes(10));
+        assertThat(seen.get(0).streamIdle()).isEqualTo(java.time.Duration.ofSeconds(40));
+        assertThat(seen.get(1)).isEqualTo(seen.get(0));
+        assertThat(seen.get(2)).isEqualTo(global);
+    }
 }
