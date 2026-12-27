@@ -3,9 +3,10 @@ package com.aether.gateway.core.domain;
 import java.util.List;
 
 /**
- * PRD section 10: domain model for provider results, expressed as a
- * sealed interface so every call site is forced to handle all three
- * outcomes (pattern matching gives a compile error on a missing case).
+ * What a provider call, or a routed call, came back with. A sealed
+ * interface, so a {@code switch} over a response has to handle all three
+ * outcomes: a {@link Completion}, a {@link StreamChunk} or a
+ * {@link ProviderError}. Failure is data, never an exception.
  */
 public sealed interface ProviderResponse permits
         ProviderResponse.Completion,
@@ -13,22 +14,53 @@ public sealed interface ProviderResponse permits
         ProviderResponse.ProviderError {
 
     /**
-     * {@code servedByProvider}/{@code attemptCount}/{@code failoverChain}
-     * (F6.1's provider tag, request_log's attempt_count/failover_chain
-     * columns) are only meaningful once {@code ResilientRouter} has
-     * finished walking the chain; a bare adapter has no notion of
-     * retries or failover, so the 1-arg constructor - used by adapters
-     * and by every pre-existing test - defaults them to "single successful
-     * attempt, no failover, provider unknown at this layer."
+     * A successful, non-streamed answer.
+     *
+     * <p>{@code servedByProvider}, {@code failoverChain} and the two
+     * attempt counts describe the route the call took. They are filled in
+     * by the router once it has walked the chain; a response straight from
+     * a provider adapter, which knows nothing of retries or failover, has
+     * no provider name, an empty chain and one attempt.
+     *
+     * @param servedByProvider the provider that answered
+     * @param attemptCount see {@link #attemptCount()}; use {@code upstreamAttempts}
+     * @param failoverChain the providers the router turned to, in order, ending with the one that answered
+     * @param upstreamAttempts how many calls were made to providers for this request, on every
+     *     provider tried: retries and failovers included. A provider that was skipped because its
+     *     circuit was open or its bulkhead full was not called and is not counted.
      */
-    record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain)
+    record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                      int upstreamAttempts)
             implements ProviderResponse {
         public Completion {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
         }
 
+        /** A completion whose total number of provider calls is not stated: taken to be {@code attemptCount}. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain) {
+            this(response, servedByProvider, attemptCount, failoverChain, attemptCount);
+        }
+
         public Completion(ChatCompletionResponse response) {
-            this(response, null, 1, List.of());
+            this(response, null, 1, List.of(), 1);
+        }
+
+        /**
+         * Tries made on the provider that answered, retries included. It
+         * does not count the tries on providers the router gave up on
+         * before it: a call that tried the primary twice and was answered
+         * by the fallback at once reports 1. This is the number the
+         * gateway sends as {@code X-Aether-Attempts} and stores as
+         * {@code attempt_count} for chat completions.
+         *
+         * @deprecated the name promises more than the number holds. Use
+         *     {@link #upstreamAttempts()} for every provider call made for
+         *     the request.
+         */
+        @Deprecated
+        @Override
+        public int attemptCount() {
+            return attemptCount;
         }
     }
 
@@ -67,15 +99,47 @@ public sealed interface ProviderResponse permits
         }
     }
 
-    /** {@code attemptCount}/{@code failoverChain}: see {@link Completion}'s javadoc; same reasoning applies here. */
-    record ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain)
+    /**
+     * A failed call: the provider's own error, or the router's when no
+     * provider could serve the request ({@code no_healthy_provider},
+     * {@code unknown_route}).
+     *
+     * @param attemptCount see {@link #attemptCount()}; use {@code upstreamAttempts}
+     * @param failoverChain the providers the router turned to, in order
+     * @param upstreamAttempts how many calls were made to providers for this request, on every
+     *     provider tried: retries and failovers included, zero when no provider was called
+     */
+    record ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
+                         int upstreamAttempts)
             implements ProviderResponse {
         public ProviderError {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
         }
 
+        /** An error whose total number of provider calls is not stated: taken to be {@code attemptCount}. */
+        public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain) {
+            this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, attemptCount);
+        }
+
         public ProviderError(String errorCode, String message, int httpStatus, boolean retryable) {
-            this(errorCode, message, httpStatus, retryable, 1, List.of());
+            this(errorCode, message, httpStatus, retryable, 1, List.of(), 1);
+        }
+
+        /**
+         * Not one number: for an error a provider returned, the tries made
+         * on that provider; for {@code no_healthy_provider}, how many
+         * providers were tried. This is the number the gateway sends as
+         * {@code X-Aether-Attempts} and stores as {@code attempt_count}
+         * for a failed chat completion.
+         *
+         * @deprecated use {@link #upstreamAttempts()} for every provider
+         *     call made for the request, and {@link #failoverChain()} for
+         *     the providers tried.
+         */
+        @Deprecated
+        @Override
+        public int attemptCount() {
+            return attemptCount;
         }
     }
 }

@@ -23,13 +23,13 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
- * F2.7: hot-reloadable holder of the current routing policy and the
+ * Hot-reloadable holder of the current routing policy and the
  * {@link ProviderAdapter} instances it wires up. gateway-router calls
  * {@link #reload()} in response to POST /admin/routes/reload; a fresh
  * read of the YAML file at {@code configPath} replaces the in-memory
  * policy atomically, with no restart.
  *
- * <p>Issue #199: the first load, when the process starts, does not
+ * <p>The first load, when the process starts, does not
  * depend on DNS. A provider whose host does not resolve then is kept,
  * warned about and not called until its addresses have passed the
  * private-address check ({@link ProviderAddressGuard}). {@link #reload()}
@@ -38,7 +38,7 @@ import java.util.stream.Stream;
  *
  * <p>Takes an {@code adapterFactory} rather than constructing a concrete
  * {@code ProviderAdapter} implementation itself: gateway-router depends
- * only on the port (ADR-001), never on gateway-providers directly. The
+ * only on the port, never on gateway-providers directly. The
  * factory is supplied by the wiring of gateway-proxy or the Spring Boot
  * starter - normally a {@link ProviderAdapterResolver} - the modules
  * allowed to know about concrete adapters (see
@@ -63,7 +63,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     }
 
     /**
-     * Issue #166: {@code allowedProviderHosts} is fixed for the life of
+     * {@code allowedProviderHosts} is fixed for the life of
      * the process on purpose - it comes from the operator's deployment
      * configuration, not from the routing file a reload re-reads, so a
      * change to routing.yaml can never widen its own allow-list.
@@ -199,9 +199,9 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     }
 
     /**
-     * Issue #198: asked afresh on every call, so a stored credential
+     * Asked afresh on every call, so a stored credential
      * created or deleted since the last load shows up without a reload.
-     * Issue #199: the address problems come from the guards' short
+     * The address problems come from the guards' short
      * cache, so asking also moves an unverified provider along when its
      * host has started to resolve.
      */

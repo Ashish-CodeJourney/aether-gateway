@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain;
 import java.util.Map;
 
 /**
- * Issue #112: marks a request whose cache key is (template identity, variable part) rather than its full
+ * Marks a request whose cache key is (template identity, variable part) rather than its full
  * rendered text. {@link Registered} is a registry prompt ({@code X-Aether-Prompt}) at one exact version with
  * its variable values; {@link SystemPrompt} is a route with {@code cache.template: true}, where the system
  * messages are the template and the other turns are the variable part.

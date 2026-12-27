@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Issue #29: asks an operator-chosen judge route to score a shadow answer against the primary's, 1 (worse) to 10 (better). */
+/** Asks an operator-chosen judge route to score a shadow answer against the primary's, 1 (worse) to 10 (better). */
 public final class ShadowJudge {
 
     static final int MAX_CHARS = 4000;

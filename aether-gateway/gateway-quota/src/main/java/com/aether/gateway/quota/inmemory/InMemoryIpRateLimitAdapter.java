@@ -8,7 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * ADR-010 lite mode: F9.5's per-IP limit for anonymous requests, in
+ * Lite mode: the per-IP limit for anonymous requests, in
  * process memory. Anyone can present a new source address, so the
  * number of tracked IPs is capped and the least recently seen one is
  * dropped first; a dropped IP simply starts again with a full bucket.

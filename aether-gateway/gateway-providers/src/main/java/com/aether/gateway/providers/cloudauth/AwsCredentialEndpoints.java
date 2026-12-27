@@ -5,8 +5,8 @@ import java.util.Map;
 /**
  * Where AWS credentials are fetched from. The container and instance
  * metadata addresses are link-local and are reachable only through this
- * type, never as a provider base URL (the F9.3 SSRF check still rejects
- * those).
+ * type, never as a provider base URL (the SSRF check on base URLs still
+ * rejects those).
  */
 public record AwsCredentialEndpoints(String sts, String containerBase, String instanceMetadataBase) {
 

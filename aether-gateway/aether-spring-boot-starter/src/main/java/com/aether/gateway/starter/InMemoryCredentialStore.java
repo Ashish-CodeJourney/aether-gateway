@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Issue #115: the starter keeps stored provider credentials in memory unless the application defines its own store. */
+/** The starter keeps stored provider credentials in memory unless the application defines its own store. */
 final class InMemoryCredentialStore implements ProviderCredentialStorePort {
 
     private final Map<String, StoredProviderCredential> credentials = new ConcurrentHashMap<>();

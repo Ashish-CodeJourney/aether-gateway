@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Issue #199: a provider that could not be built when the routing file
+ * A provider that could not be built when the routing file
  * was first loaded because a host its adapter checks while it is built
  * (an Azure or Vertex token endpoint) did not resolve. Building is tried
  * again before calls, at most once per

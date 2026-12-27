@@ -16,7 +16,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
- * Issue #115: "bring your own provider key". When the calling API key is
+ * "Bring your own provider key". When the calling API key is
  * mapped to a stored credential for this provider, the call goes upstream
  * with that credential; otherwise with the provider's own. A mapping to a
  * credential that no longer exists fails the call rather than quietly

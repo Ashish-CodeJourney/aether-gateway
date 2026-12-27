@@ -5,7 +5,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import java.util.Optional;
 
 /**
- * Issue #28: combines a client override, the classifier and the rollout
+ * Combines a client override, the classifier and the rollout
  * mode into one decision. A classifier that fails is treated as having
  * chosen the strong tier, so a broken classifier never degrades quality.
  */

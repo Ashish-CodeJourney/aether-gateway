@@ -15,7 +15,7 @@ import java.util.OptionalInt;
 import java.util.concurrent.Flow;
 
 /**
- * Issue #199: every way of reaching a provider goes through its
+ * Every way of reaching a provider goes through its
  * {@link ProviderAddressGuard} first. While the provider's host is
  * unverified or refused nothing is sent: the call answers
  * {@code 502 provider_unreachable}, which the router retries and fails

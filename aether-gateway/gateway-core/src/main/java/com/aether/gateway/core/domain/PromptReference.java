@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.util.Optional;
 
-/** F7.2: parses the {@code X-Aether-Prompt} header's {@code name@alias} or {@code name@version} shape (PRD 13.1). */
+/** Parses the {@code X-Aether-Prompt} header's {@code name@alias} or {@code name@version} shape. */
 public record PromptReference(String promptName, Optional<String> alias, Optional<Integer> version) {
 
     public static PromptReference parse(String headerValue) {

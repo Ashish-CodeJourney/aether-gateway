@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Rule-based default for issue #31. Phrases must read as an instruction aimed at the
+ * Rule-based default prompt-injection detector. Phrases must read as an instruction aimed at the
  * model (a verb plus "previous instructions", a role reassignment, chat-template
  * control tokens), so code identifiers and documentation that merely mention
  * instructions or system prompts stay clean. Zero-width joiners are allowed because

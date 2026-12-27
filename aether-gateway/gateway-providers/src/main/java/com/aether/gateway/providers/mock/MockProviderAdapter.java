@@ -31,17 +31,15 @@ import java.util.List;
 import java.util.concurrent.Flow;
 
 /**
- * F2.1/F2.2: the mock provider's {@link ProviderAdapter}. Multiple
- * instances are registered (e.g. "mock-primary", "mock-fallback"), each
- * pointed at a different mock-provider process/URL, which is what lets
- * routing.yaml express a real failover chain in Phase 05 without any
- * real provider credentials (PRD section 14's whole reason for existing
- * first). Real providers (Ollama, Groq, Gemini) get sibling adapters in
- * Phase 12, conforming to the same {@link ProviderAdapter} contract,
- * with zero changes to gateway-router (the hexagonal boundary's payoff).
- * mock-provider speaks the OpenAI wire shape, so the mapping (tool calling
- * included) is {@link OpenAiWireMapping}, shared with the generic
- * OpenAI-compatible adapter.
+ * The mock provider's {@link ProviderAdapter}. Multiple instances can be
+ * registered (e.g. "mock-primary", "mock-fallback"), each pointed at a
+ * different mock-provider process/URL, which lets routing.yaml express a
+ * real failover chain without any real provider credentials. Real
+ * providers are reached through adapters that conform to the same
+ * {@link ProviderAdapter} contract. mock-provider speaks the OpenAI wire
+ * shape, so the mapping (tool calling included) is
+ * {@link OpenAiWireMapping}, shared with the generic OpenAI-compatible
+ * adapter.
  */
 public class MockProviderAdapter implements ProviderAdapter {
 

@@ -3,11 +3,11 @@ package com.aether.gateway.core.port;
 import java.util.List;
 
 /**
- * Issue #31: inspects one tool result and names every injection signal it finds,
+ * Inspects one tool result and names every injection signal it finds,
  * one entry per occurrence (e.g. {@code ["ignore_instructions", "hidden_unicode"]}).
  * An empty list means the text looks clean. Implementations must never retain or
- * log the text itself. The heuristic detector is the default; a model-based
- * classifier can implement this port later.
+ * log the text itself. The heuristic detector is the default; another
+ * implementation, such as one backed by a model, can replace it.
  */
 @FunctionalInterface
 public interface PromptInjectionDetectorPort {

@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.provider.ProviderDefinition;
 import java.util.Optional;
 
 /**
- * Issue #170 (ADR-034): builds the {@link ProviderAdapter} for a provider
+ * Builds the {@link ProviderAdapter} for a provider
  * in routing.yaml, or declines with an empty result when the provider's
  * {@code type} is not one this factory knows. The gateway and the Spring
  * Boot starter ask every factory registered as a bean, in order, before

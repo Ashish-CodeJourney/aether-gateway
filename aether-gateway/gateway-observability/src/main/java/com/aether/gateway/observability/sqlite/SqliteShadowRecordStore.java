@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Issue #29: shadow records in the lite data file (LiteSchema migration 25). Money is stored as decimal text. */
+/** Shadow records in the lite data file (LiteSchema migration 25). Money is stored as decimal text. */
 public class SqliteShadowRecordStore implements ShadowRecordPort {
 
     private static final String COLUMNS = """

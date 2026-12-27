@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * Issue #26: OpenAI's batch API ({@code /files} and {@code /batches}),
+ * OpenAI's batch API ({@code /files} and {@code /batches}),
  * spoken by OpenAI itself and by OpenAI-compatible providers that offer
  * it. Batch input and output are already in OpenAI's format, so nothing
  * is translated; results are only read to sum their token usage.

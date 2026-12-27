@@ -11,11 +11,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * F4 correctness note, mitigation 2: a semantic cache hit must be
- * rejected outright, regardless of similarity score, if the two prompts
- * differ in any fact-bearing token this guard extracts. This is the
- * direct mitigation for the PRD's named failure mode ("what is 2+2 vs
- * what is 2+3").
+ * A semantic cache hit must be rejected outright, regardless of similarity
+ * score, if the two prompts differ in any fact-bearing token this guard
+ * extracts. This is the direct guard against answering "what is 2+3" with
+ * the cached reply to "what is 2+2".
  *
  * <p>A prompt's fingerprint is the set of:
  * <ul>
@@ -43,8 +42,7 @@ import java.util.stream.Stream;
  * mismatch, the same way an added number always has been.
  *
  * <p>Everything here is an in-process, no-network heuristic, not a
- * trained NER or NLI model (ADR-007 scopes Spring AI usage to the
- * embedding model only). The negation check is presence-based, not
+ * trained NER or NLI model. The negation check is presence-based, not
  * scope-aware: "not only fast but cheap" counts as negated. The
  * opposition lexicon is short and generic on purpose; a word too common
  * to carry polarity reliably ("more", "close", "drop", "pass") is left

@@ -41,11 +41,10 @@ public class ProvidersController {
 
     /**
      * F8.2: {@code GET /admin/providers/health} - every known (provider,
-     * model) pair's breaker state at once. Issue #198: each entry also
-     * says whether the gateway has credentials for the provider, and
-     * (issue #199) whether its address has passed the private-address
-     * check, because a closed breaker on a provider that cannot be
-     * called is not health.
+     * model) pair's breaker state at once. Each entry also says whether
+     * the gateway has credentials for the provider and whether its
+     * address has passed the private-address check, because a closed
+     * breaker on a provider that cannot be called is not health.
      */
     @GetMapping("/admin/providers/health")
     public Mono<ResponseEntity<Object>> health() {

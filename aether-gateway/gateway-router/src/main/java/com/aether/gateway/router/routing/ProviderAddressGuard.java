@@ -10,7 +10,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 /**
- * Issue #199, ADR-032 addendum: the private-address check of one
+ * The private-address check of one
  * provider's base URL, kept current for as long as the routing policy
  * that names it is in force. Loading a routing file used to be the only
  * time a host was checked; this runs the same check

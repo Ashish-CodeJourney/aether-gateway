@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.provider;
 import java.util.Map;
 
 /**
- * Issue #170: what routing.yaml says about one provider, as a
+ * What routing.yaml says about one provider, as a
  * {@link com.aether.gateway.core.port.ProviderAdapterFactory} reads it.
  * {@code type} selects the factory; the credential settings are names of
  * environment variables or of a stored credential, never a secret.

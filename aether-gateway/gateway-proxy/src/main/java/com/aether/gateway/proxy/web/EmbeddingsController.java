@@ -199,9 +199,9 @@ public class EmbeddingsController {
                 requestAdmission.settle(admission, success.response().promptTokens());
                 BigDecimal cost = costOf(success, request.model());
                 record(request, attribution, admission, new Outcome(success.servedByProvider(), success.servedModel(),
-                        success.response().promptTokens(), cost, success.attemptCount(), success.failoverChain(), "OK", null), startNanos);
+                        success.response().promptTokens(), cost, success.upstreamAttempts(), success.failoverChain(), "OK", null), startNanos);
                 var builder = ResponseEntity.ok()
-                        .header(ATTEMPTS_HEADER, String.valueOf(success.attemptCount()))
+                        .header(ATTEMPTS_HEADER, String.valueOf(success.upstreamAttempts()))
                         .header(COST_HEADER, cost.stripTrailingZeros().toPlainString());
                 if (success.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, success.servedByProvider());
@@ -215,10 +215,10 @@ public class EmbeddingsController {
             case EmbeddingOutcome.Failure failure -> {
                 requestAdmission.settle(admission, 0);
                 ProviderResponse.ProviderError error = failure.error();
-                record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, error.attemptCount(),
+                record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, error.upstreamAttempts(),
                         error.failoverChain(), "FAILED", error.errorCode()), startNanos);
                 var builder = ResponseEntity.status(error.httpStatus())
-                        .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()));
+                        .header(ATTEMPTS_HEADER, String.valueOf(error.upstreamAttempts()));
                 quotaHeader(builder, admission);
                 yield builder.body((Object) EmbeddingsErrorDto.of(error.httpStatus(), error.errorCode(), error.message(), null));
             }

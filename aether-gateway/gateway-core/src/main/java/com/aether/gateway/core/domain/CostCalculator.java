@@ -4,11 +4,11 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 
 /**
- * F6.3/F6.4: pure cost-model math, no I/O. The same calculation serves
+ * Pure cost-model math, no I/O. The same calculation serves
  * both {@code cost_usd} (actual tokens from a completed provider call)
  * and {@code cache_savings_usd} (estimated tokens a cache hit avoided) -
- * the two differ only in which token counts the caller passes in, per
- * F6.4's definition of savings as "what the request would have cost."
+ * the two differ only in which token counts the caller passes in, since
+ * savings are defined as "what the request would have cost."
  */
 public final class CostCalculator {
 
@@ -27,7 +27,7 @@ public final class CostCalculator {
                 .add(priced(pricing.cacheReadPricePerMillion(), usage.cacheReadTokens()));
     }
 
-    /** Issue #26: batch API usage, at the model's prices less its batch discount. */
+    /** Batch API usage, at the model's prices less its batch discount. */
     public static BigDecimal batchCostUsd(ModelPricing pricing, long inputTokens, long outputTokens) {
         return costUsd(pricing, inputTokens, outputTokens)
                 .multiply(BigDecimal.ONE.subtract(pricing.batchDiscount()), MathContext.DECIMAL64);

@@ -3,7 +3,7 @@ package com.aether.gateway.core.port;
 import java.math.BigDecimal;
 
 /**
- * Issue #116: per-key spend in fixed-width time buckets, for spend anomaly
+ * Per-key spend in fixed-width time buckets, for spend anomaly
  * detection. Every fine bucket (the monitor's ten seconds) also counts
  * towards coarse bucket {@code bucket / COARSE_FACTOR} (five minutes), so
  * a short window is read from fine buckets and a long baseline from a few

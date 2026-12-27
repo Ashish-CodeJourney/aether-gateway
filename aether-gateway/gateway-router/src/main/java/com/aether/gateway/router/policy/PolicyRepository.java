@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Issue #32: holds the rules from policies.yaml, hot-reloaded like
+ * Holds the rules from policies.yaml, hot-reloaded like
  * routing.yaml. A reload that fails to read or parse leaves the previous
  * rules in force. A missing file means no rules.
  */

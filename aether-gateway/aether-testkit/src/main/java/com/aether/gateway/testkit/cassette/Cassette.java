@@ -9,7 +9,7 @@ import java.util.stream.IntStream;
 
 /**
  * Recorded exchanges with providers, and the JSON file that holds them
- * (format version {@value #FORMAT_VERSION}, ADR-036). The file is meant
+ * (format version {@value #FORMAT_VERSION}). The file is meant
  * to be reviewed in a pull request: {@link #toJson()} always produces
  * the same bytes for the same interactions.
  *

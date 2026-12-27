@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Issue #29: one mirrored request. The candidate route's status, latency, tokens, cost and output, beside the
+ * One mirrored request. The candidate route's status, latency, tokens, cost and output, beside the
  * primary's latency and output, and the judge's 1-10 score and cost when the route names a judge. {@code apiKeyId}
  * is the caller whose request was mirrored (null when anonymous); the shadow call is never charged to that key.
  */

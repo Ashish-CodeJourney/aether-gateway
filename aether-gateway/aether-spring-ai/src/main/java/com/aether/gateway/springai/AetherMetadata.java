@@ -10,7 +10,11 @@ public final class AetherMetadata {
     /** {@code String}: the name of the provider in routing.yaml that served the call. */
     public static final String PROVIDER = "aether.provider";
 
-    /** {@code Integer}: how many attempts the serving provider needed (1 without a retry). */
+    /**
+     * {@code Integer}: how many calls were made to providers for the
+     * request, on every provider tried: retries and failovers included
+     * (1 when the first provider answered at once).
+     */
     public static final String ATTEMPTS = "aether.attempts";
 
     /** {@code List<String>}: every provider tried for the call, in order; the last one served it. */

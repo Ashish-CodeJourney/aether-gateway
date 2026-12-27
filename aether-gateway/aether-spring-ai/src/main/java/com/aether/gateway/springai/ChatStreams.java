@@ -75,11 +75,13 @@ final class ChatStreams {
             return ended || toolCalls.isEmpty() ? Optional.empty() : Optional.of(response("", wholeToolCalls(), TOOL_CALLS, null));
         }
 
+        @SuppressWarnings("deprecation")
         private ProviderResponse.ProviderError errorOf(ProviderStreamException failure) {
             Optional<StreamAttribution> attribution = attribution();
             return new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(), failure.retryable(),
                     attribution.map(StreamAttribution::attemptCount).orElse(1),
-                    attribution.map(StreamAttribution::failoverChain).orElse(List.of()));
+                    attribution.map(StreamAttribution::failoverChain).orElse(List.of()),
+                    attribution.map(StreamAttribution::upstreamAttempts).orElse(1));
         }
 
         private String finishReasonOf(StreamChunk last) {
@@ -101,7 +103,7 @@ final class ChatStreams {
             ChatResponseMetadata.Builder metadata = ChatResponseMetadata.builder().id(responseId);
             attribution().ifPresent(served -> metadata
                     .keyValue(AetherMetadata.PROVIDER, served.servedByProvider())
-                    .keyValue(AetherMetadata.ATTEMPTS, served.attemptCount())
+                    .keyValue(AetherMetadata.ATTEMPTS, served.upstreamAttempts())
                     .keyValue(AetherMetadata.FAILOVER_CHAIN, served.failoverChain()));
             if (usage != null) {
                 metadata.usage(ChatResponses.usage(usage));

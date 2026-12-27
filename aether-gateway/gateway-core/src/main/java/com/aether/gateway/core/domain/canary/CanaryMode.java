@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain.canary;
 
 import java.util.Locale;
 
-/** Issue #114: what a route does when a response reveals its per-request canary marker. */
+/** What a route does when a response reveals its per-request canary marker. */
 public enum CanaryMode {
     OFF,
     FLAG,

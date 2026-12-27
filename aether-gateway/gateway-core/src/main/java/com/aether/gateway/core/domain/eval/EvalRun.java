@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.eval;
 import java.time.Instant;
 import java.util.List;
 
-/** Issue #30: one stored evaluation of a prompt version over its suite. */
+/** One stored evaluation of a prompt version over its suite. */
 public record EvalRun(
         String id,
         String promptName,

@@ -1,5 +1,5 @@
 package com.aether.gateway.core.domain;
 
-/** {@code status} is "healthy" or "degraded" once breaker state exists (Phase 05); always "healthy" until then. */
+/** A model the gateway serves. {@code status} is currently always "healthy". */
 public record ModelInfo(String id, String status) {
 }

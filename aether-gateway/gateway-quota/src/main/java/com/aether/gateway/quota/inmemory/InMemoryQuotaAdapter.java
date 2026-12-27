@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
- * ADR-010 lite mode: F5 quota enforcement for a single process. Each
+ * Lite mode: quota enforcement for a single process. Each
  * key's RPS bucket, concurrency slots and monthly budget live in one
  * immutable {@link KeyState}, replaced atomically per key by
  * {@link ConcurrentHashMap#compute}, so the RPS, concurrency and budget

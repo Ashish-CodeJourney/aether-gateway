@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Issue #28's optional classifier: asks a small model, through an ordinary
+ * An optional tier classifier: asks a small model, through an ordinary
  * chain route, whether a request needs the strong tier. The model must
  * answer within {@code budget}; a timeout, an error or an answer naming
  * neither tier sends the request to the strong tier.

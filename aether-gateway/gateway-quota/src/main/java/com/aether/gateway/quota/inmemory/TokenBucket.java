@@ -3,7 +3,7 @@ package com.aether.gateway.quota.inmemory;
 import java.time.Duration;
 import java.time.Instant;
 
-/** F5.1 / F9.5: the same continuous-refill bucket as lua/token_bucket.lua, as an immutable value. */
+/** The same continuous-refill bucket as lua/token_bucket.lua, as an immutable value. */
 record TokenBucket(double tokens, Instant lastRefill) {
 
     static TokenBucket full(int ratePerSecond, Instant now) {
