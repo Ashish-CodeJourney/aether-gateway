@@ -31,6 +31,10 @@ public class EmbeddingGenerator {
         }
     }
 
+    EmbeddingGenerator(String resourceCacheDirectory, String modelUri, String tokenizerUri) {
+        this(resourceCacheDirectory);
+    }
+
     /** Forces the one-time model download/load to happen now rather than on the first real request. */
     public void warmUp() {
         embed("warm up");
