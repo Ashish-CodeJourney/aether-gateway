@@ -56,7 +56,7 @@ import java.util.stream.IntStream;
  */
 public final class CassetteSession implements AutoCloseable {
 
-    private static final String HOW_TO_RECORD = "-Daether.testkit.mode=record";
+    private static final String HOW_TO_RECORD = "-D" + RecordingEnvironment.MODE_PROPERTY + "=record or " + RecordingEnvironment.MODE_VARIABLE + "=record";
 
     private static final class Recording {
         private final int number;

@@ -195,7 +195,7 @@ class CassetteAcceptanceTest {
                             received: "Can I get a refund for order 42?"
 
                         The cassette holds 1 interaction, 0 of them replayed so far. Replay never calls a provider:
-                        if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record.""");
+                        if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.""");
         assertThat(openAiUpstream.getRequestCount()).isEqualTo(1);
     }
 

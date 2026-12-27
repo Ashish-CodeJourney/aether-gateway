@@ -118,7 +118,7 @@ class CassetteReplayTest {
                             received: 0.2
 
                         The cassette holds 2 interactions, 0 of them replayed so far. Replay never calls a provider:
-                        if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record.""");
+                        if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.""");
         assertThat(session.mismatches()).singleElement().satisfies(mismatch -> {
             assertThat(mismatch.cassette()).isEqualTo("refunds");
             assertThat(mismatch.provider()).isEqualTo("primary");
@@ -155,7 +155,7 @@ class CassetteReplayTest {
                         It was recorded 2 times (interactions #1, #3) and this is request number 3.
 
                         The cassette holds 3 interactions, 2 of them replayed so far. Replay never calls a provider:
-                        if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record.""");
+                        if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.""");
     }
 
     @Test
@@ -432,7 +432,7 @@ class CassetteReplayTest {
                 .hasMessage("""
                         No cassette "RefundTest/answers" at RefundTest/answers (in memory).
                         Replay never calls a provider, so there is nothing to answer with. \
-                        Record the cassette by running this test once with -Daether.testkit.mode=record.""");
+                        Record the cassette by running this test once with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.""");
     }
 
     @Test
