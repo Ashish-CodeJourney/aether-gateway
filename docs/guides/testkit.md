@@ -1,6 +1,6 @@
 ---
 title: TestKit
-description: "Test a Java AI application's LLM calls in-process: scripted mock providers, simulated outages, the real router, a JUnit 5 extension and fluent assertions."
+description: "Test a Java AI application's LLM calls in-process: scripted mock providers, simulated outages, record and replay of real provider traffic, the real router, a JUnit 5 extension and fluent assertions."
 sidebar:
   order: 13
   badge:
@@ -8,9 +8,9 @@ sidebar:
     variant: caution
 ---
 
-`aether-testkit` tests the part of your application that talks to an LLM, without a network, an API key or a running gateway. You script what each provider answers, or how it fails, and the **production router** runs in-process on those scripts: the failover, retries, circuit breakers and timeout budget your tests see are the ones your application gets in production.
+`aether-testkit` tests the part of your application that talks to an LLM, without a network, an API key or a running gateway. You script what each provider answers, or how it fails, or [replay what real providers answered](#record-and-replay), and the **production router** runs in-process on those answers: the failover, retries, circuit breakers and timeout budget your tests see are the ones your application gets in production.
 
-[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. Record and replay of real provider traffic (cassettes) and a Spring test slice are planned and not part of this version.
+[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. A Spring test slice is planned and not part of this version.
 
 ## A first test
 
@@ -173,13 +173,13 @@ This is a simulation at the port level. In the gateway, quota is enforced by the
 | `failedOverFrom(a)`, `.to(b)` | an attempt on `a` failed and the router moved to another provider (`b`) |
 | `skippedOpenCircuit(name)` | the provider was not called because its circuit was open |
 | `madeNoProviderCalls()` | no provider was attempted, as when a quota rejects the call |
-| `madeNoExternalProviderCalls()` | every adapter the gateway invoked, in any call, was a `MockLlm` |
+| `madeNoExternalProviderCalls()` | every adapter the gateway invoked, in any call, was a `MockLlm` or a cassette in replay |
 | `completedWithin(duration)` | the call succeeded within that time on the virtual clock |
 | `tokenUsage(prompt, completion)`, `totalTokens(n)`, `totalTokensAtMost(n)` | the serving provider reported that usage |
 | `estimatedCostAtMost(usd)` | the estimated cost is known and no higher |
 | `hasCallCount(n)` | the gateway handled that many calls |
 
-`madeNoExternalProviderCalls()` is about this gateway: it fails if you registered an adapter that is not a `MockLlm` and the router reached it. It cannot see network calls made by code that does not go through the gateway.
+`madeNoExternalProviderCalls()` is about this gateway: it fails if you registered an adapter that is neither a `MockLlm` nor a replaying cassette, and the router reached it. It cannot see network calls made by code that does not go through the gateway.
 
 Failures say what happened instead:
 
@@ -210,9 +210,272 @@ class RoutingTest {
 
 Without JUnit 5, create the gateway with `AetherTestGateway.of(...)` or the builder and call `close()` yourself; nothing outside the `junit` package needs JUnit.
 
+## Record and replay
+
+A **cassette** is a JSON file of exchanges with real providers: each request the router sent to a provider and what came back, including streamed chunks, tool calls, token usage and errors. A test that replays a cassette sees real provider behaviour, runs offline and gives the same result every time. Mocks stay the better tool for outages and timeouts, which a real provider does not produce on demand.
+
+```java
+@AetherReplay(live = LiveModels.class)
+class OrderAssistantReplayTest {
+
+    @Test
+    void cancelsAnOrderOnTheFallbackWhenThePrimaryIsDown(AetherTestGateway gateway) {
+        String answer = gateway.chat("gpt-4o", "Cancel order 42").text();
+
+        assertThat(answer).isEqualTo("Order 42 is cancelled.");
+        assertThatAether(gateway).failedOverFrom("primary").to("fallback").madeNoExternalProviderCalls();
+    }
+}
+```
+
+`@AetherReplay` makes the gateway's providers answer from the test's cassette, here `src/test/resources/aether-cassettes/OrderAssistantReplayTest/cancelsAnOrderOnTheFallbackWhenThePrimaryIsDown.json`. The production router still runs. This cassette holds a 503 from `primary` and an answer from `fallback`, and the router fails over between them as it did when they were recorded.
+
+- **Replay is the default, and replay never touches the network.** No adapter is called, the class named in `live` is not even instantiated, and no API key is needed. `madeNoExternalProviderCalls()` passes on a replaying gateway and fails on a recording one.
+- **A test without a cassette fails.** The message gives the path it looked at and how to record.
+- **One cassette per test.** The file is `<TestClass>/<method>.json`, a nested class is `Outer.Inner`, and each invocation of a repeated or parameterized test has its own (`method-1.json`, `method-2.json`). `cassette` on a method names its cassette, on a class it names the directory, and `dir` moves the root. Each test has its own session, so tests can run in parallel.
+- **Provider names and retries** come from `@AetherTest` when the class has it too. `@AetherMock` cannot be combined with `@AetherReplay`: a provider answers from a mock or from a cassette, not both.
+- **Inspecting the cassette.** Take a `CassetteSession` parameter: `unusedInteractions()` lists recordings the test never asked for, and `verifyAllInteractionsUsed()` fails if there are any.
+
+### Recording
+
+Recording is an explicit choice, made on the command line for one run:
+
+```bash
+# Maven passes -D properties on to the tests
+mvn test -Dtest=OrderAssistantReplayTest -Daether.testkit.mode=record
+
+# Gradle does not, but it passes the environment on
+AETHER_TESTKIT_MODE=record ./gradlew test --tests OrderAssistantReplayTest --rerun
+```
+
+A recording run calls the real providers, which `live` creates:
+
+```java
+public class LiveModels implements LiveProviders {
+
+    private final String openAiKey = Objects.requireNonNull(System.getenv("OPENAI_API_KEY"), "OPENAI_API_KEY is not set");
+    private final String anthropicKey = Objects.requireNonNull(System.getenv("ANTHROPIC_API_KEY"), "ANTHROPIC_API_KEY is not set");
+
+    @Override
+    public ProviderAdapter create(String providerName) {
+        return switch (providerName) {
+            case "primary" -> new OpenAiCompatibleAdapter(
+                    providerName, "https://api.openai.com/v1", openAiKey, RestClient.builder(), WebClient.builder());
+            case "fallback" -> new AnthropicAdapter(
+                    providerName, "https://api.anthropic.com/v1", anthropicKey, 1024, RestClient.builder(), WebClient.builder());
+            default -> throw new IllegalArgumentException("No live provider named " + providerName);
+        };
+    }
+
+    @Override
+    public List<String> secrets() {
+        return List.of(openAiKey, anthropicKey);
+    }
+}
+```
+
+Any `ProviderAdapter` can be recorded, whichever provider type it speaks to. The built-in adapters are in `aether-gateway-providers`, which the starter already brings; add it to the test scope otherwise. `secrets()` lists values that must never reach a cassette.
+
+| Mode | What a test does |
+|---|---|
+| `replay` (default) | Answers from the cassette. Never calls a provider |
+| `record` | Calls the real providers for every request and replaces the cassette |
+| `record-missing` | Records if the test has no cassette yet, replays if it has one |
+
+- **A cassette is written only when its test passes.** A failing test leaves the previous cassette as it was. The file is replaced in one step (written beside the target, then moved over it), so a parallel reader never sees half of one.
+- **CI only replays.** When the `CI` environment variable is set, as CI services set it, `record` and a `record-missing` that would record are refused with an error. `-Daether.testkit.record-in-ci=true` or `AETHER_TESTKIT_RECORD_IN_CI=true` overrides that, for a scheduled job whose purpose is to refresh cassettes.
+- **`mode` on the annotation** is what a test does when the command line says nothing. Leave it at `replay` in code you commit.
+- **Model names.** Like `@AetherTest`, `@AetherReplay` sends a model name unchanged to every provider. When providers need different upstream model names, build the gateway with its builder and `route(...)`, as shown under [Without JUnit](#without-junit).
+- **Read the diff before you commit.** A cassette holds the prompts your application sent and the answers it got. Masking, below, removes what it can recognise; it cannot know that a paragraph of text is confidential.
+
+### How a request finds its recording
+
+A request is answered by the first recording, not yet used, of the same operation (chat, stream or embedding) whose request is equal to it: model, messages, tool definitions, tool choice, temperature, max tokens, stop sequences, top-p, top-k, seed, thinking budget and response format. Tool definitions and schemas are compared as JSON, so key order and whitespace do not matter.
+
+- **The provider's name is not compared.** A cassette recorded through one provider type replays in a gateway configured with another, and survives renaming a provider. `matchProvider = true` compares it.
+- **The model is the name the adapter was sent**, which is the name your application asked for unless a route maps it to another upstream model.
+- **Repeats replay in recorded order.** If the same request was recorded three times, it is answered three times, in that order, and a fourth fails. A retry loop therefore replays the way it ran.
+- **Loosening the match.** `ignore = {"temperature", "messages[0].content"}` leaves fields out of the comparison; `messages[*].content` means every message. With a `CassetteSession` of your own, `MatchRules.defaults().using((recorded, received) -> ...)` replaces the comparison for chat and stream requests.
+
+A request that no recording matches fails the test. It is never answered with another recording:
+
+```text
+No recorded interaction in cassette "OrderAssistantReplayTest/cancelsAnOrderOnTheFallbackWhenThePrimaryIsDown" matches this chat request to provider "primary".
+
+Closest is interaction #1, which differs in 2 fields:
+  model
+    recorded: "gpt-4o"
+    received: "gpt-4o-mini"
+  messages[0].content
+    recorded: "Cancel order 42"
+    received: "Cancel order 43"
+
+The cassette holds 2 interactions, 0 of them replayed so far. Replay never calls a provider:
+if the request changed on purpose, record the cassette again with -Daether.testkit.mode=record or AETHER_TESTKIT_MODE=record.
+```
+
+The error is an `AssertionError` (`CassetteMismatchError`). If the application catches it, the test still fails when it ends.
+
+### What is masked
+
+Masking happens while recording, before anything is written. A masked value becomes a placeholder such as `[EMAIL_1]` or `[SECRET_2]`, and within one interaction the same value always gets the same placeholder, so an answer that repeats an address from the prompt still reads correctly.
+
+| Masked | How it is recognised |
+|---|---|
+| API keys and tokens | By shape: `sk-...`, `sk-ant-...`, AWS access key ids, GitHub tokens, JWTs, private key blocks, Google, Groq, xAI, Hugging Face and Slack keys, and whatever follows `Bearer` |
+| Your own secrets | The exact values from `LiveProviders.secrets()` or `Redaction.secrets(...)` |
+| Personal data | The gateway's own PII detector: email addresses, phone numbers, card numbers, IBANs, US social security numbers and IP addresses |
+| Anything else you name | `Redaction.pattern("CUSTOMER", Pattern.compile("cust_\\d+"))` |
+
+- **Where.** Every text value of the request, the response, an error and each stream chunk. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
+- **Leaving fields out.** `excludeFields = {"response.id", "request.messages[*].attachments[*].data"}` on the annotation, or `Redaction.excludeFields(...)`. A text value becomes `[REDACTED]`; anything else is removed. An excluded request field takes no part in matching.
+- **Headers are never stored.** A cassette holds the gateway's request and response types, which have no headers, so an `Authorization` header or an `x-api-key` cannot be recorded.
+- **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The answer it gets is the masked one: `Refund approved for [EMAIL_1].` While recording, the test sees the provider's real answer.
+- **Choosing the personal data.** `Redaction.defaults().pii(PiiCategory.EMAIL)` masks only those kinds and `withoutPii()` none. Keys and configured secrets are masked regardless. Replay a cassette with the redaction it was recorded with.
+
+Masking rewrites text. It cannot rewrite a field name or a number, so the finished cassette is searched once more before it is written. If a configured secret or key-shaped text is still there, the recording fails and no file is written:
+
+```text
+Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a secret that masking could not remove.
+  line 18: text shaped like an API key or token
+Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
+```
+
+The message names the line and never repeats the secret. Personal data is masked but not checked for again; the check is for credentials.
+
+### Without JUnit
+
+`@AetherReplay` is a thin layer over `CassetteSession`, which needs no JUnit:
+
+```java
+try (CassetteSession session = CassetteSession.builder()
+        .store(CassetteStore.directory(Path.of("src/test/resources/aether-cassettes")))
+        .name("OrderAssistantReplayTest/cancelsAnOrderOnTheFallbackWhenThePrimaryIsDown")
+        .mode(RecordingEnvironment.system().mode(CassetteMode.REPLAY))
+        .matching(MatchRules.defaults().ignoring("temperature", "maxTokens"))
+        .redaction(Redaction.defaults().secrets(System.getenv("OPENAI_API_KEY")).excludeFields("response.id"))
+        .open()) {
+    AetherTestGateway gateway = AetherTestGateway.builder()
+            .providers(session.provider("primary"), session.provider("fallback"))
+            .route("gpt-4o", "primary", "fallback")
+            .build();
+
+    assertThat(gateway.chat("gpt-4o", "Cancel order 42").text()).isEqualTo("Order 42 is cancelled.");
+
+    assertThatAether(gateway).failedOverFrom("primary").to("fallback").madeNoExternalProviderCalls();
+    session.verifyAllInteractionsUsed();
+}
+```
+
+- `session.provider(adapter)` wraps a real adapter: replay never invokes it, recording invokes it for every call. `session.provider("primary")` is replay-only, for a test that has no adapter at hand.
+- `mode(...)` is `REPLAY` unless set. `RecordingEnvironment.system().mode(CassetteMode.REPLAY)` reads the command line as the annotation does.
+- `close()` writes the cassette when recording; `discard()` closes without writing, for a test that failed.
+- `CassetteStore.directory(path)` keeps cassettes as files and `CassetteStore.inMemory()` in memory. `CassetteStore` is an interface of three methods if they should live somewhere else.
+
+A session can also record around a call that is not a provider adapter. Give it the request in the gateway's types and a function that makes the live call:
+
+```java
+ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(request));
+```
+
+`stream(...)` and `embed(...)` do the same for the other two operations. In replay the function is never called.
+
+**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts:
+
+```java
+VirtualClock clock = new VirtualClock();
+CassetteSession session = CassetteSession.builder()
+        .store(store)
+        .name("orders/slow-stream")
+        .replayTimings(clock)
+        .open();
+AetherTestGateway gateway = AetherTestGateway.builder().clock(clock).providers(session.provider("primary")).build();
+```
+
+### Settings
+
+A system property wins over the environment variable. For the mode, both win over the annotation. With JUnit, a property can also be a JUnit configuration parameter, for example in `junit-platform.properties`.
+
+| System property | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `aether.testkit.mode` | `AETHER_TESTKIT_MODE` | `replay` | `replay`, `record` or `record-missing` |
+| `aether.testkit.record-in-ci` | `AETHER_TESTKIT_RECORD_IN_CI` | `false` | `true` allows recording when `CI` is set |
+| `aether.testkit.cassettes.dir` | `AETHER_TESTKIT_CASSETTES_DIR` | `src/test/resources/aether-cassettes` | The directory cassettes are kept in; `dir` on the annotation wins over it |
+
+### Cassette format, version 1
+
+The cassette of the first example, complete:
+
+```json
+{
+  "version": 1,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "primary",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Cancel order 42" }
+        ]
+      },
+      "error": { "code": "provider_error", "message": "Provider primary returned HTTP 503", "status": 503, "retryable": true }
+    },
+    {
+      "provider": "fallback",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Cancel order 42" }
+        ]
+      },
+      "response": {
+        "id": "msg_sample_3",
+        "object": "chat.completion",
+        "created": 1766700060,
+        "model": "claude-sonnet-4-5",
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "Order 42 is cancelled." },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 11, "completionTokens": 7, "totalTokens": 18 }
+      }
+    }
+  ]
+}
+```
+
+The file is meant to be read in a code review. Fields are always written in the same order, a field at its default is left out, and nothing in it changes between two recordings of the same exchange except what the provider itself returned.
+
+| Field | Content |
+|---|---|
+| `version` | The format version, `1`. Always the first field |
+| `format` | Always `aether-cassette` |
+| `interactions` | The exchanges, in the order the requests were made |
+| `interactions[].provider` | The name of the provider adapter that was called |
+| `interactions[].operation` | `chat`, `stream` or `embedding` |
+| `interactions[].request` | `model`, `messages`, then when set: `tools`, `toolChoice`, `temperature`, `maxTokens`, `stop`, `topP`, `topK`, `seed`, `thinking`, `responseFormat`. For an embedding: `model`, `inputs`, `dimensions` |
+| `request.messages[]` | `role`, `content`, then when set: `toolCalls` (`id`, `type` unless it is `function`, `name`, `arguments`), `toolCallId`, `cacheControl`, `thinking`, `attachments` |
+| `interactions[].response` | A completion: `id`, `object`, `created`, `model`, `choices` (`index`, `message`, `finishReason`), `usage`, then when set: `servedBy`, `attempts`, `failoverChain`. An embedding result: `model`, `data` (`index`, `vector`), `promptTokens`, then when set: `servedBy`, `servedModel`, `attempts`, `failoverChain` |
+| `interactions[].error` | A failed chat or embedding, in place of `response`: `code`, `message`, `status`, `retryable`, then when set: `attempts`, `failoverChain` |
+| `interactions[].chunks` | A stream's chunks in order: `id`, `index`, `content`, then when set: `last`, `toolCalls` (`index`, `id`, `name`, `arguments`), `finishReason`, `usage`, `thinking` |
+| `interactions[].end` | How a stream ended: `completed`, `cancelled` by the caller, or `failed`, which adds an `error`: `code`, `message`, `status`, `retryable` for a provider's failure, `exception`, `message` for any other |
+| `latencyMs`, `delaysMs` | Only with `recordTimings()`: the time a call took, and the time before each chunk |
+
+- **Provider-neutral.** These are the gateway's own domain types, not any provider's wire format. Nothing in a cassette says which API produced it.
+- **Tool definitions, tool choice and response schemas** are written as JSON with sorted keys. A tool call's `arguments` stay a string, exactly as the provider produced them, because that is what the application receives.
+- **Not stored:** HTTP headers, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
+- **Versions.** A TestKit reads every version up to its own and always writes its own. A cassette with a higher version is refused with a message that says to upgrade the TestKit or record again. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
+
 ## What it does not do yet
 
-- **Record and replay.** Cassettes of real provider traffic are planned ([#175](https://github.com/Ashish-CodeJourney/aether-gateway/issues/175)).
+- **Cassettes: no restoring of masked values.** Replay answers with the placeholders that were recorded, not with the original text.
+- **Cassettes: token counting and batches are not recorded.** Chat, streaming and embedding calls are.
 - **Spring test slice.** There is no auto-configuration that swaps the starter's router for the test gateway yet. Hand the gateway to your beans yourself, or declare it as a `@Bean` in a test configuration.
 - **`routing.yaml`.** Routes are declared in code. Loading the application's own `routing.yaml` into the test gateway is planned.
 - **Remote gateways.** The TestKit runs in-process only; it does not drive a deployed gateway.

@@ -8,7 +8,7 @@ import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAeth
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** The replay example of docs/guides/testkit.md, word for word, answered by the cassettes checked in under src/test/resources. */
-@AetherReplay
+@AetherReplay(live = LiveModels.class)
 class OrderAssistantReplayTest {
 
     @Test
@@ -20,7 +20,7 @@ class OrderAssistantReplayTest {
     }
 
     @Test
-    @AetherReplay(cassette = "sample/order-lookup")
+    @AetherReplay(cassette = "sample/order-lookup", live = LiveModels.class)
     void aNamedCassetteCanBeSharedAndItsUnusedInteractionsInspected(AetherTestGateway gateway, CassetteSession session) {
         gateway.chat("gpt-4o", "Cancel order 42");
 
