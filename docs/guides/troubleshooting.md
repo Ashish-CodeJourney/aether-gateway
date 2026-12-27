@@ -93,8 +93,9 @@ The gateway's own HTTP clients have no connect or read timeout yet, so a provide
 
 | Response | Cause |
 |---|---|
-| `provider_error` with status `401` and the provider's own message (for example `Invalid API Key`) | The env var named by the provider's `apiKeyEnvVar` is unset or wrong *on the gateway*. Environment changes need a restart; a `routing.yaml` reload does not re-read the environment |
-| `401 provider_credentials_missing` | Bedrock or Vertex found no [cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex) |
+| `provider_error` with status `401` and the provider's own message (for example `Invalid API Key`) | The env var named by the provider's `apiKeyEnvVar` holds a wrong or revoked key *on the gateway*. Environment changes need a restart; a `routing.yaml` reload does not re-read the environment |
+| `401 provider_credentials_missing`, or `X-Aether-Failover-Chain` shows a provider was passed over | The gateway has [no credentials](providers.md#missing-credentials) for that provider: the variable its `apiKeyEnvVar` (or its type's default) names is unset or blank, its `credentialsRef` does not resolve, or Bedrock or Vertex found no [cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex). The startup log has one `WARN` per provider naming the variable, and `GET /admin/providers/health` shows `"credentials": "missing"` with the same detail |
+| The gateway does not start: `Provider credentials are missing and aether.routing.fail-on-missing-credentials is true` | The message lists each provider and the variable or stored credential it lacks. Set them, or remove the provider from `routing.yaml` |
 | `502 provider_auth_unavailable` | The credential source failed (metadata endpoint, token URL); retryable, so the chain moves on |
 | `401 provider_auth_failed` | Azure or Vertex token exchange was refused |
 | `502 provider_unreachable` | DNS, connection or TLS failure to the provider's `baseUrl`; retryable |

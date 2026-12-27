@@ -169,7 +169,7 @@ Error responses follow the RFC 9457 problem-details shape:
 | Status | Condition |
 |---|---|
 | 400 | Malformed request (empty `messages`, unsupported `role`, invalid `X-Aether-Cache-Threshold`, prompt variable validation failure) |
-| 401 | Missing or invalid API key (gateway) or admin key (admin endpoints) |
+| 401 | Missing or invalid API key (gateway) or admin key (admin endpoints). Also `provider_credentials_missing`: the last provider in the chain has no credentials configured on the gateway |
 | 404 | Reference to a prompt, version or alias that does not exist |
 | 429 | Rate limit or budget exceeded |
 | 502 | Every provider in the requested model's chain is currently unavailable |

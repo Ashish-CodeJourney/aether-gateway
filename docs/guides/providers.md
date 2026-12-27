@@ -93,10 +93,47 @@ providers:
 - **A missing required setting is a configuration error at load.** The gateway (or an application on the starter) does not start, and `POST /admin/routes/reload` answers `400` and keeps the previous routing. The message names the provider, its type and the setting: `Provider 'local' of type 'ollama' requires 'baseUrl': the address of your Ollama server, for example http://localhost:11434`. A blank value counts as missing.
 - **An explicit `baseUrl` always wins** over the default or derived one, for example to send `openai` traffic through a proxy. `vertex` with `region: global` uses `https://aiplatform.googleapis.com`.
 - **`mock` is a client, not a stand-in.** It calls the repository's `mock-provider` test server, so it needs that server's `baseUrl`. A provider with no `type` is a `mock` provider and needs one too. For a provider that answers in-process with no server, use `type: echo`.
-- **Credentials are separate.** A default base URL does not imply a key: `openai`, `anthropic` and `gemini` read the variable named by `apiKeyEnvVar` and nothing when it is absent. The presets and `azure-openai` have a default key variable (see [below](#openai-compatible-presets) and [Azure OpenAI](#azure-openai)).
+- **Credentials are separate.** A default base URL does not imply a key: `openai`, `anthropic` and `gemini` read the variable named by `apiKeyEnvVar` and send no key when the setting is absent. A variable that is named but not set is [missing credentials](#missing-credentials), not a missing setting. The presets and `azure-openai` have a default key variable (see [below](#openai-compatible-presets) and [Azure OpenAI](#azure-openai)).
 - **Routes are checked the same way.** A route needs an `alias`, and every chain member a `provider` and a `model`.
 - **A custom type** (one a `ProviderAdapterFactory` builds) is not in this table; its factory decides what it needs, and it may leave `baseUrl` out.
 - **Keeping it true:** this table is printed from the one the loader validates against (`BuiltInProviderTypes.settings()`), and `ProviderRequiredSettingsDocsTest` fails the build if a row here differs.
+
+## Missing credentials
+
+A provider can be complete in `routing.yaml` and still have nothing to authenticate with, because the key lives in an environment variable or a stored credential that is not there. The gateway checks this when it loads the file, on startup and on every reload, and again on each request.
+
+| Provider type | Has no credentials when |
+|---|---|
+| `openai`, `anthropic`, `gemini`, `ollama`, `openai-compatible`, [custom types](#custom-provider-types) | The variable named by `apiKeyEnvVar` is unset or blank. With no `apiKeyEnvVar` nothing is checked and the provider is called without a key, which is what a local model server expects |
+| `openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere` | The variable named by `apiKeyEnvVar`, or the preset's [default variable](#openai-compatible-presets), is unset or blank |
+| `azure-openai` | `credentials: api-key` (the default): `apiKeyEnvVar`, by default `AZURE_OPENAI_API_KEY`. `client-secret`: any of the tenant, client id and client secret variables. `managed-identity`: not checked |
+| `bedrock`, `bedrock-converse` | `credentials: static` (the default): the access key id or the secret access key variable, by default `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; the session token is optional. `credentials: default`: not checked at load |
+| `vertex` | `credentials: static` (the default): no `serviceAccountEnvVar`, or the variable it names. `credentials: default`: not checked at load |
+| Any type with `credentialsRef` | The [stored credential](security.md#stored-provider-credentials) does not exist, or cannot be read because no master key is set |
+| `mock`, `echo` | Never; they send no credentials |
+
+An ambient source (`credentials: default` on Bedrock and Vertex, an Azure managed identity) cannot be asked without a network call, so it is not checked at load. If it finds nothing at request time, the provider is passed over in the same way.
+
+**At load.** The gateway starts, and logs one `WARN` per provider naming the provider and the variable or stored credential, never a value:
+
+```text
+WARN ... RoutingPolicyRepository : Provider 'openai' has no credentials: environment variable OPENAI_API_KEY (apiKeyEnvVar) is not set. Requests routed to it are passed to the next provider in the chain with provider_credentials_missing. Set aether.routing.fail-on-missing-credentials=true to refuse to start instead.
+```
+
+With [`AETHER_ROUTING_FAIL_ON_MISSING_CREDENTIALS=true`](/docs/configuration/) it does not start, and `POST /admin/routes/reload` answers 400 and keeps the previous routing. Use that in production; the default suits a development machine that holds only some of the keys a shared `routing.yaml` names.
+
+**At request time.** The provider is not called. The attempt is recorded as `provider_credentials_missing` and the next provider in the chain is tried at once, without a retry and without counting against the [circuit breaker](routing.md#which-failures-fail-over). If it was the last provider, the client gets `401 provider_credentials_missing` naming the provider. A caller whose API key is mapped to its [own provider key](security.md#bring-your-own-provider-key) is still served with that key.
+
+**Where to see it.** `GET /admin/providers/health` shows `"credentials": "missing"` and a `credentials_detail` for the provider; the gauge `aether_gateway_provider_credentials_missing{provider}` is `1`; attempt spans carry `error.type=provider_credentials_missing`; and `X-Aether-Failover-Chain` lists the provider that was passed over.
+
+A stored credential is looked up on every call, so creating it brings the provider back without a reload. An environment variable needs a restart.
+
+### Since 1.6.0
+
+- **A named key variable that is unset is no longer sent as "no key".** `openai`, `anthropic`, `gemini`, `ollama`, `openai-compatible`, the presets and custom types used to call the provider without a key, and the provider's own `401` ended the chain. Now the provider is not called and the chain moves on. If a provider really takes no key, remove its `apiKeyEnvVar`.
+- **A variable that is set but blank** counts as unset, in the gateway as well as in the starter.
+- **Bedrock and Vertex without static credentials** used to end the chain with `401 provider_credentials_missing`. Now the next provider is tried.
+- **A provider's `credentialsRef` that does not resolve** used to fail the request with an internal error. Now it is `provider_credentials_missing` and the next provider is tried. A caller's own mapped credential that has gone still fails the call, so it is never billed to another key.
 
 ## OpenAI-compatible presets
 
