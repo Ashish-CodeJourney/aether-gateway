@@ -12,6 +12,9 @@ import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.StreamResult;
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.ChatResult;
+import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.VirtualClock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -507,5 +510,28 @@ class CassetteReplayTest {
 
         assertThat(instant.chat("primary", Recorded.ask("a"), neverLive())).isEqualTo(Recorded.answer("b"));
         assertThat(StreamResult.of(instant.stream("primary", Recorded.askStreaming("c"), neverLive())).text()).isEqualTo("one two");
+    }
+
+    /**
+     * Issue #193: the gateway's limit on one attempt holds for a replayed
+     * call as well, on the clock its recorded time is spent on. Replayed
+     * without timings the same call is instant, so no limit is reached.
+     */
+    @Test
+    void aReplayedCallSlowerThanTheGatewaysLimitIsATimeoutOnlyWhenItsTimingsAreReplayed() {
+        RecordedInteraction.Chat slow = new RecordedInteraction.Chat("primary", Recorded.ask("a"), Recorded.answer("too late"), Duration.ofMinutes(3));
+        VirtualClock clock = new VirtualClock();
+        CassetteSession timed = CassetteSession.builder().store(storeHolding(slow, slow)).name(NAME).replayTimings(clock).open();
+        AetherTestGateway onTheRecordedClock = AetherTestGateway.builder().clock(clock)
+                .providers(timed.provider("primary"), MockLlm.named("fallback").alwaysReplies("in time")).build();
+        AetherTestGateway instant = AetherTestGateway.of(replaying(slow).provider("primary"), MockLlm.named("fallback").alwaysReplies("in time"));
+
+        ChatResult cut = onTheRecordedClock.chat("gpt-4o", "a");
+        ChatResult served = instant.chat("gpt-4o", "a");
+
+        assertThat(cut.servedBy()).contains("fallback");
+        assertThat(onTheRecordedClock.lastCall().attempts().get(0).errorType()).contains("provider_timeout");
+        assertThat(served.servedBy()).contains("primary");
+        assertThat(served.text()).isEqualTo("too late");
     }
 }

@@ -249,6 +249,8 @@ A 429 is not always a rate limit, so the error code decides which of the two it 
 
 The gateway-side codes appear when a quota or session guard sits in front of the use cases, as it does in the [TestKit](testkit.md#budgets-and-quotas)'s gateway; the starter's own beans do not apply one.
 
+A provider that does not answer within the gateway's [limits](routing.md#timeouts) is cut and failed over like any other failure. When no provider is left after a timeout, or the request has used up its time, the model throws a transient failure with the code `provider_timeout` (504) whose message names the provider and the limit.
+
 The model does not retry. By the time it throws, the router has already retried each provider and failed over along the route, so wrapping it in another retry multiplies attempts.
 
 ## Configuration

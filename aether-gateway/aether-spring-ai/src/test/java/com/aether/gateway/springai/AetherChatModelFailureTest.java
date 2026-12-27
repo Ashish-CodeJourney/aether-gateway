@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.Reply;
 import com.aether.gateway.testkit.TestQuota;
 import com.aether.gateway.testkit.UnmatchedRequestError;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,35 @@ class AetherChatModelFailureTest {
                 })
                 .hasMessageContaining("no_healthy_provider")
                 .hasMessageContaining("All providers unavailable");
+    }
+
+    /** Issue #193: a provider slower than the gateway's limit on one attempt (two minutes unless set) is cut and failed over. */
+    @Test
+    void aProviderThatDoesNotAnswerInTimeIsFailedOver() {
+        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(3)));
+        MockLlm fallback = MockLlm.named("fallback").alwaysReplies("Answered in time");
+        AetherTestGateway gateway = AetherTestGateway.of(primary, fallback);
+
+        ChatResponse response = chatModelOn(gateway).call(new Prompt("hello"));
+
+        assertThat(response.getResult().getOutput().getText()).isEqualTo("Answered in time");
+        assertThat(response.getMetadata().<String>get(AetherMetadata.PROVIDER)).isEqualTo("fallback");
+        assertThat(gateway.lastCall().attempts().get(0).errorType()).contains("provider_timeout");
+    }
+
+    @Test
+    void aTimeoutWithNoProviderLeftIsATransientFailureThatSaysWhichLimitWasReached() {
+        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(3)));
+        AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
+
+        assertThatThrownBy(() -> model.call(new Prompt("hello")))
+                .isInstanceOf(TransientAiException.class)
+                .isInstanceOfSatisfying(AetherTransientAiException.class, failure -> {
+                    assertThat(failure.errorCode()).isEqualTo("provider_timeout");
+                    assertThat(failure.httpStatus()).isEqualTo(504);
+                    assertThat(failure.failoverChain()).containsExactly("primary");
+                })
+                .hasMessageContaining("timeouts.response");
     }
 
     @Test

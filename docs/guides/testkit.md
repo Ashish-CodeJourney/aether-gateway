@@ -390,7 +390,7 @@ ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(
 
 `stream(...)` and `embed(...)` do the same for the other two operations. In replay the function is never called.
 
-**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts. `@AetherReplay(timings = true)` does both. With a session of your own:
+**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts. The gateway's [limits on upstream calls](routing.md#timeouts) hold on that clock: a call recorded as slower than a limit replays as a `provider_timeout`. `@AetherReplay(timings = true)` does both. With a session of your own:
 
 ```java
 VirtualClock clock = new VirtualClock();
