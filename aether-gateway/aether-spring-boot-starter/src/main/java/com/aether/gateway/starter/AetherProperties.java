@@ -25,20 +25,29 @@ public record AetherProperties(
     }
 
     /**
-     * Issue #193: how long a call to a provider may take, for every
-     * provider and route that does not set its own in routing.yaml. A
-     * limit left unset keeps its default: {@code connect} 5s,
-     * {@code response} 2m, {@code first-chunk} 2m, {@code stream-idle} 1m
-     * and {@code request} 5m.
+     * How long a call to a provider may take, for every provider and
+     * route that does not set its own in routing.yaml. A limit left
+     * unset keeps its default: {@code connect} 5s, {@code response} 5m,
+     * {@code first-chunk} 5m, {@code stream-idle} 2m, {@code request}
+     * 10m and {@code batch-transfer} 30m.
+     *
+     * <p>Each is kept as it was written and read the way a
+     * {@code timeouts:} block in routing.yaml reads a duration: a number
+     * with a unit ({@code 400ms}, {@code 30s}, {@code 2m}, {@code 1h}) or
+     * an ISO-8601 duration. A number without a unit is refused.
      */
-    public record Timeouts(java.time.Duration connect, java.time.Duration response, java.time.Duration firstChunk,
-                           java.time.Duration streamIdle, java.time.Duration request) {
+    public record Timeouts(String connect, String response, String firstChunk, String streamIdle, String request,
+                           String batchTransfer) {
 
-        static final Timeouts DEFAULTS = new Timeouts(null, null, null, null, null);
+        static final Timeouts DEFAULTS = new Timeouts(null, null, null, null, null, null);
 
-        /** The limits in force; throws naming the property when one is zero, negative or longer than an hour. */
+        /**
+         * The limits in force; throws naming the property when one is
+         * not a duration with a unit, or is zero, negative or longer
+         * than an hour.
+         */
         public com.aether.gateway.core.domain.timeout.UpstreamTimeouts limits() {
-            return com.aether.gateway.router.routing.GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request);
+            return com.aether.gateway.router.routing.GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request, batchTransfer);
         }
     }
 

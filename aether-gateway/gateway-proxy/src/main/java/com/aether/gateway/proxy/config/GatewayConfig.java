@@ -182,12 +182,13 @@ public class GatewayConfig {
      */
     @Bean
     public UpstreamTimeouts upstreamTimeouts(
-            @Value("${aether.routing.timeouts.connect}") Duration connect,
-            @Value("${aether.routing.timeouts.response}") Duration response,
-            @Value("${aether.routing.timeouts.first-chunk}") Duration firstChunk,
-            @Value("${aether.routing.timeouts.stream-idle}") Duration streamIdle,
-            @Value("${aether.routing.timeouts.request}") Duration request) {
-        return GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request);
+            @Value("${aether.routing.timeouts.connect}") String connect,
+            @Value("${aether.routing.timeouts.response}") String response,
+            @Value("${aether.routing.timeouts.first-chunk}") String firstChunk,
+            @Value("${aether.routing.timeouts.stream-idle}") String streamIdle,
+            @Value("${aether.routing.timeouts.request}") String request,
+            @Value("${aether.routing.timeouts.batch-transfer}") String batchTransfer) {
+        return GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request, batchTransfer);
     }
 
     /**

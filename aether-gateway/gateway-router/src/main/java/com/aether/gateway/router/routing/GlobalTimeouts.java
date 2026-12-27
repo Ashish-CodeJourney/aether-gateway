@@ -9,11 +9,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Issue #193: the limits set by the {@code aether.routing.timeouts.*}
- * properties, read the same way by the gateway and by the Spring Boot
- * starter. A property that is not set keeps its default from
- * {@link UpstreamTimeouts#DEFAULTS}; one that cannot be a limit is an
- * error naming the property, so the application does not start on it.
+ * The limits set by the {@code aether.routing.timeouts.*} properties,
+ * read the same way by the gateway and by the Spring Boot starter, and
+ * written the way a {@code timeouts:} block in routing.yaml writes them:
+ * a number with a unit ({@code 400ms}, {@code 30s}, {@code 2m},
+ * {@code 1h}) or an ISO-8601 duration. A property that is not set, or is
+ * blank, keeps its default from {@link UpstreamTimeouts#DEFAULTS}; one
+ * that cannot be a limit, a number without a unit included, is an error
+ * naming the property, so the application does not start on it.
  */
 public final class GlobalTimeouts {
 
@@ -22,14 +25,19 @@ public final class GlobalTimeouts {
     private GlobalTimeouts() {
     }
 
-    public static UpstreamTimeouts of(Duration connect, Duration response, Duration firstChunk, Duration streamIdle, Duration request) {
+    /** The limits in force, from the values of the six properties as they are written. */
+    public static UpstreamTimeouts of(String connect, String response, String firstChunk, String streamIdle, String request,
+                                      String batchTransfer) {
+        Map<UpstreamLimit, String> written = new LinkedHashMap<>();
+        written.put(UpstreamLimit.CONNECT, connect);
+        written.put(UpstreamLimit.RESPONSE, response);
+        written.put(UpstreamLimit.FIRST_CHUNK, firstChunk);
+        written.put(UpstreamLimit.STREAM_IDLE, streamIdle);
+        written.put(UpstreamLimit.REQUEST, request);
+        written.put(UpstreamLimit.BATCH_TRANSFER, batchTransfer);
+        written.values().removeIf(value -> value == null || value.isBlank());
         Map<UpstreamLimit, Duration> configured = new LinkedHashMap<>();
-        configured.put(UpstreamLimit.CONNECT, connect);
-        configured.put(UpstreamLimit.RESPONSE, response);
-        configured.put(UpstreamLimit.FIRST_CHUNK, firstChunk);
-        configured.put(UpstreamLimit.STREAM_IDLE, streamIdle);
-        configured.put(UpstreamLimit.REQUEST, request);
-        configured.values().removeIf(value -> value == null);
+        written.forEach((limit, value) -> configured.put(limit, TimeoutsYaml.duration(propertyOf(limit), value)));
         configured.forEach(GlobalTimeouts::requireValid);
         return UpstreamTimeouts.DEFAULTS.with(TimeoutOverrides.of(configured));
     }

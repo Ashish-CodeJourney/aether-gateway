@@ -15,8 +15,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Issue #193: reads the {@code timeouts:} block of a provider or a chain
- * route in routing.yaml. Everything wrong with a block - an unknown
+ * Reads the {@code timeouts:} block of a provider or a chain route in
+ * routing.yaml, and any one duration written the way that block writes
+ * them. Everything wrong with a block - an unknown
  * limit, one that belongs to the other kind of entry, a value that is
  * not a duration or is out of range - is an error naming the entry, the
  * limit and the value, raised when the file is loaded so that a reload
@@ -29,20 +30,27 @@ final class TimeoutsYaml {
     private static final List<UpstreamLimit> OF_A_ROUTE =
             List.of(UpstreamLimit.REQUEST, UpstreamLimit.RESPONSE, UpstreamLimit.FIRST_CHUNK, UpstreamLimit.STREAM_IDLE);
     private static final Pattern NUMBER_WITH_UNIT = Pattern.compile("(-?\\d+(?:\\.\\d+)?)(ms|s|m|h)");
+    private static final String AT_MOST = UpstreamLimit.LONGEST.toHours() + "h";
     private static final String HOW_TO_WRITE_ONE =
             "write a number with a unit, such as 400ms, 30s, 2m or 1h, or an ISO-8601 duration such as PT30S";
 
     private TimeoutsYaml() {
     }
 
+    private static final BigDecimal MOST_NANOSECONDS_A_DURATION_IS_READ_AS = BigDecimal.valueOf(Long.MAX_VALUE);
+    private static final String FOR_THE_WHOLE_GATEWAY = "the limit on a batch transfer is set for the whole gateway, with "
+            + GlobalTimeouts.propertyOf(UpstreamLimit.BATCH_TRANSFER);
+
     static TimeoutOverrides ofProvider(String name, Object block) {
         return parse("Provider '" + name + "'", block, OF_A_PROVIDER,
-                Map.of(UpstreamLimit.REQUEST, "the limit on a whole request belongs to a route"));
+                Map.of(UpstreamLimit.REQUEST, "the limit on a whole request belongs to a route",
+                        UpstreamLimit.BATCH_TRANSFER, FOR_THE_WHOLE_GATEWAY));
     }
 
     static TimeoutOverrides ofRoute(String alias, Object block) {
         return parse("Route '" + alias + "'", block, OF_A_ROUTE,
-                Map.of(UpstreamLimit.CONNECT, "the limit on opening a connection belongs to a provider"));
+                Map.of(UpstreamLimit.CONNECT, "the limit on opening a connection belongs to a provider",
+                        UpstreamLimit.BATCH_TRANSFER, FOR_THE_WHOLE_GATEWAY));
     }
 
     static void refuseOnARouteWithoutAChain(String alias, Object block) {
@@ -62,7 +70,7 @@ final class TimeoutsYaml {
         Map<UpstreamLimit, Duration> limits = new EnumMap<>(UpstreamLimit.class);
         entries.forEach((key, value) -> {
             UpstreamLimit limit = limitNamed(owner, String.valueOf(key), allowed, belongsElsewhere);
-            limits.put(limit, duration(owner, limit, value));
+            limits.put(limit, duration(owner + ": timeouts." + limit.key(), value));
         });
         try {
             return TimeoutOverrides.of(limits);
@@ -84,20 +92,32 @@ final class TimeoutsYaml {
         return limit;
     }
 
-    private static Duration duration(String owner, UpstreamLimit limit, Object written) {
+    /**
+     * The duration a setting is written as: a number with a unit, or an
+     * ISO-8601 duration. A number without a unit is refused, because its
+     * unit would be anyone's guess.
+     *
+     * @param setting the setting as an error should name it, such as {@code Provider 'openai': timeouts.response}
+     */
+    static Duration duration(String setting, Object written) {
         String text = String.valueOf(written).trim();
         Matcher number = NUMBER_WITH_UNIT.matcher(text);
         if (written instanceof String && number.matches()) {
-            return Duration.ofNanos(new BigDecimal(number.group(1)).multiply(nanosIn(number.group(2))).longValue());
+            BigDecimal nanos = new BigDecimal(number.group(1)).multiply(nanosIn(number.group(2)));
+            if (nanos.abs().compareTo(MOST_NANOSECONDS_A_DURATION_IS_READ_AS) > 0) {
+                throw new RoutingConfigurationException(setting + " must be longer than zero and at most "
+                        + AT_MOST + ", but is " + text);
+            }
+            return Duration.ofNanos(nanos.longValue());
         }
         if (written instanceof String && text.toUpperCase(Locale.ROOT).startsWith("P")) {
             try {
                 return Duration.parse(text);
             } catch (DateTimeParseException notIso) {
-                throw notADuration(owner, limit, text);
+                throw notADuration(setting, text);
             }
         }
-        throw notADuration(owner, limit, text);
+        throw notADuration(setting, text);
     }
 
     private static BigDecimal nanosIn(String unit) {
@@ -109,8 +129,8 @@ final class TimeoutsYaml {
         });
     }
 
-    private static RoutingConfigurationException notADuration(String owner, UpstreamLimit limit, String text) {
-        return new RoutingConfigurationException(owner + ": timeouts." + limit.key() + " is '" + text
+    private static RoutingConfigurationException notADuration(String setting, String text) {
+        return new RoutingConfigurationException(setting + " is '" + text
                 + "', which is not a duration with a unit; " + HOW_TO_WRITE_ONE);
     }
 }
