@@ -46,15 +46,16 @@ sha256_of() {
 
 download_once() {
     if command -v curl > /dev/null 2>&1; then
-        curl --fail --silent --show-error --location --connect-timeout 20 --max-filesize "$3" --output "$2" "$1"
+        curl --fail --silent --show-error --location --connect-timeout 20 \
+            --speed-limit 1024 --speed-time 60 --max-filesize "$3" --output "$2" "$1"
     else
         wget -q -T 30 -O "$2" "$1"
     fi
 }
 
-# Transport failures only: a file that arrives is judged by its checksum,
-# and one longer than its pinned size (curl's status 63) is not asked for
-# again.
+# Transport failures only, a stalled transfer included: a file that
+# arrives is judged by its checksum, and one longer than its pinned size
+# (curl's status 63) is not asked for again.
 download() {
     attempt=1
     delay=2
