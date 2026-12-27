@@ -5,7 +5,7 @@ import com.aether.gateway.core.domain.batch.BatchSubmission;
 import com.aether.gateway.core.domain.batch.ProviderBatch;
 
 /**
- * Issue #26: a provider's asynchronous batch API, offered through
+ * A provider's asynchronous batch API, offered through
  * {@link ProviderAdapter#batches()} by the adapters whose provider has
  * one. A provider that speaks OpenAI's batch format stores the input
  * itself ({@link #storesInput()}) and returns OpenAI output JSONL. Any

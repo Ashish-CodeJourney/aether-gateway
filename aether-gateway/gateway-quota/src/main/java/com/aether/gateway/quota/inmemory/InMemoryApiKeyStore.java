@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * ADR-010 lite mode: API keys held in process memory, lost on restart.
+ * Lite mode: API keys held in process memory, lost on restart.
  * Like the Postgres store it keeps only the SHA-256 hash of each raw
  * key, never the key itself.
  */

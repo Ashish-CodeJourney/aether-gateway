@@ -83,6 +83,7 @@ Put a `routing.yaml` on the classpath (the same format as the gateway's, see [Ro
 aether:
   routing:
     location: classpath:routing.yaml   # default; any Spring resource location, e.g. file:/etc/aether/routing.yaml
+    fail-on-missing-credentials: false # true: do not start when a provider's key variable is unset
   cost-model:
     location: classpath:cost-model.yaml   # optional; no CostModelPort bean without it
   cache:
@@ -96,7 +97,9 @@ aether:
     allowed-provider-hosts: []   # e.g. [localhost, 10.20.0.0/16] for a local Ollama or vLLM
 ```
 
-A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others).
+A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others). A host that does not resolve at all does not: the application starts, logs a `WARN`, and does not call that provider until its host resolves and its addresses pass the same check, so a test or a restart needs no DNS. See [when a provider host does not resolve](/docs/guides/providers/#when-a-provider-host-does-not-resolve).
+
+A provider whose key variable is not set does not stop the application. At startup it logs one `WARN` per such provider, naming the provider and the variable (logger `com.aether.gateway.router.routing.RoutingPolicyRepository`), and at request time that provider is passed over: the next one in the chain is tried, and if there is none the call returns `401 provider_credentials_missing`. Set `aether.routing.fail-on-missing-credentials=true` to fail the context instead, which is the safer choice in production. `RoutingPolicyRepository.providerProblems()` lists the providers concerned at any time. See [missing credentials](/docs/guides/providers/#missing-credentials) for what is checked per provider type.
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 
@@ -241,6 +244,10 @@ record Assistant(ChatCompletionUseCase chat) {
     }
 }
 ```
+
+A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
+
+The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
 
 The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back, reading a stream, and pricing a call.
 

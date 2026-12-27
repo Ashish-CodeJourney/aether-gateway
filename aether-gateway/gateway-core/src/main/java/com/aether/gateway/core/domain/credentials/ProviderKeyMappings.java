@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 /**
- * Issue #115: which stored provider credential an API key brings for a
+ * Which stored provider credential an API key brings for a
  * provider. Looked up on every upstream call, so lookups are cached per
  * key for {@code cacheTtl}; {@link #replace} drops the cached entry at once.
  */

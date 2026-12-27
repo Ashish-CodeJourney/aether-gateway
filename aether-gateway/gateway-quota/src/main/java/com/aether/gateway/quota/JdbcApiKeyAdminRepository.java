@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** F8.1: full API key CRUD (create/list/update/delete), separate from {@link JdbcApiKeyRepository}'s read-only quota-lookup slice. */
+/** Full API key CRUD (create/list/update/delete), separate from {@link JdbcApiKeyRepository}'s read-only quota-lookup slice. */
 public class JdbcApiKeyAdminRepository implements ApiKeyAdminPort {
 
     private final JdbcClient jdbcClient;

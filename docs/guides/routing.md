@@ -17,14 +17,17 @@ One rule decides whether a failed provider call is retried and then handed to th
 |---|---|---|
 | Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529` and the rest) | `provider_error` with that status | Yes |
 | Answered any other `4xx` | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
-| Could not be reached: DNS, connect or TLS failure, or the connection closed before any response | `502 provider_unreachable` | Yes |
+| Could not be reached: DNS, connect or TLS failure, or the connection closed before any response. Also a provider the gateway does not call because its host [has not passed the address check](providers.md#when-a-provider-host-does-not-resolve) | `502 provider_unreachable` | Yes |
 | Did not answer in time | `504 provider_timeout` | Yes |
 | Answered `200` with an empty body, a body that is not valid JSON or not in the provider's format, or a stream chunk that cannot be parsed | `502 provider_invalid_response` | Yes |
 | Dropped the connection while the response or stream was being read | `502 provider_connection_lost` | Yes |
 | Reported an error inside a stream it had answered with `200` (Anthropic's `error` event, a Bedrock exception frame) | `provider_error` with the status of that error type, for example `529` for `overloaded_error` | By its status, as above |
 | Has an open circuit breaker or a full bulkhead | Skipped, not called | Yes |
+| Has [no credentials](providers.md#missing-credentials) on the gateway: its key variable is unset or blank, its stored credential does not resolve, or its cloud credential source finds none | `401 provider_credentials_missing`, not called | Not retried; the next provider is tried |
 
-A failure that is retried counts against that provider's circuit breaker; a `500` counts exactly like a `503`. A terminal `4xx` does not, because the provider is healthy and the request is at fault.
+A failure that is retried counts against that provider's circuit breaker; a `500` counts exactly like a `503`. A terminal `4xx` does not, because the provider is healthy and the request is at fault. A provider with no credentials counts neither way: nothing was called, so its breaker stays as it was and the cause stays visible as `provider_credentials_missing` instead of turning into `circuit_open`.
+
+When the provider with no credentials is the last one in the chain, the client gets `401 provider_credentials_missing` naming the provider. A `401` or `403` the provider itself answers, for a key that is set but wrong, is still a terminal `provider_error` ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
 
 A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure still counts against the provider's circuit breaker.
 

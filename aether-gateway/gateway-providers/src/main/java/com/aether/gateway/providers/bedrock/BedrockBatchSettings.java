@@ -1,7 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
 /**
- * Issue #26: where Bedrock batch inference keeps its files and which IAM
+ * Where Bedrock batch inference keeps its files and which IAM
  * service role runs the jobs. {@code storageUri} is an {@code s3://bucket/prefix}
  * the gateway writes input to and Bedrock writes output under.
  * {@code controlPlaneUrl} and {@code s3Url} default to the region's

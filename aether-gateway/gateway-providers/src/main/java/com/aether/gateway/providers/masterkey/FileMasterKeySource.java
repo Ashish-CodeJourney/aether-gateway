@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 /**
- * Issue #115: the master key read from a file - a Kubernetes or Docker
+ * The master key read from a file - a Kubernetes or Docker
  * secret, or a file a Vault agent renders - so it never sits in the
  * process environment. Errors name the path, never the content.
  */

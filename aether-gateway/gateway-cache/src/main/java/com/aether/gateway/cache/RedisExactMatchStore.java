@@ -5,7 +5,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Duration;
 import java.util.Optional;
 
-/** F4.1: hot exact-match cache ahead of Postgres, keyed by cache:exact:{ns}:{hash} (docs/design/redis-keys.md). */
+/** Hot exact-match cache ahead of Postgres, keyed by cache:exact:{ns}:{hash} (docs/design/redis-keys.md). */
 public class RedisExactMatchStore {
 
     private final StringRedisTemplate redisTemplate;

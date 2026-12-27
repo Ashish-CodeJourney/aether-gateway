@@ -9,7 +9,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Issue #109: per-customer monthly spend held in process memory (lite mode
+ * Per-customer monthly spend held in process memory (lite mode
  * and tests). Every operation runs under one lock, so reserve is atomic.
  * Spend resets on restart and at the start of each UTC month.
  */

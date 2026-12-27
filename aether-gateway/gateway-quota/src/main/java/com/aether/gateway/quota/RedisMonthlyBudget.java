@@ -8,7 +8,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
-/** F5.2 / F5.6 / ADR-006: monthly token budget with reservation and reconciliation, backed by budget_reserve.lua / budget_reconcile.lua. */
+/** Monthly token budget with reservation and reconciliation, backed by budget_reserve.lua / budget_reconcile.lua. */
 public class RedisMonthlyBudget {
 
     private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM").withZone(ZoneOffset.UTC);

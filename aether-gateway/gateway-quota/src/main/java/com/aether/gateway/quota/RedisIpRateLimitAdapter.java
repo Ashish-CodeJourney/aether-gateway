@@ -4,9 +4,9 @@ import com.aether.gateway.core.port.IpRateLimitPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * F9.5: per-IP rate limit for unauthenticated requests, reusing
+ * Per-IP rate limit for unauthenticated requests, reusing
  * {@link RedisTokenBucket} - the same Lua token-bucket script the
- * per-API-key RPS limit (F5.1) already uses, just keyed by IP address
+ * per-API-key RPS limit already uses, just keyed by IP address
  * under a distinct namespace ("ip:" prefix passed as the bucket's
  * keyId) instead of an API key ID, so the two limiters never collide.
  */

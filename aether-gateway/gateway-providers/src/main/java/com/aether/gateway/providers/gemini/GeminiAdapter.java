@@ -36,8 +36,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.util.stream.IntStream;
 
 /**
- * F2.2 (Phase 12/M9): Google Gemini. A third, genuinely distinct wire
- * shape from the other two adapters: requests are {@code contents}/
+ * Google Gemini, which has a wire shape of its own: requests are {@code contents}/
  * {@code parts} rather than a flat {@code messages} array, the
  * assistant role is spelled {@code "model"} rather than
  * {@code "assistant"}, a system message is its own top-level
@@ -76,7 +75,7 @@ public class GeminiAdapter implements ProviderAdapter {
         this.batches = new GeminiBatchClient(providerName, baseUrl, apiKey, RestClient.builder());
     }
 
-    /** Issue #26: the Gemini API's batch mode. */
+    /** The Gemini API's batch mode. */
     @Override
     public java.util.Optional<com.aether.gateway.core.port.BatchCapability> batches() {
         return java.util.Optional.of(batches);

@@ -16,21 +16,21 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * F4.2 / F4.3: in-process embeddings for the semantic cache, with no
- * network hop per request. A sentence-transformers model exported to ONNX
- * is run by ONNX Runtime on tokens from the Hugging Face tokenizer, and
- * the token vectors are mean-pooled over the attention mask.
+ * In-process embeddings for the semantic cache, with no network hop per
+ * request. A sentence-transformers model exported to ONNX is run by ONNX
+ * Runtime on tokens from the Hugging Face tokenizer, and the token vectors
+ * are mean-pooled over the attention mask.
  *
  * <p>The gateway's model is all-MiniLM-L6-v2 (384 dimensions), built from
  * {@link EmbeddingModelFiles} so that only the pinned, checksum-verified
  * files are ever loaded. Constructing one loads the model; nothing is
  * downloaded or loaded later.
  *
- * <p>ADR-040: the pooling is done here, in plain Java. Spring AI's
+ * <p>The pooling is done here, in plain Java. Spring AI's
  * {@code TransformersEmbeddingModel}, used until release 1.6, did the same
  * arithmetic through DJL's PyTorch engine, which made every first start
  * download a 440 MB native library that nothing could verify. The vectors
- * are the same to within float rounding (EmbeddingModelPinIntegrationTest).
+ * are the same to within float rounding.
  */
 public class EmbeddingGenerator implements Embedder {
 

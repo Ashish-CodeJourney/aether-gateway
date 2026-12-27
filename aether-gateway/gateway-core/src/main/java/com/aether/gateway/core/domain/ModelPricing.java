@@ -3,11 +3,11 @@ package com.aether.gateway.core.domain;
 import java.math.BigDecimal;
 
 /**
- * F6.3: price per 1,000,000 tokens for a (provider, model) pair, from the
+ * Price per 1,000,000 tokens for a (provider, model) pair, from the
  * configurable cost model. A cache price left unset falls back to the
  * input price, so a model with no prompt cache prices every input token
  * the same way it always has. {@code batchDiscount} is the fraction taken
- * off both prices for batch API usage (issue #26); unset, it is 0.5, the
+ * off both prices for batch API usage; unset, it is 0.5, the
  * half price every provider with a batch API charges today.
  */
 public record ModelPricing(

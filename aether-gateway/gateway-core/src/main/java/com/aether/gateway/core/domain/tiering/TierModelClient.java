@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain.tiering;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 
-/** Issue #28: asks a (small) model a classification question and returns its text answer. */
+/** Asks a (small) model a classification question and returns its text answer. */
 @FunctionalInterface
 public interface TierModelClient {
 

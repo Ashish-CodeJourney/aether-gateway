@@ -5,7 +5,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Duration;
 import java.util.List;
 
-/** F5.3: concurrency cap, backed by concurrency_acquire.lua. */
+/** Concurrency cap, backed by concurrency_acquire.lua. */
 public class RedisConcurrencyCap {
 
     private static final Duration KEY_TTL = Duration.ofMinutes(5);

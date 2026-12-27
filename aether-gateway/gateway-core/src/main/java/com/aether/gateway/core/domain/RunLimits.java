@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.Optional;
 
 /**
- * Issue #110: caller-declared limits for one agent run (a session), sent as
+ * Caller-declared limits for one agent run (a session), sent as
  * {@code X-Aether-Run-Budget-USD} and {@code X-Aether-Run-Max-Steps}. They can
  * only tighten the key's own session caps, never loosen them.
  */

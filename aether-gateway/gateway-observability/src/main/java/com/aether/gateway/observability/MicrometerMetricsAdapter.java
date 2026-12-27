@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * F6.1: Micrometer implementation of {@link MetricsPort}. Meter names
+ * Micrometer implementation of {@link MetricsPort}. Meter names
  * and tags here are the contract the Grafana dashboards
  * (grafana/dashboards/*.json) and prometheus.yml's scrape config are
  * written against; keep them in sync if either side changes.
@@ -38,6 +38,8 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     // tag combination is cached and registered exactly once, then
     // mutated in place on every subsequent call.
     private final Map<String, AtomicReference<Double>> breakerStateGauges = new ConcurrentHashMap<>();
+    private final Map<String, AtomicReference<Double>> credentialsMissingGauges = new ConcurrentHashMap<>();
+    private final Map<String, AtomicReference<Double>> addressUnverifiedGauges = new ConcurrentHashMap<>();
 
     public MicrometerMetricsAdapter(MeterRegistry registry) {
         this.registry = registry;
@@ -144,6 +146,25 @@ public class MicrometerMetricsAdapter implements MetricsPort {
             });
             value.set(candidate.equals(state) ? 1.0 : 0.0);
         }
+    }
+
+    @Override
+    public void recordProviderCredentialsMissing(String provider, boolean missing) {
+        setProviderFlag(credentialsMissingGauges, "aether_gateway_provider_credentials_missing", provider, missing);
+    }
+
+    @Override
+    public void recordProviderAddressUnverified(String provider, boolean unverified) {
+        setProviderFlag(addressUnverifiedGauges, "aether_gateway_provider_address_unverified", provider, unverified);
+    }
+
+    private void setProviderFlag(Map<String, AtomicReference<Double>> gauges, String metric, String provider, boolean raised) {
+        String name = nullToUnknown(provider);
+        gauges.computeIfAbsent(name, k -> {
+            var ref = new AtomicReference<>(0.0);
+            registry.gauge(metric, Tags.of("provider", name), ref, AtomicReference::get);
+            return ref;
+        }).set(raised ? 1.0 : 0.0);
     }
 
     @Override

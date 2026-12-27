@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain.experiment;
 
 import java.util.Optional;
 
-/** Issue #29: what keeps a caller on the same arm. SESSION falls back to the key when no session id is sent. */
+/** What keeps a caller on the same arm. SESSION falls back to the key when no session id is sent. */
 public enum AbStickiness {
     KEY,
     SESSION;

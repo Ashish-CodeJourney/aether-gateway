@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Issue #114: a random per-request marker placed in the system prompt as an HTML comment.
+ * A random per-request marker placed in the system prompt as an HTML comment.
  * It lives only in memory for the request; a response containing its token has revealed the system prompt.
  */
 public record Canary(String token) {

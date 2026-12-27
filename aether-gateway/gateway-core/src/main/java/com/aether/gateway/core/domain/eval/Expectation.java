@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-/** Issue #30: a property an evaluation case's output must have; every kind but {@link Judge} is checked locally. */
+/** A property an evaluation case's output must have; every kind but {@link Judge} is checked locally. */
 public sealed interface Expectation {
 
     String type();

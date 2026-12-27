@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * F6.3: parses cost-model.yaml (a flat list of per-(provider, model)
+ * Parses cost-model.yaml (a flat list of per-(provider, model)
  * prices) into domain types. Pure function over a YAML string, no file
  * I/O, mirroring RoutingYamlParser's shape in gateway-router.
  */

@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * Issue #28: running totals of tiered-route cost and estimated savings per
+ * Running totals of tiered-route cost and estimated savings per
  * route. It starts from the totals the request log already holds, so they
  * survive a restart.
  */

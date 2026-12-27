@@ -8,7 +8,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Issue #116: posts a detected spend spike to the budget alert webhooks (generic JSON or Slack). */
+/** Posts a detected spend spike to the budget alert webhooks (generic JSON or Slack). */
 public class WebhookSpendAnomalyNotifier implements SpendAnomalyNotifierPort {
 
     private static final ObjectMapper JSON = new ObjectMapper();

@@ -18,10 +18,10 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * ADR-010 lite mode: F4.1 exact-match cache in process memory. Same
- * bypass rule (F4.5), same key (F4.1) and same per-namespace isolation
- * (F4.4) as the full-mode cache, but no semantic matching at all: the
- * embedding model is never loaded in lite mode, so a route asking for
+ * The exact-match cache of lite mode, held in process memory. Same bypass
+ * rule, same key and same per-namespace isolation as the full-mode cache,
+ * but no semantic matching at all: the embedding model is never loaded in
+ * lite mode, so a route asking for
  * semantic matching gets exact matches only and never a SEMANTIC_HIT.
  *
  * <p>Bounded twice over, by entry count and by total response bytes;

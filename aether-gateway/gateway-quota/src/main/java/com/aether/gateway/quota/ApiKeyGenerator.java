@@ -3,7 +3,7 @@ package com.aether.gateway.quota;
 import java.security.SecureRandom;
 import java.util.Base64;
 
-/** F9.1: issues high-entropy raw API keys, shared by every API key store so keys look the same whichever store issued them. */
+/** Issues high-entropy raw API keys, shared by every API key store so keys look the same whichever store issued them. */
 public final class ApiKeyGenerator {
 
     private static final SecureRandom RANDOM = new SecureRandom();

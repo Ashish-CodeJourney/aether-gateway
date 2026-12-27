@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.stream.IntStream;
 
 /**
- * Issue #35: per-key bounds on how bulky an agent conversation may get.
+ * Per-key bounds on how bulky an agent conversation may get.
  * A {@code null} limit means "no limit". In {@link OverLimitAction#TRIM}
  * mode, bulky content older than the last {@code keepRecentTurns} user
  * turns is replaced with a short placeholder before any limit is checked;
@@ -20,7 +20,7 @@ public record PayloadLimits(Integer maxToolResultBytes, Integer maxMessages, Ove
 
     public enum OverLimitAction { REJECT, TRIM }
 
-    /** F9.4: the message ceiling for a key that sets no {@code maxMessages} of its own. */
+    /** The message ceiling for a key that sets no {@code maxMessages} of its own. */
     public static final int DEFAULT_MAX_MESSAGES = 100;
 
     public static final PayloadLimits NONE = new PayloadLimits(null, null, OverLimitAction.REJECT, 0);

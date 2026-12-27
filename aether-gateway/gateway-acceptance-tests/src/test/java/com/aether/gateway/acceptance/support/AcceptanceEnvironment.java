@@ -513,6 +513,67 @@ public final class AcceptanceEnvironment {
         return path;
     }
 
+    /**
+     * Issue #199: a second gateway on its own routing file, for scenarios
+     * about what happens when a gateway starts. Always lite mode, whatever
+     * mode the suite runs in: what is under test is how routing is
+     * loaded, which is the same code in both, and a lite gateway needs no
+     * second database. Its output is kept so a scenario can read the
+     * startup log.
+     */
+    public static SecondGateway startSecondGateway(String routingYaml) throws Exception {
+        Path routing = Files.createTempFile("aether-second-routing-", ".yaml");
+        Files.writeString(routing, routingYaml);
+        routing.toFile().deleteOnExit();
+        Path policies = Files.createTempFile("aether-second-policies-", ".yaml");
+        Files.writeString(policies, "rules: []\n");
+        policies.toFile().deleteOnExit();
+        Path log = Files.createTempFile("aether-second-gateway-", ".log");
+        log.toFile().deleteOnExit();
+
+        int port = findFreePort();
+        ProcessBuilder builder = new ProcessBuilder("java", "-jar", System.getProperty("gateway.proxy.jar"));
+        builder.environment().putAll(Map.of(
+                "GATEWAY_PORT", String.valueOf(port),
+                "SPRING_PROFILES_ACTIVE", "lite",
+                "ROUTING_CONFIG_PATH", routing.toAbsolutePath().toString(),
+                "POLICIES_CONFIG_PATH", policies.toAbsolutePath().toString(),
+                "COST_MODEL_CONFIG_PATH", Path.of("../cost-model.yaml").toAbsolutePath().normalize().toString(),
+                "AETHER_ADMIN_API_KEY", ADMIN_API_KEY,
+                "AETHER_SECURITY_ALLOW_ANONYMOUS", "true",
+                "AETHER_SECURITY_ANONYMOUS_IP_RPS_LIMIT", "10000"));
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(log.toFile());
+        SecondGateway gateway = new SecondGateway(builder.start(), "http://localhost:" + port, log);
+        try {
+            waitForHealthy(gateway.baseUrl());
+        } catch (IllegalStateException e) {
+            gateway.close();
+            throw new IllegalStateException("The second gateway did not start; its output was:\n" + gateway.output(), e);
+        }
+        return gateway;
+    }
+
+    public record SecondGateway(Process process, String baseUrl, Path log) implements AutoCloseable {
+
+        public String output() {
+            try {
+                return Files.readString(log);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+
+        public HttpResponse<String> adminGet(String path) {
+            return adminCall(() -> ADMIN_CLIENT.get(baseUrl + path, adminHeaders()));
+        }
+
+        @Override
+        public void close() {
+            process.destroy();
+        }
+    }
+
     private static Process startJar(String jarPath, Map<String, String> env) throws IOException {
         if (jarPath == null) {
             throw new IllegalStateException(

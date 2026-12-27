@@ -70,4 +70,14 @@ class UpstreamFailureTest {
         assertThat(UpstreamFailure.from(typed))
                 .isEqualTo(new UpstreamFailure(424, "provider_error", "modelStreamErrorException: bad stream", false));
     }
+
+    @Test
+    void missingCredentialsKeepTheDocumentedStatusAndCodeAndAreNotRetriedOnTheSameProvider() {
+        UpstreamFailure failure = UpstreamFailure.credentialsMissing("environment variable OPENAI_API_KEY is not set");
+
+        assertThat(failure.httpStatus()).isEqualTo(401);
+        assertThat(failure.errorCode()).isEqualTo("provider_credentials_missing");
+        assertThat(failure.retryable()).isFalse();
+        assertThat(failure.message()).isEqualTo("environment variable OPENAI_API_KEY is not set");
+    }
 }

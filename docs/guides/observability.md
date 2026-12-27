@@ -39,6 +39,8 @@ Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `
 | `aether_gateway_provider_cache_write_tokens_total` | counter | `provider`, `model`, `route`, `cache_outcome`, `status` | Input tokens the provider wrote to its prompt cache |
 | `aether_gateway_unpriced_requests_total` | counter | `provider`, `model` | Requests served by a model with no price in `cost-model.yaml` |
 | `aether_gateway_breaker_state` | gauge | `provider`, `model`, `state` (`CLOSED`, `OPEN`, `HALF_OPEN`) | `1` for the circuit breaker's current state, `0` for the others. Refreshed every 5 seconds |
+| `aether_gateway_provider_credentials_missing` | gauge | `provider` | `1` while the gateway has [no credentials](providers.md#missing-credentials) for the provider, `0` once it has. A provider gets a series the first time its credentials are found missing. Refreshed every 5 seconds |
+| `aether_gateway_provider_address_unverified` | gauge | `provider` | `1` while the provider is not called because its host [has not resolved or resolves to an address the gateway may not open](providers.md#when-a-provider-host-does-not-resolve), `0` once its addresses pass the check. A provider gets a series the first time this happens. Refreshed every 5 seconds |
 | `aether_gateway_in_flight_streams` | gauge | none | Streaming responses currently open |
 | `aether_gateway_pii_detections_total` | counter | `category`, `action` | PII values found, by category and the action taken |
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |

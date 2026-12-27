@@ -6,7 +6,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.util.Optional;
 
-/** F8.1 (read-only slice needed by M3). ADR-007: JdbcClient directly, no Spring Data JPA. */
+/** Read-only API key lookup in the database, using JdbcClient directly, no Spring Data JPA. */
 public class JdbcApiKeyRepository implements ApiKeyLookupPort {
 
     private final JdbcClient jdbcClient;

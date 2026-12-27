@@ -762,7 +762,7 @@ public class ChatCompletionController {
         requestLogPort.log(new RequestLogEntry(
                 UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null, question.model(), provider, model,
                 null, null, false, "BYPASS", null, usage.promptTokens(), usage.completionTokens(), costUsd, BigDecimal.ZERO,
-                (int) totalMs, (int) totalMs, completion.attemptCount(), completion.failoverChain(), "OK", null, Instant.now(),
+                (int) totalMs, (int) totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "OK", null, Instant.now(),
                 null, List.of(), null, null, null)
                 .withAttribution(question.attribution().customerId(), question.attribution().featureId())
                 .withLinkedRequest(linkedRequestId));
@@ -1656,7 +1656,7 @@ public class ChatCompletionController {
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
-                completion.response().usage(), totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "BLOCKED", CanaryGuard.ERROR_CODE,
+                completion.response().usage(), totalMs, totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "BLOCKED", CanaryGuard.ERROR_CODE,
                 completion.response(), finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + CanaryGuard.ERROR_CODE, CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value(),
@@ -1664,7 +1664,7 @@ public class ChatCompletionController {
         var builder = ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                 .header(CACHE_HEADER, cacheHeaderValue)
                 .header(CANARY_LEAK_HEADER, "true")
-                .header(ATTEMPTS_HEADER, String.valueOf(completion.attemptCount()))
+                .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(completion)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
         quotaHeader(builder, allowed);
         sessionCostHeader(builder, cost);
@@ -1730,14 +1730,14 @@ public class ChatCompletionController {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
-                        usage, totalMs, totalMs, completion.attemptCount(), completion.failoverChain(), "OK", canaryLeak, completion.response(),
+                        usage, totalMs, totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "OK", canaryLeak, completion.response(),
                         finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(COST_HEADER, cost.costUsd().toPlainString())
                         .header(PROVIDER_CACHE_READ_HEADER, String.valueOf(usage.cacheReadTokens()))
                         .header(PROVIDER_CACHE_WRITE_HEADER, String.valueOf(usage.cacheWriteTokens()))
-                        .header(ATTEMPTS_HEADER, String.valueOf(completion.attemptCount()))
+                        .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(completion)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
                 if (cost.unpriced()) {
                     builder.header(COST_UNPRICED_HEADER, "true");
@@ -1762,10 +1762,10 @@ public class ChatCompletionController {
                         error.message(),
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                        Usage.of(0, 0), totalMs, totalMs, error.attemptCount(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                        Usage.of(0, 0), totalMs, totalMs, ReportedAttempts.of(error), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.status(status)
                         .header(CACHE_HEADER, cacheHeaderValue)
-                        .header(ATTEMPTS_HEADER, String.valueOf(error.attemptCount()))
+                        .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(error)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(error.failoverChain()));
                 quotaHeader(builder, allowed);
                 sessionCostHeader(builder, cost);
@@ -1846,7 +1846,7 @@ public class ChatCompletionController {
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                Usage.of(0, 0), totalMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                Usage.of(0, 0), totalMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -1855,7 +1855,7 @@ public class ChatCompletionController {
                 "/v1/chat/completions");
         var builder = ResponseEntity.status(failure.httpStatus())
                 .header(CACHE_HEADER, cacheHeaderValue)
-                .header(ATTEMPTS_HEADER, String.valueOf(attribution.attemptCount()))
+                .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(attribution)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(attribution.failoverChain()))
                 .contentType(MediaType.APPLICATION_JSON);
         quotaHeader(builder, allowed);
@@ -1889,7 +1889,7 @@ public class ChatCompletionController {
             long totalMs = elapsedMillis(requestStartNanos);
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
             CostOutcome outcome = recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
-                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.attemptCount(), attribution.failoverChain(), status,
+                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), status,
                     canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
             settled.set(outcome);
@@ -1962,7 +1962,7 @@ public class ChatCompletionController {
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                 .header(CACHE_HEADER, cacheLookup.decision().headerValue())
-                .header(ATTEMPTS_HEADER, String.valueOf(attribution.attemptCount()))
+                .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(attribution)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(attribution.failoverChain()))
                 .contentType(MediaType.TEXT_EVENT_STREAM);
         if (attribution.servedByProvider() != null) {

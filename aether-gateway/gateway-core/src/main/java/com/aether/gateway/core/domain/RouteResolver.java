@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * F2.5: weighted load balancing among a route's weighted chain members,
- * F2.3: unweighted members are strict order-only fallbacks, tried after
+ * Weighted load balancing among a route's weighted chain members.
+ * Unweighted members are strict order-only fallbacks, tried after
  * every weighted member. Pure domain logic, no I/O, no breaker
  * awareness; the router (gateway-router) walks the returned order and
  * skips members whose breaker is currently open at invocation time.

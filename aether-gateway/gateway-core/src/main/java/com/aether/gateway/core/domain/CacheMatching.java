@@ -1,7 +1,7 @@
 package com.aether.gateway.core.domain;
 
 /**
- * F4.1/F4.2: how a cached route matches a request against stored
+ * How a cached route matches a request against stored
  * entries - exact hash only, or exact hash first and then embedding
  * similarity at a threshold (routing.yaml's {@code cache.semantic}).
  */

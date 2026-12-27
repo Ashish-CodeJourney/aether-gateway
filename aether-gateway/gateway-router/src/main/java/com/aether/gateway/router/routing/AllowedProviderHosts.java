@@ -12,11 +12,11 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Issue #166, ADR-032: the provider hosts an operator has said may sit
+ * The provider hosts an operator has said may sit
  * on a private or reserved address (a local Ollama, vLLM on a cluster
  * service name), read from {@code aether.security.allowed-provider-hosts}.
- * Empty by default, which leaves F9.3's private-address check exactly
- * as strict as it was.
+ * Empty by default, which leaves the private-address check on provider
+ * base URLs with no exemptions.
  *
  * <p>Two kinds of entry, deliberately different in what they vouch for.
  * A host name is trusted as a name: whatever it resolves to, the

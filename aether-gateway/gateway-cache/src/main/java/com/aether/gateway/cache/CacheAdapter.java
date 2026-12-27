@@ -20,12 +20,11 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * F4: orchestrates the exact-match (F4.1) and semantic (F4.2) lookup
- * paths, applying the bypass rule (F4.5), threshold gate (F4.2), and
- * entity/numeric guard (F4 correctness note) - all pure gateway-core
- * logic - against real Redis and pgvector state.
+ * Orchestrates the exact-match and semantic lookup paths, applying the
+ * bypass rule, threshold gate, and entity/numeric guard - all pure
+ * gateway-core logic - against real Redis and pgvector state.
  *
- * <p>ADR-005: any failure talking to Redis, Postgres, or the embedding
+ * <p>Any failure talking to Redis, Postgres, or the embedding
  * model is caught here and turned into {@code CacheDecision.Miss}
  * rather than propagated, so a cache outage degrades to "always call
  * the provider," never an error response. This is the deliberate
@@ -181,7 +180,7 @@ public class CacheAdapter implements CachePort {
         return CacheKey.semanticText(request);
     }
 
-    /** Issue #112: a templated entry's fingerprint also names its template and version, so no semantic hit crosses them. */
+    /** A templated entry's fingerprint also names its template and version, so no semantic hit crosses them. */
     private static Set<String> fingerprint(ChatCompletionRequest request, String candidateText) {
         Set<String> fingerprint = new HashSet<>(EntityNumericGuard.fingerprint(candidateText));
         CacheKey.templateToken(request).ifPresent(fingerprint::add);
