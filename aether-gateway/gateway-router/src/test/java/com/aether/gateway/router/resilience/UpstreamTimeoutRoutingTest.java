@@ -1,5 +1,6 @@
 package com.aether.gateway.router.resilience;
 
+import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -397,6 +398,25 @@ class UpstreamTimeoutRoutingTest {
         @Override
         public TimeoutOverrides timeoutsFor(String providerName) {
             return providerTimeouts.getOrDefault(providerName, TimeoutOverrides.NONE);
+        }
+    }
+
+    /** Interrupts the calling thread when a provider's adapter is looked up: after the walk began, before a slot is taken. */
+    private record InterruptingTheCallerOnceItsWalkHasBegun(Routing routing) implements RoutingSource {
+        @Override
+        public Optional<RouteConfig> routeFor(String alias) {
+            return routing.routeFor(alias);
+        }
+
+        @Override
+        public Optional<ProviderAdapter> adapterFor(String providerName) {
+            Thread.currentThread().interrupt();
+            return routing.adapterFor(providerName);
+        }
+
+        @Override
+        public Map<String, RouteConfig> allRoutes() {
+            return routing.allRoutes();
         }
     }
 
@@ -1029,6 +1049,42 @@ class UpstreamTimeoutRoutingTest {
         assertThat(primary.calls).hasValue(0);
         assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
         assertThat(resilience.freeSlotsOf(PRIMARY)).isEqualTo(BULKHEAD_SLOTS);
+        assertThat(stillInterrupted).as("the caller is still interrupted").isTrue();
+    }
+
+    @Test
+    void aStreamsCallerInterruptedJustBeforeItsBulkheadSlotIsTakenEndsAsCancelledAndNoProviderIsCalled() {
+        Healthy primary = new Healthy(PRIMARY);
+        Healthy fallback = new Healthy(FALLBACK);
+        Resilience resilience = new Resilience();
+        RecordingAttemptObserver attempts = new RecordingAttemptObserver();
+        ResilientRouter router = resilience.chat(new InterruptingTheCallerOnceItsWalkHasBegun(Routing.of(primary, fallback)),
+                UpstreamTimeouts.DEFAULTS, 1);
+        Flow.Publisher<ProviderResponse.StreamChunk> stream;
+        boolean stillInterrupted;
+
+        try {
+            stream = router.stream(chat(true), attempts);
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+        Streamed streamed = drain(stream);
+
+        assertThat(streamed.contents()).isEmpty();
+        assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
+            assertThat(failure.errorCode()).isEqualTo("request_cancelled");
+            assertThat(failure.httpStatus()).isEqualTo(499);
+        });
+        assertThat(((AttributedStream) stream).attribution()).hasValueSatisfying(settled -> {
+            assertThat(settled.servedByProvider()).isNull();
+            assertThat(settled.upstreamAttempts()).isZero();
+        });
+        assertThat(primary.calls).hasValue(0);
+        assertThat(fallback.calls).hasValue(0);
+        assertThat(attempts.events()).isEmpty();
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
+        assertThat(resilience.freeSlotsOf(PRIMARY)).isEqualTo(BULKHEAD_SLOTS);
+        assertThat(resilience.freeSlotsOf(FALLBACK)).isEqualTo(BULKHEAD_SLOTS);
         assertThat(stillInterrupted).as("the caller is still interrupted").isTrue();
     }
 
