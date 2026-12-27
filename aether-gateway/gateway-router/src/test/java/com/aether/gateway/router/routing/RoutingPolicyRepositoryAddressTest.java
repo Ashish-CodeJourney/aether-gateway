@@ -26,7 +26,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -93,9 +96,20 @@ class RoutingPolicyRepositoryAddressTest {
     private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2027-01-01T00:00:00Z"));
     private final List<String> warnings = new ArrayList<>();
     private final Upstream upstream = new Upstream();
+    private final CountDownLatch slowLookupStarted = new CountDownLatch(1);
+    private final AtomicReference<CountDownLatch> slowLookup = new AtomicReference<>();
 
     private InetAddress[] resolve(String host) throws UnknownHostException {
         lookups.incrementAndGet();
+        CountDownLatch held = slowLookup.get();
+        if (held != null) {
+            slowLookupStarted.countDown();
+            try {
+                held.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         String[] addresses = dns.get(host);
         if (addresses == null) {
             throw new UnknownHostException(host + ": Temporary failure in name resolution");
@@ -358,5 +372,102 @@ class RoutingPolicyRepositoryAddressTest {
         tokenHostResolves.set(false);
 
         assertThatThrownBy(repository::reload).isInstanceOf(UnresolvableProviderHostException.class);
+    }
+
+    @Test
+    void aSlowLookupHoldsUpOnlyTheCallThatMakesItNotEveryCallToTheProvider() throws Exception {
+        dns.put("models.example.test", new String[] {PUBLIC});
+        ProviderAdapter primary = load(ONE_PROVIDER).adapterFor("primary").orElseThrow();
+        later(Duration.ofSeconds(31));
+        CountDownLatch release = new CountDownLatch(1);
+        slowLookup.set(release);
+
+        CompletableFuture<ProviderResponse> rechecking = CompletableFuture.supplyAsync(() -> primary.invoke(chat()));
+        assertThat(slowLookupStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<ProviderResponse> meanwhile = CompletableFuture.supplyAsync(() -> primary.invoke(chat()));
+
+        assertThat(errorOf(meanwhile.get(2, TimeUnit.SECONDS)).message()).isEqualTo("reached upstream");
+        assertThat(rechecking).isNotDone();
+
+        release.countDown();
+        assertThat(errorOf(rechecking.get(5, TimeUnit.SECONDS)).message()).isEqualTo("reached upstream");
+    }
+
+    @Test
+    void aSlowLookupDoesNotLetACallThroughToAHostThatWasNeverVerified() throws Exception {
+        ProviderAdapter primary = load(ONE_PROVIDER).adapterFor("primary").orElseThrow();
+        later(Duration.ofSeconds(6));
+        CountDownLatch release = new CountDownLatch(1);
+        slowLookup.set(release);
+
+        CompletableFuture<ProviderResponse> rechecking = CompletableFuture.supplyAsync(() -> primary.invoke(chat()));
+        assertThat(slowLookupStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<ProviderResponse> meanwhile = CompletableFuture.supplyAsync(() -> primary.invoke(chat()));
+
+        assertThat(errorOf(meanwhile.get(2, TimeUnit.SECONDS)).errorCode()).isEqualTo("provider_unreachable");
+        release.countDown();
+        rechecking.get(5, TimeUnit.SECONDS);
+        assertThat(upstream.calls).hasValue(0);
+    }
+
+    @Test
+    void aTokenEndpointThatTurnsOutToBeOnAPrivateAddressIsRefusedWithOneWarning() throws IOException {
+        dns.put("models.example.test", new String[] {PUBLIC});
+        AtomicReference<RuntimeException> failure = new AtomicReference<>(new UnresolvableProviderHostException(
+                "Provider 'primary token endpoint' base URL host could not be resolved: login.example.test",
+                new UnknownHostException("login.example.test")));
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(
+                Files.writeString(tempDir.resolve("routing.yaml"), ONE_PROVIDER), cfg -> {
+                    if (cfg.name().equals("primary")) {
+                        throw failure.get();
+                    }
+                    return new Upstream();
+                }, options());
+        ProviderAdapter primary = repository.adapterFor("primary").orElseThrow();
+
+        failure.set(new SsrfProtectionException(
+                "Provider 'primary token endpoint' base URL resolves to a private/reserved address (" + PRIVATE + "), rejected per F9.3"));
+        later(Duration.ofSeconds(6));
+
+        assertThat(errorOf(primary.invoke(chat()))).satisfies(error -> {
+            assertThat(error.errorCode()).isEqualTo("provider_unreachable");
+            assertThat(error.message()).contains(PRIVATE);
+        });
+        assertThat(repository.providerProblems()).singleElement().satisfies(problem -> {
+            assertThat(problem.kind()).isEqualTo(ProviderProblem.Kind.ADDRESS_REFUSED);
+            assertThat(problem.detail()).contains(PRIVATE);
+        });
+
+        later(Duration.ofSeconds(6));
+        primary.invoke(chat());
+
+        assertThat(warnings).hasSize(2);
+        assertThat(warnings.get(1)).contains(PRIVATE).contains("provider_unreachable");
+    }
+
+    @Test
+    void aProviderThatStillCannotBeBuiltForAnotherReasonFailsTheCallAsUnreachableNotTheRequest() throws IOException {
+        dns.put("models.example.test", new String[] {PUBLIC});
+        AtomicReference<RuntimeException> failure = new AtomicReference<>(new UnresolvableProviderHostException(
+                "Provider 'primary token endpoint' base URL host could not be resolved: login.example.test",
+                new UnknownHostException("login.example.test")));
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(
+                Files.writeString(tempDir.resolve("routing.yaml"), ONE_PROVIDER), cfg -> {
+                    if (cfg.name().equals("primary")) {
+                        throw failure.get();
+                    }
+                    return new Upstream();
+                }, options());
+        ProviderAdapter primary = repository.adapterFor("primary").orElseThrow();
+
+        failure.set(new IllegalStateException());
+        later(Duration.ofSeconds(6));
+
+        assertThat(errorOf(primary.invoke(chat())).errorCode()).isEqualTo("provider_unreachable");
+        assertThat(repository.providerProblems()).singleElement()
+                .satisfies(problem -> assertThat(problem.provider()).isEqualTo("primary"));
+        later(Duration.ofSeconds(6));
+        assertThat(errorOf(primary.invoke(chat())).errorCode()).isEqualTo("provider_unreachable");
+        assertThat(warnings).hasSize(2);
     }
 }
