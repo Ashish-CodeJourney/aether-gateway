@@ -76,9 +76,18 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
     public static AzureOpenAiAdapter create(String providerName, String baseUrl, String apiVersion, java.util.Map<String, String> deployments,
                                             AzureAuthSettings auth, String apiKey, java.util.Map<String, String> env,
                                             java.util.function.Consumer<String> tokenUrlValidator) {
+        return create(providerName, baseUrl, apiVersion, deployments, auth, apiKey, env, tokenUrlValidator,
+                RestClient.builder(), RestClient.builder(), WebClient.builder());
+    }
+
+    /** As above, with the HTTP clients to fetch tokens and to call Azure with, so the caller decides their timeouts (issue #193). */
+    public static AzureOpenAiAdapter create(String providerName, String baseUrl, String apiVersion, java.util.Map<String, String> deployments,
+                                            AzureAuthSettings auth, String apiKey, java.util.Map<String, String> env,
+                                            java.util.function.Consumer<String> tokenUrlValidator,
+                                            RestClient.Builder tokenRestBuilder, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         return new AzureOpenAiAdapter(new AzureOpenAiSettings(providerName, baseUrl, apiVersion, deployments),
-                AzureCredentials.resolve(auth, apiKey, env, tokenUrlValidator, java.time.Clock.systemUTC(), RestClient.builder()),
-                RestClient.builder(), WebClient.builder());
+                AzureCredentials.resolve(auth, apiKey, env, tokenUrlValidator, java.time.Clock.systemUTC(), tokenRestBuilder),
+                restBuilder, webBuilder);
     }
 
     @Override

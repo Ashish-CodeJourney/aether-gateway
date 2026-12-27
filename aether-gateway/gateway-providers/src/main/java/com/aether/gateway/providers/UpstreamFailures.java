@@ -30,7 +30,8 @@ import java.util.stream.Stream;
  *   <li>the provider answered with an error status: that status, retryable
  *       by {@link com.aether.gateway.core.domain.FailureClassifier};</li>
  *   <li>no answer in time: {@code 504 provider_timeout};</li>
- *   <li>no connection, or it closed before any answer: {@code 502 provider_unreachable};</li>
+ *   <li>no connection (refused, or not made within the connect limit), or it closed before any answer:
+ *       {@code 502 provider_unreachable};</li>
  *   <li>the connection broke while the answer was being read: {@code 502 provider_connection_lost};</li>
  *   <li>an answer that is empty or not in the provider's format: {@code 502 provider_invalid_response}.</li>
  * </ul>
@@ -49,6 +50,9 @@ public final class UpstreamFailures {
         }
         if (failure instanceof WebClientResponseException response && response.getStatusCode().isError()) {
             return UpstreamFailure.httpStatus(response.getStatusCode().value(), response.getMessage());
+        }
+        if (causes(failure).anyMatch(UpstreamFailures::isConnectTimeout)) {
+            return UpstreamFailure.unreachable("Could not connect to the provider in time: " + detail(failure));
         }
         if (causes(failure).anyMatch(UpstreamFailures::isTimeout)) {
             return UpstreamFailure.timedOut("The provider did not answer in time: " + detail(failure));
@@ -101,6 +105,16 @@ public final class UpstreamFailures {
      */
     private static boolean isTimeout(Throwable cause) {
         return cause.getClass().getSimpleName().endsWith("TimeoutException");
+    }
+
+    /**
+     * A connection that was never made is a provider that cannot be
+     * reached, not one that is slow to answer (issue #193). By name for
+     * the same reason: the JDK's {@code HttpConnectTimeoutException} and
+     * Netty's {@code ConnectTimeoutException} both match.
+     */
+    private static boolean isConnectTimeout(Throwable cause) {
+        return cause.getClass().getSimpleName().endsWith("ConnectTimeoutException");
     }
 
     private static Stream<Throwable> causes(Throwable failure) {

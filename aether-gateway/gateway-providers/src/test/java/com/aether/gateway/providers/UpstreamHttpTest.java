@@ -81,6 +81,30 @@ class UpstreamHttpTest {
     }
 
     @Test
+    void aStreamCutBeforeItsResponseStartedClosesItsConnection() throws InterruptedException {
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            Throwable failure = org.assertj.core.api.Assertions.catchThrowable(() -> JdkFlowAdapter
+                    .flowPublisherToFlux(adapter(silent, with(UpstreamLimit.FIRST_CHUNK, Duration.ofMillis(200))).invokeStreaming(request(true)))
+                    .blockLast(Duration.ofSeconds(10)));
+
+            assertThat(failure).hasMessageContaining("did not answer in time");
+            awaitClosedByTheCaller(silent, 1);
+        }
+    }
+
+    @Test
+    void aStreamCutBeforeItsFirstChunkClosesItsConnection() throws InterruptedException {
+        try (StallingProvider stalled = StallingProvider.thatStallsBeforeTheFirstChunk("text/event-stream")) {
+            Throwable failure = org.assertj.core.api.Assertions.catchThrowable(() -> JdkFlowAdapter
+                    .flowPublisherToFlux(adapter(stalled, with(UpstreamLimit.FIRST_CHUNK, Duration.ofMillis(200))).invokeStreaming(request(true)))
+                    .blockLast(Duration.ofSeconds(10)));
+
+            assertThat(failure).hasMessageContaining("did not answer in time");
+            awaitClosedByTheCaller(stalled, 1);
+        }
+    }
+
+    @Test
     void aStreamCutAtTheIdleLimitClosesItsConnection() throws InterruptedException {
         try (StallingProvider stalled = StallingProvider.thatStallsAfter("text/event-stream", FIRST_CHUNK.getBytes(StandardCharsets.UTF_8))) {
             List<ProviderResponse.StreamChunk> chunks = new CopyOnWriteArrayList<>();
