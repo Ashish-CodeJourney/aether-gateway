@@ -1,47 +1,62 @@
 package com.aether.gateway.core.domain;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class FailureClassifierTest {
 
-    @Test
-    void classifies429AsRetryable() {
-        assertThat(FailureClassifier.isRetryable(429)).isTrue();
+    @ParameterizedTest
+    @ValueSource(ints = {408, 429, 500, 502, 503, 504, 529})
+    void theStatusesAProviderUsesForTryAgainOrTryElsewhereAreRetryable(int status) {
+        assertThat(FailureClassifier.isRetryable(status)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {501, 507, 520, 522, 524, 599})
+    void anyOtherServerErrorIsRetryableBecauseAnotherProviderMayAnswer(int status) {
+        assertThat(FailureClassifier.isRetryable(status)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 401, 403, 404, 409, 413, 422, 499})
+    void aClientErrorIsTerminalBecauseEveryProviderWouldGetTheSameBadRequest(int status) {
+        assertThat(FailureClassifier.isRetryable(status)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {200, 204, 302, 600})
+    void aStatusThatIsNotAnErrorIsNotRetryable(int status) {
+        assertThat(FailureClassifier.isRetryable(status)).isFalse();
     }
 
     @Test
-    void classifies503AsRetryable() {
-        assertThat(FailureClassifier.isRetryable(503)).isTrue();
+    void aProviderErrorFailsOverOnARetryableStatusWhateverTheAdapterFlagged() {
+        var unflagged = new ProviderResponse.ProviderError("provider_error", "boom", 500, false);
+
+        assertThat(FailureClassifier.failsOver(unflagged)).isTrue();
     }
 
     @Test
-    void classifies504TimeoutAsRetryable() {
-        assertThat(FailureClassifier.isRetryable(504)).isTrue();
+    void aProviderErrorFailsOverWhenTheAdapterKnowsItIsTransientDespiteItsStatus() {
+        var flagged = new ProviderResponse.ProviderError("model_loading", "warming up", 409, true);
+
+        assertThat(FailureClassifier.failsOver(flagged)).isTrue();
     }
 
     @Test
-    void classifies400AsTerminal() {
-        assertThat(FailureClassifier.isRetryable(400)).isFalse();
+    void aProviderErrorThatIsNeitherFlaggedNorARetryableStatusIsTerminal() {
+        var terminal = new ProviderResponse.ProviderError("provider_error", "bad request", 400, false);
+
+        assertThat(FailureClassifier.failsOver(terminal)).isFalse();
     }
 
     @Test
-    void classifies401AsTerminal() {
-        assertThat(FailureClassifier.isRetryable(401)).isFalse();
-    }
-
-    @Test
-    void classifies404AsTerminal() {
-        assertThat(FailureClassifier.isRetryable(404)).isFalse();
-    }
-
-    @Test
-    void classifies500AsTerminalNotRetryable() {
-        // F3.5 explicitly lists 429/503/timeout as retryable and 400/401
-        // as terminal; a generic 500 is a provider bug, not treated as
-        // transient, so it is terminal (does not trigger retry storms
-        // against a provider returning garbage).
-        assertThat(FailureClassifier.isRetryable(500)).isFalse();
+    void aStreamFailureFollowsTheSameRuleAsAProviderError() {
+        assertThat(FailureClassifier.failsOver(new ProviderStreamException(502, "provider_error", "bad gateway", false))).isTrue();
+        assertThat(FailureClassifier.failsOver(new ProviderStreamException(409, "model_loading", "warming up", true))).isTrue();
+        assertThat(FailureClassifier.failsOver(new ProviderStreamException(404, "provider_error", "no such model", false))).isFalse();
     }
 }

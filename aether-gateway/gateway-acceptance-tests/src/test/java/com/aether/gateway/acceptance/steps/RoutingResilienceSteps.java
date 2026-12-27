@@ -8,6 +8,7 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
 import java.net.http.HttpResponse;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,6 +42,54 @@ public class RoutingResilienceSteps {
         client.postJson(
                 AcceptanceEnvironment.mockPrimaryBaseUrl() + "/_mock/config",
                 "{\"fail_mode\": \"503\", \"fail_rate\": 1.0}");
+    }
+
+    @Given("the mock provider is configured to fail every request with a 500")
+    public void theMockProviderIsConfiguredToFailEveryRequestWithA500() throws Exception {
+        client.postJson(
+                AcceptanceEnvironment.mockPrimaryBaseUrl() + "/_mock/config",
+                "{\"fail_mode\": \"500\", \"fail_rate\": 1.0}");
+    }
+
+    /**
+     * An earlier scenario may have left the primary's circuit open, in
+     * which case a request skips the primary and proves nothing about
+     * how its failure is classified. Waits until the healthy primary
+     * answers again, which also closes a half-open circuit.
+     */
+    @Given("the primary provider is taking chat traffic")
+    public void thePrimaryProviderIsTakingChatTraffic() throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        int answeredInARow = 0;
+        while (answeredInARow < 3) {
+            assertThat(System.nanoTime()).as("the primary provider's circuit closes within 30 seconds").isLessThan(deadline);
+            HttpResponse<String> response = uncachedChatCompletion("is the primary back?");
+            boolean answeredByPrimary = response.headers().firstValue("X-Aether-Provider").filter("mock-primary"::equals).isPresent();
+            answeredInARow = answeredByPrimary ? answeredInARow + 1 : 0;
+            if (!answeredByPrimary) {
+                Thread.sleep(500);
+            }
+        }
+    }
+
+    @When("a client sends an uncached chat completion request through the gateway")
+    public void aClientSendsAnUncachedChatCompletionRequestThroughTheGateway() throws Exception {
+        lastResponse = uncachedChatCompletion("hello, uncached");
+    }
+
+    private HttpResponse<String> uncachedChatCompletion(String content) throws Exception {
+        String body = """
+                {"model": "mock", "messages": [{"role": "user", "content": "%s"}]}
+                """.formatted(content);
+        return client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/chat/completions", body, null,
+                java.util.Map.of("X-Aether-No-Cache", "true"));
+    }
+
+    @Then("the response was served by {string} after trying {string}")
+    public void theResponseWasServedByAfterTrying(String servedBy, String triedFirst) {
+        assertThat(lastResponse.headers().firstValue("X-Aether-Provider")).hasValue(servedBy);
+        assertThat(lastResponse.headers().firstValue("X-Aether-Failover-Chain"))
+                .hasValueSatisfying(chain -> assertThat(chain.split(",")).startsWith(triedFirst).contains(servedBy));
     }
 
     @When("a client sends a chat completion request through the gateway")

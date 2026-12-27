@@ -1,14 +1,17 @@
 package com.aether.gateway.providers;
 
+import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
-import org.springframework.web.reactive.function.client.WebClientRequestException;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
+
+import java.util.concurrent.Flow;
 
 /**
- * Translates a streaming WebClient failure into the domain's
- * {@link ProviderStreamException}, with the same status and
- * retryability rules the non-streaming adapters apply to a
- * {@code ProviderError}.
+ * The streaming side of {@link UpstreamFailures}: every failure of an
+ * upstream stream reaches the router as a {@link ProviderStreamException}
+ * with the status, code and retryability a non-streaming call would give
+ * the same failure.
  */
 public final class StreamFailures {
 
@@ -16,15 +19,19 @@ public final class StreamFailures {
     }
 
     public static Throwable translate(Throwable failure) {
-        return switch (failure) {
-            case ProviderStreamException alreadyTranslated -> alreadyTranslated;
-            case WebClientResponseException response -> {
-                int status = response.getStatusCode().value();
-                yield new ProviderStreamException(status, "provider_error", response.getMessage(), status == 429 || status >= 500);
-            }
-            case WebClientRequestException request ->
-                    new ProviderStreamException(502, "provider_unreachable", request.getMessage(), true);
-            default -> failure;
-        };
+        return failure instanceof ProviderStreamException alreadyClassified
+                ? alreadyClassified
+                : UpstreamFailures.classify(failure).asStreamException();
+    }
+
+    /**
+     * An adapter's chunks as the port's publisher, with its failures
+     * classified. A stream that ends without a single chunk is a failure
+     * too: the provider answered 200 and then said nothing.
+     */
+    public static Flow.Publisher<ProviderResponse.StreamChunk> publish(Flux<ProviderResponse.StreamChunk> chunks) {
+        return JdkFlowAdapter.publisherToFlowPublisher(chunks
+                .switchIfEmpty(Flux.error(() -> UpstreamFailures.unusable("The provider ended the stream without sending anything")))
+                .onErrorMap(StreamFailures::translate));
     }
 }

@@ -1,17 +1,17 @@
 package com.aether.gateway.providers.bedrock;
 
+import tools.jackson.databind.JsonNode;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.StreamFailures;
-import com.aether.gateway.providers.anthropic.AnthropicMessages;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.MediaType;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -83,7 +83,7 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         try {
             call = signedCall(request, "/converse");
         } catch (ProviderStreamException e) {
-            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+            return UpstreamFailure.from(e).asProviderError();
         }
         try {
             byte[] responseBody = restClient.post()
@@ -94,13 +94,14 @@ public class BedrockConverseAdapter implements ProviderAdapter {
                     .body(call.body())
                     .retrieve()
                     .body(byte[].class);
-            return new ProviderResponse.Completion(ConverseTranslation.toDomainResponse(
-                    ConverseTranslation.json().readTree(responseBody), responseId(), request.model(), clock.instant().getEpochSecond()));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+            JsonNode response = ConverseTranslation.json().readTree(UpstreamFailures.requireBody(responseBody));
+            if (response.at("/output/message").isMissingNode()) {
+                throw UpstreamFailures.unusable("The provider's response has no output message");
+            }
+            return UpstreamFailures.completion(ConverseTranslation.toDomainResponse(
+                    response, responseId(), request.model(), clock.instant().getEpochSecond()));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -130,7 +131,7 @@ public class BedrockConverseAdapter implements ProviderAdapter {
                 .retrieve()
                 .bodyToFlux(DataBuffer.class);
         var chunks = ConverseStreamTranslation.chunks(BedrockTransport.messages(body), responseId());
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(chunks);
     }
 
     private static Flow.Publisher<ProviderResponse.StreamChunk> failed(ProviderStreamException failure) {

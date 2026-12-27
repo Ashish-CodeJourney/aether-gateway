@@ -1,9 +1,8 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
-import com.aether.gateway.core.sigv4.SigV4Signer;
-import com.aether.gateway.core.sigv4.SigV4Request;
-import com.aether.gateway.core.sigv4.SigV4Scope;
 
 import java.util.Map;
 import java.util.Optional;
@@ -20,9 +19,7 @@ import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.MediaType;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -95,7 +92,7 @@ public class BedrockAdapter implements ProviderAdapter {
         try {
             call = signedCall(request, "/invoke", false);
         } catch (ProviderStreamException e) {
-            return new ProviderResponse.ProviderError(e.errorCode(), e.getMessage(), e.httpStatus(), e.retryable());
+            return UpstreamFailure.from(e).asProviderError();
         }
         try {
             byte[] responseBody = restClient.post()
@@ -106,13 +103,10 @@ public class BedrockAdapter implements ProviderAdapter {
                     .body(call.body())
                     .retrieve()
                     .body(byte[].class);
-            WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(responseBody, WireAnthropicResponse.class);
-            return new ProviderResponse.Completion(AnthropicMessages.toDomainResponse(wire));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, AnthropicMessages.isRetryable(status));
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+            WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireAnthropicResponse.class);
+            return AnthropicMessages.completion(wire);
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -144,7 +138,7 @@ public class BedrockAdapter implements ProviderAdapter {
                 .bodyToFlux(DataBuffer.class);
         Flux<WireAnthropicStreamEvent> events = BedrockTransport.messages(body).map(BedrockAdapter::toAnthropicEvent);
         var chunks = AnthropicStreamTranslation.chunks(events, settings.providerName() + "-" + System.nanoTime());
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(chunks);
     }
 
     /** Bedrock's CountTokens takes the exact InvokeModel body, base64-encoded as a blob, under {@code input.invokeModel.body}. */

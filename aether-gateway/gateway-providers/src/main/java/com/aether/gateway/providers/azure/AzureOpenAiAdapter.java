@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.azure;
 
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ContentNotSupported;
 import com.aether.gateway.core.domain.Embedding;
@@ -7,7 +9,6 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.ProviderResponse;
-import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.providers.openai.OpenAiCompatiblePreset;
@@ -23,9 +24,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriComponentsBuilder;
 import reactor.adapter.JdkFlowAdapter;
@@ -94,21 +93,20 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
             return ContentNotSupported.asProviderError(providerName(), refused.get());
         }
         String deployment = settings.deploymentFor(request.model());
+        WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, false), deployment);
         try {
             HttpHeaders auth = authorization();
-            WireChatCompletionResponse wireResponse = restClient.post()
+            WireChatCompletionResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri(uri(deployment, "chat/completions"))
                     .headers(headers -> headers.addAll(auth))
-                    .body(forDeployment(OpenAiWireMapping.toWireRequest(request, false), deployment))
+                    .body(wireRequest)
                     .retrieve()
-                    .body(WireChatCompletionResponse.class);
-            return new ProviderResponse.Completion(OpenAiWireMapping.toDomainResponse(wireResponse));
-        } catch (HttpStatusCodeException e) {
-            return httpError(e);
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+                    .body(WireChatCompletionResponse.class));
+            return UpstreamFailures.completion(OpenAiWireMapping.toDomainResponse(wireResponse));
         } catch (AuthorizationFailure e) {
-            return e.asProviderError();
+            return e.asUpstreamFailure().asProviderError();
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -119,13 +117,14 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(ContentNotSupported.asStreamError(providerName(), refused.get())));
         }
         String deployment = settings.deploymentFor(request.model());
+        WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment);
         Flux<WireStreamChunkResponse> wireChunks = Flux.defer(() -> {
             HttpHeaders auth = authorization();
             return webClient.post()
                     .uri(uri(deployment, "chat/completions"))
                     .headers(headers -> headers.addAll(auth))
                     .accept(MediaType.TEXT_EVENT_STREAM)
-                    .bodyValue(forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment))
+                    .bodyValue(wireRequest)
                     .retrieve()
                     .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                     })
@@ -134,7 +133,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         });
         String responseId = providerName() + "-" + System.nanoTime();
         Flux<ProviderResponse.StreamChunk> chunks = OpenAiWireMapping.toStreamChunks(wireChunks, responseId);
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks.onErrorMap(AzureOpenAiAdapter::translateStreamFailure));
+        return StreamFailures.publish(chunks.onErrorMap(AuthorizationFailure.class, auth -> auth.asUpstreamFailure().asStreamException()));
     }
 
     @Override
@@ -143,19 +142,17 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         var wireRequest = new WireEmbeddingRequest(deployment, request.inputs(), "float", request.dimensions());
         try {
             HttpHeaders auth = authorization();
-            WireEmbeddingResponse wire = restClient.post()
+            WireEmbeddingResponse wire = UpstreamFailures.requireBody(restClient.post()
                     .uri(uri(deployment, "embeddings"))
                     .headers(headers -> headers.addAll(auth))
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireEmbeddingResponse.class);
-            return new EmbeddingOutcome.Success(toDomainEmbeddings(request, wire));
-        } catch (HttpStatusCodeException e) {
-            return new EmbeddingOutcome.Failure(httpError(e));
-        } catch (RestClientException e) {
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true));
+                    .body(WireEmbeddingResponse.class));
+            return UpstreamFailures.embeddings(toDomainEmbeddings(request, wire));
         } catch (AuthorizationFailure e) {
-            return new EmbeddingOutcome.Failure(e.asProviderError());
+            return e.asUpstreamFailure().asEmbeddingFailure();
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asEmbeddingFailure();
         }
     }
 
@@ -187,18 +184,6 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                 wire.stop(), wire.topP(), wire.seed(), wire.responseFormat());
     }
 
-    private static ProviderResponse.ProviderError httpError(HttpStatusCodeException e) {
-        int status = e.getStatusCode().value();
-        boolean retryable = status == 429 || status == 503 || status == 504;
-        return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, retryable);
-    }
-
-    private static Throwable translateStreamFailure(Throwable failure) {
-        return failure instanceof AuthorizationFailure auth
-                ? new ProviderStreamException(502, AuthorizationFailure.ERROR_CODE, auth.getMessage(), true)
-                : StreamFailures.translate(failure);
-    }
-
     private static EmbeddingResponse toDomainEmbeddings(EmbeddingRequest request, WireEmbeddingResponse wire) {
         List<Embedding> data = wire.data().stream()
                 .map(d -> new Embedding(d.index(), d.embedding()))
@@ -216,8 +201,8 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
             super("Could not authorise the request to '" + providerName + "': " + cause.getMessage(), cause);
         }
 
-        ProviderResponse.ProviderError asProviderError() {
-            return new ProviderResponse.ProviderError(ERROR_CODE, getMessage(), 502, true);
+        UpstreamFailure asUpstreamFailure() {
+            return UpstreamFailure.of(502, ERROR_CODE, getMessage());
         }
     }
 }

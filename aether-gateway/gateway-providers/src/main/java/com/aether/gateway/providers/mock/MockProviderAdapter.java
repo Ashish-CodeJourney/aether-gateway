@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.mock;
 
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.Embedding;
@@ -18,11 +19,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
-import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
@@ -85,18 +83,14 @@ public class MockProviderAdapter implements ProviderAdapter {
     public ProviderResponse invoke(ChatCompletionRequest request) {
         var wireRequest = OpenAiWireMapping.toWireRequest(request, false);
         try {
-            WireChatCompletionResponse wireResponse = restClient.post()
+            WireChatCompletionResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri("/v1/chat/completions")
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireChatCompletionResponse.class);
-            return new ProviderResponse.Completion(OpenAiWireMapping.toDomainResponse(wireResponse));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            boolean retryable = status == 429 || status == 503 || status == 504;
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, retryable);
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+                    .body(WireChatCompletionResponse.class));
+            return UpstreamFailures.completion(OpenAiWireMapping.toDomainResponse(wireResponse));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -118,25 +112,21 @@ public class MockProviderAdapter implements ProviderAdapter {
                 .map(sse -> snakeCaseMapper.readValue(sse.data(), WireStreamChunkResponse.class));
         Flux<ProviderResponse.StreamChunk> flux = OpenAiWireMapping.toStreamChunks(wireChunks, responseId);
 
-        return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(flux);
     }
 
     @Override
     public EmbeddingOutcome embed(EmbeddingRequest request) {
         var wireRequest = new WireEmbeddingRequest(request.model(), request.inputs(), "float", request.dimensions());
         try {
-            WireEmbeddingResponse wireResponse = restClient.post()
+            WireEmbeddingResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri("/v1/embeddings")
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireEmbeddingResponse.class);
-            return new EmbeddingOutcome.Success(toDomainEmbeddings(request, wireResponse));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            boolean retryable = status == 429 || status == 503 || status == 504;
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, retryable));
-        } catch (RestClientException e) {
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true));
+                    .body(WireEmbeddingResponse.class));
+            return UpstreamFailures.embeddings(toDomainEmbeddings(request, wireResponse));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asEmbeddingFailure();
         }
     }
 

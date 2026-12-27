@@ -26,6 +26,16 @@ Feature: OpenAI-compatible embeddings
     And the embeddings response was served by "mock-fallback"
     And the embeddings response reports more than 1 attempt
 
+  @m10 @embeddings @F3.2 @issue-187
+  Scenario: A 500 from the primary provider fails embeddings over like a 503
+    Given both mock providers are healthy
+    And the primary provider is taking embeddings traffic
+    And the primary mock provider fails every request with a 500
+    When a client requests embeddings for "server" and "error" with model "mock"
+    Then the embeddings response is successful
+    And the embeddings response was served by "mock-fallback"
+    And the embeddings response reports more than 1 attempt
+
   @m10 @embeddings
   Scenario: Token-array input is rejected with a clear client error
     When a client requests embeddings for token ids with model "mock"
