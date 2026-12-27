@@ -294,4 +294,26 @@ class MissingCredentialsRoutingTest {
 
         assertThat(chain.breakerOf("keyless").getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
     }
+
+    @Test
+    void aProviderPassedOverForMissingCredentialsIsNotCountedAsACallUpstream() {
+        Chain chain = new Chain(keyless(), Provider.healthy("fallback"));
+
+        assertThat(chain.chat()).isInstanceOfSatisfying(ProviderResponse.Completion.class,
+                completion -> assertThat(completion.upstreamAttempts()).isEqualTo(1));
+        assertThat(chain.embed()).isInstanceOfSatisfying(EmbeddingOutcome.Success.class,
+                success -> assertThat(success.upstreamAttempts()).isEqualTo(1));
+
+        var streamed = chain.chatRouter().stream(new ChatCompletionRequest("alias", List.of(new ChatMessage("user", "hi")), true),
+                chain.attempts);
+        JdkFlowAdapter.flowPublisherToFlux(streamed).blockLast(Duration.ofSeconds(5));
+        assertThat(((com.aether.gateway.core.domain.AttributedStream) streamed).attribution().orElseThrow().upstreamAttempts())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void whenNoProviderHasCredentialsNoCallUpstreamIsCounted() {
+        assertThat(new Chain(keyless()).chat()).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                error -> assertThat(error.upstreamAttempts()).isZero());
+    }
 }
