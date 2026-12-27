@@ -4,9 +4,12 @@
 # Keys are read from the environment variables named here. A provider whose
 # key is unset still loads, with a warning at startup; the router passes it
 # over and tries the next provider in the chain.
-# routing.yaml takes no ${...} placeholders, so to use another
-# OpenAI-compatible endpoint, another model or a remote Ollama, edit this
-# file (or point aether.routing.location at your own).
+#
+# The addresses and the models come from the environment, with the
+# defaults written here: SUPPORT_OLLAMA_URL, SUPPORT_OPENAI_COMPATIBLE_URL
+# (vLLM, LiteLLM, a hosted endpoint), SUPPORT_ANTHROPIC_MODEL,
+# SUPPORT_OLLAMA_MODEL and SUPPORT_OPENAI_COMPATIBLE_MODEL. A key never
+# comes from a placeholder: apiKeyEnvVar takes the variable's name.
 providers:
   anthropic:
     type: anthropic
@@ -14,25 +17,25 @@ providers:
     apiKeyEnvVar: ANTHROPIC_API_KEY
   ollama:
     type: ollama
-    baseUrl: http://localhost:11434   # allowed by aether.security.allowed-provider-hosts in application-providers.yml
+    baseUrl: ${SUPPORT_OLLAMA_URL:http://localhost:11434}   # allowed by aether.security.allowed-provider-hosts in application-providers.yml
   openai-compatible:
     type: openai-compatible
-    baseUrl: https://api.openai.com/v1
+    baseUrl: ${SUPPORT_OPENAI_COMPATIBLE_URL:https://api.openai.com/v1}
     apiKeyEnvVar: OPENAI_API_KEY
 
 routes:
   - alias: anthropic-first
     chain:
-      - { provider: anthropic, model: claude-haiku-5-5 }
-      - { provider: ollama, model: llama3.2 }
-      - { provider: openai-compatible, model: gpt-4.1-mini }
+      - { provider: anthropic, model: "${SUPPORT_ANTHROPIC_MODEL:claude-haiku-5-5}" }
+      - { provider: ollama, model: "${SUPPORT_OLLAMA_MODEL:llama3.2}" }
+      - { provider: openai-compatible, model: "${SUPPORT_OPENAI_COMPATIBLE_MODEL:gpt-4.1-mini}" }
   - alias: ollama-first
     chain:
-      - { provider: ollama, model: llama3.2 }
-      - { provider: openai-compatible, model: gpt-4.1-mini }
-      - { provider: anthropic, model: claude-haiku-5-5 }
+      - { provider: ollama, model: "${SUPPORT_OLLAMA_MODEL:llama3.2}" }
+      - { provider: openai-compatible, model: "${SUPPORT_OPENAI_COMPATIBLE_MODEL:gpt-4.1-mini}" }
+      - { provider: anthropic, model: "${SUPPORT_ANTHROPIC_MODEL:claude-haiku-5-5}" }
   - alias: openai-compatible-first
     chain:
-      - { provider: openai-compatible, model: gpt-4.1-mini }
-      - { provider: anthropic, model: claude-haiku-5-5 }
-      - { provider: ollama, model: llama3.2 }
+      - { provider: openai-compatible, model: "${SUPPORT_OPENAI_COMPATIBLE_MODEL:gpt-4.1-mini}" }
+      - { provider: anthropic, model: "${SUPPORT_ANTHROPIC_MODEL:claude-haiku-5-5}" }
+      - { provider: ollama, model: "${SUPPORT_OLLAMA_MODEL:llama3.2}" }

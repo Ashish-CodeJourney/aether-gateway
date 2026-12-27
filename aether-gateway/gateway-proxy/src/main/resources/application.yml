@@ -178,6 +178,11 @@ aether:
     # ranges. Empty rejects every private provider address (F9.3).
     # Link-local and cloud metadata addresses are refused regardless.
     allowed-provider-hosts: ${AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS:}
+    # Issue #197, ADR-039: when set, the only variables a ${NAME}
+    # placeholder in routing.yaml may use (comma-separated). Empty: any
+    # variable that is not a credential or one of the gateway's own
+    # settings.
+    allowed-routing-placeholders: ${AETHER_SECURITY_ALLOWED_ROUTING_PLACEHOLDERS:}
   admin:
     # F8.5: blank means every /admin/** request is rejected (fail
     # closed) - there is no implicit dev bypass.
