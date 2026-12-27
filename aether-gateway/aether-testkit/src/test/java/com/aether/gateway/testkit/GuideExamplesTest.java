@@ -1,5 +1,6 @@
 package com.aether.gateway.testkit;
 
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import org.junit.jupiter.api.Test;
@@ -72,7 +73,8 @@ class GuideExamplesTest {
         assertThat(slowGateway.lastCall().duration()).isGreaterThanOrEqualTo(Duration.ofSeconds(6));
 
         assertThat(AetherTestGateway.of(dropping).stream("gpt-4o", "count").completed()).isFalse();
-        assertThat(AetherTestGateway.of(garbling).stream("gpt-4o", "count").error()).containsInstanceOf(MalformedStreamException.class);
+        assertThat(AetherTestGateway.of(garbling).stream("gpt-4o", "count").error()).get()
+                .isInstanceOfSatisfying(ProviderStreamException.class, failure -> assertThat(failure.errorCode()).isEqualTo("provider_invalid_response"));
     }
 
     @Test

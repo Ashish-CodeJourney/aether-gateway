@@ -9,6 +9,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.http.HttpResponse;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,6 +32,37 @@ public class EmbeddingsSteps {
         client.postJson(
                 AcceptanceEnvironment.mockPrimaryBaseUrl() + "/_mock/config",
                 "{\"fail_mode\": \"503\", \"fail_rate\": 1.0}");
+    }
+
+    @Given("the primary mock provider fails every request with a 500")
+    public void thePrimaryMockProviderFailsEveryRequestWithA500() throws Exception {
+        client.postJson(
+                AcceptanceEnvironment.mockPrimaryBaseUrl() + "/_mock/config",
+                "{\"fail_mode\": \"500\", \"fail_rate\": 1.0}");
+    }
+
+    /**
+     * An earlier scenario may have left the primary's circuit open, in
+     * which case a request skips the primary and proves nothing about
+     * how its failure is classified. Waits until the healthy primary
+     * answers again, which also closes a half-open circuit.
+     */
+    @Given("the primary provider is taking embeddings traffic")
+    public void thePrimaryProviderIsTakingEmbeddingsTraffic() throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        int answeredInARow = 0;
+        for (int probe = 0; answeredInARow < 3; probe++) {
+            assertThat(System.nanoTime()).as("the primary provider's circuit closes within 30 seconds").isLessThan(deadline);
+            String body = """
+                    {"model": "mock", "input": ["is the primary back? %d-%d"]}
+                    """.formatted(deadline, probe);
+            HttpResponse<String> response = client.postJson(AcceptanceEnvironment.gatewayBaseUrl() + "/v1/embeddings", body);
+            boolean answeredByPrimary = response.headers().firstValue("X-Aether-Provider").filter("mock-primary"::equals).isPresent();
+            answeredInARow = answeredByPrimary ? answeredInARow + 1 : 0;
+            if (!answeredByPrimary) {
+                Thread.sleep(500);
+            }
+        }
     }
 
     @When("a client requests embeddings for {string} and {string} with model {string}")

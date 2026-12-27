@@ -24,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 
@@ -33,6 +34,9 @@ import java.util.UUID;
 // without a RouterFunction bean present.
 @RestController
 public class MockChatController {
+
+    /** A model whose name contains this is refused as unknown; every other name is answered. */
+    static final String UNKNOWN_MODEL_MARKER = "no-such-model";
 
     private final FaultInjector faultInjector = new FaultInjector(new Random());
     private final StreamChunkGenerator streamChunkGenerator = new StreamChunkGenerator();
@@ -60,7 +64,19 @@ public class MockChatController {
             return failureResponse(failure.get(), controls.latencyMs());
         }
 
+        if (request.model() != null && request.model().contains(UNKNOWN_MODEL_MARKER)) {
+            return Mono.just(ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON).body((Object) modelNotFound(request.model())));
+        }
+
         return streaming ? streamingResponse(request, controls) : nonStreamingResponse(request, controls);
+    }
+
+    /** OpenAI's own body for an unknown model, so a caller's error handling sees the real shape. */
+    private static Map<String, Object> modelNotFound(String model) {
+        return Map.of("error", Map.of(
+                "message", "The model `" + model + "` does not exist",
+                "type", "invalid_request_error",
+                "code", "model_not_found"));
     }
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(ChatCompletionRequestDto request, MockControls controls) {

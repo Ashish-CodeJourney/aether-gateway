@@ -24,10 +24,37 @@ class LiveProviderCatalogueTest {
             "vertex-google", "vertex (google)");
 
     @Test
-    void covers_every_hosted_provider_type_and_leaves_local_ones_out() {
+    void covers_every_provider_type_with_a_server_to_verify_and_leaves_the_in_process_ones_out() {
         assertThat(LiveProviders.all()).extracting(LiveProvider::id).containsExactly(
                 "openai", "anthropic", "gemini", "vertex", "vertex-google", "bedrock", "bedrock-converse", "azure-openai",
-                "groq", "mistral", "openrouter", "deepseek", "xai", "together", "cohere");
+                "groq", "mistral", "openrouter", "deepseek", "xai", "together", "cohere", "ollama");
+    }
+
+    @Test
+    void ollama_needs_only_the_address_of_a_server_and_no_secret() {
+        LiveProvider ollama = LiveProviders.byId("ollama");
+
+        assertThat(ollama.requiredEnv()).containsExactly("AETHER_LIVE_OLLAMA_BASE_URL");
+        assertThat(ollama.secretEnv()).isEmpty();
+        assertThat(ollama.mockable()).as("mock-provider does not speak Ollama's wire format").isFalse();
+    }
+
+    @Test
+    void ollama_is_ready_from_a_base_url_alone_with_its_pinned_small_models() {
+        var target = LiveProviders.byId("ollama").resolve(
+                LiveEnv.of(Map.of("AETHER_LIVE_OLLAMA_BASE_URL", "http://localhost:11434")), GuardedHttp.limitedTo(new SpendGuard(1)));
+
+        assertThat(target).isInstanceOfSatisfying(LiveTarget.Ready.class, ready -> {
+            assertThat(ready.adapter().providerName()).isEqualTo("live-ollama");
+            assertThat(ready.model()).isEqualTo("qwen2.5:0.5b-instruct-q4_K_M");
+            assertThat(ready.embeddingModel()).contains("all-minilm:22m-l6-v2-fp16");
+        });
+    }
+
+    @Test
+    void every_hosted_provider_is_gated_on_at_least_one_secret() {
+        assertThat(LiveProviders.all()).filteredOn(provider -> !provider.id().equals("ollama"))
+                .allSatisfy(provider -> assertThat(provider.secretEnv()).as(provider.id()).isNotEmpty());
     }
 
     @Test
@@ -119,16 +146,16 @@ class LiveProviderCatalogueTest {
 
     @Test
     void secret_variables_include_every_required_credential() {
-        assertThat(LiveProviders.all())
+        assertThat(LiveProviders.all()).filteredOn(provider -> !provider.secretEnv().isEmpty())
                 .allSatisfy(provider -> assertThat(provider.secretEnv()).as(provider.id()).containsAll(provider.requiredEnv()));
         assertThat(LiveProviders.byId("bedrock").secretEnv()).contains("AETHER_LIVE_AWS_SESSION_TOKEN");
     }
 
     @Test
     void an_unknown_provider_id_is_refused_with_the_known_ones_listed() {
-        assertThatThrownBy(() -> LiveProviders.byId("ollama"))
+        assertThatThrownBy(() -> LiveProviders.byId("echo"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("ollama")
+                .hasMessageContaining("echo")
                 .hasMessageContaining("openai");
     }
 
@@ -148,6 +175,42 @@ class LiveProviderCatalogueTest {
             assertThat(provider.embeddings())
                     .as(provider.id() + " embeddings cell is \"" + row.get(embeddingsColumn) + "\"")
                     .isEqualTo(row.get(embeddingsColumn).toLowerCase(Locale.ROOT).startsWith("yes"));
+        });
+    }
+
+    /** The tool-call check forces the tool exactly where the matrix says a tool choice can be forced, and asks for it elsewhere. */
+    @Test
+    void the_tool_call_check_forces_the_tool_where_the_provider_support_matrix_says_it_can_be_forced() {
+        List<String> table = matrixLines();
+        int forcedColumn = cells(table.get(0)).stream().map(header -> header.toLowerCase(Locale.ROOT)).toList().indexOf("forced tool choice");
+        assertThat(forcedColumn).as("the matrix has a Forced tool choice column").isPositive();
+
+        assertThat(LiveProviders.all()).allSatisfy(provider -> {
+            String rowKey = MATRIX_ROW.getOrDefault(provider.id(), provider.id());
+            List<String> row = table.stream().skip(2).map(LiveProviderCatalogueTest::cells)
+                    .filter(cells -> rowKey(cells.get(0)).equals(rowKey))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("no matrix row for " + provider.id()));
+            assertThat(provider.forcedToolChoice())
+                    .as(provider.id() + " forced tool choice cell is \"" + row.get(forcedColumn) + "\"")
+                    .isEqualTo(row.get(forcedColumn).toLowerCase(Locale.ROOT).startsWith("yes"));
+        });
+        assertThat(LiveProviders.byId("ollama").forcedToolChoice()).isFalse();
+    }
+
+    /** A provider the nightly run verifies without a secret has live evidence from every run, so the matrix must not call it stub-only. */
+    @Test
+    void the_matrix_names_the_nightly_live_suite_for_every_provider_it_verifies_without_a_secret() {
+        List<String> table = matrixLines();
+        int verifiedColumn = cells(table.get(0)).stream().map(header -> header.toLowerCase(Locale.ROOT)).toList().indexOf("verified against");
+        assertThat(verifiedColumn).as("the matrix has a Verified against column").isPositive();
+
+        assertThat(LiveProviders.all()).filteredOn(provider -> provider.secretEnv().isEmpty()).isNotEmpty().allSatisfy(provider -> {
+            List<String> row = table.stream().skip(2).map(LiveProviderCatalogueTest::cells)
+                    .filter(cells -> rowKey(cells.get(0)).equals(provider.id()))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("no matrix row for " + provider.id()));
+            assertThat(row.get(verifiedColumn)).as(provider.id() + " is verified against").contains("nightly live suite");
         });
     }
 

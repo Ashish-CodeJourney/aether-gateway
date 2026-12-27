@@ -16,7 +16,7 @@ set -euo pipefail
 
 results_dir="${1:?usage: live-summary.sh <results-dir>}"
 # Column order; LiveSummaryScriptTest keeps it equal to the suite's checks.
-checks="chat streaming tool-call embeddings usage batch"
+checks="chat streaming tool-call error embeddings usage batch"
 counts_file="${GITHUB_OUTPUT:-/dev/null}"
 
 files=()

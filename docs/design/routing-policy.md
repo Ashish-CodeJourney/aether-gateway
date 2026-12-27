@@ -138,13 +138,19 @@ F3.2.
 
 Streaming requests (`"stream": true`) walk the chain the same way, with
 the same breakers, bulkheads, retries and timeout budget, but only up to
-the stream's first chunk. A retryable failure before then (429, 5xx, or
-an unreachable provider) moves on to the next member; a terminal one
-(any other 4xx) is returned immediately. Once a chunk has been sent to
-the client the stream is committed to that provider: a later failure
-ends the stream with an `error` event rather than switching providers,
-which would duplicate or corrupt output the client already has. A
-provider's bulkhead slot is held for as long as its stream runs.
+the stream's first chunk. A retryable failure before then (408, 429,
+any 5xx, a timeout, an unreachable provider, a lost connection or an
+unusable response) moves on to the next member; a terminal one (any
+other 4xx) is returned immediately. Once a chunk has been sent to the
+client the stream is committed to that provider: a later failure ends
+the stream with an `error` event rather than switching providers, which
+would duplicate or corrupt output the client already has, and it is
+recorded as a failure on that member's circuit breaker. A provider's
+bulkhead slot is held for as long as its stream runs.
+
+Which failures are retryable is one rule for every provider type and for
+chat completions, streams and embeddings alike; the table is in the
+[routing guide](../guides/routing.md#which-failures-fail-over).
 
 ## Example: one model across clouds
 
@@ -203,10 +209,11 @@ routes:
   region. Credentials are read from the three named env vars; the session
   token is only sent when its variable is set. Without an access key and
   secret, the adapter fails every call with a terminal `401
-  provider_credentials_missing` instead of reaching AWS. `ThrottlingException`
-  (429), 5xx and mid-stream `throttlingException` / `serviceUnavailableException`
-  / `modelTimeoutException` are retryable; `ValidationException` and
-  `AccessDeniedException` are terminal.
+  provider_credentials_missing` instead of reaching AWS. Bedrock's typed
+  errors map onto the rule every provider follows: `ThrottlingException`
+  (429), 5xx and mid-stream `throttlingException` (429) /
+  `serviceUnavailableException` (503) / `modelTimeoutException` (408) are
+  retryable; `ValidationException` and `AccessDeniedException` are terminal.
 - **`vertex`**: `region` and `project` are required (`region: global`
   uses `https://aiplatform.googleapis.com`). `serviceAccountEnvVar` names
   a variable holding either the service-account JSON itself or a path to

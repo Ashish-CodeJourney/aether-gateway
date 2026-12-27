@@ -141,7 +141,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 Supplier<EmbeddingOutcome> decorated = Bulkhead.decorateSupplier(bulkhead, () -> breaker.executeSupplier(() -> {
                     attempts.calls++;
                     EmbeddingOutcome result = adapter.embed(downstreamRequest);
-                    if (result instanceof EmbeddingOutcome.Failure failure && FailureClassifier.isRetryable(failure.error().httpStatus())) {
+                    if (result instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                         throw new ProviderCallFailedException(failure.error());
                     }
                     return result;
@@ -163,7 +163,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 return Optional.empty();
             }
             attempts.anySupported = true;
-            if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.isRetryable(failure.error().httpStatus())) {
+            if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                 retries++;
                 if (retries > maxRetriesPerProvider || budget.isExhausted()) {
                     publishIfOpen(breaker, member);
