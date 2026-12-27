@@ -3,6 +3,7 @@ package com.aether.gateway.testkit.cassette;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -89,12 +90,8 @@ final class FieldPath {
     }
 
     /** The same path without its first name, for a tree rooted one level down; empty when the path is only that name. */
-    java.util.Optional<FieldPath> belowRoot() {
-        return steps.size() == 1 ? java.util.Optional.empty() : java.util.Optional.of(new FieldPath(text, steps.subList(1, steps.size())));
-    }
-
-    boolean startsWithIndex() {
-        return !(steps.get(0) instanceof Step.Key);
+    Optional<FieldPath> belowRoot() {
+        return steps.size() == 1 ? Optional.empty() : Optional.of(new FieldPath(text, steps.subList(1, steps.size())));
     }
 
     /** Visits every place in the tree this path leads to; a path that leads nowhere visits nothing. */
