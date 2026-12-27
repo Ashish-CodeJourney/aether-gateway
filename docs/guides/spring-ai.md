@@ -308,6 +308,18 @@ assertThat(ChatClient.create(model).prompt().user("How long do refunds take?").c
 assertThatAether(gateway).failedOverFrom("primary").to("fallback");
 ```
 
+The same gateway can answer from a [cassette](testkit.md#record-and-replay), a recording of what real providers returned, replayed offline. Put the cassette's provider where the `MockLlm` was and build the model as above:
+
+```java
+CassetteSession session = CassetteSession.builder()
+        .store(CassetteStore.directory(Path.of("src/test/resources/aether-cassettes")))
+        .name("support/refunds")
+        .open();
+AetherTestGateway gateway = AetherTestGateway.of(session.provider("primary"));
+```
+
+A prompt that was not recorded fails the test with a `CassetteMismatchError` naming the fields that differ. With JUnit, `@AetherReplay` on the test class opens the session and passes the gateway in as a parameter.
+
 In a Spring Boot test, declare the gateway as a bean in place of the starter, or keep the starter and register a [`ProviderAdapterFactory`](../spring-boot-starter.md#custom-provider-types) bean that returns a `MockLlm` for a provider type named in the test's `routing.yaml`. A test slice that does this for you is planned ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)).
 
 ## What it does not carry
@@ -333,7 +345,6 @@ Nothing is dropped silently: an option or content that cannot be sent is refused
 **Not applied**
 
 - The cache, quotas, guardrails and cost tracking that the gateway composes in its HTTP layer, exactly as for the [starter](../spring-boot-starter.md#what-this-first-version-does-not-do)'s own beans.
-- Record and replay is planned ([#175](https://github.com/Ashish-CodeJourney/aether-gateway/issues/175)).
 - A Spring test slice that swaps the providers under the `ChatModel` for scripted ones is planned ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)); until then, see [Testing](#testing).
 
 The decisions behind this page are in [ADR-037](../adr/037-spring-ai-chat-model-on-aether-routing.md).

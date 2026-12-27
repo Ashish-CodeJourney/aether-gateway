@@ -55,6 +55,15 @@ expect() {
   esac
 }
 
+# The starter wires in-memory stores only, so an application that adds it
+# gets no JDBC driver and no database or Redis client in its boot jar. This
+# is the check on what the published POM and module metadata really give a
+# consumer; StarterPublishedDependenciesTest checks the build's own view.
+DATABASE_LIBS="$(unzip -Z1 "$JAR" 'BOOT-INF/lib/*' \
+  | grep -Ei 'jdbc|r2dbc|sqlite-|postgres|mysql|mariadb|hikari|redis|lettuce|jedis|mongo|onnx' \
+  | grep -v 'aether-gateway-sqlite-' || true)"
+[ -z "$DATABASE_LIBS" ] || fail "the boot jar carries a database driver or client: ${DATABASE_LIBS}"
+
 start default
 if [ -n "${EXPECT_JAVA:-}" ]; then
   grep -q "using Java ${EXPECT_JAVA}\." "$LOG" || fail "the application is not running on Java ${EXPECT_JAVA}"
