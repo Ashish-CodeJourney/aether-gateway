@@ -58,7 +58,7 @@ The admin API wants `X-Aether-Admin-Key: <AETHER_ADMIN_API_KEY>`. If `AETHER_ADM
 | `key_paused_anomaly` | [Spend anomaly](security.md#spend-anomaly-alerts) block paused the key | Review the spend, then unpause through the admin API |
 | `session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected` | [Agent session and run guards](agents.md#agent-sessions-and-runaway-guards) | Expected for runaway agents; raise the limits if the run is legitimate |
 
-A `429` that comes from the *provider* is not one of these: the gateway retries it and fails over to the next provider in the chain. If every provider is rate limited, you get the last provider's error.
+A `429` that comes from the *provider* is not one of these: the gateway retries it and fails over to the next provider in the chain. If every provider is rate limited, you get `502 no_healthy_provider`.
 
 ## 413 payload too large
 
@@ -68,11 +68,22 @@ A `429` that comes from the *provider* is not one of these: the gateway retries 
 
 ## A 400 stops the failover chain
 
-The gateway fails over on errors that another provider might not have: `429`, `5xx`, timeouts, an open circuit breaker or an unreachable host. Any other `4xx` is the request's fault and would fail everywhere, so it is returned at once and the remaining providers are not tried. `X-Aether-Failover-Chain` lists what was tried.
+The gateway fails over on errors that another provider might not have: `408`, `429`, any `5xx`, a timeout, an unreachable host, a lost connection, an unusable response or an open circuit breaker. Any other `4xx` is the request's fault and would fail everywhere, so it is returned at once and the remaining providers are not tried. `X-Aether-Failover-Chain` lists what was tried. The rule is the same for every provider and is [tabulated in the routing guide](routing.md#which-failures-fail-over).
 
 Common cases: `content_not_supported` (an attachment the provider can't take), `tool_choice_not_supported` (for example Ollama with a forced tool call), `embeddings_not_supported`, or an `invalid_request` from the provider itself. The [provider support matrix](providers.md) says which features are refused with `400` per provider; route that traffic to an alias whose providers all accept it.
 
 A stream fails over only until its first chunk; after that a failure ends the stream with an `error` event ([routing policy](../design/routing-policy.md)).
+
+## A provider keeps failing with a 502 or 504 code
+
+These codes describe a provider that did not give a usable answer. All are retried and failed over, so a client only sees them in the `error` event of a stream that broke after its first chunk; otherwise look for them as `error.type` on the attempt spans and in the audit log.
+
+| Code | Cause |
+|---|---|
+| `502 provider_unreachable` | DNS, connection or TLS failure to the provider's `baseUrl`, or the connection was closed before any response |
+| `504 provider_timeout` | The provider accepted the request and did not answer in time |
+| `502 provider_invalid_response` | A `200` with an empty body, a body that is not the provider's JSON (often a proxy's HTML error page), or a stream chunk that cannot be parsed. Check that `baseUrl` points at the API and not at a login page or load balancer |
+| `502 provider_connection_lost` | The connection dropped while the response or stream was being read, typically an idle timeout on a proxy between the gateway and the provider |
 
 ## Provider authentication failures
 

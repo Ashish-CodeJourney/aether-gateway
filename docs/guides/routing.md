@@ -9,6 +9,29 @@ Every request names a route alias whose chain lists providers to try in order; o
 
 Chains, failover, retries and circuit breakers are [Stable](feature-status.md#stable). The strategies on this page are [Beta](feature-status.md#beta).
 
+## Which failures fail over
+
+One rule decides whether a failed provider call is retried and then handed to the next provider in the chain. It is the same for every provider type, and the same for chat completions, streams and embeddings.
+
+| What the provider did | Recorded as | Retried and failed over |
+|---|---|---|
+| Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529` and the rest) | `provider_error` with that status | Yes |
+| Answered any other `4xx` | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
+| Could not be reached: DNS, connect or TLS failure, or the connection closed before any response | `502 provider_unreachable` | Yes |
+| Did not answer in time | `504 provider_timeout` | Yes |
+| Answered `200` with an empty body, a body that is not valid JSON or not in the provider's format, or a stream chunk that cannot be parsed | `502 provider_invalid_response` | Yes |
+| Dropped the connection while the response or stream was being read | `502 provider_connection_lost` | Yes |
+| Reported an error inside a stream it had answered with `200` (Anthropic's `error` event, a Bedrock exception frame) | `provider_error` with the status of that error type, for example `529` for `overloaded_error` | By its status, as above |
+| Has an open circuit breaker or a full bulkhead | Skipped, not called | Yes |
+
+A failure that is retried counts against that provider's circuit breaker; a `500` counts exactly like a `503`. A terminal `4xx` does not, because the provider is healthy and the request is at fault.
+
+A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure still counts against the provider's circuit breaker.
+
+When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
+
+Changed in the release after 1.6.0: before it, each adapter had its own list. OpenAI-compatible providers, Ollama, Azure OpenAI, Gemini and Vertex (Gemini) returned a `500`, `502` or `529` to the client on a non-streamed call instead of failing over, no provider failed over on `408`, and embeddings did not fail over on a connection failure.
+
 ## Cost-aware tiered routing
 
 [Beta](feature-status.md#beta) · Completed in 1.6.0; reported savings are estimates.
