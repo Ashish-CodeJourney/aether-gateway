@@ -6,7 +6,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -111,5 +116,102 @@ class RefreshingCacheTest {
         }, new MovableClock(NOW), Runnable::run);
 
         assertThatThrownBy(cache::get).hasMessage("no credentials");
+    }
+
+    /** A source of credentials that has gone silent: every fetch waits until the test lets it go. */
+    private static final class Silent implements Supplier<Expiring<String>> {
+        private final AtomicInteger fetches = new AtomicInteger();
+        private final CountDownLatch answered = new CountDownLatch(1);
+
+        @Override
+        public Expiring<String> get() {
+            fetches.incrementAndGet();
+            try {
+                answered.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while fetching", e);
+            }
+            return new Expiring<>("value", NOW.plus(Duration.ofHours(1)));
+        }
+    }
+
+    /** One caller of the cache on a thread of its own, and how its call ended. */
+    private static final class Caller {
+        private final AtomicReference<String> value = new AtomicReference<>();
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final AtomicBoolean interruptedAtTheEnd = new AtomicBoolean();
+        private final Thread thread;
+
+        Caller(RefreshingCache<String> cache) {
+            thread = Thread.ofVirtual().start(() -> {
+                try {
+                    value.set(cache.get());
+                } catch (Throwable thrown) {
+                    failure.set(thrown);
+                }
+                interruptedAtTheEnd.set(Thread.currentThread().isInterrupted());
+            });
+        }
+
+        boolean endedWithin(Duration wait) throws InterruptedException {
+            return thread.join(wait);
+        }
+    }
+
+    private static void awaitUntil(String what, BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!condition.getAsBoolean()) {
+            assertThat(System.nanoTime()).as(what).isLessThan(deadline);
+            Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void aCallerWaitingForAnotherCallersFetchCanBeInterruptedWhileTheSourceIsSilent() throws InterruptedException {
+        Silent source = new Silent();
+        var cache = new RefreshingCache<>(source, new MovableClock(NOW), Runnable::run);
+        Caller fetching = new Caller(cache);
+        awaitUntil("the first caller is fetching", () -> source.fetches.get() == 1);
+        List<Caller> waiting = List.of(new Caller(cache), new Caller(cache), new Caller(cache));
+        Thread.sleep(100);
+
+        Caller givenUpOn = waiting.getFirst();
+        givenUpOn.thread.interrupt();
+
+        assertThat(givenUpOn.endedWithin(Duration.ofSeconds(2))).as("the interrupted caller stopped waiting").isTrue();
+        assertThat(givenUpOn.failure.get()).isInstanceOf(CancellationException.class);
+        assertThat(givenUpOn.interruptedAtTheEnd).as("the caller is still interrupted").isTrue();
+        assertThat(fetching.endedWithin(Duration.ofMillis(50))).as("the fetch goes on for the others").isFalse();
+
+        source.answered.countDown();
+
+        assertThat(fetching.endedWithin(Duration.ofSeconds(2))).isTrue();
+        assertThat(fetching.value).hasValue("value");
+        for (Caller other : waiting.subList(1, waiting.size())) {
+            assertThat(other.endedWithin(Duration.ofSeconds(2))).isTrue();
+            assertThat(other.value).hasValue("value");
+        }
+        assertThat(source.fetches).as("one fetch served every caller that waited").hasValue(1);
+    }
+
+    @Test
+    void callersGivenUpOnWhileTheSourceIsSilentAllStopAndNoneOfThemFetchesAgain() throws InterruptedException {
+        Silent source = new Silent();
+        var cache = new RefreshingCache<>(source, new MovableClock(NOW), Runnable::run);
+        Caller fetching = new Caller(cache);
+        awaitUntil("the first caller is fetching", () -> source.fetches.get() == 1);
+        List<Caller> waiting = List.of(new Caller(cache), new Caller(cache), new Caller(cache), new Caller(cache));
+        Thread.sleep(100);
+
+        waiting.forEach(caller -> caller.thread.interrupt());
+        fetching.thread.interrupt();
+
+        for (Caller caller : waiting) {
+            assertThat(caller.endedWithin(Duration.ofSeconds(2))).isTrue();
+            assertThat(caller.failure.get()).isInstanceOf(CancellationException.class);
+        }
+        assertThat(fetching.endedWithin(Duration.ofSeconds(2))).isTrue();
+        assertThat(source.fetches).as("a caller that was given up on does not start a fetch of its own").hasValue(1);
     }
 }

@@ -1,5 +1,6 @@
 package com.aether.gateway.providers;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -8,9 +9,12 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
 
 /**
  * A provider that goes silent (issue #193). It accepts every connection,
@@ -23,11 +27,18 @@ final class StallingProvider implements AutoCloseable {
 
     private final ServerSocket listener;
     private final byte[] opening;
+    private final IntFunction<Duration> waitBeforeAnswering;
     private final List<Socket> connections = new CopyOnWriteArrayList<>();
+    private final AtomicInteger served = new AtomicInteger();
     private final AtomicInteger closedByClient = new AtomicInteger();
 
     private StallingProvider(byte[] opening) {
+        this(opening, connection -> Duration.ZERO);
+    }
+
+    private StallingProvider(byte[] opening, IntFunction<Duration> waitBeforeAnswering) {
         this.opening = opening;
+        this.waitBeforeAnswering = waitBeforeAnswering;
         try {
             this.listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         } catch (IOException e) {
@@ -62,6 +73,39 @@ final class StallingProvider implements AutoCloseable {
         System.arraycopy(firstChunk, 0, all, head.length + size.length, firstChunk.length);
         System.arraycopy(end, 0, all, head.length + size.length + firstChunk.length, end.length);
         return new StallingProvider(all);
+    }
+
+    /**
+     * Starts a chunked stream, in which no chunk ever arrives, about
+     * {@code after} from the request: each connection in turn a
+     * millisecond later than the one before, from {@code spreadMillis}
+     * early to {@code spreadMillis} late, and round again.
+     */
+    static StallingProvider thatOpensItsStreamAround(String contentType, Duration after, int spreadMillis) {
+        return new StallingProvider(streamOpening(contentType),
+                connection -> after.plusMillis(connection % (2 * spreadMillis + 1) - spreadMillis));
+    }
+
+    /** Answers 500 with an empty JSON object, {@code after} this long, and goes silent. */
+    static StallingProvider thatFailsAfter(Duration after) {
+        return new StallingProvider(
+                ascii("HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"),
+                connection -> after);
+    }
+
+    /** Streams this many chunks of this many bytes as fast as they are read, and ends the stream. */
+    static StallingProvider thatStreams(String contentType, int chunks, int chunkSize) {
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        all.writeBytes(streamOpening(contentType));
+        byte[] chunk = new byte[chunkSize];
+        Arrays.fill(chunk, (byte) 'x');
+        for (int sent = 0; sent < chunks; sent++) {
+            all.writeBytes(ascii(Integer.toHexString(chunkSize) + "\r\n"));
+            all.writeBytes(chunk);
+            all.writeBytes(ascii("\r\n"));
+        }
+        all.writeBytes(ascii("0\r\n\r\n"));
+        return new StallingProvider(all.toByteArray());
     }
 
     String baseUrl() {
@@ -103,6 +147,10 @@ final class StallingProvider implements AutoCloseable {
         try {
             InputStream in = connection.getInputStream();
             readUntilEndOfHeaders(in);
+            Duration wait = waitBeforeAnswering.apply(served.getAndIncrement());
+            if (wait.isPositive()) {
+                Thread.sleep(wait);
+            }
             OutputStream out = connection.getOutputStream();
             out.write(opening);
             out.flush();
@@ -114,6 +162,8 @@ final class StallingProvider implements AutoCloseable {
             if (!listener.isClosed()) {
                 closedByClient.incrementAndGet();
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

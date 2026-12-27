@@ -8,9 +8,16 @@ import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
 import org.junit.jupiter.api.Test;
+import org.reactivestreams.Subscription;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.Disposable;
+import reactor.core.publisher.BaseSubscriber;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Hooks;
+import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -21,6 +28,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -238,5 +248,94 @@ class UpstreamHttpTest {
         assertThat(slowToConnect.client()).isNotSameAs(one.client());
         assertThat(one.client().connectTimeout()).contains(Duration.ofSeconds(5));
         assertThat(slowToConnect.client().connectTimeout()).contains(Duration.ofSeconds(9));
+    }
+
+    @Test
+    void noConnectionStaysOpenWhenAResponseStartsJustAsItsCallIsCut() throws InterruptedException {
+        Duration limit = Duration.ofMillis(100);
+        int calls = 600;
+        try (StallingProvider racing = StallingProvider.thatOpensItsStreamAround("text/event-stream", limit, 4)) {
+            WebClient client = UpstreamHttp.of(with(UpstreamLimit.FIRST_CHUNK, limit)).web().baseUrl(racing.baseUrl()).build();
+
+            Flux.range(0, calls)
+                    .flatMap(call -> client.post().uri("/v1/chat/completions").bodyValue("{}").retrieve().bodyToFlux(String.class)
+                            .then().onErrorResume(failure -> Mono.empty()), 40)
+                    .blockLast(Duration.ofMinutes(2));
+
+            assertThat(racing.connectionsAccepted()).isEqualTo(calls);
+            awaitClosedByTheCaller(racing, calls);
+        }
+    }
+
+    @Test
+    void noConnectionStaysOpenWhenAResponseStartsJustAsItsCallerGoesAway() throws InterruptedException {
+        Duration goesAwayAfter = Duration.ofMillis(100);
+        int calls = 600;
+        try (StallingProvider racing = StallingProvider.thatOpensItsStreamAround("text/event-stream", goesAwayAfter, 4)) {
+            WebClient client = UpstreamHttp.of(UpstreamTimeouts.DEFAULTS).web().baseUrl(racing.baseUrl()).build();
+
+            Flux.range(0, calls)
+                    .flatMap(call -> client.post().uri("/v1/chat/completions").bodyValue("{}").retrieve().bodyToFlux(String.class)
+                            .take(goesAwayAfter).then(), 40)
+                    .blockLast(Duration.ofMinutes(2));
+
+            assertThat(racing.connectionsAccepted()).isEqualTo(calls);
+            awaitClosedByTheCaller(racing, calls);
+        }
+    }
+
+    /** Reads a body only as far as the test asks it to. */
+    private static final class SlowReader extends BaseSubscriber<DataBuffer> {
+        private final AtomicLong bytes = new AtomicLong();
+        private final AtomicReference<Throwable> error = new AtomicReference<>();
+        private final AtomicBoolean completed = new AtomicBoolean();
+
+        @Override
+        protected void hookOnSubscribe(Subscription subscription) {
+            // nothing is asked for until the test asks
+        }
+
+        @Override
+        protected void hookOnNext(DataBuffer buffer) {
+            bytes.addAndGet(buffer.readableByteCount());
+            DataBufferUtils.release(buffer);
+        }
+
+        @Override
+        protected void hookOnError(Throwable failure) {
+            error.set(failure);
+        }
+
+        @Override
+        protected void hookOnComplete() {
+            completed.set(true);
+        }
+    }
+
+    @Test
+    void aReaderThatStopsReadingAStreamIsNotAProviderGoingSilent() throws InterruptedException {
+        Duration idle = Duration.ofMillis(200);
+        int chunks = 200;
+        int chunkSize = 4096;
+        try (StallingProvider provider = StallingProvider.thatStreams("text/event-stream", chunks, chunkSize)) {
+            WebClient client = UpstreamHttp.of(with(UpstreamLimit.STREAM_IDLE, idle)).web().baseUrl(provider.baseUrl()).build();
+            SlowReader reader = new SlowReader();
+            client.post().uri("/v1/chat/completions").bodyValue("{}").retrieve().bodyToFlux(DataBuffer.class).subscribe(reader);
+
+            reader.request(1);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (reader.bytes.get() == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            Thread.sleep(idle.multipliedBy(3));
+
+            assertThat(reader.error.get()).as("a reader that has stopped reading is not a timeout").isNull();
+            reader.request(Long.MAX_VALUE);
+            while (!reader.completed.get() && reader.error.get() == null && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertThat(reader.error.get()).isNull();
+            assertThat(reader.bytes).hasValue((long) chunks * chunkSize);
+        }
     }
 }
