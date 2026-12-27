@@ -22,7 +22,7 @@ dependencies {
     implementation("io.github.ashish-codejourney:aether-spring-ai:<version>")
 
     // Spring AI's ChatClient and the auto-configuration of ChatClient.Builder
-    implementation(platform("org.springframework.ai:spring-ai-bom:2.0.0"))
+    implementation(platform("org.springframework.ai:spring-ai-bom:2.0.4"))
     implementation("org.springframework.ai:spring-ai-client-chat")
     implementation("org.springframework.ai:spring-ai-autoconfigure-model-chat-client")
     implementation("org.springframework.ai:spring-ai-autoconfigure-model-tool")
@@ -31,7 +31,7 @@ dependencies {
 
 - **The starter** provides the router. `aether-spring-ai` does not depend on it: it needs only the gateway's port interfaces, so it also runs on the [TestKit](testkit.md)'s gateway.
 - **`aether-spring-ai`** brings `aether-gateway-core`, Spring AI's model API (`spring-ai-model`) and its exception types (`spring-ai-retry`). It brings no provider client and no `ChatClient`.
-- **Spring AI 2.0** is the line for Spring Boot 4.1. The module is built and tested against 2.0.0. Do not add a Spring AI provider starter (`spring-ai-starter-model-openai` and the like) for the providers Aether routes to: Aether calls them itself.
+- **Spring AI 2.0** is the line for Spring Boot 4.1. The module is built and tested against 2.0.4. Do not add a Spring AI provider starter (`spring-ai-starter-model-openai` and the like) for the providers Aether routes to: Aether calls them itself.
 - **`ChatClient`** is Spring AI's. The last three lines are only needed if you use it; without the two auto-configuration artifacts, build one yourself with `ChatClient.create(chatModel)`.
 
 ## A first application

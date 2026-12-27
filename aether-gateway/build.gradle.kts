@@ -28,7 +28,7 @@ subprojects {
         imports {
             mavenBom("org.springframework.boot:spring-boot-dependencies:4.1.0")
             mavenBom("org.testcontainers:testcontainers-bom:2.0.5")
-            mavenBom("org.springframework.ai:spring-ai-bom:2.0.0")
+            mavenBom("org.springframework.ai:spring-ai-bom:2.0.4")
         }
         // Spring Boot 4.1.0's own BOM pins Netty 4.2.15.Final, which has
         // 3 real HIGH-severity CVEs Trivy catches in CI (an infinite-loop
