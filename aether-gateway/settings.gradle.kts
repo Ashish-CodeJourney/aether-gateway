@@ -31,6 +31,7 @@ include(
     "gateway-cli",
     "aether-spring-boot-starter",
     "aether-testkit",
+    "aether-spring-ai",
 )
 
 dependencyResolutionManagement {

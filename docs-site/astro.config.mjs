@@ -112,6 +112,7 @@ export default defineConfig({
             {label: 'Deploying', link: '/docs/guides/deploying/'},
             {label: 'Production checklist', link: '/docs/guides/production/'},
             {label: 'TestKit', link: '/docs/guides/testkit/', badge: {text: 'Experimental', variant: 'caution'}},
+            {label: 'Spring AI', link: '/docs/guides/spring-ai/', badge: {text: 'Experimental', variant: 'caution'}},
           ],
         },
         {

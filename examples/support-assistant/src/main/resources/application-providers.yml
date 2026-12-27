@@ -1,0 +1,9 @@
+aether:
+  routing:
+    location: classpath:routing-providers.yaml
+  security:
+    allowed-provider-hosts: localhost   # Ollama on this machine; a private address is refused unless listed
+
+support:
+  assistant:
+    model: ${SUPPORT_ROUTE}   # anthropic-first, ollama-first or openai-compatible-first

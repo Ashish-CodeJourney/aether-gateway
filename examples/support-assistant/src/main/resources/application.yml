@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: support-assistant
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+
+aether:
+  routing:
+    location: classpath:routing.yaml
+  cost-model:
+    location: classpath:cost-model.yaml
+
+support:
+  assistant:
+    model: support          # a route alias in the routing file
+    max-tool-rounds: 3
+    stream-timeout: 2m

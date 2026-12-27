@@ -1,0 +1,18 @@
+# Profile "outage": the primary is an OpenAI-compatible provider on a local
+# port where nothing listens, so every call to it is refused and the router
+# fails over to the echo fallback. After a few failures the primary's
+# circuit breaker opens and it is skipped without being called.
+providers:
+  primary:
+    type: openai-compatible
+    baseUrl: http://localhost:1/v1
+  fallback:
+    type: echo
+
+routes:
+  - alias: support
+    chain:
+      - provider: primary
+        model: unreachable-model
+      - provider: fallback
+        model: echo

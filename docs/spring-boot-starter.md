@@ -104,7 +104,7 @@ The starter builds the same adapters as the gateway for every provider `type` in
 
 The OpenAI-compatible presets (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `cohere`) and `azure-openai` are built the same way; see [Providers](/docs/guides/providers/). The gateway and the starter share one built-in factory for all of them, so a type means the same thing in both.
 
-A provider with no `type` is a `mock` provider. A `type` that neither the built-in factory nor one of your own factories recognises is a configuration error: the application fails to start (and `RoutingPolicyRepository.reload()` throws, leaving the previous routing in place), and the error lists the built-in types. Earlier versions built such a provider as the mock adapter, so a typo like `antropic` only showed up as failing requests. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
+A provider with no `type` is a `mock` provider, a client for the repository's `mock-provider` test server that needs that server's `baseUrl`; for a stand-in that needs no server use `echo`. A `type` that neither the built-in factory nor one of your own factories recognises is a configuration error: the application fails to start (and `RoutingPolicyRepository.reload()` throws, leaving the previous routing in place), and the error lists the built-in types. Earlier versions built such a provider as the mock adapter, so a typo like `antropic` only showed up as failing requests. See [Routing policy](/docs/design/routing-policy/) for each type's settings.
 
 ### Custom provider types
 
@@ -167,7 +167,9 @@ The built-in factory reads through the same context, so this also controls the v
 | `ProviderCredentialStorePort`, `ProviderCredentialVault` | in-memory encrypted credential store and the vault `credentialsRef` providers read from, sealed with `aether.credentials.master-key` |
 | `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff`, `RoutingPolicyRepository` | the same defaults as the gateway |
 
-Every bean is `@ConditionalOnMissingBean`: define your own to replace it.
+Every bean is `@ConditionalOnMissingBean`: define your own to replace it. One exception today: mark your own `ChatCompletionUseCase` or `ChatStreamUseCase` bean `@Primary`, because the starter's router stays registered beside it ([#195](https://github.com/Ashish-CodeJourney/aether-gateway/issues/195)).
+
+The use cases and the other ports are in `com.aether.gateway.core.port`; the request and response types (`ChatCompletionRequest`, `ChatMessage`, `ProviderResponse`, `ToolCall`, `Usage`) are in `com.aether.gateway.core.domain`.
 
 ```java
 @Service
@@ -183,12 +185,28 @@ record Assistant(ChatCompletionUseCase chat) {
 }
 ```
 
-A runnable sample, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
+The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back, reading a stream, and pricing a call.
+
+A smaller one, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
+
+## Spring AI
+
+An application written against Spring AI does not have to call these beans directly. Add the optional `aether-spring-ai` module next to the starter and it registers a Spring AI `ChatModel` and `EmbeddingModel` on top of them, so `ChatClient`, tool calling, structured output and streaming go through the router, with a route alias as the model name:
+
+```kotlin
+implementation("io.github.ashish-codejourney:aether-spring-ai:<version>")
+```
+
+```java
+String answer = chatClientBuilder.build().prompt().user(question).call().content();
+```
+
+See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with the release after 1.6.0.
 
 ## What this first version does not do
 
 - **Cache and cost are not applied automatically.** The cache, quota, request log and cost model are available as beans, but the use cases do not consult them on their own: in the gateway that composition happens in the HTTP layer, which the starter leaves out. Call `CachePort` and `CostModelPort` around your own calls for now; a composed use case is a follow-up.
 - **No Redis or Postgres adapters.** The starter keeps JDBC, Redis, Postgres and the ONNX embedding model off your classpath and wires in-memory adapters only. Shared breaker hints, durable quotas and the semantic cache are a follow-up, to be auto-configured with `@ConditionalOnClass` / `@ConditionalOnBean` when the application already has those connections.
-- **No Spring AI `ChatModel`.** [ADR-007](/docs/adr/spring-ai-scope-embeddings-only/) limits Spring AI to in-process embeddings because its chat abstraction normalises requests and drops fields the gateway must pass through. Wrapping the gateway in a `ChatModel` would reintroduce that loss, so the starter does not provide one; an ArchUnit test keeps Spring AI out of the starter.
-- **No Maven Central publishing.** Signing and Central publishing are a follow-up.
+- **No Spring AI in the starter itself.** The starter does not bring Spring AI and an ArchUnit test keeps it out; a `ChatModel` and an `EmbeddingModel` on these beans come from the optional [`aether-spring-ai`](#spring-ai) module.
+- **No placeholders in `routing.yaml`.** The file is read as written: `${...}` is not resolved against the Spring environment, so a base URL, a model or the order of a chain cannot come from a property or an environment variable ([#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197)). Use one file per environment and select it with `aether.routing.location`.
 - **No hot reload endpoint.** `RoutingPolicyRepository.reload()` can be called from your own code; there is no admin API.
