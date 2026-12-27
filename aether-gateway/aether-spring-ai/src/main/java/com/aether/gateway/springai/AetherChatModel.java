@@ -39,7 +39,7 @@ public final class AetherChatModel implements ChatModel {
     public ChatResponse call(Prompt prompt) {
         return switch (chat.complete(ChatRequests.from(prompt, optionsFor(prompt), false))) {
             case ProviderResponse.Completion completion -> ChatResponses.from(completion);
-            case ProviderResponse.ProviderError error -> throw new IllegalStateException(error.message());
+            case ProviderResponse.ProviderError error -> throw Failures.from(error);
             case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("a call that is not streamed returned a stream chunk");
         };
     }
