@@ -88,6 +88,18 @@ public class RoutingLoadSteps {
         assertThat(response.headers().firstValue("X-Aether-Failover-Chain").orElse("")).contains(passedOver).contains(servedBy);
     }
 
+    @Then("a chat completion through the {string} route is served by {string}")
+    public void aChatCompletionIsServedBy(String model, String servedBy) throws Exception {
+        HttpResponse<String> response = chat(model);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().firstValue("X-Aether-Provider")).contains(servedBy);
+    }
+
+    @Then("the rejection does not give away the admin key")
+    public void theRejectionDoesNotGiveAwayTheAdminKey() {
+        assertThat(reloadResponse.body()).doesNotContain(AcceptanceEnvironment.adminApiKey());
+    }
+
     @Then("a chat completion through the {string} route is refused with status {int} and code {string}")
     public void aChatCompletionIsRefusedWith(String model, int status, String code) throws Exception {
         chatResponse = chat(model);
