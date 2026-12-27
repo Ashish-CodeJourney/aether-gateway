@@ -178,8 +178,11 @@ public final class SilenceLimit {
             } finally {
                 lock.unlock();
             }
-            upstream.cancel();
-            downstream.onError(silence);
+            try {
+                upstream.cancel();
+            } finally {
+                downstream.onError(silence);
+            }
         }
 
         private boolean end() {
