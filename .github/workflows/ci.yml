@@ -298,7 +298,10 @@ jobs:
           exit 1
 
       - name: The gateway loaded the embedding model its image carries
-        run: curl -sf http://localhost:8080/actuator/health/semantic-cache | tee /dev/stderr | grep -q '"state":"ready"'
+        run: |
+          health="$(curl -sf http://localhost:8080/actuator/health/semantic-cache)"
+          echo "$health"
+          grep -q '"state":"ready"' <<< "$health"
 
       - name: Smoke test a chat completion through the full stack
         run: |
