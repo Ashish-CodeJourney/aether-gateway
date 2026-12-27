@@ -21,7 +21,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -281,5 +283,49 @@ class AwsDefaultCredentialChainTest {
         chain.resolve();
 
         assertThat(chain.toString()).doesNotContain("env-secret");
+    }
+
+    @Test
+    void aCallerInterruptedWhileTheInstanceMetadataServiceIsSlowDoesNotLeaveTheNextCallerWithoutCredentials() throws Exception {
+        metadata.enqueue(new MockResponse().setBody("t1").setHeadersDelay(900, TimeUnit.MILLISECONDS));
+        metadata.enqueue(new MockResponse().setBody("t2"));
+        metadata.enqueue(new MockResponse().setBody("role"));
+        metadata.enqueue(metadataJson("ASIAEC2", NOW.plus(Duration.ofHours(6))));
+        var chain = chain(Map.of());
+        var outcome = new AtomicReference<Object>();
+        Thread givenUpOn = Thread.ofVirtual().start(() -> {
+            try {
+                outcome.set(chain.resolve());
+            } catch (RuntimeException e) {
+                outcome.set(e);
+            }
+        });
+        assertThat(metadata.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
+
+        givenUpOn.interrupt();
+
+        assertThat(givenUpOn.join(Duration.ofSeconds(5))).isTrue();
+        assertThat(outcome.get()).isInstanceOf(CancellationException.class);
+        assertThat(chain.resolve().map(AwsCredentials::accessKeyId)).contains("ASIAEC2");
+    }
+
+    @Test
+    void anInterruptedLookupAtTheInstanceMetadataServiceIsNotAnAnswerThatThereAreNoCredentials() throws Exception {
+        metadata.enqueue(new MockResponse().setBody("t1").setHeadersDelay(900, TimeUnit.MILLISECONDS));
+        var source = AwsRemoteSources.instanceMetadata(Map.of(), endpoints(), RestClient.builder());
+        var outcome = new AtomicReference<Object>();
+        Thread givenUpOn = Thread.ofVirtual().start(() -> {
+            try {
+                outcome.set(source.fetch());
+            } catch (RuntimeException e) {
+                outcome.set(e);
+            }
+        });
+        assertThat(metadata.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
+
+        givenUpOn.interrupt();
+
+        assertThat(givenUpOn.join(Duration.ofSeconds(5))).isTrue();
+        assertThat(outcome.get()).isInstanceOf(RuntimeException.class);
     }
 }

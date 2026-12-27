@@ -214,4 +214,67 @@ class RefreshingCacheTest {
         assertThat(fetching.endedWithin(Duration.ofSeconds(2))).isTrue();
         assertThat(source.fetches).as("a caller that was given up on does not start a fetch of its own").hasValue(1);
     }
+
+    /** A source that answers, or fails, only once the caller asking it has been interrupted; later callers get a value at once. */
+    private record InterruptedOnce(AtomicInteger fetches, Supplier<Expiring<String>> onceInterrupted) implements Supplier<Expiring<String>> {
+        @Override
+        public Expiring<String> get() {
+            if (fetches.incrementAndGet() > 1) {
+                return new Expiring<>("found", NOW.plus(Duration.ofHours(1)));
+            }
+            while (!Thread.currentThread().isInterrupted()) {
+                Thread.onSpinWait();
+            }
+            return onceInterrupted.get();
+        }
+    }
+
+    private static void assertAnInterruptedFetchIsNotStored(Supplier<Expiring<String>> onceInterrupted) throws InterruptedException {
+        var source = new InterruptedOnce(new AtomicInteger(), onceInterrupted);
+        var cache = new RefreshingCache<>(source, new MovableClock(NOW), Runnable::run);
+        Caller givenUpOn = new Caller(cache);
+        awaitUntil("the caller is fetching", () -> source.fetches().get() == 1);
+
+        givenUpOn.thread.interrupt();
+
+        assertThat(givenUpOn.endedWithin(Duration.ofSeconds(2))).isTrue();
+        assertThat(givenUpOn.value).hasNullValue();
+        assertThat(givenUpOn.failure.get()).isInstanceOf(CancellationException.class);
+        assertThat(givenUpOn.interruptedAtTheEnd).as("the caller is still interrupted").isTrue();
+        assertThat(cache.get()).isEqualTo("found");
+        assertThat(source.fetches()).hasValue(2);
+    }
+
+    @Test
+    void whatAnInterruptedFetchReturnedIsNotStoredAndTheNextCallerFetchesAgain() throws InterruptedException {
+        assertAnInterruptedFetchIsNotStored(() -> new Expiring<>("none found", NOW.plus(Duration.ofHours(1))));
+    }
+
+    @Test
+    void aFetchThatFailsBecauseItWasInterruptedEndsAsCancelledAndTheNextCallerFetchesAgain() throws InterruptedException {
+        assertAnInterruptedFetchIsNotStored(() -> {
+            throw new IllegalStateException("the connection was closed by the interrupt");
+        });
+    }
+
+    @Test
+    void anInterruptedBackgroundRefreshKeepsTheCurrentValue() {
+        var clock = new MovableClock(NOW);
+        var fetches = new AtomicInteger();
+        var background = new ArrayList<Runnable>();
+        var cache = new RefreshingCache<>(() -> new Expiring<>("value-" + fetches.incrementAndGet(), clock.instant().plus(Duration.ofHours(1))),
+                clock, background::add);
+        cache.get();
+        clock.advance(Duration.ofMinutes(56));
+        cache.get();
+
+        Thread.currentThread().interrupt();
+        try {
+            background.getFirst().run();
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertThat(cache.get()).isEqualTo("value-1");
+    }
 }
