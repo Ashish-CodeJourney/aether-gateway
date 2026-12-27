@@ -110,9 +110,7 @@ public final class AetherChatModel implements ChatModel {
             // The aggregator only watches the chunks go by to build the whole
             // response the observation reports; it does not hold any back.
             return new MessageAggregator().aggregate(
-                    responses.doOnError(observation::error)
-                            .doFinally(signal -> observation.stop())
-                            .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, observation)),
+                    responses.doOnError(observation::error).doFinally(signal -> observation.stop()),
                     observed::setResponse);
         });
     }

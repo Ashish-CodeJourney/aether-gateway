@@ -97,9 +97,7 @@ final class ChatRequests {
 
     private static String toolDefinition(ToolDefinition definition) {
         ObjectNode function = JSON.createObjectNode().put("name", definition.name()).put("description", definition.description());
-        if (definition.inputSchema() != null && !definition.inputSchema().isBlank()) {
-            function.set("parameters", JSON.readTree(definition.inputSchema()));
-        }
+        function.set("parameters", JSON.readTree(definition.inputSchema()));
         ObjectNode tool = JSON.createObjectNode().put("type", "function");
         tool.set("function", function);
         return tool.toString();

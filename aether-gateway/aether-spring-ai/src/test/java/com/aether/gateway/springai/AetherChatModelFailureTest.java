@@ -1,5 +1,6 @@
 package com.aether.gateway.springai;
 
+import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
@@ -12,6 +13,7 @@ import org.springframework.ai.retry.TransientAiException;
 
 import java.util.List;
 
+import static com.aether.gateway.springai.Gateways.ROUTE;
 import static com.aether.gateway.springai.Gateways.chatModelOn;
 import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -97,10 +99,27 @@ class AetherChatModelFailureTest {
         AetherChatModel model = chatModelOn(gateway);
 
         assertThatThrownBy(() -> model.call(new Prompt("a prompt that needs more than one token")))
+                .isInstanceOf(TransientAiException.class)
                 .isInstanceOfSatisfying(AetherFailure.class, failure -> {
                     assertThat(failure.errorCode()).isEqualTo("budget_exceeded");
                     assertThat(failure.httpStatus()).isEqualTo(429);
                 });
+    }
+
+    @Test
+    void aRejectionTheGatewayCallsRetryableIsTransient() {
+        ProviderResponse.ProviderError conflict =
+                new ProviderResponse.ProviderError("provider_error", "try again", 409, true, 1, List.of("primary"));
+        AetherChatModel model = AetherChatModel.builder()
+                .chat(request -> conflict)
+                .stream(request -> {
+                    throw new AssertionError("a call that is not streamed must not use the streaming use case");
+                })
+                .defaultOptions(AetherChatOptions.builder().model(ROUTE).build())
+                .build();
+
+        assertThatThrownBy(() -> model.call(new Prompt("hello")))
+                .isInstanceOfSatisfying(AetherTransientAiException.class, failure -> assertThat(failure.error()).isSameAs(conflict));
     }
 
     @Test

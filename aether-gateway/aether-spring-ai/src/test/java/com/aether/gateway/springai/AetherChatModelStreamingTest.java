@@ -209,6 +209,45 @@ class AetherChatModelStreamingTest {
     }
 
     @Test
+    void aStreamThatEndsOnToolCallsWithoutAFinishReasonFinishesWithToolCalls() {
+        AetherChatModel model = modelStreaming(Flux.just(
+                toolFragment(0, "call_a", "lookup_order", "{\"orderId\":42}"),
+                new StreamChunk("chatcmpl-1", 0, "", true)));
+
+        List<ChatResponse> responses = model.stream(new Prompt("Where is order 42?")).collectList().block(TIMEOUT);
+
+        assertThat(responses).singleElement().satisfies(response -> {
+            assertThat(response.getResult().getOutput().getToolCalls()).hasSize(1);
+            assertThat(response.getResult().getMetadata().getFinishReason()).isEqualTo("tool_calls");
+        });
+    }
+
+    @Test
+    void aToolCallWithoutArgumentsIsGivenAnEmptyJsonObjectSoItCanBeBound() {
+        AetherChatModel model = modelStreaming(Flux.just(
+                toolFragment(0, "call_a", "list_orders", null),
+                new StreamChunk("chatcmpl-1", 0, "", true, List.of(), "tool_calls", null)));
+
+        List<ChatResponse> responses = model.stream(new Prompt("Which orders are open?")).collectList().block(TIMEOUT);
+
+        assertThat(responses.getLast().getResult().getOutput().getToolCalls())
+                .containsExactly(new AssistantMessage.ToolCall("call_a", "function", "list_orders", "{}"));
+    }
+
+    @Test
+    void usageReportedBeforeTheLastChunkIsNotLost() {
+        AetherChatModel model = modelStreaming(Flux.just(
+                text("Refunds"),
+                new StreamChunk("chatcmpl-1", 0, "", false, List.of(), null, Usage.of(9, 3)),
+                new StreamChunk("chatcmpl-1", 0, "", true)));
+
+        List<ChatResponse> responses = model.stream(new Prompt("How long do refunds take?")).collectList().block(TIMEOUT);
+
+        assertThat(responses).hasSize(3);
+        assertThat(responses.get(1).getMetadata().getUsage().getTotalTokens()).isEqualTo(12);
+    }
+
+    @Test
     void aToolCallStreamedInFragmentsIsEmittedOnceAndWhole() {
         AetherChatModel model = modelStreaming(Flux.just(
                 toolFragment(0, "call_a", "lookup_order", "{\"order"),
