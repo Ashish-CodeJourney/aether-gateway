@@ -178,6 +178,31 @@ class RoutingYamlTimeoutsTest {
                 .hasMessageContaining("provider");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"9223372036854775808ms", "99999999999999999999h", "2562048h", "18446744073709551617s"})
+    void aNumberTooLargeToBeADurationIsRefusedAsOutOfRangeAndNotReadAsSomethingElse(String written) {
+        assertThatThrownBy(() -> providerTimeouts("timeouts:\n  response: \"" + written + "\"\n"))
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Provider 'openai'")
+                .hasMessageContaining("timeouts.response")
+                .hasMessageContaining("longer than zero and at most 1h")
+                .hasMessageContaining(written);
+    }
+
+    @Test
+    void theLimitOfABatchTransferIsRefusedOnAProviderAndOnARouteBecauseItIsSetForTheWholeGateway() {
+        assertThatThrownBy(() -> providerTimeouts("timeouts:\n  batchTransfer: 45m\n"))
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Provider 'openai'")
+                .hasMessageContaining("timeouts.batchTransfer")
+                .hasMessageContaining("aether.routing.timeouts.batch-transfer");
+        assertThatThrownBy(() -> routeTimeouts("timeouts:\n  batch_transfer: 45m\n"))
+                .isExactlyInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Route 'chat'")
+                .hasMessageContaining("timeouts.batchTransfer")
+                .hasMessageContaining("aether.routing.timeouts.batch-transfer");
+    }
+
     @Test
     void aBlockThatIsNotAMapIsRefused() {
         assertThatThrownBy(() -> routeTimeouts("timeouts: 30s\n"))

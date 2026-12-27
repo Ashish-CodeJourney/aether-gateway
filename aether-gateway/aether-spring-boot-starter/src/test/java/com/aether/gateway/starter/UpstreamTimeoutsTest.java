@@ -187,10 +187,23 @@ class UpstreamTimeoutsTest {
                         "aether.routing.timeouts.response=45s",
                         "aether.routing.timeouts.first-chunk=20s",
                         "aether.routing.timeouts.stream-idle=PT15S",
-                        "aether.routing.timeouts.request=90s")
+                        "aether.routing.timeouts.request=90s",
+                        "aether.routing.timeouts.batch-transfer=45m")
                 .withBean(ProviderAdapterFactory.class, () -> type)
                 .run(context -> assertThat(type.builtWith.get("hanging")).isEqualTo(new UpstreamTimeouts(
-                        Duration.ofSeconds(2), Duration.ofSeconds(45), Duration.ofSeconds(20), Duration.ofSeconds(15), Duration.ofSeconds(90))));
+                        Duration.ofSeconds(2), Duration.ofSeconds(45), Duration.ofSeconds(20), Duration.ofSeconds(15), Duration.ofSeconds(90),
+                        Duration.ofMinutes(45))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"connect,5", "response,30", "first-chunk,30000", "stream-idle,15", "request,600", "batch-transfer,1800"})
+    void aLimitWrittenWithoutAUnitStopsTheApplicationFromStartingBecauseItsUnitIsAnyonesGuess(String limit, String value) {
+        runner.withPropertyValues("aether.routing.timeouts." + limit + "=" + value)
+                .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("aether.routing.timeouts." + limit)
+                        .hasMessageContaining("'" + value + "'")
+                        .hasMessageContaining("unit"));
     }
 
     @Test

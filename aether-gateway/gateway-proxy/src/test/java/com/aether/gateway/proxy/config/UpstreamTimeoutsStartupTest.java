@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Configuration;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -86,6 +87,34 @@ class UpstreamTimeoutsStartupTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("aether.routing.timeouts")
                 .hasMessageContaining("longer than zero and at most 1h");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"connect,5", "response,30", "first-chunk,30000", "stream-idle,15", "request,600", "batch-transfer,1800"})
+    void aLimitWrittenWithoutAUnitStopsTheGatewayFromStartingBecauseItsUnitIsAnyonesGuess(
+            String limit, String value, @TempDir Path tempDir) throws IOException {
+        Path routing = Files.writeString(tempDir.resolve("routing.yaml"), ONE_ECHO_PROVIDER.formatted(""));
+
+        assertThatThrownBy(() -> gateway().run(arguments(tempDir, routing, "--aether.routing.timeouts." + limit + "=" + value)))
+                .rootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("aether.routing.timeouts." + limit)
+                .hasMessageContaining("'" + value + "'")
+                .hasMessageContaining("unit");
+    }
+
+    @Test
+    void thePropertiesSetTheLimitsEveryProviderIsBuiltWith(@TempDir Path tempDir) throws IOException {
+        Path routing = Files.writeString(tempDir.resolve("routing.yaml"), ONE_ECHO_PROVIDER.formatted(""));
+
+        try (ConfigurableApplicationContext context = gateway(RecordsTheLimits.class).run(arguments(tempDir, routing,
+                "--aether.routing.timeouts.connect=2s", "--aether.routing.timeouts.response=45s",
+                "--aether.routing.timeouts.first-chunk=20s", "--aether.routing.timeouts.stream-idle=PT15S",
+                "--aether.routing.timeouts.request=90s", "--aether.routing.timeouts.batch-transfer=45m"))) {
+            assertThat(context.isRunning()).isTrue();
+            assertThat(RecordsTheLimits.SEEN.get()).isEqualTo(new UpstreamTimeouts(Duration.ofSeconds(2), Duration.ofSeconds(45),
+                    Duration.ofSeconds(20), Duration.ofSeconds(15), Duration.ofSeconds(90), Duration.ofMinutes(45)));
+        }
     }
 
     @Test
