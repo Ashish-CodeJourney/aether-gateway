@@ -13,10 +13,13 @@ name: Live provider verification
 # - each job is limited to AETHER_LIVE_MAX_REQUESTS requests, each capped at
 #   64 output tokens by the suite.
 #
-# With no secrets configured every provider is skipped and the run succeeds.
+# With no secrets configured every hosted provider is skipped and the run
+# succeeds. Ollama is the exception: it needs no secret and costs nothing,
+# because the runner starts it, so the `ollama` job verifies it on every run
+# and then puts a lite gateway built from the commit in front of it.
 # docs/guides/live-verification.md lists the secrets and variables by name.
-# LiveWorkflowAndGuideTest keeps the matrix and the env block below in step
-# with the suite's provider catalogue.
+# LiveWorkflowAndGuideTest keeps the matrix, the env blocks and the Ollama
+# job below in step with the suite's provider catalogue.
 
 on:
   schedule:
@@ -24,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       providers:
-        description: "Provider ids to verify, comma-separated (for example openai,anthropic). 'all' runs every provider whose secrets are set"
+        description: "Provider ids to verify, comma-separated (for example openai,ollama). 'all' runs ollama and every provider whose secrets are set"
         type: string
         required: false
         default: all
@@ -33,6 +36,11 @@ on:
         type: boolean
         required: false
         default: false
+      ollama_version:
+        description: "Ollama version for the ollama job, to try a new release before the pinned one is raised (for example 0.41.0). Empty uses the pinned version"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -85,7 +93,7 @@ jobs:
             requires: AETHER_LIVE_COHERE_API_KEY
     env:
       AETHER_LIVE_PROVIDERS: ${{ matrix.provider }}
-      # A full run of one provider is 5 requests, 9 with the batch smoke and
+      # A full run of one provider is 6 requests, 10 with the batch smoke and
       # one more for Vertex's token exchange.
       AETHER_LIVE_MAX_REQUESTS: "12"
       AETHER_LIVE_BATCH: ${{ (inputs.batch || vars.AETHER_LIVE_BATCH == '1') && '1' || '' }}
@@ -215,9 +223,167 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Ollama needs no credentials: the runner starts a pinned Ollama in Docker,
+  # pulls two small pinned models (cached between runs) and the suite runs
+  # against it. So this job has no gate on a secret and receives none.
+  #
+  # It then puts the lite gateway image, built from this commit, in front of
+  # the same Ollama to check the provider host allow-list end to end against
+  # a real self-hosted server (issue #166): refused without the setting,
+  # serving with it. A cold run is estimated at about twelve minutes.
+  ollama:
+    name: ollama
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Pinned. Try a new release by hand with the ollama_version input,
+      # then raise this default (and the version named in the guide).
+      OLLAMA_VERSION: ${{ inputs.ollama_version || '0.40.25' }}
+      AETHER_LIVE_PROVIDERS: ollama
+      AETHER_LIVE_MAX_REQUESTS: "12"
+      AETHER_LIVE_OLLAMA_BASE_URL: http://localhost:11434
+      # The smallest models that passed every check reliably, by the tag
+      # that names their size and quantisation. They must equal the suite's
+      # defaults; a repository variable overrides either one.
+      AETHER_LIVE_OLLAMA_MODEL: ${{ vars.AETHER_LIVE_OLLAMA_MODEL || 'qwen2.5:0.5b-instruct-q4_K_M' }}
+      AETHER_LIVE_OLLAMA_EMBEDDING_MODEL: ${{ vars.AETHER_LIVE_OLLAMA_EMBEDDING_MODEL || 'all-minilm:22m-l6-v2-fp16' }}
+    steps:
+      # Same result-file convention as the matrix jobs: skipped when not
+      # selected, otherwise a provisional failure that the suite and the
+      # gateway script overwrite with their real results.
+      - name: Check the provider is selected
+        id: gate
+        env:
+          SELECTED: ${{ inputs.providers }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-results"
+          results="$RUNNER_TEMP/live-results/ollama.tsv"
+
+          selection=",$(printf '%s' "${SELECTED:-all}" | tr -d '[:space:]'),"
+          case "$selection" in
+            ",,"|*",all,"*|*",ollama,"*) ;;
+            *)
+              printf 'ollama\t*\tskipped\tnot selected for this run\n' > "$results"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice title=ollama::Not selected for this run."
+              exit 0
+              ;;
+          esac
+
+          printf 'ollama\t*\tfail\tthe suite did not report results (see the job log)\n' > "$results"
+          printf 'ollama-gateway\t*\tfail\tthe gateway check did not run (see the job log)\n' \
+            > "$RUNNER_TEMP/live-results/ollama-gateway.tsv"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+
+      # Only the model files are cached (about 450 MB). The key holds the
+      # Ollama version and both tags, so changing any of them pulls afresh.
+      - name: Restore the pulled models
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/ollama-models
+          key: ollama-${{ env.OLLAMA_VERSION }}-models-${{ env.AETHER_LIVE_OLLAMA_MODEL }}-${{ env.AETHER_LIVE_OLLAMA_EMBEDDING_MODEL }}
+
+      # Published on every interface of the runner, not only loopback, so
+      # the gateway container further down can reach it through the Docker
+      # bridge. The runner is thrown away after the job.
+      - name: Start Ollama and pull the models
+        id: ollama
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          mkdir -p "$HOME/ollama-models"
+          docker run -d --name ollama -p 11434:11434 \
+            -e OLLAMA_MODELS=/models -v "$HOME/ollama-models:/models" \
+            "ollama/ollama:$OLLAMA_VERSION"
+
+          for _ in $(seq 1 60); do
+            if curl -sf http://localhost:11434/api/version > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          running="$(curl -sf http://localhost:11434/api/version || true)"
+          echo "Ollama answers: $running"
+          if ! printf '%s' "$running" | grep -q "\"$OLLAMA_VERSION\""; then
+            echo "::error::Ollama $OLLAMA_VERSION is not answering on port 11434."
+            docker logs ollama
+            exit 1
+          fi
+
+          for model in "$AETHER_LIVE_OLLAMA_MODEL" "$AETHER_LIVE_OLLAMA_EMBEDDING_MODEL"; do
+            if docker exec ollama ollama show "$model" > /dev/null 2>&1; then
+              echo "$model: restored from the cache"
+            elif ! docker exec ollama ollama pull "$model" > "$RUNNER_TEMP/ollama-pull.log" 2>&1; then
+              tail -n 20 "$RUNNER_TEMP/ollama-pull.log"
+              echo "::error::Could not pull $model."
+              exit 1
+            else
+              echo "$model: pulled"
+            fi
+          done
+          docker exec ollama ollama list
+
+      - uses: actions/setup-java@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.gate.outputs.run == 'true'
+
+      - name: Live suite
+        if: steps.gate.outputs.run == 'true'
+        working-directory: aether-gateway
+        run: |
+          export AETHER_LIVE_RESULTS_FILE="$RUNNER_TEMP/live-results/ollama.tsv"
+          ./gradlew :gateway-live-tests:liveTest
+
+      # The gateway check does not depend on the suite's verdict, only on
+      # Ollama being up, so it still runs when a suite check has failed.
+      - uses: docker/setup-buildx-action@v3
+        if: ${{ !cancelled() && steps.ollama.outcome == 'success' }}
+
+      # Layers come from the cache the CI workflow writes for the same
+      # image, so only what changed since the last trunk build is rebuilt.
+      - name: Build the lite image from this commit
+        if: ${{ !cancelled() && steps.ollama.outcome == 'success' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: aether-gateway/gateway-proxy/Dockerfile
+          target: lite
+          tags: aether-gateway-proxy:live-ollama
+          load: true
+          cache-from: type=gha,scope=gateway-proxy-lite
+
+      - name: Gateway in front of Ollama, without and with the host allow-list
+        if: ${{ !cancelled() && steps.ollama.outcome == 'success' }}
+        run: |
+          export AETHER_LIVE_GATEWAY_RESULTS_FILE="$RUNNER_TEMP/live-results/ollama-gateway.tsv"
+          .github/scripts/ollama-gateway-e2e.sh aether-gateway-proxy:live-ollama
+
+      - name: Ollama log (on failure)
+        if: failure()
+        run: docker logs --tail 200 ollama || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-results-ollama
+          path: |
+            ${{ runner.temp }}/live-results/ollama.tsv
+            ${{ runner.temp }}/live-results/ollama-gateway.tsv
+          if-no-files-found: ignore
+          retention-days: 14
+
   summary:
     name: Summary
-    needs: verify
+    needs: [verify, ollama]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

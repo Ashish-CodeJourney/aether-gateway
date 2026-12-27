@@ -34,7 +34,7 @@ Labels come from what is in the repository, not from intent:
 
 - When the evidence is mixed, the lower label wins.
 - A label describes the gateway's own testing, not the quality of the provider behind it.
-- Nothing in CI calls a live LLM provider. Live tests are opt-in and run only when their credentials are set. A nightly workflow runs a live suite per provider type once that provider's secrets are added; none are yet ([Live verification](live-verification.md)).
+- No pull request or push build calls a live LLM provider. Live tests are opt-in and run only when their credentials are set. A nightly workflow runs a live suite per provider type: against Ollama on every run, because the workflow starts it on its own runner and needs no credentials, and against each hosted provider once that provider's secrets are added; none are yet ([Live verification](live-verification.md)).
 - A feature that translates requests per provider (tool calling, images, reasoning) is as mature as the provider type serving it; see [provider types](#provider-types).
 
 ## Core request path
@@ -45,14 +45,14 @@ Every request passes through these, and every acceptance scenario exercises them
 |---|---|---|
 | [Chat completions](api.md#making-a-request) (`/v1/chat/completions`) | [Stable](#stable) | Acceptance `m0_basic_forwarding` and every other scenario; Compose and lite image smoke tests in CI; the Vercel AI SDK, LangChain and LlamaIndex examples run against a lite gateway in CI |
 | Streaming (SSE) with upstream cancellation | [Stable](#stable) | Acceptance `m1_streaming`; 1,000 in-flight streams across two rolling updates, 0 broken ([benchmarks](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/BENCHMARKS.md)). Not met: 2,000 concurrent streams on 2 vCPU / 4 GB |
-| [Failover, retries, circuit breakers and bulkheads](../design/routing-policy.md) | [Stable](#stable) | Acceptance `m2_routing_and_resilience`; integration test of the shared breaker hint on real Redis; failover p99 67.92 ms over 100 injected outages |
+| [Failover, retries, circuit breakers and bulkheads](../design/routing-policy.md) | [Stable](#stable) | Acceptance `m2_routing_and_resilience`; [one failure table](routing.md#which-failures-fail-over) run against every built-in provider type for chat, streams and embeddings; integration test of the shared breaker hint on real Redis; failover p99 67.92 ms over 100 injected outages |
 | `routing.yaml` and hot reload | [Stable](#stable) | Acceptance `m2_routing_and_resilience` and `m9_ssrf_protection`; unit |
 | [API keys and authentication](security.md#authentication) | [Stable](#stable) | Integration on real Postgres; acceptance `m3_quotas_and_rate_limiting` and `m7_prompt_registry` (gateway keys cannot reach admin endpoints) |
 | Quotas: token budgets, rate limits and concurrency caps | [Stable](#stable) | Acceptance `m3_quotas_and_rate_limiting`; integration on real Redis, including a fail-closed test that stops the Redis container mid-run; 0 over-issue across 100 concurrent requests |
 | [Exact-match response cache](caching.md) | [Stable](#stable) | Acceptance `m4_semantic_cache` (exact-only and key-namespace scenarios); integration on real Redis and Postgres; cache-hit p95 8.9 ms |
 | [Cost headers](api.md#response-headers) and the price sheet | [Stable](#stable) | Acceptance `m5_observability` (cost from the price sheet, streamed usage) and `m7_prompt_registry` (price sheet reload); unit |
-| [Tool calling](api.md#tool-calling) | [Stable](#stable) | Acceptance `m10_tool_calling`; live tool-call tests on the OpenAI-compatible, Gemini and Ollama adapters |
-| [Embeddings](api.md#embeddings) (`/v1/embeddings`) | [Stable](#stable) | Acceptance `m10_embeddings`; live embeddings test on the OpenAI-compatible adapter |
+| [Tool calling](api.md#tool-calling) | [Stable](#stable) | Acceptance `m10_tool_calling`; live tool-call tests on the OpenAI-compatible, Gemini and Ollama adapters, nightly for Ollama |
+| [Embeddings](api.md#embeddings) (`/v1/embeddings`) | [Stable](#stable) | Acceptance `m10_embeddings`; live embeddings test on the OpenAI-compatible adapter, and nightly on the Ollama adapter |
 
 ## Client APIs and request features
 
@@ -104,7 +104,7 @@ Every request passes through these, and every acceptance scenario exercises them
 | API keys and authentication | [Stable](#stable) | See [core request path](#core-request-path) |
 | [PII redaction](security.md#pii-redaction) | [Stable](#stable) | Acceptance `m11_pii_redaction`; policy store integration on real Postgres; since 1.3.0. Pattern-based: it finds the listed categories only |
 | [Per-key IP allowlists](security.md#per-key-ip-allowlists) | [Beta](#beta) | Acceptance `m14_ip_allowlist`; allowlist store integration on real Postgres; since 1.5.0 |
-| [Provider host allow-list](providers.md#self-hosted-models-ollama-vllm-and-others) for self-hosted models on private addresses | [Beta](#beta) | Acceptance `m9_ssrf_protection`; unit; a lite gateway run by hand against a stub Ollama server, directly and in Docker. Not run against a real Ollama or vLLM server; new after 1.6.0 |
+| [Provider host allow-list](providers.md#self-hosted-models-ollama-vllm-and-others) for self-hosted models on private addresses | [Beta](#beta) | Acceptance `m9_ssrf_protection`; unit; a lite gateway container in front of a real Ollama server, refused without the setting and serving chat and streaming with it, [nightly](live-verification.md#the-gateway-in-front-of-ollama) and run by hand before that. Beta because it is new after 1.6.0; not run against vLLM or inside Kubernetes |
 | [Spend anomaly alerts](security.md#spend-anomaly-alerts) | [Beta](#beta) | Acceptance `m14_spend_anomaly`; integration on real Postgres and Redis; completed in 1.6.0 |
 | [Stored provider credentials](security.md#stored-provider-credentials) and bring-your-own-key | [Beta](#beta) | Acceptance `m16_provider_credentials`; credential store integration on real Postgres; completed in 1.6.0. The AWS KMS master-key source is tested against a stub only |
 | [Tool-result screening](security.md#tool-result-screening-prompt-injection) | [Beta](#beta) | Acceptance `m14_tool_result_screening`; rule-based, with an optional model classifier tested against a stub; completed in 1.6.0 |
@@ -172,7 +172,7 @@ A provider type is Stable when a live test against the real API covers plain cha
 | `vertex` (publisher `anthropic`) | [Beta](#beta) | Contract suite and service-account token flow against stubs | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
 | `bedrock` | [Beta](#beta) | Contract suite and event-stream decoding against a stub; SigV4 signer against AWS's published test vectors | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
 | `bedrock-converse` | [Beta](#beta) | Contract suite against a stub; SigV4 signer against AWS's published test vectors | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
-| `ollama` | [Beta](#beta) | Contract suite against a stub; opt-in live test for tool calling, streamed and not, against a real Ollama server | Everything outside the tool-calling live test |
+| `ollama` | [Stable](#stable) | Contract suite against a stub; the [live suite](live-verification.md#ollama-no-secrets) against a real Ollama server (`0.40.25`): chat, streaming, a tool call, error mapping, embeddings and usage, every night on the workflow's runner and run by hand on 2026-12-26 before the first scheduled run; opt-in live test for tool calling, streamed and not | Structured output (`format`) and inline images against a real server; any model other than the two small ones the nightly run pulls; GPU hosts |
 | `azure-openai` | [Beta](#beta) | Contract suite and Entra ID token flows against stubs; added in 1.6.0 | Has never called a real Azure resource |
 | `echo`, `mock` | [Stable](#stable) | `echo` answers in-process; `mock` is the stub provider behind every acceptance scenario | Nothing: neither calls an outside service |
 

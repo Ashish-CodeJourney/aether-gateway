@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.ollama;
 
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import tools.jackson.databind.JsonNode;
 import com.aether.gateway.core.domain.ResponseFormat;
@@ -29,9 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.json.JacksonJsonDecoder;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
@@ -120,18 +119,14 @@ public class OllamaAdapter implements ProviderAdapter {
         }
         var wireRequest = toWireRequest(request, false);
         try {
-            WireOllamaChatResponse wireResponse = restClient.post()
+            WireOllamaChatResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri("/api/chat")
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireOllamaChatResponse.class);
-            return new ProviderResponse.Completion(toDomainResponse(request.model(), wireResponse));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            boolean retryable = status == 429 || status == 503 || status == 504;
-            return new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, retryable);
-        } catch (RestClientException e) {
-            return new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true);
+                    .body(WireOllamaChatResponse.class));
+            return UpstreamFailures.completion(toDomainResponse(request.model(), wireResponse));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asProviderError();
         }
     }
 
@@ -175,7 +170,7 @@ public class OllamaAdapter implements ProviderAdapter {
                             streamedUsage(chunk));
                 });
 
-        return JdkFlowAdapter.publisherToFlowPublisher(flux.onErrorMap(StreamFailures::translate));
+        return StreamFailures.publish(flux);
     }
 
     /** Ollama reports prompt_eval_count/eval_count on the final ({@code done}) line only. */
@@ -197,23 +192,19 @@ public class OllamaAdapter implements ProviderAdapter {
     public EmbeddingOutcome embed(EmbeddingRequest request) {
         var wireRequest = new WireOllamaEmbedRequest(request.model(), request.inputs(), request.dimensions());
         try {
-            WireOllamaEmbedResponse wireResponse = restClient.post()
+            WireOllamaEmbedResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri("/api/embed")
                     .body(wireRequest)
                     .retrieve()
-                    .body(WireOllamaEmbedResponse.class);
+                    .body(WireOllamaEmbedResponse.class));
             List<Embedding> data = IntStream.range(0, wireResponse.embeddings().size())
                     .mapToObj(i -> new Embedding(i, wireResponse.embeddings().get(i)))
                     .toList();
             int promptTokens = wireResponse.promptEvalCount() != null ? wireResponse.promptEvalCount() : request.estimatedPromptTokens();
             String model = wireResponse.model() != null ? wireResponse.model() : request.model();
-            return new EmbeddingOutcome.Success(new EmbeddingResponse(model, data, promptTokens));
-        } catch (HttpStatusCodeException e) {
-            int status = e.getStatusCode().value();
-            boolean retryable = status == 429 || status == 503 || status == 504;
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_error", e.getMessage(), status, retryable));
-        } catch (RestClientException e) {
-            return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError("provider_unreachable", e.getMessage(), 502, true));
+            return UpstreamFailures.embeddings(new EmbeddingResponse(model, data, promptTokens));
+        } catch (RuntimeException e) {
+            return UpstreamFailures.classify(e).asEmbeddingFailure();
         }
     }
 

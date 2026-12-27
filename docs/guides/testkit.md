@@ -101,17 +101,17 @@ Each mock records what it received: `requests()`, `lastRequest()`, `callCount()`
 
 A `Failure` produces the same outcome a real adapter produces for that failure, so the router reacts as it would in production. `RealAdapterParityTest` holds the mock to this against the real OpenAI-compatible adapter.
 
-| Failure | Not streamed | Streamed, before the first chunk |
+| Failure | Not streamed, or streamed before the first chunk | After a stream's first chunk |
 |---|---|---|
-| `rateLimited()` (429), `serviceUnavailable()` (503), `status(504)` | `provider_error`, fails over | `provider_error`, fails over |
-| `serverError()` (500) | `provider_error`, **returned to the caller** | `provider_error`, fails over |
-| `status(400)` and other 4xx | `provider_error`, returned to the caller | `provider_error`, returned to the caller |
-| `timeout(duration)`, `connectionReset()` | `provider_unreachable` (502), fails over | `provider_unreachable` (502), fails over |
-| `malformedResponse()` | `provider_unreachable` (502), fails over | the stream fails with a parse error, no failover |
+| `rateLimited()` (429), `serverError()` (500), `serviceUnavailable()` (503), `status(408)`, `status(502)`, `status(504)`, `status(529)` and any other 5xx | `provider_error` with that status, fails over | cannot happen: a status arrives before the stream |
+| `status(400)` and other 4xx | `provider_error` with that status, returned to the caller | cannot happen |
+| `timeout(duration)` | `provider_timeout` (504), fails over | `provider_timeout` (504), ends the stream |
+| `connectionReset()` | `provider_unreachable` (502), fails over | `provider_connection_lost` (502), ends the stream |
+| `malformedResponse()` | `provider_invalid_response` (502), fails over | `provider_invalid_response` (502), ends the stream |
 
-Two rows are worth a test of your own: a 500 does not fail over for a non-streamed call, and a malformed stream ends the call. The mock copies both from the real adapters; [#187](https://github.com/Ashish-CodeJourney/aether-gateway/issues/187) tracks making the classification uniform, and the mock will follow it.
+This is the gateway's [one failover rule](routing.md#which-failures-fail-over), the same for every provider type. A failure after the first chunk cannot fail over, so the caller gets the error, and it counts against the provider's circuit breaker.
 
-Modifiers: `after(duration)` for latency before the failure, `retryable(boolean)` to override the classification, `message(text)`, and `retryAfter(duration)`. The gateway does not carry or honour `Retry-After` today ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)), so the last one only appears in the error message.
+Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)`. The gateway does not carry or honour `Retry-After` today ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)), so the last one only appears in the error message.
 
 ### Streams
 

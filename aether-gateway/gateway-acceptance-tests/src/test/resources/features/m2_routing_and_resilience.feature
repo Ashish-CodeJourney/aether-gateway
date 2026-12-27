@@ -20,3 +20,19 @@ Feature: Routing and resilience: failover to a healthy provider
     When a client sends a streaming chat completion request through the gateway
     Then the stream is delivered in full
     And the stream was served by "mock-fallback" after 1 attempt
+
+  @m2 @F3.2 @issue-187
+  Scenario: A 500 from the primary provider fails over like a 503
+    Given the primary provider is taking chat traffic
+    And the mock provider is configured to fail every request with a 500
+    When a client sends an uncached chat completion request through the gateway
+    Then the response is successful
+    And the response was served by "mock-fallback" after trying "mock-primary"
+
+  @m2 @F3.2 @issue-187
+  Scenario: A streaming request fails over on a 500 before its first chunk
+    Given the primary provider is taking chat traffic
+    And the mock provider is configured to fail every request with a 500
+    When a client sends a streaming chat completion request through the gateway
+    Then the stream is delivered in full
+    And the response was served by "mock-fallback" after trying "mock-primary"

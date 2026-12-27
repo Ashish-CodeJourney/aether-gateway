@@ -1,6 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
-import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
@@ -40,11 +40,11 @@ final class BedrockTransport {
         try {
             resolved = settings.credentials().resolve();
         } catch (RuntimeException e) {
-            throw new ProviderStreamException(502, "provider_auth_unavailable",
-                    "Cannot obtain AWS credentials for provider '" + settings.providerName() + "': " + e.getMessage(), true);
+            throw UpstreamFailure.of(502, "provider_auth_unavailable",
+                    "Cannot obtain AWS credentials for provider '" + settings.providerName() + "': " + e.getMessage()).asStreamException();
         }
-        return resolved.orElseThrow(() -> new ProviderStreamException(401, "provider_credentials_missing",
-                "No AWS credentials configured for provider '" + settings.providerName() + "'", false));
+        return resolved.orElseThrow(() -> UpstreamFailure.of(401, "provider_credentials_missing",
+                "No AWS credentials configured for provider '" + settings.providerName() + "'").asStreamException());
     }
 
     static Flux<EventStreamDecoder.Message> messages(Flux<DataBuffer> buffers) {

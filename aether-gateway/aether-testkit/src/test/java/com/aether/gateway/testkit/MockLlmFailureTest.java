@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -68,28 +69,37 @@ class MockLlmFailureTest {
     }
 
     @Test
-    void serverErrorIsTerminalForChatButRetryableForAStreamAsTheRealAdaptersClassifyIt() {
+    void serverErrorIsARetryable500ForAChatCallAndForAStream() {
         ProviderResponse.ProviderError error = chatError(Failure.serverError());
 
+        assertThat(error.errorCode()).isEqualTo("provider_error");
         assertThat(error.httpStatus()).isEqualTo(500);
-        assertThat(error.retryable()).isFalse();
+        assertThat(error.retryable()).isTrue();
         assertProviderStreamFailure(streamError(Failure.serverError()), 500, "provider_error", true);
     }
 
     @Test
     void anyOtherStatusFollowsTheSameClassification() {
-        assertThat(chatError(Failure.status(504)).retryable()).isTrue();
+        assertThat(List.of(408, 429, 500, 502, 503, 504, 529)).allSatisfy(status -> {
+            assertThat(chatError(Failure.status(status)).retryable()).isTrue();
+            assertProviderStreamFailure(streamError(Failure.status(status)), status, "provider_error", true);
+        });
+        assertThat(List.of(400, 401, 403, 404, 422)).allSatisfy(status -> {
+            assertThat(chatError(Failure.status(status)).retryable()).isFalse();
+            assertProviderStreamFailure(streamError(Failure.status(status)), status, "provider_error", false);
+        });
         assertThat(chatError(Failure.status(400)).retryable()).isFalse();
         assertThat(chatError(Failure.status(400)).message()).startsWith("400 Bad Request");
         assertProviderStreamFailure(streamError(Failure.status(400)), 400, "provider_error", false);
     }
 
     @Test
-    void aStatusCanBeMarkedRetryableTheWayAnAdapterDoesForItsOwnProvider() {
-        ProviderResponse.ProviderError overloaded = chatError(Failure.status(529).retryable(true));
+    void aTerminalStatusCanBeMarkedRetryableTheWayAnAdapterDoesForASignalOfItsOwnProvider() {
+        ProviderResponse.ProviderError stillLoading = chatError(Failure.status(409).retryable(true));
 
-        assertThat(overloaded.httpStatus()).isEqualTo(529);
-        assertThat(overloaded.retryable()).isTrue();
+        assertThat(stillLoading.httpStatus()).isEqualTo(409);
+        assertThat(stillLoading.retryable()).isTrue();
+        assertProviderStreamFailure(streamError(Failure.status(409).retryable(true)), 409, "provider_error", true);
     }
 
     @Test
@@ -100,20 +110,20 @@ class MockLlmFailureTest {
     }
 
     @Test
-    void aTimeoutIsAnUnreachableProviderAfterTheTimeHasPassedOnTheVirtualClock() {
+    void aTimeoutIsAProviderTimeoutAfterTheTimeHasPassedOnTheVirtualClock() {
         MockLlm llm = MockLlm.named("primary").alwaysFails(Failure.timeout(Duration.ofSeconds(30)));
         Instant before = llm.clock().instant();
 
         ProviderResponse response = llm.invoke(Requests.user("hi"));
 
         assertThat(response).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
-            assertThat(error.errorCode()).isEqualTo("provider_unreachable");
-            assertThat(error.httpStatus()).isEqualTo(502);
+            assertThat(error.errorCode()).isEqualTo("provider_timeout");
+            assertThat(error.httpStatus()).isEqualTo(504);
             assertThat(error.retryable()).isTrue();
             assertThat(error.message()).contains("timed out after 30s");
         });
         assertThat(Duration.between(before, llm.clock().instant())).isEqualTo(Duration.ofSeconds(30));
-        assertProviderStreamFailure(streamError(Failure.timeout(Duration.ofSeconds(30))), 502, "provider_unreachable", true);
+        assertProviderStreamFailure(streamError(Failure.timeout(Duration.ofSeconds(30))), 504, "provider_timeout", true);
     }
 
     @Test
@@ -128,20 +138,18 @@ class MockLlmFailureTest {
     }
 
     @Test
-    void aMalformedChatResponseIsAnUnreachableProvider() {
+    void aMalformedChatResponseIsARetryableInvalidResponse() {
         ProviderResponse.ProviderError error = chatError(Failure.malformedResponse());
 
-        assertThat(error.errorCode()).isEqualTo("provider_unreachable");
+        assertThat(error.errorCode()).isEqualTo("provider_invalid_response");
         assertThat(error.httpStatus()).isEqualTo(502);
         assertThat(error.retryable()).isTrue();
         assertThat(error.message()).contains("Error while extracting response");
     }
 
     @Test
-    void aMalformedStreamFailsWithAnErrorThatIsNotAProviderFailure() {
-        Throwable error = streamError(Failure.malformedResponse());
-
-        assertThat(error).isInstanceOf(MalformedStreamException.class).isNotInstanceOf(ProviderStreamException.class);
+    void aMalformedStreamIsARetryableInvalidResponseLikeAMalformedChatResponse() {
+        assertProviderStreamFailure(streamError(Failure.malformedResponse()), 502, "provider_invalid_response", true);
     }
 
     @Test

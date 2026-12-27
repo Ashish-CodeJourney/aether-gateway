@@ -113,9 +113,9 @@ class MockLlmStreamingTest {
         assertThat(result.chunks()).extracting(StreamChunk::deltaContent).containsExactly("one ", "two ");
         assertThat(result.chunks()).extracting(StreamChunk::last).containsOnly(false);
         assertThat(result.error().orElseThrow()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
-            assertThat(failure.httpStatus()).isEqualTo(200);
-            assertThat(failure.errorCode()).isEqualTo("provider_error");
-            assertThat(failure.retryable()).isFalse();
+            assertThat(failure.httpStatus()).isEqualTo(502);
+            assertThat(failure.errorCode()).isEqualTo("provider_connection_lost");
+            assertThat(failure.retryable()).isTrue();
         });
     }
 
@@ -127,7 +127,11 @@ class MockLlmStreamingTest {
         StreamResult result = stream(llm);
 
         assertThat(result.chunks()).extracting(StreamChunk::deltaContent).containsExactly("one ");
-        assertThat(result.error().orElseThrow()).isInstanceOf(MalformedStreamException.class);
+        assertThat(result.error().orElseThrow()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
+            assertThat(failure.httpStatus()).isEqualTo(502);
+            assertThat(failure.errorCode()).isEqualTo("provider_invalid_response");
+            assertThat(failure.retryable()).isTrue();
+        });
     }
 
     @Test

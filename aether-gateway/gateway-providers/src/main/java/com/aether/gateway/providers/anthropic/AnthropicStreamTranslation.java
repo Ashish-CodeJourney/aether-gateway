@@ -1,9 +1,12 @@
 package com.aether.gateway.providers.anthropic;
 
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.providers.anthropic.wire.WireAnthropicError;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
 import reactor.core.publisher.Flux;
@@ -21,6 +24,30 @@ public final class AnthropicStreamTranslation {
         return events
                 .scan(State.initial(responseId), State::next)
                 .mapNotNull(State::emitted);
+    }
+
+    /**
+     * Claude reports a failure after its 200 as an {@code error} event.
+     * It is given the HTTP status Anthropic documents for that error
+     * type, so it is retried and failed over by the same rule as a
+     * failure reported up front; a type this code does not know is
+     * treated as a server error.
+     */
+    static ProviderStreamException failureOf(WireAnthropicError error) {
+        String type = error == null || error.type() == null ? "error" : error.type();
+        String message = error == null || error.message() == null ? "" : error.message();
+        int status = switch (type) {
+            case "invalid_request_error" -> 400;
+            case "authentication_error" -> 401;
+            case "permission_error" -> 403;
+            case "not_found_error" -> 404;
+            case "request_too_large" -> 413;
+            case "rate_limit_error" -> 429;
+            case "timeout_error" -> 504;
+            case "overloaded_error" -> 529;
+            default -> 500;
+        };
+        return UpstreamFailure.httpStatus(status, type + ": " + message).asStreamException();
     }
 
     private record State(
@@ -47,6 +74,7 @@ public final class AnthropicStreamTranslation {
                 case "message_stop" -> emit(new StreamChunk(
                         responseId, nextIndex, "", true, List.of(),
                         jsonOutputIndex != null ? "stop" : AnthropicMessages.mapStopReason(stopReason), streamedUsage()));
+                case "error" -> throw failureOf(event.error());
                 default -> silent();
             };
         }

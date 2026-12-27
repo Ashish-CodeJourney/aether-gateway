@@ -31,12 +31,16 @@ import java.util.stream.Collectors;
  * The checks themselves. Each one sends a single tiny request through the
  * provider's real adapter (the batch smoke needs three or four: upload,
  * create, read back, cancel) and throws an {@link AssertionError} saying
- * what was wrong with the answer.
+ * what was wrong with the answer. The error check is the one that wants a
+ * refusal: it asks for a model that does not exist.
  */
 final class LiveChecks {
 
     /** The most any one request may generate, so a run costs fractions of a cent whatever the model. */
     static final int MAX_OUTPUT_TOKENS = 64;
+
+    /** A model name no provider serves, so asking for it shows how the adapter reports a refusal. */
+    static final String UNKNOWN_MODEL = "aether-live-no-such-model";
 
     private static final Duration STREAM_TIMEOUT = Duration.ofSeconds(90);
     private static final String PROMPT = "Reply with exactly one word: pong";
@@ -61,15 +65,16 @@ final class LiveChecks {
             case BATCH -> !batchOptedIn
                     ? Optional.of("opt-in: set " + LiveSuite.BATCH_SETTING + "=1")
                     : target.adapter().batches().isPresent() ? Optional.empty() : Optional.of("no batch API as configured");
-            case CHAT, STREAMING, TOOL_CALL, USAGE -> Optional.empty();
+            case CHAT, STREAMING, TOOL_CALL, ERROR, USAGE -> Optional.empty();
         };
     }
 
-    static void run(LiveCheck check, LiveTarget.Ready target) {
+    static void run(LiveCheck check, LiveProvider provider, LiveTarget.Ready target) {
         switch (check) {
             case CHAT -> chat(target.adapter(), target.model());
             case STREAMING -> streaming(target.adapter(), target.model());
-            case TOOL_CALL -> toolCall(target.adapter(), target.model());
+            case TOOL_CALL -> toolCall(target.adapter(), target.model(), provider.forcedToolChoice());
+            case ERROR -> error(target.adapter());
             case EMBEDDINGS -> embeddings(target.adapter(), target.embeddingModel().orElseThrow());
             case USAGE -> usage(target.adapter(), target.model());
             case BATCH -> batch(target.adapter(), target.model());
@@ -94,14 +99,42 @@ final class LiveChecks {
         require(!text.isBlank() || truncated, "the stream carried no text");
     }
 
-    private static void toolCall(ProviderAdapter adapter, String model) {
+    /**
+     * The tool is forced wherever the provider can be made to call one.
+     * Where it cannot (the adapter refuses a forced choice with a 400),
+     * the prompt asks for the tool by name and the model has to pick it.
+     */
+    private static void toolCall(ProviderAdapter adapter, String model, boolean forced) {
         ChatCompletionChoice choice = firstChoice(completion(
-                adapter.invoke(request(model, false, TOOL_PROMPT, List.of(WEATHER_TOOL), FORCED))));
+                adapter.invoke(request(model, false, TOOL_PROMPT, List.of(WEATHER_TOOL), forced ? FORCED : null))));
         List<ToolCall> calls = choice.message().toolCalls();
-        require(!calls.isEmpty(), "the reply carries no tool call although one was forced (finish_reason " + choice.finishReason() + ")");
+        require(!calls.isEmpty(), (forced
+                ? "the reply carries no tool call although one was forced"
+                : "the reply carries no tool call although the prompt asked for one; this provider cannot force a tool choice")
+                + " (finish_reason " + choice.finishReason() + ")");
         require("get_weather".equals(calls.getFirst().functionName()),
                 "the tool call names '" + calls.getFirst().functionName() + "', not get_weather");
         require(isJsonObject(calls.getFirst().argumentsJson()), "the tool call arguments are not a JSON object");
+    }
+
+    /**
+     * The error path: a model that does not exist must come back as a
+     * {@link ProviderResponse.ProviderError} with the provider's 4xx
+     * status, not marked retryable (the router would otherwise walk the
+     * failover chain for a request no provider can serve). An exception
+     * out of the adapter fails the check like any other.
+     */
+    private static void error(ProviderAdapter adapter) {
+        ProviderResponse response = adapter.invoke(request(UNKNOWN_MODEL, false, PROMPT, List.of(), null));
+        if (!(response instanceof ProviderResponse.ProviderError refusal)) {
+            throw new AssertionError("the provider answered a request for a model that does not exist (" + UNKNOWN_MODEL + ")");
+        }
+        int status = refusal.httpStatus();
+        require(status != 401 && status != 403, "the credentials were refused before the model was looked at: " + describe(refusal));
+        require(status >= 400 && status < 500, "an unknown model should be refused with a 4xx client error, got " + describe(refusal));
+        require(!refusal.retryable(),
+                "an unknown model was refused with a retryable error, which would send the request down the failover chain: " + describe(refusal));
+        require(isPresent(refusal.errorCode()) && isPresent(refusal.message()), "the provider error has no code or no message: " + describe(refusal));
     }
 
     private static void embeddings(ProviderAdapter adapter, String model) {
@@ -197,6 +230,10 @@ final class LiveChecks {
 
     private static String describe(ProviderResponse.ProviderError error) {
         return "provider error " + error.errorCode() + " (HTTP " + error.httpStatus() + "): " + error.message();
+    }
+
+    private static boolean isPresent(String text) {
+        return text != null && !text.isBlank();
     }
 
     private static boolean ranOutOfTokens(String finishReason) {
