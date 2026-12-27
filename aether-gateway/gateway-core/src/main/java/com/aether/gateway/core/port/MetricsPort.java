@@ -26,7 +26,7 @@ public interface MetricsPort {
     }
 
     /**
-     * Issue #199: whether a provider is held back because its host has
+     * Whether a provider is held back because its host has
      * not resolved or resolves to an address the gateway may not open,
      * for the {@code aether_gateway_provider_address_unverified} gauge.
      */

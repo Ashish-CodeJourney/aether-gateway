@@ -29,7 +29,7 @@ import java.util.stream.Stream;
  * read of the YAML file at {@code configPath} replaces the in-memory
  * policy atomically, with no restart.
  *
- * <p>Issue #199: the first load, when the process starts, does not
+ * <p>The first load, when the process starts, does not
  * depend on DNS. A provider whose host does not resolve then is kept,
  * warned about and not called until its addresses have passed the
  * private-address check ({@link ProviderAddressGuard}). {@link #reload()}
@@ -199,7 +199,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     /**
      * Asked afresh on every call, so a stored credential
      * created or deleted since the last load shows up without a reload.
-     * Issue #199: the address problems come from the guards' short
+     * The address problems come from the guards' short
      * cache, so asking also moves an unverified provider along when its
      * host has started to resolve.
      */
