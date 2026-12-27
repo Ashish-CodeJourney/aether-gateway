@@ -67,7 +67,7 @@ The echo provider never calls a tool, so the order lookup only happens with a re
 | Request | Answer |
 |---|---|
 | `POST /support/answers` with `{"question": "..."}` | `200` with the answer, the provider and model that wrote it, `llmCalls` (one, plus one per round of tool calls), `toolsUsed`, `usage` summed over those calls and `estimatedCostUsd` (`null` when a model used has no price) |
-| `POST /support/answers/stream`, same body | `200 text/event-stream`: a `delta` event per piece of text, then one `summary` event with the body above, or one `error` event |
+| `POST /support/answers/stream`, same body | `200 text/event-stream`: a `delta` event per piece of text, then one `summary` event with the body above, or one `error` event. Text a model writes before it calls a tool is streamed too; `answer` in the summary is the final text only |
 | Every provider failed, or the model kept asking for tools | `503` problem JSON with a `code`; on the stream, the `error` event |
 | A blank question | `400` problem JSON |
 
