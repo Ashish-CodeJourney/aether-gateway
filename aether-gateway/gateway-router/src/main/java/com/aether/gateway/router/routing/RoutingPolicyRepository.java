@@ -2,13 +2,17 @@ package com.aether.gateway.router.routing;
 
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
+import com.aether.gateway.core.domain.provider.ProviderProblem;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.core.port.ProviderProblemsUseCase;
 import com.aether.gateway.core.port.RoutingReloadUseCase;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -30,7 +34,7 @@ import java.util.function.Function;
  * allowed to know about concrete adapters (see
  * docs/design/module-boundaries.md).
  */
-public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseCase {
+public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseCase, ProviderProblemsUseCase {
 
     private static final Set<String> NETWORKLESS_OR_LOCAL_TEST_TYPES = Set.of("mock", "echo");
 
@@ -38,6 +42,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     private final Function<ProviderConfig, ProviderAdapter> adapterFactory;
     private final RoutingYamlParser parser = new RoutingYamlParser();
     private final ProviderBaseUrlValidator baseUrlValidator;
+    private final RoutingLoadOptions options;
     private final AtomicReference<LoadedRoutingConfig> config = new AtomicReference<>();
     private final AtomicReference<Map<String, ProviderAdapter>> adapters = new AtomicReference<>(Map.of());
 
@@ -53,9 +58,15 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
      */
     public RoutingPolicyRepository(Path configPath, Function<ProviderConfig, ProviderAdapter> adapterFactory,
                                    AllowedProviderHosts allowedProviderHosts) {
+        this(configPath, adapterFactory, RoutingLoadOptions.defaults().allowing(allowedProviderHosts));
+    }
+
+    public RoutingPolicyRepository(Path configPath, Function<ProviderConfig, ProviderAdapter> adapterFactory,
+                                   RoutingLoadOptions options) {
         this.configPath = configPath;
         this.adapterFactory = adapterFactory;
-        this.baseUrlValidator = new ProviderBaseUrlValidator(allowedProviderHosts);
+        this.options = options;
+        this.baseUrlValidator = new ProviderBaseUrlValidator(options.allowedProviderHosts());
         reload();
     }
 
@@ -85,6 +96,14 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
                 }
             }
 
+            // Issue #198: checked before any adapter is built, so with
+            // fail-on-missing-credentials a provider with none rejects
+            // the load as a whole.
+            Map<String, String> missingCredentials = missingCredentials(loaded);
+            if (options.failOnMissingCredentials() && !missingCredentials.isEmpty()) {
+                throw new MissingProviderCredentialsException(missingCredentials);
+            }
+
             // Issue #170: adapters are built before anything is
             // committed, so a provider no factory can build (an unknown
             // type, say) rejects the reload as a whole, like a rejected
@@ -96,9 +115,30 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
 
             config.set(loaded);
             adapters.set(Map.copyOf(newAdapters));
+            missingCredentials.forEach((provider, reason) -> options.warn("Provider '" + provider + "' has no credentials: " + reason
+                    + ". Requests routed to it are passed to the next provider in the chain with provider_credentials_missing."
+                    + " Set " + RoutingLoadOptions.FAIL_ON_MISSING_CREDENTIALS_PROPERTY + "=true to refuse to start instead."));
         } catch (IOException e) {
             throw new IllegalStateException("Failed to load routing policy from " + configPath, e);
         }
+    }
+
+    private Map<String, String> missingCredentials(LoadedRoutingConfig loaded) {
+        Map<String, String> reasonByProvider = new LinkedHashMap<>();
+        loaded.providers().values().forEach(provider ->
+                options.missingCredentials(provider).ifPresent(reason -> reasonByProvider.put(provider.name(), reason)));
+        return reasonByProvider;
+    }
+
+    /**
+     * Issue #198: asked afresh on every call, so a stored credential
+     * created or deleted since the last load shows up without a reload.
+     */
+    @Override
+    public List<ProviderProblem> providerProblems() {
+        return missingCredentials(config.get()).entrySet().stream()
+                .map(missing -> new ProviderProblem(missing.getKey(), ProviderProblem.Kind.CREDENTIALS_MISSING, missing.getValue()))
+                .toList();
     }
 
     // Issue #170: a provider of a custom type (one a registered

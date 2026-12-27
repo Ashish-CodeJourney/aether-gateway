@@ -14,18 +14,19 @@ import java.util.concurrent.Flow;
 /**
  * Issue #198: stands in for a provider the gateway has no credentials
  * for. It never calls upstream; every call answers
- * {@code 401 provider_credentials_missing} with the reason, which names
- * the missing variable or stored credential and never a value. The
- * router passes over it to the next chain member.
+ * {@code 401 provider_credentials_missing}, and the router passes over
+ * it to the next chain member. What the caller is told names the
+ * provider only: which variable or stored credential is missing is for
+ * the operator, in the startup warning and the provider status.
  */
 public final class CredentialsMissingProviderAdapter implements ProviderAdapter {
 
     private final String providerName;
     private final UpstreamFailure failure;
 
-    public CredentialsMissingProviderAdapter(String providerName, String reason) {
+    public CredentialsMissingProviderAdapter(String providerName) {
         this.providerName = providerName;
-        this.failure = UpstreamFailure.credentialsMissing(reason);
+        this.failure = UpstreamFailure.credentialsMissing("No credentials configured for provider '" + providerName + "'");
     }
 
     @Override
