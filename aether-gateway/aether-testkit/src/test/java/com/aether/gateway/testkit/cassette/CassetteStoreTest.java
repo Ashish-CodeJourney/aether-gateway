@@ -81,7 +81,7 @@ class CassetteStoreTest {
                 }
             });
             List<Future<?>> writers = versions.stream()
-                    .map(version -> threads.submit(() -> IntStream.range(0, 25).forEach(round -> store.write("shared", version))))
+                    .<Future<?>>map(version -> threads.submit(() -> IntStream.range(0, 25).forEach(round -> store.write("shared", version))))
                     .toList();
             for (Future<?> writer : writers) {
                 writer.get(60, TimeUnit.SECONDS);
