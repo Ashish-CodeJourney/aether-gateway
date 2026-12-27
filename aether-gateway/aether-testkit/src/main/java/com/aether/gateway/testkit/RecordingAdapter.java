@@ -36,7 +36,7 @@ final class RecordingAdapter implements ProviderAdapter {
         this.delegate = delegate;
         this.recorder = recorder;
         this.clock = clock;
-        this.simulated = delegate instanceof MockLlm;
+        this.simulated = delegate instanceof MockLlm || (delegate instanceof SimulatedProvider provider && provider.simulated());
     }
 
     @Override

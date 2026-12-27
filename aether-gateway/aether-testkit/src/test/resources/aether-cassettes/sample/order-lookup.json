@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "primary",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "system", "content": "You answer questions about orders." },
+          { "role": "user", "content": "Where is order 42?" }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Looks up an order by its number",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "id": { "type": "integer" }
+                },
+                "required": ["id"],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ],
+        "toolChoice": "auto",
+        "temperature": 0.2
+      },
+      "response": {
+        "id": "chatcmpl-sample-1",
+        "object": "chat.completion",
+        "created": 1766700000,
+        "model": "gpt-4o-2024-08-06",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "",
+              "toolCalls": [
+                { "id": "call_1", "name": "lookup_order", "arguments": "{\"id\": 42}" }
+              ]
+            },
+            "finishReason": "tool_calls"
+          }
+        ],
+        "usage": { "promptTokens": 58, "completionTokens": 14, "totalTokens": 72 }
+      }
+    },
+    {
+      "provider": "primary",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "system", "content": "You answer questions about orders." },
+          { "role": "user", "content": "Where is order 42?" },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              { "id": "call_1", "name": "lookup_order", "arguments": "{\"id\": 42}" }
+            ]
+          },
+          { "role": "tool", "content": "{\"status\": \"shipping\", \"eta\": \"tomorrow\"}", "toolCallId": "call_1" }
+        ]
+      },
+      "chunks": [
+        { "id": "chatcmpl-sample-2", "index": 0, "content": "Order 42 " },
+        { "id": "chatcmpl-sample-2", "index": 1, "content": "ships " },
+        { "id": "chatcmpl-sample-2", "index": 2, "content": "tomorrow." },
+        {
+          "id": "chatcmpl-sample-2",
+          "index": 3,
+          "content": "",
+          "last": true,
+          "finishReason": "stop",
+          "usage": { "promptTokens": 91, "completionTokens": 6, "totalTokens": 97 }
+        }
+      ],
+      "end": "completed"
+    },
+    {
+      "provider": "primary",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Cancel order 42" }
+        ]
+      },
+      "error": { "code": "provider_error", "message": "Provider primary returned HTTP 503", "status": 503, "retryable": true }
+    },
+    {
+      "provider": "fallback",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Cancel order 42" }
+        ]
+      },
+      "response": {
+        "id": "msg_sample_3",
+        "object": "chat.completion",
+        "created": 1766700060,
+        "model": "claude-sonnet-4-5",
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "Order 42 is cancelled." },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 11, "completionTokens": 7, "totalTokens": 18 }
+      }
+    }
+  ]
+}
