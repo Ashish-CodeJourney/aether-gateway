@@ -58,6 +58,39 @@ class StarterPublishedDependenciesTest {
         assertThat(testLibrariesIn(runtimeClasspath())).isEmpty();
     }
 
+    private static List<String> springAiIn(Collection<String> coordinates) {
+        return coordinates.stream()
+                .filter(coordinate -> coordinate.startsWith("org.springframework.ai") || coordinate.contains("aether-spring-ai"))
+                .toList();
+    }
+
+    /** ADR-037: Spring AI support is the optional aether-spring-ai artifact; the starter never brings Spring AI itself. */
+    @Test
+    void thePublishedPomDeclaresNoSpringAi() throws Exception {
+        assertThat(springAiIn(publishedPomDependencies())).isEmpty();
+    }
+
+    @Test
+    void theRuntimeClasspathHoldsNoSpringAiEvenTransitively() throws Exception {
+        assertThat(springAiIn(runtimeClasspath())).isEmpty();
+    }
+
+    @Test
+    void theCheckRecognisesSpringAiAndTheSpringAiModule() {
+        assertThat(springAiIn(List.of(
+                "org.springframework:spring-web:7.0.0",
+                "org.springframework.ai:spring-ai-model:2.0.0",
+                "org.springframework.ai:spring-ai-transformers:2.0.0",
+                "io.github.ashish-codejourney:aether-spring-ai",
+                "project ':aether-spring-ai'",
+                "project ':gateway-core'")))
+                .containsExactly(
+                        "org.springframework.ai:spring-ai-model:2.0.0",
+                        "org.springframework.ai:spring-ai-transformers:2.0.0",
+                        "io.github.ashish-codejourney:aether-spring-ai",
+                        "project ':aether-spring-ai'");
+    }
+
     @Test
     void theCheckRecognisesJUnitAssertJAndTheTestKit() {
         assertThat(testLibrariesIn(List.of(
