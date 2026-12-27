@@ -26,3 +26,9 @@ dependencies {
     testImplementation(libs.archunit.junit5)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+// Spring AI binds a tool call's arguments to a @Tool method by parameter
+// name, as Spring Boot's own build plugin sets up for an application.
+tasks.named<JavaCompile>("compileTestJava") {
+    options.compilerArgs.add("-parameters")
+}

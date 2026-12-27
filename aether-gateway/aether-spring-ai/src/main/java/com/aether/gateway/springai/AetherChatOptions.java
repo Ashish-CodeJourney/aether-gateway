@@ -1,7 +1,10 @@
 package com.aether.gateway.springai;
 
+import com.aether.gateway.core.domain.ResponseFormat;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions;
 import org.springframework.ai.model.tool.DefaultToolCallingChatOptions;
+import org.springframework.ai.model.tool.StructuredOutputChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 
@@ -20,7 +23,7 @@ import java.util.Objects;
  * request does not carry them; {@link AetherChatModel} refuses a call that
  * sets either instead of dropping it.
  */
-public final class AetherChatOptions implements ToolCallingChatOptions {
+public final class AetherChatOptions implements ToolCallingChatOptions, StructuredOutputChatOptions {
 
     private final String model;
     private final Double temperature;
@@ -29,6 +32,8 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
     private final Integer maxTokens;
     private final List<String> stopSequences;
     private final Long seed;
+    private final AetherToolChoice toolChoice;
+    private final ResponseFormat responseFormat;
     private final Double frequencyPenalty;
     private final Double presencePenalty;
     private final List<ToolCallback> toolCallbacks;
@@ -36,7 +41,7 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
 
     private AetherChatOptions(
             String model, Double temperature, Double topP, Integer topK, Integer maxTokens, List<String> stopSequences, Long seed,
-            Double frequencyPenalty, Double presencePenalty, List<ToolCallback> toolCallbacks, Map<String, Object> toolContext) {
+            AetherToolChoice toolChoice, ResponseFormat responseFormat, Double frequencyPenalty, Double presencePenalty, List<ToolCallback> toolCallbacks, Map<String, Object> toolContext) {
         this.model = model;
         this.temperature = temperature;
         this.topP = topP;
@@ -44,6 +49,8 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
         this.maxTokens = maxTokens;
         this.stopSequences = stopSequences == null ? null : List.copyOf(stopSequences);
         this.seed = seed;
+        this.toolChoice = toolChoice;
+        this.responseFormat = responseFormat;
         this.frequencyPenalty = frequencyPenalty;
         this.presencePenalty = presencePenalty;
         this.toolCallbacks = toolCallbacks == null ? null : List.copyOf(toolCallbacks);
@@ -89,6 +96,22 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
         return seed;
     }
 
+    /** Null leaves the choice to the provider, which is {@link AetherToolChoice#AUTO} everywhere. */
+    public AetherToolChoice getToolChoice() {
+        return toolChoice;
+    }
+
+    /** Null asks for text. */
+    public ResponseFormat getResponseFormat() {
+        return responseFormat;
+    }
+
+    /** The JSON schema the answer must follow, when the response format is one. */
+    @Override
+    public String getOutputSchema() {
+        return responseFormat instanceof ResponseFormat.JsonSchema schema ? schema.schemaJson() : null;
+    }
+
     @Override
     public Double getFrequencyPenalty() {
         return frequencyPenalty;
@@ -119,6 +142,8 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
                 .maxTokens(maxTokens)
                 .stopSequences(stopSequences)
                 .seed(seed)
+                .toolChoice(toolChoice)
+                .responseFormat(responseFormat)
                 .frequencyPenalty(frequencyPenalty)
                 .presencePenalty(presencePenalty)
                 .toolCallbacks(toolCallbacks)
@@ -135,6 +160,8 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
                 && Objects.equals(maxTokens, that.maxTokens)
                 && Objects.equals(stopSequences, that.stopSequences)
                 && Objects.equals(seed, that.seed)
+                && Objects.equals(toolChoice, that.toolChoice)
+                && Objects.equals(responseFormat, that.responseFormat)
                 && Objects.equals(frequencyPenalty, that.frequencyPenalty)
                 && Objects.equals(presencePenalty, that.presencePenalty)
                 && Objects.equals(toolCallbacks, that.toolCallbacks)
@@ -143,14 +170,15 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
 
     @Override
     public int hashCode() {
-        return Objects.hash(model, temperature, topP, topK, maxTokens, stopSequences, seed, frequencyPenalty, presencePenalty,
-                toolCallbacks, toolContext);
+        return Objects.hash(model, temperature, topP, topK, maxTokens, stopSequences, seed, toolChoice, responseFormat, frequencyPenalty,
+                presencePenalty, toolCallbacks, toolContext);
     }
 
     @Override
     public String toString() {
         return "AetherChatOptions[model=" + model + ", temperature=" + temperature + ", topP=" + topP + ", topK=" + topK
-                + ", maxTokens=" + maxTokens + ", stopSequences=" + stopSequences + ", seed=" + seed + "]";
+                + ", maxTokens=" + maxTokens + ", stopSequences=" + stopSequences + ", seed=" + seed + ", toolChoice=" + toolChoice
+                + ", responseFormat=" + responseFormat + "]";
     }
 
     /**
@@ -159,9 +187,14 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
      * options builder, which is how {@code ChatClient} lays a request's
      * options over a model's defaults.
      */
-    public static final class Builder extends DefaultToolCallingChatOptions.Builder<Builder> {
+    public static final class Builder extends DefaultToolCallingChatOptions.Builder<Builder>
+            implements StructuredOutputChatOptions.Builder<Builder> {
+
+        private static final String SCHEMA_NAME = "response";
 
         private Long seed;
+        private AetherToolChoice toolChoice;
+        private ResponseFormat responseFormat;
 
         private Builder() {
         }
@@ -171,19 +204,41 @@ public final class AetherChatOptions implements ToolCallingChatOptions {
             return this;
         }
 
+        public Builder toolChoice(AetherToolChoice toolChoice) {
+            this.toolChoice = toolChoice;
+            return this;
+        }
+
+        public Builder responseFormat(ResponseFormat responseFormat) {
+            this.responseFormat = responseFormat;
+            return this;
+        }
+
+        /** Asks for JSON that follows this schema, strictly where the provider can enforce it; null asks for text again. */
+        @Override
+        public Builder outputSchema(String outputSchema) {
+            this.responseFormat = outputSchema == null ? null : new ResponseFormat.JsonSchema(SCHEMA_NAME, outputSchema, true);
+            return this;
+        }
+
         @Override
         public Builder combineWith(ChatOptions.Builder<?> other) {
             super.combineWith(other);
-            if (other instanceof Builder that && that.seed != null) {
-                this.seed = that.seed;
+            if (other instanceof Builder that) {
+                this.seed = that.seed != null ? that.seed : seed;
+                this.toolChoice = that.toolChoice != null ? that.toolChoice : toolChoice;
+                this.responseFormat = that.responseFormat != null ? that.responseFormat : responseFormat;
+            }
+            if (other instanceof DefaultStructuredOutputChatOptions.Builder<?> portable && portable.build().getOutputSchema() != null) {
+                outputSchema(portable.build().getOutputSchema());
             }
             return this;
         }
 
         @Override
         public AetherChatOptions build() {
-            return new AetherChatOptions(model, temperature, topP, topK, maxTokens, stopSequences, seed, frequencyPenalty, presencePenalty,
-                    toolCallbacks, toolContext);
+            return new AetherChatOptions(model, temperature, topP, topK, maxTokens, stopSequences, seed, toolChoice, responseFormat, frequencyPenalty,
+                    presencePenalty, toolCallbacks, toolContext);
         }
     }
 }
