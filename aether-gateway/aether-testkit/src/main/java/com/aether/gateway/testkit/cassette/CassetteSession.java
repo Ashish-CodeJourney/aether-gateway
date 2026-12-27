@@ -114,6 +114,14 @@ public final class CassetteSession implements AutoCloseable {
         return name;
     }
 
+    /**
+     * Where the cassette is: the file or classpath resource it was read
+     * from, or the absolute path of the file a recording is written to.
+     */
+    public String location() {
+        return store.locate(name);
+    }
+
     /** True when this session calls live providers and will write the cassette; false when it replays. */
     public boolean recording() {
         return recording;
@@ -522,7 +530,7 @@ public final class CassetteSession implements AutoCloseable {
                 return new CassetteSession(this, true, List.of());
             }
             String json = content.orElseThrow(() -> new CassetteNotFoundException(
-                    "No cassette \"" + name + "\" at " + store.locate(name) + ".\n"
+                    "No cassette \"" + name + "\" at " + store.searched(name) + ".\n"
                             + "Replay never calls a provider, so there is nothing to answer with. "
                             + "Record the cassette by running this test once with " + HOW_TO_RECORD + "."));
             try {

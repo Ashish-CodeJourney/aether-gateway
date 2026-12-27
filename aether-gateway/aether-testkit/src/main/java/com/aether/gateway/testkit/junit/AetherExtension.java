@@ -1,8 +1,10 @@
 package com.aether.gateway.testkit.junit;
 
+import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.UnmatchedRequestError;
+import com.aether.gateway.testkit.VirtualClock;
 import com.aether.gateway.testkit.cassette.CassetteMismatchError;
 import com.aether.gateway.testkit.cassette.CassetteMode;
 import com.aether.gateway.testkit.cassette.CassetteSession;
@@ -10,7 +12,6 @@ import com.aether.gateway.testkit.cassette.CassetteStore;
 import com.aether.gateway.testkit.cassette.MatchRules;
 import com.aether.gateway.testkit.cassette.RecordingEnvironment;
 import com.aether.gateway.testkit.cassette.Redaction;
-import com.aether.gateway.core.port.ProviderAdapter;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.BeforeEachCallback;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtensionContext.Namespace;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.platform.commons.annotation.Testable;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
 import org.junit.platform.commons.support.ReflectionSupport;
@@ -27,12 +29,13 @@ import org.junit.platform.commons.support.ReflectionSupport;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -48,7 +51,8 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
     private static final String GATEWAY = "gateway";
     private static final String SESSION = "cassette-session";
     private static final String DEFAULT_CASSETTE_DIRECTORY = "src/test/resources/aether-cassettes";
-    private static final Pattern TEMPLATE_INVOCATION = Pattern.compile("\\[test-template-invocation:#(\\d+)]$");
+    private static final String REPORT_KEY = "aether-testkit";
+    private static final Pattern TEMPLATE_INVOCATION = Pattern.compile("-invocation:#(\\d+)]");
     private static final List<String> DEFAULT_PROVIDERS = List.of("primary", "fallback");
 
     private record Settings(List<String> providers, int maxRetriesPerProvider) {
@@ -93,7 +97,12 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
         if (swallowed.isPresent()) {
             throw swallowed.get();
         }
-        session.ifPresent(CassetteSession::close);
+        session.ifPresent(open -> {
+            open.close();
+            if (open.recording()) {
+                context.publishReportEntry(REPORT_KEY, "Recorded cassette \"" + open.name() + "\" to " + open.location());
+            }
+        });
     }
 
     private static Optional<AssertionError> swallowedUnmatchedRequest(AetherTestGateway gateway) {
@@ -157,10 +166,12 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
             return existing;
         }
         Settings settings = settingsOf(context);
+        VirtualClock clock = new VirtualClock();
         ProviderAdapter[] providers = find(context, AetherReplay.class)
-                .map(replay -> cassetteProviders(replay, settings, context))
+                .map(replay -> cassetteProviders(replay, settings, clock, context))
                 .orElseGet(() -> settings.providers().stream().map(MockLlm::named).toArray(ProviderAdapter[]::new));
         AetherTestGateway created = AetherTestGateway.builder()
+                .clock(clock)
                 .providers(providers)
                 .maxRetriesPerProvider(settings.maxRetriesPerProvider())
                 .build();
@@ -168,7 +179,7 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
         return created;
     }
 
-    private static ProviderAdapter[] cassetteProviders(AetherReplay replay, Settings settings, ExtensionContext context) {
+    private static ProviderAdapter[] cassetteProviders(AetherReplay replay, Settings settings, VirtualClock clock, ExtensionContext context) {
         RecordingEnvironment environment = RecordingEnvironment.of(key -> context.getConfigurationParameter(key).orElse(null), System::getenv);
         CassetteMode mode = environment.mode(replay.mode());
         Path directory = replay.dir().isEmpty()
@@ -181,7 +192,7 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
                 ? Optional.of(ReflectionSupport.newInstance(replay.live()))
                 : Optional.empty();
         MatchRules rules = MatchRules.defaults().ignoring(replay.ignore());
-        CassetteSession session = CassetteSession.builder()
+        CassetteSession.Builder builder = CassetteSession.builder()
                 .store(store)
                 .name(name)
                 .mode(mode)
@@ -189,8 +200,8 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
                 .redaction(Redaction.defaults()
                         .excludeFields(replay.excludeFields())
                         .secrets(live.map(providers -> providers.secrets().toArray(String[]::new)).orElse(new String[0])))
-                .environment(environment)
-                .open();
+                .environment(environment);
+        CassetteSession session = (replay.timings() ? builder.recordTimings().replayTimings(clock) : builder).open();
         context.getStore(NAMESPACE).put(SESSION, session);
         if (!session.recording()) {
             return settings.providers().stream().map(session::provider).toArray(ProviderAdapter[]::new);
@@ -216,25 +227,35 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
     /**
      * A method's own {@code cassette} names its cassette. Otherwise the
      * cassette is {@code <directory>/<method>}, the directory being the
-     * class's {@code cassette} or the test class's name, and each
-     * invocation of a repeated or parameterized test gets its own.
+     * class's {@code cassette} or the test class's name. Each invocation
+     * of a repeated or parameterized test, or of a parameterized class,
+     * adds its number, so no two invocations share a cassette.
      */
     private static String cassetteName(ExtensionContext context) {
-        Optional<String> ofMethod = context.getTestMethod()
-                .flatMap(method -> AnnotationSupport.findAnnotation(method, AetherReplay.class))
-                .map(AetherReplay::cassette)
-                .filter(name -> !name.isEmpty());
+        Method method = context.getRequiredTestMethod();
+        Optional<String> ofMethod = ownCassetteOf(method);
         if (ofMethod.isPresent()) {
             return ofMethod.get();
         }
         Class<?> testClass = context.getRequiredTestClass();
-        String directory = findOnClass(context, AetherReplay.class)
-                .map(AetherReplay::cassette)
-                .filter(name -> !name.isEmpty())
-                .orElseGet(() -> testClass.getName().substring(testClass.getPackageName().isEmpty() ? 0 : testClass.getPackageName().length() + 1)
-                        .replace('$', '.'));
-        Matcher invocation = TEMPLATE_INVOCATION.matcher(context.getUniqueId());
-        return directory + "/" + context.getRequiredTestMethod().getName() + (invocation.find() ? "-" + invocation.group(1) : "");
+        String className = testClass.getName().substring(testClass.getPackageName().isEmpty() ? 0 : testClass.getPackageName().length() + 1)
+                .replace('$', '.');
+        String shared = findOnClass(context, AetherReplay.class).map(AetherReplay::cassette).filter(name -> !name.isEmpty()).orElse(className)
+                + "/" + method.getName();
+        long sameName = ReflectionSupport.findMethods(testClass,
+                        other -> other.getName().equals(method.getName()) && AnnotationSupport.isAnnotated(other, Testable.class)
+                                && ownCassetteOf(other).isEmpty(),
+                        HierarchyTraversalMode.TOP_DOWN)
+                .size();
+        if (sameName > 1) {
+            throw new ExtensionConfigurationException(className + " has " + sameName + " test methods named \"" + method.getName()
+                    + "\", and they would share the cassette \"" + shared + "\". Name a cassette for each: @AetherReplay(cassette = \"...\") on the method.");
+        }
+        return shared + TEMPLATE_INVOCATION.matcher(context.getUniqueId()).results().map(invocation -> "-" + invocation.group(1)).collect(Collectors.joining());
+    }
+
+    private static Optional<String> ownCassetteOf(Method method) {
+        return AnnotationSupport.findAnnotation(method, AetherReplay.class).map(AetherReplay::cassette).filter(name -> !name.isEmpty());
     }
 
     private static MockLlm mockOf(AetherTestGateway gateway, String provider, ExtensionContext context) {

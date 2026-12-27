@@ -28,6 +28,11 @@ import java.lang.annotation.Target;
  *
  * Each test has its own cassette,
  * {@code src/test/resources/aether-cassettes/<TestClass>/<method>.json}.
+ * An invocation of a repeated or parameterized test adds its number:
+ * {@code <method>-1.json}, {@code <method>-2.json}. Two test methods of
+ * the same name in one class must each name their cassette. In replay a
+ * cassette that is not in the directory is read from the test classpath,
+ * so a test does not depend on the JVM's working directory.
  * Run a test once with {@code -Daether.testkit.mode=record} to create
  * it; that run calls the adapters {@link #live()} creates, and writes
  * the cassette only if the test passes. A request the cassette did not
@@ -79,6 +84,14 @@ public @interface AetherReplay {
 
     /** Fields left out of the cassette, as paths into an interaction: {@code response.id}, {@code request.messages[*].attachments[*].data}. */
     String[] excludeFields() default {};
+
+    /**
+     * Record how long each call and each stream chunk took, and in replay
+     * let that time pass on the gateway's virtual clock, so a test can
+     * assert on latency and timeouts. Off by default: timings differ on
+     * every recording, and replay is instant without them.
+     */
+    boolean timings() default false;
 
     /** Creates the real adapters to record from. Not needed to replay. */
     Class<? extends LiveProviders> live() default LiveProviders.None.class;
