@@ -121,3 +121,148 @@ matching reuses `IpAllowlist` from `gateway-core` (ADR-022).
   every other check here. A trusted name that starts resolving to a
   metadata address after that is not caught until the next reload or
   restart; the connect-time check noted above would close that too.
+
+## Addendum, 2026-12-27: a host that does not resolve at startup (issue #199)
+
+### What changed
+
+Decisions 1 to 8 stand. What moved is *when* the check runs, and what a
+lookup failure means.
+
+Until now every provider host was resolved while the routing policy loaded,
+and a lookup failure was treated like a forbidden address. A gateway, or an
+application on the starter, therefore could not start or restart while DNS
+was down or while one vendor's name did not resolve, even with healthy
+providers further down the chain. A lookup failure is not evidence of a
+private address, so:
+
+1. **The first load does not depend on DNS.** When the process starts, a
+   provider whose host does not resolve is kept. One `WARN` names the
+   provider and the host, and the provider is marked *unverified*.
+2. **Nothing is sent to an unverified host.** Every provider with an address
+   is reached through a guard that runs the same check as at load (same
+   allow-list, same hard deny of link-local and metadata addresses, every
+   resolved address must pass). Until the check has passed, a call answers
+   `502 provider_unreachable` without leaving the process, and the router
+   retries and fails over as for any unreachable provider. An unverified host
+   is looked up again at most every 5 seconds.
+3. **The check is repeated while the policy is in force.** A verified host is
+   resolved and checked again at most every 30 seconds, before a call or when
+   provider status is read. If its addresses no longer pass, the provider is
+   *refused*: not called, with one `WARN` per change, until they pass again.
+   This closes the gap the Consequences section above records ("a public name
+   that later starts resolving to a private address is not re-checked until
+   the next reload or restart"), to the extent described under *Residual
+   risk* below.
+4. **A forbidden address still fails the load.** A literal private address,
+   or a host that does resolve to one, stops startup and rejects a reload
+   exactly as before.
+5. **An explicit reload stays strict.** `POST /admin/routes/reload` (and
+   `RoutingPolicyRepository.reload()` called from application code) rejects a
+   host that does not resolve, with `400` and the previous policy kept. A
+   reload is a deliberate act with someone watching the answer, which is the
+   moment to catch a mistyped host; a restart is often not deliberate at all.
+6. **Token endpoints follow the same rule by a different route.** The Azure
+   and Vertex adapters check their token endpoint while they are built
+   (decision 6: strictly, no allow-list). If that host does not resolve on
+   the first load, the provider is built later instead: building is tried
+   again before calls, at most every 5 seconds, and runs the same checks, so a
+   token endpoint on a forbidden address is still refused. Until it is built
+   the provider answers `502 provider_unreachable`.
+7. **A lookup that fails after a host was verified changes nothing.** It says
+   nothing new about the addresses, so the provider stays callable and the
+   HTTP client's own lookup decides whether the call can be made. Turning a
+   DNS outage into a refusal would make the gateway less available than its
+   clients' DNS caches already allow.
+8. **A trusted host name** (decision 3) is still accepted when it does not
+   resolve, at startup and afterwards. When it resolves, its addresses are
+   now re-checked against decision 5's hard deny every 30 seconds, not only
+   at load.
+
+`GET /admin/providers/health` reports `address` as `ok`, `unverified` or
+`refused` with the reason, and the gauge
+`aether_gateway_provider_address_unverified{provider}` is `1` for the last
+two. The intervals are constants (`ProviderAddressGuard`), not settings.
+
+### DNS rebinding: what this does and does not close
+
+The requirement for this change was that it must not open a rebinding hole
+wider than the one that existed.
+
+*Before.* Addresses were checked once, when the policy loaded. Every
+connection after that used whatever the HTTP client's resolver returned at
+that moment, unchecked. A name that passed at load and was later pointed at
+an internal address was followed until the next reload or restart, with the
+provider's API key attached.
+
+*Now.* The same lookups happen, plus the guard's. For the guard to let a call
+through, its own most recent lookup, at most 30 seconds old, must have
+returned only acceptable addresses. No call is made on the strength of a
+check that was never run: a host that has not resolved is not called at all.
+Compared with before, the window in which a changed answer goes unnoticed
+shrinks from "until the next reload" to at most 30 seconds, and a host that
+could not be checked at startup is covered by the same guard, so the lenient
+start adds no new unchecked path.
+
+### Residual risk
+
+The guard and the HTTP client still resolve separately, so the addresses a
+connection uses are not guaranteed to be the ones the guard verified:
+
+- **Clients on the JDK resolver** (the JDK `HttpClient`, Apache HttpClient 5,
+  Jetty and the `HttpURLConnection` factory, which an application on the
+  starter may get depending on its classpath) share `InetAddress`'s cache
+  with the guard. While an entry is cached (30 seconds by default for a
+  successful lookup, and longer when `networkaddress.cache.ttl` says so) both
+  see the same addresses. The cache ignores the record's TTL, so an attacker
+  who controls the name's DNS gets at most one chance per cache lifetime to
+  have the entry expire between the guard's lookup and the client's and
+  answer the two differently.
+- **Reactor Netty**, which the gateway itself uses for provider calls, has
+  its own asynchronous resolver and cache that honours record TTLs. The
+  guard's lookup and the connection's lookup are independent. An attacker who
+  controls the authoritative DNS for a provider's host can answer the guard
+  with a public address and the connection with an internal one (TTL 0, or
+  answers chosen per query). The guard does not prevent this. It is the same
+  exposure as before this change, not a new one: before, the same attacker
+  only had to change the record once after load.
+- **Redirects** are not followed by the provider adapters, so a redirect to
+  an internal address is not a way round the check.
+
+Who can mount it: someone who both controls the DNS answer for a provider
+host and can get that host into `routing.yaml`, or who takes over the DNS of
+a host already there. The allow-list threat model above (the routing file is
+less trusted than the process configuration) makes the first combination the
+one that matters. Link-local and metadata addresses are no better protected
+against this than other internal addresses, since the hard deny is enforced
+by the same guard.
+
+### Why connections are not pinned to the verified addresses
+
+Pinning (handing the HTTP client the addresses the guard verified, so there
+is one lookup and no gap) is the complete fix and was considered for this
+change. It was left out because the adapters do not share one HTTP client:
+each builds its own `RestClient` and `WebClient` from Spring's default
+builders, and the underlying client is Reactor Netty in the gateway and any
+of four libraries in an application on the starter, each with a different
+resolver hook (a Netty `AddressResolverGroup`, an HttpClient 5 `DnsResolver`,
+a Jetty `SocketAddressResolver`; the JDK client has none per client). Doing it
+means first giving every adapter one client factory the gateway owns, which
+is the same seam upstream timeouts (issue #193) introduce. Pinning belongs on
+top of that factory as its own change. Until then the residual risk above is
+accepted and documented here and in the providers guide.
+
+### Consequences of the addendum
+
+- A gateway or application starts without DNS, and with any one provider's
+  name not resolving. Its other providers serve.
+- A mistyped host is no longer caught by a failed start. It is caught by the
+  startup `WARN`, by provider health, by the gauge, and by a reload. This is
+  the cost of the change; the production checklist says to alert on the
+  gauge.
+- The first call after each 30 second interval pays for one name lookup per
+  provider, on the calling thread. With the JDK's cache this is usually a
+  cache hit.
+- A test that loads a real-provider routing file no longer needs network
+  access.
+
