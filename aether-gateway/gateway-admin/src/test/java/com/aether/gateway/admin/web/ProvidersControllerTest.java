@@ -80,4 +80,31 @@ class ProvidersControllerTest {
     void anUnknownProviderHasNoBreaker() {
         clientFor(List.of()).get().uri("/admin/providers/nobody/breaker").exchange().expectStatus().isNotFound();
     }
+
+    @Test
+    void healthSaysWhenAProvidersHostHasNotResolvedYetOrResolvesSomewhereItMayNotGo() {
+        var problems = List.of(
+                new ProviderProblem("openai", ProviderProblem.Kind.ADDRESS_UNVERIFIED,
+                        "Provider 'openai' base URL host could not be resolved: api.openai.com"),
+                new ProviderProblem("local", ProviderProblem.Kind.ADDRESS_REFUSED,
+                        "Provider 'local' base URL resolves to a private/reserved address (10.1.2.3), rejected per F9.3"));
+
+        clientFor(problems).get().uri("/admin/providers/health").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$[0].address").isEqualTo("unverified")
+                .jsonPath("$[0].address_detail").isEqualTo("Provider 'openai' base URL host could not be resolved: api.openai.com")
+                .jsonPath("$[0].credentials").isEqualTo("ok")
+                .jsonPath("$[1].address").isEqualTo("refused")
+                .jsonPath("$[1].address_detail").value(org.hamcrest.Matchers.containsString("10.1.2.3"));
+    }
+
+    @Test
+    void healthReportsAnAddressThatPassedTheCheckAsOk() {
+        clientFor(List.of()).get().uri("/admin/providers/health").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$[0].address").isEqualTo("ok")
+                .jsonPath("$[0].address_detail").doesNotExist();
+    }
 }
