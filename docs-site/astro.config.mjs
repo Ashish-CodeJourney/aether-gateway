@@ -111,6 +111,7 @@ export default defineConfig({
             {label: 'Admin API', link: '/docs/guides/admin-api/'},
             {label: 'Deploying', link: '/docs/guides/deploying/'},
             {label: 'Production checklist', link: '/docs/guides/production/'},
+            {label: 'TestKit', link: '/docs/guides/testkit/', badge: {text: 'Experimental', variant: 'caution'}},
           ],
         },
         {

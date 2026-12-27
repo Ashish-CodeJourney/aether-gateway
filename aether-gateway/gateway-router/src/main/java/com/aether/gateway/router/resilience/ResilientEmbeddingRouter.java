@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -49,6 +50,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     private final int maxRetriesPerProvider;
     private final Duration totalTimeoutBudget;
     private final BreakerHintGateway breakerHintGateway;
+    private final LongSupplier nanoClock;
     private final RouteResolver routeResolver = new RouteResolver();
     private final Random random = new Random();
 
@@ -60,6 +62,20 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             int maxRetriesPerProvider,
             Duration totalTimeoutBudget,
             BreakerHintGateway breakerHintGateway) {
+        this(routingSource, breakerRegistry, bulkheadRegistry, retryBackoff, maxRetriesPerProvider, totalTimeoutBudget,
+                breakerHintGateway, System::nanoTime);
+    }
+
+    /** {@code nanoClock}: the monotonic clock the timeout budget is measured on, as in {@link ResilientRouter}. */
+    public ResilientEmbeddingRouter(
+            RoutingSource routingSource,
+            CircuitBreakerRegistry breakerRegistry,
+            BulkheadRegistry bulkheadRegistry,
+            RetryBackoff retryBackoff,
+            int maxRetriesPerProvider,
+            Duration totalTimeoutBudget,
+            BreakerHintGateway breakerHintGateway,
+            LongSupplier nanoClock) {
         this.routingSource = routingSource;
         this.breakerRegistry = breakerRegistry;
         this.bulkheadRegistry = bulkheadRegistry;
@@ -67,6 +83,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         this.maxRetriesPerProvider = maxRetriesPerProvider;
         this.totalTimeoutBudget = totalTimeoutBudget;
         this.breakerHintGateway = breakerHintGateway;
+        this.nanoClock = nanoClock;
     }
 
     private static final class Attempts {
@@ -116,7 +133,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         Bulkhead bulkhead = bulkheadRegistry.bulkhead(member.provider());
         int retries = 0;
         while (!budget.isExhausted()) {
-            long start = System.nanoTime();
+            long start = nanoClock.getAsLong();
             EmbeddingOutcome outcome;
             try {
                 // Retryable failures are thrown inside the decorated call
@@ -197,8 +214,8 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain));
     }
 
-    private static Duration elapsedSince(long startNanos) {
-        return Duration.ofNanos(System.nanoTime() - startNanos);
+    private Duration elapsedSince(long startNanos) {
+        return Duration.ofNanos(nanoClock.getAsLong() - startNanos);
     }
 
     private static void sleepUninterruptibly(long millis) {
