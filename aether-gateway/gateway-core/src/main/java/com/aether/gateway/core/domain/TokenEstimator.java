@@ -1,9 +1,9 @@
 package com.aether.gateway.core.domain;
 
 /**
- * F5.6: a pessimistic total-token estimate (known prompt length plus a
+ * A pessimistic total-token estimate (known prompt length plus a
  * configured worst-case output assumption), reserved against the
- * monthly budget before dispatch, per ADR-006. Output tokens are
+ * monthly budget before dispatch. Output tokens are
  * genuinely unknown before the call completes; this estimate is
  * deliberately an overestimate, reconciled down afterward.
  */

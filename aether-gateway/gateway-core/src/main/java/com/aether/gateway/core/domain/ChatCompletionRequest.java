@@ -80,18 +80,18 @@ public record ChatCompletionRequest(
                 toolResultFlags, cacheTemplate);
     }
 
-    /** Issue #109: the same request, attributed to an end customer and product feature for cost reporting. */
+    /** The same request, attributed to an end customer and product feature for cost reporting. */
     public ChatCompletionRequest withAttribution(RequestAttribution requestAttribution) {
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, requestAttribution,
                 toolResultFlags, cacheTemplate);
     }
 
-    /** Issue #31: the same request, noting the injection rules its tool results matched so the request log can record them. */
+    /** The same request, noting the injection rules its tool results matched so the request log can record them. */
     public ChatCompletionRequest withToolResultFlags(List<String> rules) {
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, rules, cacheTemplate);
     }
 
-    /** Issue #32: the same request with the parameters a policy force rule sets; unset values keep the client's. */
+    /** The same request with the parameters a policy force rule sets; unset values keep the client's. */
     public ChatCompletionRequest withForced(com.aether.gateway.core.domain.policy.ForcedParameters forced) {
         if (forced.isEmpty()) {
             return this;
@@ -103,7 +103,7 @@ public record ChatCompletionRequest(
                 tools, toolChoice, thinking, forcedOptions, responseFormat, attribution, toolResultFlags, cacheTemplate);
     }
 
-    /** Issue #112: the same request, cached on (template, variable part) instead of its full rendered text; null clears it. */
+    /** The same request, cached on (template, variable part) instead of its full rendered text; null clears it. */
     public ChatCompletionRequest withCacheTemplate(CacheTemplate template) {
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, toolResultFlags, template);
     }

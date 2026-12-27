@@ -7,7 +7,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Optional;
 
 /**
- * Issue #29: a route's shadow mirror. {@code percent} of its requests are also sent, after the client has its
+ * A route's shadow mirror. {@code percent} of its requests are also sent, after the client has its
  * answer, to the {@code candidateRoute}; shadow calls stop for the rest of the UTC day once their cost reaches
  * {@code dailyBudgetUsd}. An optional {@code judgeRoute} scores the candidate's output against the primary's.
  */

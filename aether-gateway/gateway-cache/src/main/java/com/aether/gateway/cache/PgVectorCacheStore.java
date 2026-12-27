@@ -8,8 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * F4.2 / F4.4: the durable store behind the Redis exact-match hot cache
- * (F4.1) and the source of truth for semantic search. ADR-007: plain
+ * The durable store behind the Redis exact-match hot cache and the source
+ * of truth for semantic search. It uses plain
  * {@link JdbcClient}, not Spring AI's {@code VectorStore} abstraction,
  * because this needs direct control over {@code namespace},
  * {@code entity_fingerprint}, {@code expires_at}, and HNSW query
@@ -42,7 +42,7 @@ public class PgVectorCacheStore {
     }
 
     /**
-     * F4.2/F4.4: cosine-nearest candidates within a namespace, ordered
+     * Cosine-nearest candidates within a namespace, ordered
      * most-similar first. pgvector's {@code <=>} operator is cosine
      * *distance* (0 = identical, 2 = opposite); similarity is
      * {@code 1 - distance}. The embedding is passed as a bracketed
@@ -107,7 +107,7 @@ public class PgVectorCacheStore {
         return id.toString();
     }
 
-    /** F8.3: live (non-expired) entry count for a namespace, for {@code GET /admin/cache/stats}. */
+    /** Live (non-expired) entry count for a namespace, for {@code GET /admin/cache/stats}. */
     public long countByNamespace(String namespace) {
         return jdbcClient.sql("SELECT COUNT(*) FROM cache_entry WHERE namespace = :namespace AND expires_at > now()")
                 .param("namespace", namespace)
@@ -115,8 +115,10 @@ public class PgVectorCacheStore {
                 .single();
     }
 
-    /** F4.7: manual invalidation. {@code modelPrefix} matches the start of the stored {@code model} column. */
-    /** Deletes the matching entries and returns their exact hashes, so the Redis copies can be evicted too. */
+    /**
+     * Manual invalidation: deletes the entries whose stored {@code model} starts with {@code modelPrefix} and
+     * returns their exact hashes, so the Redis copies can be evicted too.
+     */
     public List<String> deleteByNamespaceAndModelPrefix(String namespace, String modelPrefix) {
         return jdbcClient.sql("""
                         DELETE FROM cache_entry

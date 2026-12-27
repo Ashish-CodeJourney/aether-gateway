@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Issue #32: an ordered list of rules. The first allow or deny rule that
+ * An ordered list of rules. The first allow or deny rule that
  * matches decides; force rules that match before it set request parameters
  * (the earliest force rule wins per parameter). A request no allow or deny
  * rule matches is allowed. In dry-run mode a matching deny rule is

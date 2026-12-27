@@ -41,8 +41,8 @@ export function MetricsScreen() {
         </CardHeader>
         <CardContent>
           <p className="mb-2 text-sm text-muted-foreground">
-            Embeds the Grafana dashboard provisioned in Phase 08 (F6.6) - RPS, latency percentiles, cache hit rate,
-            spend vs. spend avoided, breaker state timeline, in-flight streams, top keys by cost, error rate.
+            The Grafana dashboard that ships with the gateway: RPS, latency percentiles, cache hit rate, spend vs.
+            spend avoided, breaker state timeline, in-flight streams, top keys by cost, error rate.
           </p>
           <iframe
             title="Aether Gateway dashboard"

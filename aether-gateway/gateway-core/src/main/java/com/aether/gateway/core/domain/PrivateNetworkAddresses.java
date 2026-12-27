@@ -5,7 +5,7 @@ import java.net.InetAddress;
 import java.util.Arrays;
 
 /**
- * F9.3: pure classification of whether a resolved address falls inside
+ * Pure classification of whether a resolved address falls inside
  * a private/reserved range - RFC 1918 (10/8, 172.16/12, 192.168/16),
  * loopback (127/8, ::1), link-local (169.254/16, fe80::/10), the IPv6
  * unique-local range (fc00::/7, which holds the AWS IPv6 metadata
@@ -43,7 +43,7 @@ public final class PrivateNetworkAddresses {
     }
 
     /**
-     * Issue #166, ADR-032: the private addresses no operator allow-list
+     * The private addresses no operator allow-list
      * may open. Link-local (169.254.0.0/16, fe80::/10) is where every
      * cloud's instance metadata and credential service lives and never
      * where a model server does; the two AWS IPv6 metadata addresses sit

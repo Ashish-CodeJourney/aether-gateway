@@ -4,7 +4,7 @@ import com.aether.gateway.core.domain.PayloadLimits;
 
 import java.util.Optional;
 
-/** Issue #35: payload limits an operator set for one key through the admin API; empty means "use the configured default". */
+/** Payload limits an operator set for one key through the admin API; empty means "use the configured default". */
 public interface PayloadLimitsStorePort {
 
     PayloadLimitsStorePort EMPTY = new PayloadLimitsStorePort() {

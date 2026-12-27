@@ -12,7 +12,7 @@ import java.time.YearMonth;
 import java.time.ZoneOffset;
 
 /**
- * Issue #109: lite mode keeps customer spend in memory, so at startup it is
+ * Lite mode keeps customer spend in memory, so at startup it is
  * rebuilt from the request log, the source of truth: every customer's cost
  * under each key since the start of the current UTC month.
  */

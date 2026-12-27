@@ -8,7 +8,7 @@ import com.aether.gateway.providers.gemini.wire.WireGeminiResponse;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Issue #26: the parts of a Gemini batch shared by the Gemini API's batch
+ * The parts of a Gemini batch shared by the Gemini API's batch
  * mode and Vertex AI batch prediction: a domain request becomes a
  * {@code GenerateContentRequest}, and a {@code GenerateContentResponse}
  * or error becomes a {@link BatchOutcome}.

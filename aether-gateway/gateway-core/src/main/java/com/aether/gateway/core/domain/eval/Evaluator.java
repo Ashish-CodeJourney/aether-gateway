@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-/** Issue #30: runs every case through the target in order and scores each one, asking the judge for judge cases. */
+/** Runs every case through the target in order and scores each one, asking the judge for judge cases. */
 public final class Evaluator {
 
     private static final JudgePort NO_JUDGE = (model, rubric, output) -> {

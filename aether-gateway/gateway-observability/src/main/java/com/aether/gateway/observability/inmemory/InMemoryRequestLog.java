@@ -26,12 +26,12 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * ADR-010 lite mode: the request log as a bounded ring buffer in process
+ * Lite mode: the request log as a bounded ring buffer in process
  * memory. Once full, every new entry drops the oldest, so the request
  * explorer and {@code /admin/usage} only ever see the most recent
  * {@code capacity} requests, and nothing survives a restart. Logging is
  * a constant-time append under a short lock, so it never holds up the
- * request it describes (F6.2).
+ * request it describes.
  */
 public class InMemoryRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort,
         com.aether.gateway.core.port.AbArmStatsQueryPort {

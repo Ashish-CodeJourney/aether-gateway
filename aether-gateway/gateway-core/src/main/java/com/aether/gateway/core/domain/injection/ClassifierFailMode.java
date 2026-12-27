@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain.injection;
 
 import java.util.Locale;
 
-/** Issue #31: what screening does when the classifier overruns its budget or errors. */
+/** What screening does when the classifier overruns its budget or errors. */
 public enum ClassifierFailMode {
     OPEN,
     CLOSED;

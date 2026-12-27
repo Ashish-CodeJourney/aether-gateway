@@ -17,14 +17,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * Issue #115: a provider whose API key lives in the encrypted credential
+ * A provider whose API key lives in the encrypted credential
  * store. The key is looked up on every call, so a rotation through the
  * admin API applies to the next request with no restart; the underlying
  * adapter is rebuilt only when the key's SHA-256 digest changes. The
  * plaintext key exists only in memory, inside the built adapter.
  *
- * <p>What a missing credential means depends on whose it is (issue
- * #198). A caller's own mapped credential that has gone fails the call,
+ * <p>What a missing credential means depends on whose it is. A
+ * caller's own mapped credential that has gone fails the call,
  * so the request is never quietly billed to another key. The provider's
  * own ({@link #passingOverWhenMissing}) answers
  * {@code provider_credentials_missing}, and the router moves on to the

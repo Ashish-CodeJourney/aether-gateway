@@ -13,10 +13,9 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * F6.3: loads cost-model.yaml from disk, matching the "config change
- * requires no redeploy" non-functional requirement (PRD section 8) -
+ * Loads cost-model.yaml from disk. A price change needs no redeploy:
  * {@link #reload()} re-reads the file (POST /admin/cost-model/reload),
- * same pattern as the routing policy's hot reload.
+ * the same pattern as the routing policy's hot reload.
  */
 public class CostModelRepository implements CostModelPort, CostModelReloadUseCase {
 

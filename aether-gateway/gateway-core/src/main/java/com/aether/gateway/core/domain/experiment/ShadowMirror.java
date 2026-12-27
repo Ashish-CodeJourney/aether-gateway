@@ -15,7 +15,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Issue #29: sends a sampled share of a route's requests to its candidate route after the client has its answer.
+ * Sends a sampled share of a route's requests to its candidate route after the client has its answer.
  * The call runs on {@code executor}, never on the client's path; it is charged to the route's daily shadow budget,
  * never to the caller's key quota or customer budget, and its outcome is kept as a {@link ShadowRecord}.
  */

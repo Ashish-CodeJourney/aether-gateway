@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.tiering;
 import java.util.Locale;
 import java.util.Optional;
 
-/** Issue #28: the two cost tiers a tiered route chooses between. */
+/** The two cost tiers a tiered route chooses between. */
 public enum Tier {
     CHEAP,
     STRONG;

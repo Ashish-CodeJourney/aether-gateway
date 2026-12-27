@@ -38,7 +38,7 @@ import java.util.Optional;
 import java.util.concurrent.Flow;
 
 /**
- * Issue #59: Azure OpenAI. The request and response bodies are exactly the
+ * Azure OpenAI. The request and response bodies are exactly the
  * OpenAI chat-completions and embeddings shapes, so the translation is
  * {@link OpenAiWireMapping}'s, shared with every OpenAI-compatible
  * provider; only the URL (deployment or {@code /openai/v1/}), the

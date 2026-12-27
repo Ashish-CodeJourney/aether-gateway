@@ -24,7 +24,7 @@ final class ChatResponses {
                 .id(textOrEmpty(completion.response().id()))
                 .model(textOrEmpty(completion.response().model()))
                 .keyValue(AetherMetadata.PROVIDER, completion.servedByProvider())
-                .keyValue(AetherMetadata.ATTEMPTS, completion.attemptCount())
+                .keyValue(AetherMetadata.ATTEMPTS, completion.upstreamAttempts())
                 .keyValue(AetherMetadata.FAILOVER_CHAIN, completion.failoverChain());
         if (completion.response().usage() != null) {
             metadata.usage(usage(completion.response().usage()));

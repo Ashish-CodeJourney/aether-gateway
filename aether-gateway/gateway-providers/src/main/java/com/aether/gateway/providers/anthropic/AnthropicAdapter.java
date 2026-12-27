@@ -135,7 +135,7 @@ public class AnthropicAdapter implements ProviderAdapter {
         this.batchClient = new AnthropicBatchClient(providerName, defaultMaxTokens, autoCacheSystemMinChars, this.restClient);
     }
 
-    /** Issue #26: Anthropic's Message Batches API. */
+    /** Anthropic's Message Batches API. */
     @Override
     public Optional<com.aether.gateway.core.port.BatchCapability> batches() {
         return Optional.of(batchClient);

@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Issue #59: the routing.yaml settings of an {@code azure-openai} provider.
+ * The routing.yaml settings of an {@code azure-openai} provider.
  * {@code apiVersion} selects the deployment URL (absent: the
  * {@code /openai/v1/} endpoint); {@code deployments} maps a chain member's
  * model to its deployment name. {@code credentials} is {@code api-key}

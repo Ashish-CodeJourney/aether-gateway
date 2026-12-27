@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Issue #198: {@code aether.routing.fail-on-missing-credentials} is on
+ * {@code aether.routing.fail-on-missing-credentials} is on
  * and the routing file names providers the gateway has no credentials
  * for. A rejected configuration: startup fails, a reload is refused.
  */

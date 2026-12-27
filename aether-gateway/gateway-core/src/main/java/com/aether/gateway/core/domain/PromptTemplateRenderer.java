@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** F7.6: strict-variable-validated {{placeholder}} substitution into a prompt template. */
+/** Strict-variable-validated {{placeholder}} substitution into a prompt template. */
 public final class PromptTemplateRenderer {
 
     private PromptTemplateRenderer() {

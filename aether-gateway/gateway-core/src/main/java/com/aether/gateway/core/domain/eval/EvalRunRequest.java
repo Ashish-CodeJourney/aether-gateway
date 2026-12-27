@@ -1,7 +1,7 @@
 package com.aether.gateway.core.domain.eval;
 
 /**
- * Issue #30: which prompt version to evaluate, through which route, the score it must reach,
+ * Which prompt version to evaluate, through which route, the score it must reach,
  * and the route alias that grades judge cases ({@code judgeModel} is null when none is configured).
  */
 public record EvalRunRequest(String promptName, int version, String model, double minScore, String judgeModel) {

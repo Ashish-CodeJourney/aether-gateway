@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain;
 import java.time.Duration;
 
 /**
- * F3.7: a total per-request time budget, decremented as it is spent
+ * A total per-request time budget, decremented as it is spent
  * across failover attempts, so a chain of N providers cannot each
  * individually consume a full timeout (which would let total request
  * latency balloon to N times the per-attempt timeout).

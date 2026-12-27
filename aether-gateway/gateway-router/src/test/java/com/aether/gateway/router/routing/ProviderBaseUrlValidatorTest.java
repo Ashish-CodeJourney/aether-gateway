@@ -242,6 +242,35 @@ class ProviderBaseUrlValidatorTest {
     }
 
     @Test
+    void aRejectedProviderHostIsToldWhyInPlainWordsAndWhereToReadMore() {
+        assertThatThrownBy(() -> new ProviderBaseUrlValidator(AllowedProviderHosts.NONE)
+                .validate("ollama", "http://127.0.0.1:11434"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessage("Provider 'ollama' base URL resolves to a private/reserved address (127.0.0.1), "
+                        + "which is refused by default; if this is a self-hosted provider you trust, list its host in "
+                        + "aether.security.allowed-provider-hosts (AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS). See "
+                        + "https://ashish-codejourney.github.io/aether-gateway/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others");
+    }
+
+    @Test
+    void anAddressThatCanNeverBeAllowedSaysSoWithoutAnInternalId() {
+        assertThatThrownBy(() -> new ProviderBaseUrlValidator(AllowedProviderHosts.parse("169.254.169.254"))
+                .validate("metadata", "http://169.254.169.254/latest"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessage("Provider 'metadata' base URL resolves to a private/reserved address (169.254.169.254), "
+                        + "which is refused; link-local and cloud metadata addresses cannot be allow-listed in "
+                        + "aether.security.allowed-provider-hosts");
+    }
+
+    @Test
+    void aCheckWithNoProviderAllowListSaysOnlyThatTheAddressIsRefused() {
+        assertThatThrownBy(() -> validator.validate("azure token endpoint", "http://127.0.0.1:11434"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessage("Provider 'azure token endpoint' base URL resolves to a private/reserved address (127.0.0.1), "
+                        + "which is refused");
+    }
+
+    @Test
     void aCheckWithNoProviderAllowListDoesNotPointAtTheProviderSetting() {
         assertThatThrownBy(() -> validator.validate("azure token endpoint", "http://127.0.0.1:11434"))
                 .isInstanceOf(SsrfProtectionException.class)

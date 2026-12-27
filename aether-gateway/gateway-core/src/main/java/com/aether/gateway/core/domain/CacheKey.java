@@ -10,7 +10,7 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
- * F4.1: exact-match cache keyed by SHA-256 of (normalised messages + model + params). Issue #112: a request
+ * Exact-match cache keyed by SHA-256 of (normalised messages + model + params). A request
  * carrying a {@link CacheTemplate} is keyed on (template identity, variable part) instead of its messages.
  */
 public final class CacheKey {
@@ -45,7 +45,7 @@ public final class CacheKey {
         };
     }
 
-    /** Issue #112: the text a semantic lookup embeds and fingerprints: only the variable part of a templated request. */
+    /** The text a semantic lookup embeds and fingerprints: only the variable part of a templated request. */
     public static String semanticText(ChatCompletionRequest request) {
         return switch (request.cacheTemplate()) {
             case null -> joinContents(request.messages().stream());
@@ -57,7 +57,7 @@ public final class CacheKey {
     }
 
     /**
-     * Issue #112: a comma-free token naming the template and its version, empty for an untemplated request. Added to
+     * A comma-free token naming the template and its version, empty for an untemplated request. Added to
      * the semantic fingerprint so a semantic hit never crosses templates or template versions.
      */
     public static Optional<String> templateToken(ChatCompletionRequest request) {
@@ -69,7 +69,7 @@ public final class CacheKey {
     }
 
     /**
-     * Issue #112: one comma-free token per variable of a registered prompt, naming the variable and the entity/numeric
+     * One comma-free token per variable of a registered prompt, naming the variable and the entity/numeric
      * fingerprint of its value, so a semantic hit never moves a fact from one slot to another (from=Paris,to=London is
      * not to=Paris,from=London) while a paraphrased value with the same facts still matches.
      */

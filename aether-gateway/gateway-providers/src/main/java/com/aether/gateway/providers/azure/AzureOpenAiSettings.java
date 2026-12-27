@@ -3,7 +3,7 @@ package com.aether.gateway.providers.azure;
 import java.util.Map;
 
 /**
- * Issue #59: where an {@code azure-openai} provider sends its requests.
+ * Where an {@code azure-openai} provider sends its requests.
  * With an {@code apiVersion} the gateway calls the classic deployment URL,
  * {@code /openai/deployments/{deployment}/...?api-version=...}; without one
  * it calls the version-less {@code /openai/v1/...} endpoint. The deployment

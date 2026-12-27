@@ -5,9 +5,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Duration;
 
 /**
- * ADR-004: publishes a 30-second-TTL advisory hint at
- * {@code cb:hint:{provider}:{model}} (PRD section 12.2) when a local
- * breaker opens, and lets other replicas fast-open based on it. Never
+ * Publishes a 30-second-TTL advisory hint at
+ * {@code cb:hint:{provider}:{model}} when a local breaker opens, and lets
+ * other replicas fast-open based on it. Never
  * used to fast-close (see {@link ResilientRouter#breakerFor}, which only
  * ever calls {@code transitionToOpenState}, never a close transition,
  * from this gateway's {@code isHintedOpen} result).

@@ -5,7 +5,7 @@ import com.aether.gateway.core.domain.RequestLogEntry;
 
 import java.util.List;
 
-/** F8.4 / the console's request explorer screen: the most recent request_log rows, newest first. */
+/** Reads request log rows, newest first, for the console's request explorer screen. */
 public interface RequestLogQueryPort {
     List<RequestLogEntry> recent(int limit);
 

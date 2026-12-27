@@ -4,7 +4,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Issue #32: every condition that is set must hold for a rule to match;
+ * Every condition that is set must hold for a rule to match;
  * an empty set or a null limit matches anything.
  *
  * @param keyTags           the key carries at least one of these tags

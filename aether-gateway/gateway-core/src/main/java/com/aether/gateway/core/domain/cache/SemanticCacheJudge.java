@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Issue #111: asks a judge model, through an ordinary chain route, whether a
+ * Asks a judge model, through an ordinary chain route, whether a
  * semantically cached answer answers a new request. Only a plain "yes" within
  * {@code timeout} confirms it; a "no", an unclear answer, a timeout or an error
  * all mean the cached entry is not served.
