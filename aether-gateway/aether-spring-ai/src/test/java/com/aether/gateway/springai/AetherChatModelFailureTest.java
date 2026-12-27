@@ -57,10 +57,10 @@ class AetherChatModelFailureTest {
                 .hasMessageContaining("All providers unavailable");
     }
 
-    /** Issue #193: a provider slower than the gateway's limit on one attempt (two minutes unless set) is cut and failed over. */
+    /** A provider slower than the gateway's limit on one attempt (five minutes unless set) is cut and failed over. */
     @Test
     void aProviderThatDoesNotAnswerInTimeIsFailedOver() {
-        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(3)));
+        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(6)));
         MockLlm fallback = MockLlm.named("fallback").alwaysReplies("Answered in time");
         AetherTestGateway gateway = AetherTestGateway.of(primary, fallback);
 
@@ -73,7 +73,7 @@ class AetherChatModelFailureTest {
 
     @Test
     void aTimeoutWithNoProviderLeftIsATransientFailureThatSaysWhichLimitWasReached() {
-        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(3)));
+        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(6)));
         AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
 
         assertThatThrownBy(() -> model.call(new Prompt("hello")))

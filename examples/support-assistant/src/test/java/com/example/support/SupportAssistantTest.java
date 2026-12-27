@@ -145,9 +145,10 @@ class SupportAssistantTest {
     }
 
     /**
-     * Each timeout takes four seconds of the virtual clock and none of the
-     * real one. The primary is tried twice, far inside the gateway's
-     * limits on one attempt and on the whole request, then the fallback.
+     * The timeout takes four seconds of the virtual clock and none of the
+     * real one, far inside the gateway's limits on one attempt and on the
+     * whole request. A provider that timed out is not tried again: the
+     * fallback is next.
      */
     @Test
     @Timeout(value = 2, unit = TimeUnit.SECONDS)
@@ -158,7 +159,8 @@ class SupportAssistantTest {
         SupportAnswer answer = assistant().answer("Hello?");
 
         assertThat(answer.provider()).isEqualTo("fallback");
-        assertThat(gateway.clock().elapsed()).isGreaterThanOrEqualTo(Duration.ofSeconds(8));
+        assertThat(gateway.clock().elapsed()).isGreaterThanOrEqualTo(Duration.ofSeconds(4)).isLessThan(Duration.ofSeconds(8));
+        assertThat(primary.callCount()).isEqualTo(1);
         assertThatAether(gateway).failedOverFrom("primary").to("fallback");
     }
 

@@ -265,7 +265,7 @@ class AetherTestGatewayTest {
 
     @Test
     void aReplySlowerThanTheGatewaysLimitOnOneAttemptIsATimeoutAndTheCallFailsOver() {
-        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(3)));
+        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(6)));
         AetherTestGateway gateway = AetherTestGateway.of(primary, replying("fallback", "in time"));
 
         ChatResult result = gateway.chat("gpt-4o", "hello");

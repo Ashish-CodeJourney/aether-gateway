@@ -519,9 +519,9 @@ class CassetteReplayTest {
      */
     @Test
     void aReplayedCallSlowerThanTheGatewaysLimitIsATimeoutOnlyWhenItsTimingsAreReplayed() {
-        RecordedInteraction.Chat slow = new RecordedInteraction.Chat("primary", Recorded.ask("a"), Recorded.answer("too late"), Duration.ofMinutes(3));
+        RecordedInteraction.Chat slow = new RecordedInteraction.Chat("primary", Recorded.ask("a"), Recorded.answer("too late"), Duration.ofMinutes(6));
         VirtualClock clock = new VirtualClock();
-        CassetteSession timed = CassetteSession.builder().store(storeHolding(slow, slow)).name(NAME).replayTimings(clock).open();
+        CassetteSession timed = CassetteSession.builder().store(storeHolding(slow)).name(NAME).replayTimings(clock).open();
         AetherTestGateway onTheRecordedClock = AetherTestGateway.builder().clock(clock)
                 .providers(timed.provider("primary"), MockLlm.named("fallback").alwaysReplies("in time")).build();
         AetherTestGateway instant = AetherTestGateway.of(replaying(slow).provider("primary"), MockLlm.named("fallback").alwaysReplies("in time"));
