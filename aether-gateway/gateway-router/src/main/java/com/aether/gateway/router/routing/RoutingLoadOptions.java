@@ -40,14 +40,14 @@ public final class RoutingLoadOptions {
     }
 
     /**
-     * Issue #198: {@code check} answers why a provider has no credentials,
+     * {@code check} answers why a provider has no credentials,
      * or empty; normally {@link ProviderAdapterResolver#missingCredentials}.
      */
     public RoutingLoadOptions checkingCredentialsWith(Function<ProviderConfig, Optional<String>> check) {
         return new RoutingLoadOptions(allowedProviderHosts, check, failOnMissingCredentials, warnings);
     }
 
-    /** Issue #198: refuse a load or reload that names a provider with no credentials, instead of warning about it. */
+    /** Refuse a load or reload that names a provider with no credentials, instead of warning about it. */
     public RoutingLoadOptions failingOnMissingCredentials(boolean fail) {
         return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, fail, warnings);
     }

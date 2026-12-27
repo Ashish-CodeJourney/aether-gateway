@@ -12,7 +12,7 @@ import reactor.core.publisher.Flux;
 import java.util.concurrent.Flow;
 
 /**
- * Issue #198: stands in for a provider the gateway has no credentials
+ * Stands in for a provider the gateway has no credentials
  * for. It never calls upstream; every call answers
  * {@code 401 provider_credentials_missing}, and the router passes over
  * it to the next chain member. What the caller is told names the

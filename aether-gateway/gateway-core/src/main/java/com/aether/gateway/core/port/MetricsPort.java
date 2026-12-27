@@ -19,7 +19,7 @@ public interface MetricsPort {
     void recordBreakerState(String provider, String model, String state);
 
     /**
-     * Issue #198: whether the gateway has no credentials for a provider
+     * Whether the gateway has no credentials for a provider
      * in the routing policy, for the {@code aether_gateway_provider_credentials_missing} gauge.
      */
     default void recordProviderCredentialsMissing(String provider, boolean missing) {

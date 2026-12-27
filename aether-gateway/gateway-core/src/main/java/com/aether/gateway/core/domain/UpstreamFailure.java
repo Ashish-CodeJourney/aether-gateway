@@ -26,7 +26,7 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
     public static final String CONNECTION_LOST = "provider_connection_lost";
 
     /**
-     * Issue #198: the provider was not called because the gateway has no
+     * The provider was not called because the gateway has no
      * credentials for it. The router passes over such a provider without
      * retrying it or counting the attempt against its circuit breaker.
      */

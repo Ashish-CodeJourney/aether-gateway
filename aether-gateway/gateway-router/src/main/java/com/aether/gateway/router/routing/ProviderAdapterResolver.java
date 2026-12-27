@@ -25,7 +25,7 @@ import java.util.stream.Stream;
  * load or reload instead of becoming a provider that fails every call.
  * Before this resolver such a type was silently built as {@code mock}.
  *
- * <p>Issue #198: a provider whose credentials are missing
+ * <p>A provider whose credentials are missing
  * ({@link #missingCredentials}) is not used. It gets a stand-in that
  * answers {@code provider_credentials_missing} without calling upstream,
  * so the router moves on instead of sending a request with no key and
@@ -53,7 +53,7 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
 
     /**
      * The gateway used to hand a key variable that is set but blank to
-     * the adapter as it was. Since issue #198 a blank variable is a
+     * the adapter as it was. A blank variable is now a
      * missing credential in the gateway and the starter alike, so this
      * changes nothing.
      *
@@ -65,7 +65,7 @@ public final class ProviderAdapterResolver implements Function<ProviderConfig, P
     }
 
     /**
-     * Issue #198: why this provider has no credentials to call with -
+     * Why this provider has no credentials to call with -
      * naming the variable or stored credential and the setting that
      * points at it, never a value - or empty when it has them or needs
      * none. Stored credentials are looked up each time this is asked.

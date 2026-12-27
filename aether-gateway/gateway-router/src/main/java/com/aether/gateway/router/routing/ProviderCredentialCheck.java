@@ -11,7 +11,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Issue #198: decides whether a provider in routing.yaml has the
+ * Decides whether a provider in routing.yaml has the
  * credentials its type and credential mode call for. It reads the same
  * variables the adapters do and reports only their names and the
  * routing.yaml settings that name them.

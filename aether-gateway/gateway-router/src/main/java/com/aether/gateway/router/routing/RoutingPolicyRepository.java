@@ -131,7 +131,7 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
     }
 
     /**
-     * Issue #198: asked afresh on every call, so a stored credential
+     * Asked afresh on every call, so a stored credential
      * created or deleted since the last load shows up without a reload.
      */
     @Override

@@ -11,8 +11,8 @@ final class BreakerCalls {
     }
 
     /**
-     * {@link CircuitBreaker#executeSupplier} with one difference (issue
-     * #198): a result that {@code neverCalledUpstream} accepts hands the
+     * {@link CircuitBreaker#executeSupplier} with one difference: a
+     * result that {@code neverCalledUpstream} accepts hands the
      * permission back instead of being recorded. A provider the gateway
      * has no credentials for was not called, so the attempt says nothing
      * about its health: counted as a failure it would open the breaker

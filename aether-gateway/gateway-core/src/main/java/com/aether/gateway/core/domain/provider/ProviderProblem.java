@@ -1,7 +1,7 @@
 package com.aether.gateway.core.domain.provider;
 
 /**
- * Issue #198: something about a provider in the loaded routing policy
+ * Something about a provider in the loaded routing policy
  * that keeps it from serving requests as configured. {@code detail}
  * names settings, variables and stored credentials, never a secret.
  */

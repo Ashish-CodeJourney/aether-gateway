@@ -13,7 +13,7 @@ public record AetherProperties(
         @DefaultValue Security security) {
 
     /**
-     * Issue #198: with {@code failOnMissingCredentials} the application
+     * With {@code failOnMissingCredentials} the application
      * does not start when a provider in routing.yaml has no credentials
      * (a key variable that is unset or blank, a stored credential that
      * does not resolve); by default it starts, warns once per provider
