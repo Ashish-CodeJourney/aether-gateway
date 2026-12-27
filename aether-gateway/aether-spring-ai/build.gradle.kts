@@ -1,0 +1,28 @@
+// aether-spring-ai: Spring AI's ChatModel and EmbeddingModel on top of
+// Aether's in-process routing (ADR-037). Optional: the starter never
+// depends on it, and it depends on the gateway core's ports only, so it
+// works on the starter's beans, on the TestKit's gateway or on a router
+// wired by hand.
+//
+// Spring Boot is compileOnly: the auto-configuration only ever loads
+// inside a Boot application, which brings Boot itself.
+
+dependencies {
+    api(project(":gateway-core"))
+    api("org.springframework.ai:spring-ai-model")
+    api("org.springframework.ai:spring-ai-retry")
+    implementation("tools.jackson.core:jackson-databind")
+    compileOnly("org.springframework.boot:spring-boot-autoconfigure")
+
+    testImplementation(project(":aether-testkit"))
+    testImplementation(project(":aether-spring-boot-starter"))
+    testImplementation("org.springframework.ai:spring-ai-client-chat")
+    testImplementation("org.springframework.ai:spring-ai-autoconfigure-model-chat-client")
+    testImplementation("org.springframework.ai:spring-ai-autoconfigure-model-tool")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("io.projectreactor:reactor-test")
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.assertj.core)
+    testImplementation(libs.archunit.junit5)
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
