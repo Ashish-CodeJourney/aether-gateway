@@ -102,9 +102,11 @@ directly after the TestKit.
     detail.** `AetherTransientAiException` and
     `AetherNonTransientAiException` extend Spring AI's two types and
     implement `AetherFailure`, which gives the `ProviderError` (code,
-    status, failover chain). A failure is non-transient only when it is a
-    4xx that Aether does not call retryable; everything else, including
-    `no_healthy_provider` and a stream lost midway, is transient. The
+    status, failover chain). Transient is exactly what the router's own
+    failover rule (`FailureClassifier.failsOver`, issue #187) calls
+    retryable: 408, 429, any 5xx, and a failure an adapter marked as
+    transient, which covers `no_healthy_provider` and a stream lost
+    midway. Any other 4xx is non-transient. The
     cause of a streamed failure is the original
     `ProviderStreamException`. The model adds no retry of its own: by the
     time it throws, the router has retried and failed over.

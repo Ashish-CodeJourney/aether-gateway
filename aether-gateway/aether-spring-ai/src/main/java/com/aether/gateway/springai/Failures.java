@@ -24,8 +24,8 @@ final class Failures {
         return error.errorCode() + " (HTTP " + error.httpStatus() + "): " + error.message();
     }
 
+    /** Transient is what the router itself would retry and fail over: one rule for both. */
     private static boolean isTransient(ProviderResponse.ProviderError error) {
-        boolean rejectedRequest = error.httpStatus() >= 400 && error.httpStatus() < 500;
-        return error.retryable() || FailureClassifier.isRetryable(error.httpStatus()) || !rejectedRequest;
+        return FailureClassifier.failsOver(error);
     }
 }

@@ -9,7 +9,6 @@ import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
-import com.aether.gateway.testkit.MalformedStreamException;
 import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.ProviderInteraction;
 import com.aether.gateway.testkit.Reply;
@@ -326,14 +325,25 @@ class AetherChatModelStreamingTest {
     }
 
     @Test
-    void anErrorThatIsNotAProviderFailureReachesTheSubscriberUnchanged() {
+    void aMalformedChunkMidStreamIsATransientFailure() {
         MockLlm primary = MockLlm.named("primary").alwaysReplies(
                 Reply.text("one two three").streamedAs(Streaming.byWord().failAfter(1, Failure.malformedResponse())));
         AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
 
         StepVerifier.create(model.stream(new Prompt("count")))
                 .expectNextCount(1)
-                .expectError(MalformedStreamException.class)
+                .expectError(AetherTransientAiException.class)
+                .verify(TIMEOUT);
+    }
+
+    @Test
+    void anErrorThatIsNotAProviderFailureReachesTheSubscriberUnchanged() {
+        IllegalStateException bug = new IllegalStateException("not a provider failure");
+        AetherChatModel model = modelStreaming(Flux.concat(Flux.just(text("one")), Flux.error(bug)));
+
+        StepVerifier.create(model.stream(new Prompt("count")))
+                .expectNextCount(1)
+                .expectErrorSatisfies(failure -> assertThat(failure).isSameAs(bug))
                 .verify(TIMEOUT);
     }
 

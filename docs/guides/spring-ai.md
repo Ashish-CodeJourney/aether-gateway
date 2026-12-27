@@ -218,8 +218,8 @@ The model throws Spring AI's two exception types, so retry and error handling wr
 
 | Exception | When |
 |---|---|
-| `AetherTransientAiException` (a `TransientAiException`) | Every provider on the route failed or was unavailable (`no_healthy_provider`), a provider answered 5xx, 429, or a stream was lost midway |
-| `AetherNonTransientAiException` (a `NonTransientAiException`) | A 4xx that is not retryable: a request the provider rejected, an unknown route (`unknown_route`), a route with no provider that can embed (`embeddings_not_supported`) |
+| `AetherTransientAiException` (a `TransientAiException`) | What the router itself treats as retryable: every provider on the route failed or was unavailable (`no_healthy_provider`), a 408, 429 or 5xx, or a stream that was lost or malformed midway |
+| `AetherNonTransientAiException` (a `NonTransientAiException`) | Any other 4xx: a request the provider rejected, an unknown route (`unknown_route`), a route with no provider that can embed (`embeddings_not_supported`) |
 | `IllegalArgumentException` | The call itself cannot be sent: no model, or an option or content the module [does not carry](#what-it-does-not-carry) |
 
 Both exception types implement `AetherFailure`:

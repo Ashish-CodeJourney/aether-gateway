@@ -69,12 +69,15 @@ class AetherChatModelFailureTest {
     }
 
     @Test
-    void aServerErrorTheRouterReturnsIsTransient() {
+    void aServerErrorIsTransientWhenNoOtherProviderIsLeftToAnswer() {
         MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.serverError());
         AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
 
         assertThatThrownBy(() -> model.call(new Prompt("hello")))
-                .isInstanceOfSatisfying(AetherTransientAiException.class, failure -> assertThat(failure.httpStatus()).isEqualTo(500));
+                .isInstanceOfSatisfying(AetherTransientAiException.class, failure -> {
+                    assertThat(failure.errorCode()).isEqualTo("no_healthy_provider");
+                    assertThat(failure.failoverChain()).containsExactly("primary");
+                });
     }
 
     @Test
