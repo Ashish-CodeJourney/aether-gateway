@@ -3,10 +3,12 @@ package com.aether.gateway.providers.cloudauth;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 public final class RefreshingCache<T> implements Supplier<T> {
@@ -19,6 +21,7 @@ public final class RefreshingCache<T> implements Supplier<T> {
     private final Executor executor;
     private final AtomicReference<Expiring<T>> cached = new AtomicReference<>();
     private final AtomicBoolean refreshing = new AtomicBoolean();
+    private final ReentrantLock fetching = new ReentrantLock();
 
     public RefreshingCache(Supplier<Expiring<T>> fetch, Clock clock, Executor executor) {
         this.fetch = fetch;
@@ -43,14 +46,32 @@ public final class RefreshingCache<T> implements Supplier<T> {
         return current.value();
     }
 
-    private synchronized T fetchNow() {
-        Expiring<T> current = cached.get();
-        if (current != null && clock.instant().isBefore(minus(current.expiresAt(), STALE))) {
-            return current.value();
+    /**
+     * One caller fetches and the others wait for its value. The wait is
+     * for a call over the network, so it is a wait a caller can be
+     * interrupted in: a caller that is given up on while the source is
+     * silent stops waiting, stays interrupted, and starts no fetch of its
+     * own. (A monitor would hold it until the fetch ended, and would pin
+     * a virtual thread to its carrier on Java 21 to 23.)
+     */
+    private T fetchNow() {
+        try {
+            fetching.lockInterruptibly();
+        } catch (InterruptedException givenUpOn) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("interrupted while waiting for credentials to be fetched");
         }
-        Expiring<T> fresh = fetch.get();
-        cached.set(fresh);
-        return fresh.value();
+        try {
+            Expiring<T> current = cached.get();
+            if (current != null && clock.instant().isBefore(minus(current.expiresAt(), STALE))) {
+                return current.value();
+            }
+            Expiring<T> fresh = fetch.get();
+            cached.set(fresh);
+            return fresh.value();
+        } finally {
+            fetching.unlock();
+        }
     }
 
     private void refreshQuietly() {

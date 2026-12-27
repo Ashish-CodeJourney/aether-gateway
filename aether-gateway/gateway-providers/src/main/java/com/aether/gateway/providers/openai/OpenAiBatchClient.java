@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.providers.UpstreamHttp;
 import com.aether.gateway.core.domain.batch.BatchCounts;
 import com.aether.gateway.core.domain.batch.BatchProviderException;
 import com.aether.gateway.core.domain.batch.BatchResults;
@@ -33,7 +34,7 @@ public class OpenAiBatchClient implements BatchCapability {
 
     public OpenAiBatchClient(String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder) {
         this.providerName = providerName;
-        RestClient.Builder builder = restBuilder.clone().baseUrl(baseUrl);
+        RestClient.Builder builder = UpstreamHttp.forBatchTransfers(restBuilder).baseUrl(baseUrl);
         if (apiKey != null && !apiKey.isBlank()) {
             builder = builder.defaultHeader("Authorization", "Bearer " + apiKey);
         }

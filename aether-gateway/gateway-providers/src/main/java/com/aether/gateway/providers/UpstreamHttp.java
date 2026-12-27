@@ -2,14 +2,14 @@ package com.aether.gateway.providers;
 
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRequest;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
 
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -19,11 +19,10 @@ import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Issue #193 (ADR-038): the HTTP clients the built-in adapters call
- * their providers with, bounded by an {@link UpstreamTimeouts}. They are
+ * The HTTP clients the built-in adapters call their providers with, bounded by an {@link UpstreamTimeouts}. They are
  * always the JDK's {@link HttpClient}, whatever other HTTP client is on
  * the classpath, so a limit means the same in the gateway and in an
  * application that embeds the starter.
@@ -34,7 +33,11 @@ import java.util.concurrent.TimeoutException;
  *       sent until its body has been read.</li>
  *   <li>{@code firstChunk} bounds a streamed call until the first bytes
  *       of its body arrive; {@code streamIdle} bounds every silence
- *       after that.</li>
+ *       after that. Only time in which the reader was waiting for bytes
+ *       counts.</li>
+ *   <li>{@code batchTransfer} takes the place of {@code response} for
+ *       the calls of a batch, which move whole files: see
+ *       {@link #forBatchTransfers}.</li>
  * </ul>
  *
  * A call that runs into a limit is cancelled, which closes its
@@ -45,6 +48,12 @@ import java.util.concurrent.TimeoutException;
  *
  * <p>HTTP/1.1 is used for every call, as before these limits existed:
  * cancelling a call then closes its connection outright.
+ *
+ * <p>The client is built without a proxy of its own, so it asks the
+ * JVM's default {@link java.net.ProxySelector} where to send each call:
+ * the standard system properties ({@code http.proxyHost},
+ * {@code https.proxyHost}, {@code http.nonProxyHosts} and their ports)
+ * apply to every call, blocking or streamed.
  */
 public final class UpstreamHttp {
 
@@ -72,18 +81,44 @@ public final class UpstreamHttp {
 
     /** A new builder for blocking calls; each adapter configures its own copy. */
     public RestClient.Builder rest() {
-        JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(client);
-        requests.setReadTimeout(timeouts.response());
         return RestClient.builder()
-                .requestFactory(requests)
-                .requestInterceptor(reportingAStalledBodyAsATimeout(timeouts.response()));
+                .requestFactory(requestsWithin(timeouts.response()))
+                .requestInterceptor(new Bounded(this, timeouts.response()));
     }
 
     /** A new builder for streamed calls; each adapter configures its own copy. */
     public WebClient.Builder web() {
         return WebClient.builder()
-                .clientConnector(new CancellableJdkConnector(client))
-                .filter(cuttingASilentStream(timeouts.firstChunk(), timeouts.streamIdle()));
+                .clientConnector(new CancellableJdkConnector(client, timeouts.firstChunk(), timeouts.streamIdle()));
+    }
+
+    /**
+     * A copy of a builder that came from {@link #rest()}, with everything
+     * an adapter has configured on it, whose calls are held to the limit
+     * of a batch transfer in place of the limit of a response. A batch
+     * uploads its input and downloads its results as whole files, which
+     * takes far longer than one answer does. A builder that did not come
+     * from {@link #rest()} carries no limits to exchange and is copied as
+     * it is.
+     */
+    public static RestClient.Builder forBatchTransfers(RestClient.Builder builder) {
+        RestClient.Builder copy = builder.clone();
+        AtomicReference<UpstreamHttp> origin = new AtomicReference<>();
+        copy.requestInterceptors(interceptors -> interceptors.replaceAll(interceptor -> {
+            if (!(interceptor instanceof Bounded bounded)) {
+                return interceptor;
+            }
+            origin.set(bounded.http());
+            return new Bounded(bounded.http(), bounded.http().timeouts.batchTransfer());
+        }));
+        UpstreamHttp http = origin.get();
+        return http == null ? copy : copy.requestFactory(http.requestsWithin(http.timeouts.batchTransfer()));
+    }
+
+    private JdkClientHttpRequestFactory requestsWithin(Duration limit) {
+        JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(client);
+        requests.setReadTimeout(limit);
+        return requests;
     }
 
     HttpClient client() {
@@ -96,9 +131,14 @@ public final class UpstreamHttp {
      * itself; when it runs out while the body is being read, it closes
      * the body, and the reader sees only "closed". That is named a
      * timeout here so it is not mistaken for a lost connection.
+     *
+     * <p>It also marks a builder as one of {@code http}'s, which is how
+     * {@link #forBatchTransfers} finds the limits to exchange.
      */
-    private static ClientHttpRequestInterceptor reportingAStalledBodyAsATimeout(Duration limit) {
-        return (request, body, execution) -> {
+    private record Bounded(UpstreamHttp http, Duration limit) implements ClientHttpRequestInterceptor {
+
+        @Override
+        public ClientHttpResponse intercept(HttpRequest request, byte[] body, ClientHttpRequestExecution execution) throws IOException {
             long startedNanos = System.nanoTime();
             ClientHttpResponse response = execution.execute(request, body);
             return new ClientHttpResponse() {
@@ -127,7 +167,7 @@ public final class UpstreamHttp {
                     response.close();
                 }
             };
-        };
+        }
     }
 
     private static final class TimedBody extends FilterInputStream {
@@ -166,30 +206,5 @@ public final class UpstreamHttp {
             timeout.initCause(failure);
             return timeout;
         }
-    }
-
-    /**
-     * Counts bytes, not parsed chunks: a provider that sends keep-alive
-     * comments is alive. The time to the first byte includes connecting
-     * and waiting for the response headers.
-     */
-    private static ExchangeFilterFunction cuttingASilentStream(Duration firstChunk, Duration idle) {
-        return (request, next) -> Mono.defer(() -> {
-            long startedNanos = System.nanoTime();
-            return next.exchange(request)
-                    .timeout(firstChunk, Mono.error(() -> new TimeoutException("no response within " + firstChunk)))
-                    .map(response -> response.mutate()
-                            .body(bytes -> bytes.timeout(
-                                    Mono.delay(remaining(firstChunk, startedNanos)),
-                                    ignored -> Mono.delay(idle),
-                                    reactor.core.publisher.Flux.error(() -> new TimeoutException(
-                                            "the stream was silent for longer than its limit (first chunk " + firstChunk + ", idle " + idle + ")"))))
-                            .build());
-        });
-    }
-
-    private static Duration remaining(Duration limit, long startedNanos) {
-        Duration left = limit.minusNanos(System.nanoTime() - startedNanos);
-        return left.isNegative() || left.isZero() ? Duration.ofMillis(1) : left;
     }
 }
