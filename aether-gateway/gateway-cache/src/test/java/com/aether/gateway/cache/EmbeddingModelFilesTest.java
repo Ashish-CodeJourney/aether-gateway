@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -297,6 +298,19 @@ class EmbeddingModelFilesTest {
                 .hasMessageContaining(directory.resolve("model.onnx").toString())
                 .hasMessageContaining("expected " + sha256(MODEL));
         assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void aLocalFileStillBeingCopiedIsNotThereYetRatherThanRefused(@TempDir Path directory) throws IOException {
+        Files.write(directory.resolve("model.onnx"), Arrays.copyOf(MODEL, MODEL.length - 3));
+        Files.write(directory.resolve("tokenizer.json"), TOKENIZER);
+
+        assertThatThrownBy(() -> EmbeddingModelFiles.load(manifest(), new EmbeddingModelFiles.LocalDirectory(directory)))
+                .as("a checksum refusal is never retried, and a copy in progress must be")
+                .isInstanceOf(IOException.class)
+                .isNotInstanceOf(EmbeddingModelChecksumException.class)
+                .hasMessageContaining(directory.resolve("model.onnx").toString())
+                .hasMessageContaining((MODEL.length - 3) + " of " + MODEL.length + " bytes");
     }
 
     @Test
