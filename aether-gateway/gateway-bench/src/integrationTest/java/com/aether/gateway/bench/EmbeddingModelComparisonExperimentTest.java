@@ -1,6 +1,7 @@
 package com.aether.gateway.bench;
 
 import com.aether.gateway.cache.EmbeddingGenerator;
+import com.aether.gateway.cache.RetryingModelResource;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.transformers.TransformersEmbeddingModel;
 
@@ -51,8 +52,10 @@ class EmbeddingModelComparisonExperimentTest {
         Files.createDirectories(mpnetCacheDir);
         TransformersEmbeddingModel mpnetModel = new TransformersEmbeddingModel();
         mpnetModel.setResourceCacheDirectory(mpnetCacheDir.toString());
-        mpnetModel.setTokenizerResource("https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/tokenizer.json");
-        mpnetModel.setModelResource("https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/onnx/model.onnx");
+        mpnetModel.setTokenizerResource(new RetryingModelResource(
+                "https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/tokenizer.json"));
+        mpnetModel.setModelResource(new RetryingModelResource(
+                "https://huggingface.co/Xenova/all-mpnet-base-v2/resolve/main/onnx/model.onnx"));
         try {
             mpnetModel.afterPropertiesSet();
         } catch (Exception e) {
