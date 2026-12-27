@@ -9,6 +9,10 @@ public record ProviderProblem(String provider, Kind kind, String detail) {
 
     public enum Kind {
         /** The gateway has no credentials to call the provider with. */
-        CREDENTIALS_MISSING
+        CREDENTIALS_MISSING,
+        /** A host of the provider has not resolved yet, so its addresses are unchecked and it is not called. */
+        ADDRESS_UNVERIFIED,
+        /** A host of the provider resolves to an address the gateway may not open, so it is not called. */
+        ADDRESS_REFUSED
     }
 }

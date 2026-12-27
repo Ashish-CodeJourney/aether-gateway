@@ -12,8 +12,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
+import java.util.Optional;
+import java.util.function.Predicate;
 
 /** F3.8/F8.2: breaker-state observability, the primary provider-health signal this project exposes. */
 @RestController
@@ -41,9 +41,10 @@ public class ProvidersController {
 
     /**
      * F8.2: {@code GET /admin/providers/health} - every known (provider,
-     * model) pair's breaker state at once. Each entry also
-     * says whether the gateway has credentials for the provider, because
-     * a closed breaker on a provider that cannot be called is not health.
+     * model) pair's breaker state at once. Each entry also says whether
+     * the gateway has credentials for the provider and whether its
+     * address has passed the private-address check, because a closed
+     * breaker on a provider that cannot be called is not health.
      */
     @GetMapping("/admin/providers/health")
     public Mono<ResponseEntity<Object>> health() {
@@ -53,14 +54,28 @@ public class ProvidersController {
     }
 
     private List<ProviderHealthDto> healthOfEveryProvider() {
-        Map<String, String> missingCredentials = providerProblemsUseCase.providerProblems().stream()
-                .filter(problem -> problem.kind() == ProviderProblem.Kind.CREDENTIALS_MISSING)
-                .collect(Collectors.toMap(ProviderProblem::provider, ProviderProblem::detail, (first, second) -> first));
+        List<ProviderProblem> problems = providerProblemsUseCase.providerProblems();
         return breakerStatusUseCase.allStatuses().stream()
-                .map(status -> new ProviderHealthDto(status.provider(), status.model(), status.state().name(),
-                        missingCredentials.containsKey(status.provider()) ? "missing" : "ok",
-                        missingCredentials.get(status.provider())))
+                .map(status -> {
+                    Optional<ProviderProblem> credentials = problemOf(problems, status.provider(),
+                            kind -> kind == ProviderProblem.Kind.CREDENTIALS_MISSING);
+                    Optional<ProviderProblem> address = problemOf(problems, status.provider(),
+                            kind -> kind != ProviderProblem.Kind.CREDENTIALS_MISSING);
+                    return new ProviderHealthDto(status.provider(), status.model(), status.state().name(),
+                            credentials.isPresent() ? "missing" : "ok",
+                            credentials.map(ProviderProblem::detail).orElse(null),
+                            address.map(problem -> problem.kind() == ProviderProblem.Kind.ADDRESS_REFUSED ? "refused" : "unverified")
+                                    .orElse("ok"),
+                            address.map(ProviderProblem::detail).orElse(null));
+                })
                 .toList();
+    }
+
+    private static Optional<ProviderProblem> problemOf(List<ProviderProblem> problems, String provider,
+                                                       Predicate<ProviderProblem.Kind> ofKind) {
+        return problems.stream()
+                .filter(problem -> problem.provider().equals(provider) && ofKind.test(problem.kind()))
+                .findFirst();
     }
 
     private ResponseEntity<Object> toResponse(ProviderBreakerStatus status) {

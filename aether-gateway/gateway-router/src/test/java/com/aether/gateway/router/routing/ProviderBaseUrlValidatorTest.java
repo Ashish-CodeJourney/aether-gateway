@@ -303,4 +303,19 @@ class ProviderBaseUrlValidatorTest {
                 .isInstanceOf(SsrfProtectionException.class)
                 .hasMessageContaining("Provider 'nameless' has no base URL");
     }
+
+    @org.junit.jupiter.api.Test
+    void aHostThatDoesNotResolveIsToldApartFromOneThatResolvesSomewhereForbidden() {
+        ProviderBaseUrlValidator nothingResolves = new ProviderBaseUrlValidator(AllowedProviderHosts.NONE, host -> {
+            throw new java.net.UnknownHostException(host);
+        });
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> nothingResolves.validate("p", "https://nowhere.example.test/v1"))
+                .isInstanceOf(UnresolvableProviderHostException.class)
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessage("Provider 'p' base URL host could not be resolved: nowhere.example.test");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ProviderBaseUrlValidator().validate("p", "https://127.0.0.1/v1"))
+                .isInstanceOf(SsrfProtectionException.class)
+                .isNotInstanceOf(UnresolvableProviderHostException.class);
+    }
 }

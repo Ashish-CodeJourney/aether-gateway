@@ -25,6 +25,14 @@ public interface MetricsPort {
     default void recordProviderCredentialsMissing(String provider, boolean missing) {
     }
 
+    /**
+     * Whether a provider is held back because its host has
+     * not resolved or resolves to an address the gateway may not open,
+     * for the {@code aether_gateway_provider_address_unverified} gauge.
+     */
+    default void recordProviderAddressUnverified(String provider, boolean unverified) {
+    }
+
     void streamStarted();
 
     void streamEnded();

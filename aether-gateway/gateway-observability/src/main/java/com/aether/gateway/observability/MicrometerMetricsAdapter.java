@@ -39,6 +39,7 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     // mutated in place on every subsequent call.
     private final Map<String, AtomicReference<Double>> breakerStateGauges = new ConcurrentHashMap<>();
     private final Map<String, AtomicReference<Double>> credentialsMissingGauges = new ConcurrentHashMap<>();
+    private final Map<String, AtomicReference<Double>> addressUnverifiedGauges = new ConcurrentHashMap<>();
 
     public MicrometerMetricsAdapter(MeterRegistry registry) {
         this.registry = registry;
@@ -149,12 +150,21 @@ public class MicrometerMetricsAdapter implements MetricsPort {
 
     @Override
     public void recordProviderCredentialsMissing(String provider, boolean missing) {
+        setProviderFlag(credentialsMissingGauges, "aether_gateway_provider_credentials_missing", provider, missing);
+    }
+
+    @Override
+    public void recordProviderAddressUnverified(String provider, boolean unverified) {
+        setProviderFlag(addressUnverifiedGauges, "aether_gateway_provider_address_unverified", provider, unverified);
+    }
+
+    private void setProviderFlag(Map<String, AtomicReference<Double>> gauges, String metric, String provider, boolean raised) {
         String name = nullToUnknown(provider);
-        credentialsMissingGauges.computeIfAbsent(name, k -> {
+        gauges.computeIfAbsent(name, k -> {
             var ref = new AtomicReference<>(0.0);
-            registry.gauge("aether_gateway_provider_credentials_missing", Tags.of("provider", name), ref, AtomicReference::get);
+            registry.gauge(metric, Tags.of("provider", name), ref, AtomicReference::get);
             return ref;
-        }).set(missing ? 1.0 : 0.0);
+        }).set(raised ? 1.0 : 0.0);
     }
 
     @Override

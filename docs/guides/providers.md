@@ -135,6 +135,23 @@ A stored credential is looked up on every call, so creating it brings the provid
 - **Bedrock and Vertex without static credentials** used to end the chain with `401 provider_credentials_missing`. Now the next provider is tried.
 - **A provider's `credentialsRef` that does not resolve** used to fail the request with an internal error. Now it is `provider_credentials_missing` and the next provider is tried. A caller's own mapped credential that has gone still fails the call, so it is never billed to another key.
 
+## When a provider host does not resolve
+
+The gateway checks where each provider's `baseUrl` points before it sends anything there: every address the host resolves to must be public, or allowed by [`aether.security.allowed-provider-hosts`](#self-hosted-models-ollama-vllm-and-others). What happens when the host cannot be resolved at all depends on when.
+
+| When | A host that does not resolve | A host that resolves to a private or reserved address |
+|---|---|---|
+| The gateway (or an application on the starter) starts | Starts. One `WARN` names the provider and the host, and the provider is *unverified* | Does not start |
+| `POST /admin/routes/reload` | `400`, the previous routing stays | `400`, the previous routing stays |
+| While running | A provider that was verified stays callable; one that never was stays unverified | The provider is *refused*, with one `WARN` |
+
+- **An unverified or refused provider is not called.** A request routed to it gets `502 provider_unreachable` from the gateway itself and moves to the next provider in the chain, like any other [unreachable provider](routing.md#which-failures-fail-over). Nothing is sent to a host whose addresses have not passed the check.
+- **The check repeats.** An unverified host is looked up again every 5 seconds, a verified one every 30 seconds, when a request needs the provider or provider status is read. A host that starts to resolve is checked then and, if its addresses pass, called from the next request on; no reload is needed.
+- **A reload stays strict on purpose.** Starting must not depend on DNS, because a restart during a DNS outage, or while one vendor's name is gone, should still bring up the providers that work. A reload is something you do deliberately, so a host that does not resolve is treated as the typo it usually is.
+- **Token endpoints.** A provider whose Azure or Vertex token endpoint does not resolve at startup is treated the same way: kept, not called, and built once the endpoint resolves and passes its check.
+- **Where to see it.** `GET /admin/providers/health` shows `"address": "unverified"` or `"refused"` with an `address_detail`; the gauge `aether_gateway_provider_address_unverified{provider}` is `1`. A mistyped host no longer stops the gateway from starting, so alert on the gauge.
+- **What the check cannot promise.** The gateway's check and its HTTP client look the host up separately, so someone who controls a provider host's DNS can still answer the two differently. Use host names whose DNS you trust, and for self-hosted models prefer an address range on the allow-list. [ADR-032](../adr/032-provider-host-allow-list.md) has the details.
+
 ## OpenAI-compatible presets
 
 [Beta](feature-status.md#beta): each preset is tested against a stub server, not the provider's real API.

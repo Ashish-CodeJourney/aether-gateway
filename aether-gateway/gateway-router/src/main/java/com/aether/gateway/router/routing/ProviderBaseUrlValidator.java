@@ -90,7 +90,7 @@ public class ProviderBaseUrlValidator {
         try {
             resolved = resolver.resolve(host);
         } catch (UnknownHostException e) {
-            throw new SsrfProtectionException(
+            throw new UnresolvableProviderHostException(
                     "Provider '" + providerName + "' base URL host could not be resolved: " + host, e);
         }
         rejectNeverAllowListable(providerName, resolved);

@@ -24,4 +24,18 @@ class MicrometerProviderCredentialsMetricsTest {
         assertThat(registry.get("aether_gateway_provider_credentials_missing").tags("provider", "openai").gauge().value()).isEqualTo(0.0);
         assertThat(registry.find("aether_gateway_provider_credentials_missing").gauges()).hasSize(2);
     }
+
+    @Test
+    void theAddressGaugeIsOneWhileAProvidersHostIsUnverifiedOrRefusedAndZeroOnceItPasses() {
+        var registry = new SimpleMeterRegistry();
+        var metrics = new MicrometerMetricsAdapter(registry);
+
+        metrics.recordProviderAddressUnverified("openai", true);
+
+        assertThat(registry.get("aether_gateway_provider_address_unverified").tags("provider", "openai").gauge().value()).isEqualTo(1.0);
+
+        metrics.recordProviderAddressUnverified("openai", false);
+
+        assertThat(registry.get("aether_gateway_provider_address_unverified").tags("provider", "openai").gauge().value()).isEqualTo(0.0);
+    }
 }

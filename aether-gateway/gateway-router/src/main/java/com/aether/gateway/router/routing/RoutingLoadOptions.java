@@ -1,5 +1,7 @@
 package com.aether.gateway.router.routing;
 
+import java.net.InetAddress;
+import java.time.InstantSource;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -20,23 +22,28 @@ public final class RoutingLoadOptions {
     private final Function<ProviderConfig, Optional<String>> missingCredentials;
     private final boolean failOnMissingCredentials;
     private final Consumer<String> warnings;
+    private final ProviderBaseUrlValidator.HostResolver hostResolver;
+    private final InstantSource clock;
 
     private RoutingLoadOptions(AllowedProviderHosts allowedProviderHosts, Function<ProviderConfig, Optional<String>> missingCredentials,
-                               boolean failOnMissingCredentials, Consumer<String> warnings) {
+                               boolean failOnMissingCredentials, Consumer<String> warnings,
+                               ProviderBaseUrlValidator.HostResolver hostResolver, InstantSource clock) {
         this.allowedProviderHosts = allowedProviderHosts;
         this.missingCredentials = missingCredentials;
         this.failOnMissingCredentials = failOnMissingCredentials;
         this.warnings = warnings;
+        this.hostResolver = hostResolver;
+        this.clock = clock;
     }
 
     /** No allow-listed hosts, no credential check, warnings to the JDK system logger. */
     public static RoutingLoadOptions defaults() {
         return new RoutingLoadOptions(AllowedProviderHosts.NONE, provider -> Optional.empty(), false,
-                warning -> LOG.log(System.Logger.Level.WARNING, warning));
+                warning -> LOG.log(System.Logger.Level.WARNING, warning), InetAddress::getAllByName, InstantSource.system());
     }
 
     public RoutingLoadOptions allowing(AllowedProviderHosts hosts) {
-        return new RoutingLoadOptions(hosts, missingCredentials, failOnMissingCredentials, warnings);
+        return new RoutingLoadOptions(hosts, missingCredentials, failOnMissingCredentials, warnings, hostResolver, clock);
     }
 
     /**
@@ -44,20 +51,34 @@ public final class RoutingLoadOptions {
      * or empty; normally {@link ProviderAdapterResolver#missingCredentials}.
      */
     public RoutingLoadOptions checkingCredentialsWith(Function<ProviderConfig, Optional<String>> check) {
-        return new RoutingLoadOptions(allowedProviderHosts, check, failOnMissingCredentials, warnings);
+        return new RoutingLoadOptions(allowedProviderHosts, check, failOnMissingCredentials, warnings, hostResolver, clock);
     }
 
     /** Refuse a load or reload that names a provider with no credentials, instead of warning about it. */
     public RoutingLoadOptions failingOnMissingCredentials(boolean fail) {
-        return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, fail, warnings);
+        return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, fail, warnings, hostResolver, clock);
     }
 
     public RoutingLoadOptions reportingWarningsTo(Consumer<String> sink) {
-        return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, failOnMissingCredentials, sink);
+        return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, failOnMissingCredentials, sink, hostResolver, clock);
     }
 
-    AllowedProviderHosts allowedProviderHosts() {
-        return allowedProviderHosts;
+    /** For tests: the lookups the address check makes, in place of the JDK's. */
+    RoutingLoadOptions resolvingHostsWith(ProviderBaseUrlValidator.HostResolver resolver) {
+        return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, failOnMissingCredentials, warnings, resolver, clock);
+    }
+
+    /** For tests: the clock the address check's short cache runs on. */
+    RoutingLoadOptions tellingTimeWith(InstantSource time) {
+        return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, failOnMissingCredentials, warnings, hostResolver, time);
+    }
+
+    ProviderBaseUrlValidator baseUrlValidator() {
+        return new ProviderBaseUrlValidator(allowedProviderHosts, hostResolver);
+    }
+
+    InstantSource clock() {
+        return clock;
     }
 
     Optional<String> missingCredentials(ProviderConfig provider) {

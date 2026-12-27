@@ -80,7 +80,7 @@ class MissingProviderCredentialsTest {
                     .contains("credentialsDetail=environment variable " + UNSET_VARIABLE + " (apiKeyEnvVar) is not set")
                     .contains("provider=local");
 
-            context.getBean(ProviderCredentialMetricsPoller.class).pollProviderCredentials();
+            context.getBean(ProviderProblemMetricsPoller.class).pollProviderProblems();
             assertThat(context.getBean(MeterRegistry.class).get("aether_gateway_provider_credentials_missing")
                     .tags("provider", "keyless").gauge().value()).isEqualTo(1.0);
         }

@@ -9,6 +9,7 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.proxy.AetherGatewayApplication;
 import com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter;
 import com.aether.gateway.router.credentials.CredentialsMissingProviderAdapter;
+import com.aether.gateway.router.routing.AddressCheckedProviderAdapter;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import org.junit.jupiter.api.Test;
@@ -62,7 +63,7 @@ class ProviderAdapterWiringWithoutCredentialsCharacterisationTest {
             "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere"})
     void aProviderWhoseCredentialVariablesAreUnsetIsReplacedByOneThatNeverCallsUpstream(String provider) {
         assertThat(providerDefault(provider)).isExactlyInstanceOf(CredentialsMissingProviderAdapter.class);
-        assertThat(routing.adapterFor(provider).orElseThrow().invoke(chat()))
+        assertThat(unguarded(provider).invoke(chat()))
                 .isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
                     assertThat(error.httpStatus()).isEqualTo(401);
                     assertThat(error.errorCode()).isEqualTo("provider_credentials_missing");
@@ -79,16 +80,24 @@ class ProviderAdapterWiringWithoutCredentialsCharacterisationTest {
 
     @Test
     void theStatusNamesEveryProviderWithNoCredentialsAndNoOther() {
-        assertThat(routing.providerProblems()).extracting(ProviderProblem::provider).containsExactlyInAnyOrder(
+        assertThat(routing.providerProblems())
+                .filteredOn(problem -> problem.kind() == ProviderProblem.Kind.CREDENTIALS_MISSING)
+                .extracting(ProviderProblem::provider).containsExactlyInAnyOrder(
                 "azure-api-key", "bedrock-static", "bedrock-converse", "vertex-static",
                 "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere", "stored");
     }
 
     private ProviderAdapter providerDefault(String provider) {
+        ProviderAdapter unguarded = unguarded(provider);
+        return unguarded instanceof BringYourOwnKeyProviderAdapter
+                ? (ProviderAdapter) ReflectionTestUtils.getField(unguarded, "providerDefault")
+                : unguarded;
+    }
+
+    /** Issue #199: what the address check lets calls through to, so this test does not depend on DNS. */
+    private ProviderAdapter unguarded(String provider) {
         ProviderAdapter registered = routing.adapterFor(provider).orElseThrow();
-        return registered instanceof BringYourOwnKeyProviderAdapter
-                ? (ProviderAdapter) ReflectionTestUtils.getField(registered, "providerDefault")
-                : registered;
+        return registered instanceof AddressCheckedProviderAdapter checked ? checked.delegate() : registered;
     }
 
     private static ChatCompletionRequest chat() {
