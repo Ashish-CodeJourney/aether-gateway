@@ -274,4 +274,26 @@ class SilenceLimitTest {
         assertThat(reader.items).isEmpty();
         assertThat(reader.completed).isFalse();
     }
+
+    @Test
+    void aSubscriberIsToldOfTheCutEvenWhenCancellingTheSourceFails() throws InterruptedException {
+        Flow.Publisher<String> source = downstream -> downstream.onSubscribe(new Flow.Subscription() {
+            @Override
+            public void request(long n) {
+                // says nothing
+            }
+
+            @Override
+            public void cancel() {
+                throw new IllegalStateException("cannot be cancelled");
+            }
+        });
+        Reader reader = new Reader();
+        SilenceLimit.on(source, LIMIT, NEVER_IN_A_TEST, () -> NOT_STARTED, () -> WENT_SILENT).subscribe(reader);
+
+        reader.ask(1);
+
+        await("the stream is ended", () -> reader.error.get() != null);
+        assertThat(reader.error.get()).isSameAs(NOT_STARTED);
+    }
 }
