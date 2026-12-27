@@ -1,9 +1,13 @@
 package com.aether.gateway.core.domain.provider;
 
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -79,5 +83,39 @@ class ProviderAdapterContextTest {
         ProviderAdapterContext context = context(Map.of("MY_KEY", "env-secret")).withApiKey("sk-secret");
 
         assertThat(context.toString()).doesNotContain("env-secret").doesNotContain("sk-secret").doesNotContain("MY_KEY");
+    }
+
+    @Test
+    void carriesTheDefaultUpstreamTimeoutsUntilTheWiringSetsOthers() {
+        ProviderAdapterContext shared = context(Map.of());
+        UpstreamTimeouts quick = UpstreamTimeouts.DEFAULTS.with(
+                TimeoutOverrides.of(Map.of(UpstreamLimit.CONNECT, Duration.ofSeconds(1))));
+
+        ProviderAdapterContext forOneProvider = shared.withTimeouts(quick);
+
+        assertThat(shared.timeouts()).isEqualTo(UpstreamTimeouts.DEFAULTS);
+        assertThat(forOneProvider.timeouts()).isEqualTo(quick);
+        assertThat(forOneProvider.environment()).isEqualTo(shared.environment());
+        assertThat(forOneProvider.clock()).isSameAs(FIXED);
+    }
+
+    @Test
+    void theTimeoutsSurviveResolvingAnApiKeyAndSwappingTheEnvironment() {
+        UpstreamTimeouts quick = UpstreamTimeouts.DEFAULTS.with(
+                TimeoutOverrides.of(Map.of(UpstreamLimit.RESPONSE, Duration.ofSeconds(3))));
+
+        ProviderAdapterContext context = context(Map.of()).withTimeouts(quick)
+                .withApiKey("sk-one").withEnvironment(Map.of("A", "1")).withUserHome(Path.of("/tmp/other"));
+
+        assertThat(context.timeouts()).isEqualTo(quick);
+        assertThat(context.apiKey()).isEqualTo("sk-one");
+    }
+
+    @Test
+    void theConstructorThatPredatesTimeoutsStillBuildsAContextWithTheDefaults() {
+        ProviderAdapterContext context = new ProviderAdapterContext(Map.of(), Path.of("/home/test"), FIXED, (description, url) -> { }, "sk-one");
+
+        assertThat(context.timeouts()).isEqualTo(UpstreamTimeouts.DEFAULTS);
+        assertThat(context.apiKey()).isEqualTo("sk-one");
     }
 }
