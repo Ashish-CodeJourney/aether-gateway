@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,13 @@ import org.slf4j.LoggerFactory;
 public final class EmbeddingModelFiles {
 
     private static final Logger log = LoggerFactory.getLogger(EmbeddingModelFiles.class);
+
+    /**
+     * How recently a file shorter than expected must have changed to count
+     * as a copy in progress, which is retried. Once it has been left alone
+     * this long it is the wrong file, and is refused like any other.
+     */
+    private static final Duration STILL_ARRIVING = Duration.ofMinutes(1);
 
     /**
      * Where releases up to 1.6 kept their downloads, relative to the cache
@@ -106,7 +115,7 @@ public final class EmbeddingModelFiles {
                     + EmbeddingModelManifest.MODEL + " and " + EmbeddingModelManifest.TOKENIZER);
         }
         long size = Files.size(path);
-        if (size < file.size()) {
+        if (size < file.size() && changedWithin(STILL_ARRIVING, path)) {
             throw new IOException("The embedding model file " + path + " is incomplete: " + size + " of " + file.size()
                     + " bytes. A file still being copied is picked up once it is whole");
         }
@@ -116,6 +125,10 @@ public final class EmbeddingModelFiles {
             throw new EmbeddingModelChecksumException(refusal(file, path.toString(), actual));
         }
         return bytes;
+    }
+
+    private static boolean changedWithin(Duration window, Path path) throws IOException {
+        return Files.getLastModifiedTime(path).toInstant().isAfter(Instant.now().minus(window));
     }
 
     private static byte[] readOrDownload(EmbeddingModelManifest.Entry file, Download download) throws IOException {
