@@ -2,6 +2,7 @@ package com.aether.gateway.springai;
 
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.port.EmbeddingUseCase;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.Embedding;
@@ -10,6 +11,10 @@ import org.springframework.ai.embedding.EmbeddingOptions;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.embedding.EmbeddingResponseMetadata;
+import org.springframework.ai.embedding.observation.DefaultEmbeddingModelObservationConvention;
+import org.springframework.ai.embedding.observation.EmbeddingModelObservationContext;
+import org.springframework.ai.embedding.observation.EmbeddingModelObservationConvention;
+import org.springframework.ai.embedding.observation.EmbeddingModelObservationDocumentation;
 
 import java.util.List;
 import java.util.Map;
@@ -25,14 +30,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class AetherEmbeddingModel implements EmbeddingModel {
 
     private static final int NOT_MEASURED = -1;
+    private static final EmbeddingModelObservationConvention OBSERVATION_CONVENTION = new DefaultEmbeddingModelObservationConvention();
 
     private final EmbeddingUseCase embeddings;
     private final EmbeddingOptions defaultOptions;
+    private final ObservationRegistry observationRegistry;
     private final AtomicInteger measuredDimensions = new AtomicInteger(NOT_MEASURED);
 
     private AetherEmbeddingModel(Builder builder) {
         this.embeddings = Objects.requireNonNull(builder.embeddings, "embedding use case");
         this.defaultOptions = builder.defaultOptions;
+        this.observationRegistry = builder.observationRegistry;
     }
 
     public static Builder builder() {
@@ -41,10 +49,19 @@ public final class AetherEmbeddingModel implements EmbeddingModel {
 
     @Override
     public EmbeddingResponse call(EmbeddingRequest request) {
-        return switch (embeddings.embed(routed(request))) {
-            case EmbeddingOutcome.Success success -> response(success);
-            case EmbeddingOutcome.Failure failure -> throw Failures.from(failure.error());
-        };
+        com.aether.gateway.core.domain.EmbeddingRequest routed = routed(request);
+        EmbeddingModelObservationContext observed = EmbeddingModelObservationContext.builder()
+                .embeddingRequest(new EmbeddingRequest(request.getInstructions(),
+                        EmbeddingOptions.builder().model(routed.model()).dimensions(routed.dimensions()).build()))
+                .provider(AetherChatModel.OBSERVED_SYSTEM)
+                .build();
+        return EmbeddingModelObservationDocumentation.EMBEDDING_MODEL_OPERATION
+                .observation(null, OBSERVATION_CONVENTION, () -> observed, observationRegistry)
+                .observe(() -> {
+                    EmbeddingResponse response = embed(routed);
+                    observed.setResponse(response);
+                    return response;
+                });
     }
 
     @Override
@@ -59,6 +76,13 @@ public final class AetherEmbeddingModel implements EmbeddingModel {
             return defaultOptions.getDimensions();
         }
         return measuredDimensions.updateAndGet(known -> known == NOT_MEASURED ? EmbeddingModel.super.dimensions() : known);
+    }
+
+    private EmbeddingResponse embed(com.aether.gateway.core.domain.EmbeddingRequest routed) {
+        return switch (embeddings.embed(routed)) {
+            case EmbeddingOutcome.Success success -> response(success);
+            case EmbeddingOutcome.Failure failure -> throw Failures.from(failure.error());
+        };
     }
 
     private com.aether.gateway.core.domain.EmbeddingRequest routed(EmbeddingRequest request) {
@@ -99,6 +123,7 @@ public final class AetherEmbeddingModel implements EmbeddingModel {
 
         private EmbeddingUseCase embeddings;
         private EmbeddingOptions defaultOptions = EmbeddingOptions.builder().build();
+        private ObservationRegistry observationRegistry = ObservationRegistry.NOOP;
 
         private Builder() {
         }
@@ -112,6 +137,12 @@ public final class AetherEmbeddingModel implements EmbeddingModel {
         /** The model (an Aether route) and dimensions of a request that does not name its own. */
         public Builder defaultOptions(EmbeddingOptions defaultOptions) {
             this.defaultOptions = Objects.requireNonNull(defaultOptions, "default options");
+            return this;
+        }
+
+        /** Where Spring AI's {@code gen_ai.client.operation} observation of each call is recorded; none by default. */
+        public Builder observationRegistry(ObservationRegistry observationRegistry) {
+            this.observationRegistry = Objects.requireNonNull(observationRegistry, "observation registry");
             return this;
         }
 

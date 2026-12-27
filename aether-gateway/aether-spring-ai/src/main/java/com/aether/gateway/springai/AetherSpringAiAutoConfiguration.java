@@ -3,9 +3,11 @@ package com.aether.gateway.springai;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.EmbeddingUseCase;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingOptions;
 import org.springframework.ai.model.SpringAIModelProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -36,7 +38,9 @@ public class AetherSpringAiAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnBean({ChatCompletionUseCase.class, ChatStreamUseCase.class})
     @ConditionalOnProperty(name = SpringAIModelProperties.CHAT_MODEL, havingValue = MODEL_NAME, matchIfMissing = true)
-    public AetherChatModel aetherChatModel(ChatCompletionUseCase chat, ChatStreamUseCase stream, AetherSpringAiProperties properties) {
+    public AetherChatModel aetherChatModel(
+            ChatCompletionUseCase chat, ChatStreamUseCase stream, AetherSpringAiProperties properties,
+            ObjectProvider<ObservationRegistry> observationRegistry) {
         AetherSpringAiProperties.ChatDefaults defaults = properties.chat().options();
         return AetherChatModel.builder()
                 .chat(chat)
@@ -50,6 +54,7 @@ public class AetherSpringAiAutoConfiguration {
                         .stopSequences(defaults.stopSequences())
                         .seed(defaults.seed())
                         .build())
+                .observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
                 .build();
     }
 
@@ -57,11 +62,13 @@ public class AetherSpringAiAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnBean(EmbeddingUseCase.class)
     @ConditionalOnProperty(name = SpringAIModelProperties.EMBEDDING_MODEL, havingValue = MODEL_NAME, matchIfMissing = true)
-    public AetherEmbeddingModel aetherEmbeddingModel(EmbeddingUseCase embeddings, AetherSpringAiProperties properties) {
+    public AetherEmbeddingModel aetherEmbeddingModel(
+            EmbeddingUseCase embeddings, AetherSpringAiProperties properties, ObjectProvider<ObservationRegistry> observationRegistry) {
         AetherSpringAiProperties.EmbeddingDefaults defaults = properties.embedding().options();
         return AetherEmbeddingModel.builder()
                 .embeddings(embeddings)
                 .defaultOptions(EmbeddingOptions.builder().model(defaults.model()).dimensions(defaults.dimensions()).build())
+                .observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
                 .build();
     }
 }

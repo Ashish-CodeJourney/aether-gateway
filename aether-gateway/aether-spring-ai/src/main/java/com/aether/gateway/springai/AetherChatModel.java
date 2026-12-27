@@ -4,8 +4,16 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.MessageAggregator;
+import org.springframework.ai.chat.observation.ChatModelObservationContext;
+import org.springframework.ai.chat.observation.ChatModelObservationConvention;
+import org.springframework.ai.chat.observation.ChatModelObservationDocumentation;
+import org.springframework.ai.chat.observation.DefaultChatModelObservationConvention;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import reactor.core.publisher.Flux;
@@ -23,14 +31,21 @@ import java.util.Objects;
  */
 public final class AetherChatModel implements ChatModel {
 
+    /** What Spring AI's observations report as the AI system: the gateway, since the provider behind it changes per call. */
+    static final String OBSERVED_SYSTEM = "aether";
+
+    private static final ChatModelObservationConvention OBSERVATION_CONVENTION = new DefaultChatModelObservationConvention();
+
     private final ChatCompletionUseCase chat;
     private final ChatStreamUseCase stream;
     private final AetherChatOptions defaultOptions;
+    private final ObservationRegistry observationRegistry;
 
     private AetherChatModel(Builder builder) {
         this.chat = Objects.requireNonNull(builder.chat, "chat use case");
         this.stream = Objects.requireNonNull(builder.stream, "stream use case");
         this.defaultOptions = builder.defaultOptions;
+        this.observationRegistry = builder.observationRegistry;
     }
 
     public static Builder builder() {
@@ -39,11 +54,19 @@ public final class AetherChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
-        return switch (chat.complete(ChatRequests.from(prompt, optionsFor(prompt), false))) {
-            case ProviderResponse.Completion completion -> ChatResponses.from(completion);
-            case ProviderResponse.ProviderError error -> throw Failures.from(error);
-            case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("a call that is not streamed returned a stream chunk");
-        };
+        AetherChatOptions options = optionsFor(prompt);
+        ChatCompletionRequest request = ChatRequests.from(prompt, options, false);
+        ChatModelObservationContext observed = ChatModelObservationContext.builder()
+                .prompt(prompt.mutate().chatOptions(options).build())
+                .provider(OBSERVED_SYSTEM)
+                .build();
+        return ChatModelObservationDocumentation.CHAT_MODEL_OPERATION
+                .observation(null, OBSERVATION_CONVENTION, () -> observed, observationRegistry)
+                .observe(() -> {
+                    ChatResponse response = complete(request);
+                    observed.setResponse(response);
+                    return response;
+                });
     }
 
     /**
@@ -54,13 +77,44 @@ public final class AetherChatModel implements ChatModel {
      */
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
-        ChatCompletionRequest request = ChatRequests.from(prompt, optionsFor(prompt), true);
-        return Flux.defer(() -> ChatStreams.from(stream.stream(request)));
+        AetherChatOptions options = optionsFor(prompt);
+        ChatCompletionRequest request = ChatRequests.from(prompt, options, true);
+        Flux<ChatResponse> responses = Flux.defer(() -> ChatStreams.from(stream.stream(request)));
+        return observationRegistry.isNoop() ? responses : observed(prompt.mutate().chatOptions(options).build(), responses);
     }
 
     @Override
     public AetherChatOptions getOptions() {
         return defaultOptions;
+    }
+
+    private ChatResponse complete(ChatCompletionRequest request) {
+        return switch (chat.complete(request)) {
+            case ProviderResponse.Completion completion -> ChatResponses.from(completion);
+            case ProviderResponse.ProviderError error -> throw Failures.from(error);
+            case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("a call that is not streamed returned a stream chunk");
+        };
+    }
+
+    private Flux<ChatResponse> observed(Prompt routedPrompt, Flux<ChatResponse> responses) {
+        return Flux.deferContextual(subscriber -> {
+            ChatModelObservationContext observed = ChatModelObservationContext.builder()
+                    .prompt(routedPrompt)
+                    .provider(OBSERVED_SYSTEM)
+                    .streaming(true)
+                    .build();
+            Observation observation = ChatModelObservationDocumentation.CHAT_MODEL_OPERATION
+                    .observation(null, OBSERVATION_CONVENTION, () -> observed, observationRegistry)
+                    .parentObservation(subscriber.getOrDefault(ObservationThreadLocalAccessor.KEY, null))
+                    .start();
+            // The aggregator only watches the chunks go by to build the whole
+            // response the observation reports; it does not hold any back.
+            return new MessageAggregator().aggregate(
+                    responses.doOnError(observation::error)
+                            .doFinally(signal -> observation.stop())
+                            .contextWrite(context -> context.put(ObservationThreadLocalAccessor.KEY, observation)),
+                    observed::setResponse);
+        });
     }
 
     private AetherChatOptions optionsFor(Prompt prompt) {
@@ -98,6 +152,7 @@ public final class AetherChatModel implements ChatModel {
         private ChatCompletionUseCase chat;
         private ChatStreamUseCase stream;
         private AetherChatOptions defaultOptions = AetherChatOptions.builder().build();
+        private ObservationRegistry observationRegistry = ObservationRegistry.NOOP;
 
         private Builder() {
         }
@@ -117,6 +172,12 @@ public final class AetherChatModel implements ChatModel {
         /** The options of a prompt that brings none, and what {@code ChatClient} lays a request's options over. */
         public Builder defaultOptions(AetherChatOptions defaultOptions) {
             this.defaultOptions = Objects.requireNonNull(defaultOptions, "default options");
+            return this;
+        }
+
+        /** Where Spring AI's {@code gen_ai.client.operation} observation of each call is recorded; none by default. */
+        public Builder observationRegistry(ObservationRegistry observationRegistry) {
+            this.observationRegistry = Objects.requireNonNull(observationRegistry, "observation registry");
             return this;
         }
 
