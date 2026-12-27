@@ -1,0 +1,180 @@
+# Support assistant: a sample Spring Boot application
+
+A small customer-support service that answers questions with an LLM through Aether's in-process router. It uses the [Spring Boot starter](../../docs/spring-boot-starter.md) in the application and the [TestKit](../../docs/guides/testkit.md) in its tests, and it runs with no provider key.
+
+It is a separate Gradle build that takes both libraries by their Maven coordinates, the way your own application would. Copy the directory to start from it.
+
+## What it shows
+
+| | Where |
+|---|---|
+| A primary and a fallback provider behind one route alias | `src/main/resources/routing.yaml` |
+| Asking the model through the starter's `ChatCompletionUseCase` | `SupportAssistant.answer` |
+| A tool the model can call (order lookup), with the tool loop in the application | `OrderLookupTool`, `SupportAssistant.converse` |
+| Streaming, tool calls included, over server-sent events | `SupportAssistant.stream`, `StreamedReply`, `SupportController` |
+| Which provider and model served each answer, its token usage and estimated cost | `AttemptLog`, `SupportAnswer`, `cost-model.yaml` |
+| Tests on scripted providers: failover, rate limits, timeouts, tool calls, streams | `src/test/java` |
+
+The sample does not use Spring AI yet: it calls the starter's use cases directly and runs the tool loop itself. For `ChatClient` on the same router, see the optional [`aether-spring-ai`](../../docs/guides/spring-ai.md) module.
+
+## Requirements
+
+- Java 21 or newer. The build uses a Java 21 toolchain and Gradle downloads one if none is installed.
+- Spring Boot 4.1 (set in `build.gradle.kts`).
+- The Aether libraries in a version that runs on Java 21 and includes the TestKit. **No released version does yet:** releases up to 1.6.0 were compiled for Java 25, and `aether-testkit` is first published with the release after 1.6.0. Until then, build them from this repository:
+
+  ```bash
+  (cd ../../aether-gateway && ./gradlew publishToMavenLocal)   # publishes version 0.0.0-SNAPSHOT to ~/.m2
+  ```
+
+  That build uses a Java 25 toolchain, which Gradle downloads if it is not installed; the jars it publishes are Java 21 bytecode. `gradle.properties` holds the version (`aetherVersion=0.0.0-SNAPSHOT`). Once a later release is on Maven Central, set it to that version and skip the step above. The build looks in the local Maven repository only for the `io.github.ashish-codejourney` group.
+
+## Run it
+
+```bash
+./gradlew bootRun
+```
+
+No key and no network are needed: both providers in `routing.yaml` are Aether's built-in `echo` provider, which answers `Echo: ` followed by the question.
+
+```console
+$ curl -s localhost:8080/support/answers -H 'Content-Type: application/json' \
+    -d '{"question":"Where is my order A-1001?"}'
+{"answer":"Echo: Where is my order A-1001?","provider":"primary","model":"echo","llmCalls":1,"toolsUsed":[],"usage":{"promptTokens":71,"completionTokens":7,"totalTokens":78},"estimatedCostUsd":0.0000460}
+
+$ curl -sN localhost:8080/support/answers/stream -H 'Content-Type: application/json' \
+    -d '{"question":"Where is my order A-1001?"}'
+event:delta
+data:{"text":"Echo: "}
+
+event:delta
+data:{"text":"Where "}
+
+...
+
+event:summary
+data:{"answer":"Echo: Where is my order A-1001?","provider":"primary","model":"echo","llmCalls":1,"toolsUsed":[],"usage":{"promptTokens":71,"completionTokens":7,"totalTokens":78},"estimatedCostUsd":0.0000460}
+```
+
+The application also logs one line per answer:
+
+```text
+Answered by primary/echo in 1 model call(s), tools []: 71 prompt + 7 completion tokens, estimated cost 0.0000460 USD
+```
+
+The echo provider never calls a tool, so the order lookup only happens with a real model or in the tests. The echo prices in `cost-model.yaml` are made up so that a cost appears.
+
+### The API
+
+| Request | Answer |
+|---|---|
+| `POST /support/answers` with `{"question": "..."}` | `200` with the answer, the provider and model that wrote it, `llmCalls` (one, plus one per round of tool calls), `toolsUsed`, `usage` summed over those calls and `estimatedCostUsd` (`null` when a model used has no price) |
+| `POST /support/answers/stream`, same body | `200 text/event-stream`: a `delta` event per piece of text, then one `summary` event with the body above, or one `error` event. Text a model writes before it calls a tool is streamed too; `answer` in the summary is the final text only |
+| Every provider failed, or the model kept asking for tools | `503` problem JSON with a `code`; on the stream, the `error` event |
+| A blank question | `400` problem JSON |
+
+Order ids the in-memory repository knows: `A-1001` (shipped), `A-1002` (processing), `A-1003` (delivered).
+
+## Watch a failover, still without a key
+
+```bash
+./gradlew bootRun --args='--spring.profiles.active=outage'
+```
+
+The `outage` profile loads `routing-outage.yaml`: the primary is an OpenAI-compatible provider on a local port where nothing listens, and the fallback is the echo provider. Every answer now says `"provider":"fallback"`, and the log shows why:
+
+```text
+WARN  AttemptLog       : Attempt 1 on primary/unreachable-model failed_over: provider_unreachable
+WARN  AttemptLog       : Attempt 2 on primary/unreachable-model failed_over: provider_unreachable
+INFO  SupportAssistant : Answered by fallback/echo in 1 model call(s), tools []: ...
+```
+
+The router tries a provider twice before moving on. After three failures the primary's circuit opens and it is skipped without a call (`circuit_open`) for five seconds.
+
+## Real providers
+
+The `providers` profile loads `routing-providers.yaml`: three providers and three routes, one starting at each. No provider is the default; `SUPPORT_ROUTE` picks the route and the application does not start without it.
+
+| `SUPPORT_ROUTE` | Chain |
+|---|---|
+| `anthropic-first` | Anthropic, then Ollama, then the OpenAI-compatible provider |
+| `ollama-first` | Ollama, then the OpenAI-compatible provider, then Anthropic |
+| `openai-compatible-first` | the OpenAI-compatible provider, then Anthropic, then Ollama |
+
+| Provider | Needs | Model in the file |
+|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
+| `ollama` | Ollama on `http://localhost:11434` with the model pulled (`ollama pull llama3.2`); no key | `llama3.2` |
+| `openai-compatible` | `OPENAI_API_KEY`; the base URL in the file is OpenAI's | `gpt-4.1-mini` |
+
+```bash
+export ANTHROPIC_API_KEY=...     # the keys of the providers you have
+export OPENAI_API_KEY=...
+SUPPORT_ROUTE=ollama-first ./gradlew bootRun --args='--spring.profiles.active=providers'
+```
+
+Things to know:
+
+- **A provider with no key still loads.** If the router reaches it, the provider answers 401, and a 4xx ends the chain: the next provider is not tried. Pick a route whose providers you have keys for, or delete the others from the chain.
+- **The local Ollama address has to be allowed.** Aether refuses a provider on a loopback or private address unless its host is listed; `application-providers.yml` lists `localhost` in `aether.security.allowed-provider-hosts`. See [self-hosted models](../../docs/guides/providers.md#self-hosted-models-ollama-vllm-and-others).
+- **The routing file takes no `${...}` placeholders.** To use another OpenAI-compatible endpoint (vLLM, LiteLLM, a hosted one), other models or a remote Ollama, edit `routing-providers.yaml`, or point `aether.routing.location` at your own file (`file:/etc/support/routing.yaml`).
+- **Every provider's host is resolved at startup**, so this profile needs DNS even for a route that begins at the local Ollama.
+- **Prices** for the three models are in `cost-model.yaml`, copied from the vendors' list prices at the time of writing. A model that is not in that file has no estimated cost.
+- With a real model, ask about an order to see the tool call: the answer comes back with `"llmCalls":2,"toolsUsed":["lookup_order"]`.
+
+None of the three is exercised by this repository's CI, which has no keys: the profile is only loaded, never called.
+
+## The tests
+
+```bash
+./gradlew test
+```
+
+37 tests, no network and no key (one class needs DNS and skips itself without it).
+
+| Test class | How it is wired | What it covers |
+|---|---|---|
+| `SupportAssistantTest` | `@AetherTest`: the production router in-process on two `MockLlm` providers, no Spring | a scripted answer; failover on 503 and on 500; a rate limit retried on the same provider; the tool-call round trip and what goes back to the model; an unknown order; unusable tool arguments; the tool-loop limit; a timeout on the virtual clock; every provider down; cost with and without a price, priced by the routed model and not by the name the provider reports |
+| `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream, also when its arguments arrive in fragments; failover before the first piece; a stream that breaks part way; a listener that fails (the provider call is cancelled); a stream that goes silent |
+| `UnscriptedQuestionTest` | a gateway built by hand | a request no rule matches fails with the request and the scripted rules in the message |
+| `SupportApiTest` | `@SpringBootTest` and MockMvc, the starter's own router, a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
+| `KeylessProfilesTest` | `@SpringBootTest`, nothing replaced | the default and `outage` profiles answer with the echo provider |
+| `ProvidersProfileTest` | starts the `providers` profile for each route | the real-provider routing file loads; no provider is called |
+
+Two things in them are worth copying:
+
+- **`Assistants.assistantOn(gateway)`**: the assistant depends on the `ChatCompletionUseCase` and `ChatStreamUseCase` ports, and `AetherTestGateway` implements both, so a plain unit test hands it the test gateway and gets the real failover, retries, circuit breakers and timeout budget.
+- **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The starter's circuit breakers live as long as the context, so `SupportApiTest` starts a fresh one for every test (`@DirtiesContext`).
+
+The timeout test uses a four second timeout on purpose. The router's budget for the whole chain is ten seconds, so two attempts on the primary leave time for the fallback; a single thirty second timeout would use the budget up and the fallback would never be tried.
+
+## Rough edges
+
+This sample was written from the public guides alone, to find what a new user trips over. What it found is tracked here, with the workaround the sample uses:
+
+| Issue | Workaround in the sample |
+|---|---|
+| [#195](https://github.com/Ashish-CodeJourney/aether-gateway/issues/195) An application's own `ChatCompletionUseCase` bean does not replace the starter's router | `MockProviders` replaces the providers instead of the router |
+| [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` fails with a `NullPointerException` at startup | every provider in `routing-providers.yaml` has a `baseUrl` |
+| [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` takes no `${...}` placeholders | one routing file per profile, one route per starting provider |
+| [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable is silent at startup and ends the chain with a 401 | documented above |
+| [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that does not resolve stops the application from starting | `ProvidersProfileTest` skips itself without DNS |
+| [#200](https://github.com/Ashish-CodeJourney/aether-gateway/issues/200) The cost of a call needs the upstream model, an undocumented observer and a hand-written price list | `AttemptLog`, `Turn`, `cost-model.yaml` |
+| [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | tests written around the ten second budget; `@DirtiesContext` |
+| [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
+| [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
+| [#204](https://github.com/Ashish-CodeJourney/aether-gateway/issues/204) The starter brings the SQLite JDBC driver (12 MB of the 39 MB boot jar) | none |
+| [#205](https://github.com/Ashish-CodeJourney/aether-gateway/issues/205) Internal ids in messages and Javadoc | none |
+
+Known gaps in the gateway itself that the sample inherits: provider calls have no timeouts of their own ([#193](https://github.com/Ashish-CodeJourney/aether-gateway/issues/193)), so `support.assistant.stream-timeout` bounds a streamed reply in the application, and a non-streamed call to a provider that never answers is not bounded at all.
+
+## What it is not
+
+- Not a conversation: each request is one question, with no history.
+- No authentication, rate limiting or persistence. Orders are three records in memory.
+- No response cache or quota. The starter provides `CachePort` and `QuotaPort` beans but does not apply them to calls; the sample does not either.
+- No Spring AI. The starter exposes Aether's own ports; a Spring AI `ChatModel` on top of them is [#191](https://github.com/Ashish-CodeJourney/aether-gateway/issues/191).
+
+## In CI
+
+The `Sample application` workflow (`.github/workflows/sample-app.yml`) publishes the libraries of the commit to the runner's local Maven repository, then, on Java 21 only, builds and tests this sample against them, starts the boot jar and calls both endpoints on the default and `outage` profiles (`.github/scripts/sample-app-smoke.sh`).

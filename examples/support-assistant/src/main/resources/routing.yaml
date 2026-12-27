@@ -1,0 +1,18 @@
+# The default: no keys, no network. Both providers are Aether's built-in
+# echo provider, which answers "Echo: <the customer's question>" and never
+# calls a tool. Start with a profile to use another routing file:
+#   outage     the primary refuses connections, so the fallback answers
+#   providers  real providers (see routing-providers.yaml)
+providers:
+  primary:
+    type: echo
+  fallback:
+    type: echo
+
+routes:
+  - alias: support
+    chain:
+      - provider: primary
+        model: echo
+      - provider: fallback
+        model: echo

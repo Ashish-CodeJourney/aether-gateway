@@ -60,7 +60,10 @@ routes:
   | `bedrock-converse` | `BedrockConverseAdapter` | Any Bedrock-hosted model (Llama, Mistral, Amazon Nova, Cohere, Claude, ...) through the model-neutral Converse API (`Converse` / `ConverseStream`), SigV4-signed. Needs `region`; see below |
   | `vertex` | `VertexAdapter` | Google Vertex AI with service-account OAuth: Claude (`publisher: anthropic`, the default; `rawPredict` / `streamRawPredict`) or Gemini (`publisher: google`; `generateContent` / `streamGenerateContent?alt=sse`). Needs `region` and `project`; see below |
   | `openai`, `groq`, `openai-compatible` | `OpenAiCompatibleAdapter` | Anything speaking the OpenAI wire format, including LiteLLM, vLLM and TGI |
-  | omitted / anything else | `MockProviderAdapter` | Backward-compatible default |
+  | `echo` | in-process echo | Answers `Echo: ` and the last user message. No `baseUrl`, no key |
+  | `mock` or omitted | `MockProviderAdapter` | Client for the `mock-provider` test server at `baseUrl` |
+
+  The OpenAI-compatible presets and `azure-openai` are listed in [Providers](../guides/providers.md). Any other `type` is a configuration error: the file is rejected at startup and on reload.
 
   `apiKeyEnvVar` names the environment variable holding the credential,
   never the credential itself (F9.2), so this file stays safe to commit

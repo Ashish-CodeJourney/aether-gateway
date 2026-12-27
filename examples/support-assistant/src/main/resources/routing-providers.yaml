@@ -1,0 +1,37 @@
+# Profile "providers": three real providers and three routes, one starting
+# at each. SUPPORT_ROUTE picks the route; there is no default.
+#
+# Keys are read from the environment variables named here. A provider whose
+# key is unset still loads, and answers 401 if the router reaches it.
+# routing.yaml takes no ${...} placeholders, so to use another
+# OpenAI-compatible endpoint, another model or a remote Ollama, edit this
+# file (or point aether.routing.location at your own).
+providers:
+  anthropic:
+    type: anthropic
+    baseUrl: https://api.anthropic.com/v1
+    apiKeyEnvVar: ANTHROPIC_API_KEY
+  ollama:
+    type: ollama
+    baseUrl: http://localhost:11434   # allowed by aether.security.allowed-provider-hosts in application-providers.yml
+  openai-compatible:
+    type: openai-compatible
+    baseUrl: https://api.openai.com/v1
+    apiKeyEnvVar: OPENAI_API_KEY
+
+routes:
+  - alias: anthropic-first
+    chain:
+      - { provider: anthropic, model: claude-haiku-5-5 }
+      - { provider: ollama, model: llama3.2 }
+      - { provider: openai-compatible, model: gpt-4.1-mini }
+  - alias: ollama-first
+    chain:
+      - { provider: ollama, model: llama3.2 }
+      - { provider: openai-compatible, model: gpt-4.1-mini }
+      - { provider: anthropic, model: claude-haiku-5-5 }
+  - alias: openai-compatible-first
+    chain:
+      - { provider: openai-compatible, model: gpt-4.1-mini }
+      - { provider: anthropic, model: claude-haiku-5-5 }
+      - { provider: ollama, model: llama3.2 }

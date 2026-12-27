@@ -223,6 +223,22 @@ See [audit export to object storage or OTLP](/docs/guides/observability/#audit-e
 | `AETHER_AUDIT_BACKOFF` | `aether.audit.backoff` | `PT1S` | First retry delay; doubles each retry |
 | `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | `aether.audit.capture-bodies-for-keys` | *(none)* | Comma-separated API key ids whose redacted bodies are exported |
 
+## Spring AI
+
+Read by the optional [`aether-spring-ai`](/docs/guides/spring-ai/) module inside an application that embeds the [Spring Boot starter](/docs/spring-boot-starter/), not by the gateway server. Each one is a default for calls that do not set the option themselves; an option with no default is not sent.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `aether.spring-ai.chat.options.model` | *(none)* | Route alias used by a `ChatModel` call that names no model |
+| `aether.spring-ai.chat.options.temperature` | *(none)* | Temperature |
+| `aether.spring-ai.chat.options.top-p` | *(none)* | Nucleus sampling |
+| `aether.spring-ai.chat.options.top-k` | *(none)* | Top-k |
+| `aether.spring-ai.chat.options.max-tokens` | *(none)* | Output token limit |
+| `aether.spring-ai.chat.options.stop-sequences` | *(none)* | Stop sequences, comma-separated |
+| `aether.spring-ai.chat.options.seed` | *(none)* | Seed |
+| `aether.spring-ai.embedding.options.model` | *(none)* | Route alias used by an `EmbeddingModel` request that names no model |
+| `aether.spring-ai.embedding.options.dimensions` | *(none)* | Embedding size requested from the provider |
+
 ## CLI
 
 The [`aether` CLI](/docs/cli/) reads these from the environment of the machine it runs on, not the gateway's:
