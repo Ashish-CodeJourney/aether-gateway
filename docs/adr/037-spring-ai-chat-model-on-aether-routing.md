@@ -67,7 +67,10 @@ directly after the TestKit.
    `AetherSpringAiArchitectureTest` the rest.
 4. **Spring AI 2.0.x**, the line built on Spring Framework 7.0 and for
    Spring Boot 4.1, which is what the starter needs. The 1.x line is for
-   Spring Boot 3 and cannot share a classpath with the starter.
+   Spring Boot 3 and cannot share a classpath with the starter. The
+   build stays on 2.0.0: 2.0.4 moves the ONNX embedding tokenizer's
+   native library from a glibc 2.25 floor to 2.34, which is not
+   acceptable for a patch bump.
 5. **The model name is an Aether route alias.** The module has no code
    for any provider type and may not depend on one: what a route's
    providers are is `routing.yaml`'s business, and every type is served

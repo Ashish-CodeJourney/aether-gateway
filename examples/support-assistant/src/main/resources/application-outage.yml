@@ -1,0 +1,5 @@
+aether:
+  routing:
+    location: classpath:routing-outage.yaml
+  security:
+    allowed-provider-hosts: localhost   # the unreachable primary is on a loopback address

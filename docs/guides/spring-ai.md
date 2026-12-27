@@ -91,7 +91,7 @@ class SupportAssistant {
 
 When `primary` is down, `answer` returns what `fallback` said. Nothing in the class knows there are two providers.
 
-A runnable version, `SupportApplication`, is in the module's tests (`aether-spring-ai/src/test/java/com/aether/gateway/springai/sample`). Its test answers from the fallback provider while the primary is down, streams a reply and completes a tool call, with both providers scripted in-process.
+A runnable version, `SupportApplication`, is in the module's tests (`aether-spring-ai/src/test/java/com/aether/gateway/springai/sample`). Its test answers from the fallback provider while the primary is down, streams a reply and completes a tool call, with both providers scripted in-process. The standalone [support assistant sample](../../examples/support-assistant/README.md) does not use this module yet: it calls the starter's use cases directly.
 
 ## The model is a route
 

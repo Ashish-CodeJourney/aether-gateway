@@ -55,6 +55,8 @@ dependencies {
 
 It brings the gateway core, the router and Resilience4j, and nothing else: no Spring, no HTTP client. JUnit and AssertJ are not pulled in either, so your build keeps its own versions; the `junit` package needs JUnit Jupiter and the `assertj` package needs AssertJ on your test classpath. It is built and tested against JUnit Jupiter 6.0 and AssertJ 3.26.
 
+The classes are in `com.aether.gateway.testkit` (`MockLlm`, `AetherTestGateway`, `Reply`, `Failure`, `Streaming`, and `RequestMatchers` with the static `request()` and `anyRequest()`), with `@AetherTest` and `@AetherMock` in `com.aether.gateway.testkit.junit` and `AetherAssertions.assertThatAether` in `com.aether.gateway.testkit.assertj`. The [support assistant sample](../../examples/support-assistant/README.md) is a Spring Boot application tested with it, from a plain unit test to a full-context HTTP test.
+
 Keep it in the test scope. It does not need the starter: an application that calls the gateway over HTTP can still use `MockLlm` and `AetherTestGateway` to test code written against the gateway's ports.
 
 ## Scripting a provider
@@ -126,7 +128,7 @@ llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 
 ### Time
 
-Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds, and `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.
+Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds. The timeout budget for one call, across every provider it tries, is 10 seconds unless `timeoutBudget(...)` sets another, as in the starter: a timeout longer than what is left of it uses the budget up, and no further provider is tried. Likewise, `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.
 
 ## The test gateway
 
@@ -213,7 +215,7 @@ Without JUnit 5, create the gateway with `AetherTestGateway.of(...)` or the buil
 ## What it does not do yet
 
 - **Record and replay.** Cassettes of real provider traffic are planned ([#175](https://github.com/Ashish-CodeJourney/aether-gateway/issues/175)).
-- **Spring test slice.** There is no auto-configuration that swaps the starter's router for the test gateway yet. Hand the gateway to your beans yourself, or declare it as a `@Bean` in a test configuration.
+- **Spring test slice.** There is no auto-configuration that swaps the starter's router for the test gateway yet. Hand the gateway to your beans yourself, or declare it as a `@Primary` `@Bean` in a test configuration (without `@Primary` the starter's router is a second candidate, [#195](https://github.com/Ashish-CodeJourney/aether-gateway/issues/195)). To keep the application's own `routing.yaml` and the starter's router in a Spring test, put a `MockLlm` behind each provider with a `ProviderAdapterFactory` bean instead; the sample's [`MockProviders`](../../examples/support-assistant/src/test/java/com/example/support/MockProviders.java) shows how.
 - **`routing.yaml`.** Routes are declared in code. Loading the application's own `routing.yaml` into the test gateway is planned.
 - **Remote gateways.** The TestKit runs in-process only; it does not drive a deployed gateway.
 - **Caching, guardrails and the HTTP layer** are not part of the test gateway, which is the router alone.

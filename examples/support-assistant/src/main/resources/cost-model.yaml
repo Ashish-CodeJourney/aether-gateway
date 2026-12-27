@@ -1,0 +1,28 @@
+# USD per 1,000,000 tokens, by provider name and the model that provider
+# runs (the chain member's model in the routing file, not the route alias).
+# The starter has no built-in price list: a model missing here has no
+# estimated cost.
+models:
+  # Illustrative prices for the echo provider, so the keyless profiles show a cost.
+  - provider: primary
+    model: echo
+    inputPricePerMillion: 0.50
+    outputPricePerMillion: 1.50
+  - provider: fallback
+    model: echo
+    inputPricePerMillion: 0.50
+    outputPricePerMillion: 1.50
+
+  # Profile "providers". List prices at the time of writing: check the vendor's page before relying on them.
+  - provider: anthropic
+    model: claude-haiku-5-5
+    inputPricePerMillion: 0.10
+    outputPricePerMillion: 0.50
+  - provider: ollama
+    model: llama3.2
+    inputPricePerMillion: 0.0
+    outputPricePerMillion: 0.0
+  - provider: openai-compatible
+    model: gpt-4.1-mini
+    inputPricePerMillion: 0.40
+    outputPricePerMillion: 1.60
