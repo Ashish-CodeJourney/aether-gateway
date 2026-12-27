@@ -79,6 +79,7 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
         AetherTestGateway gateway = context.getStore(NAMESPACE).remove(GATEWAY, AetherTestGateway.class);
         Optional<CassetteSession> session = Optional.ofNullable(context.getStore(NAMESPACE).remove(SESSION, CassetteSession.class));
         if (gateway == null) {
+            session.ifPresent(CassetteSession::discard);
             return;
         }
         gateway.close();
@@ -173,13 +174,16 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
         Path directory = replay.dir().isEmpty()
                 ? environment.cassetteDirectory().orElse(Path.of(DEFAULT_CASSETTE_DIRECTORY))
                 : Path.of(replay.dir());
-        Optional<LiveProviders> live = mode == CassetteMode.REPLAY || replay.live() == LiveProviders.None.class
-                ? Optional.empty()
-                : Optional.of(ReflectionSupport.newInstance(replay.live()));
+        CassetteStore store = CassetteStore.directory(directory);
+        String name = cassetteName(context);
+        boolean records = mode == CassetteMode.RECORD || (mode == CassetteMode.RECORD_MISSING && store.read(name).isEmpty());
+        Optional<LiveProviders> live = records && replay.live() != LiveProviders.None.class
+                ? Optional.of(ReflectionSupport.newInstance(replay.live()))
+                : Optional.empty();
         MatchRules rules = MatchRules.defaults().ignoring(replay.ignore());
         CassetteSession session = CassetteSession.builder()
-                .store(CassetteStore.directory(directory))
-                .name(cassetteName(context))
+                .store(store)
+                .name(name)
                 .mode(mode)
                 .matching(replay.matchProvider() ? rules.matchingProvider() : rules)
                 .redaction(Redaction.defaults()
@@ -187,24 +191,26 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
                         .secrets(live.map(providers -> providers.secrets().toArray(String[]::new)).orElse(new String[0])))
                 .environment(environment)
                 .open();
+        context.getStore(NAMESPACE).put(SESSION, session);
         if (!session.recording()) {
-            context.getStore(NAMESPACE).put(SESSION, session);
             return settings.providers().stream().map(session::provider).toArray(ProviderAdapter[]::new);
         }
         LiveProviders real = live.orElseThrow(() -> new ExtensionConfigurationException(
                 "Recording cassette \"" + session.name() + "\" needs the real providers. Set @AetherReplay(live = ...) to a class with a public "
                         + "no-argument constructor that implements LiveProviders and creates the adapter for each of " + settings.providers() + "."));
-        ProviderAdapter[] recorded = settings.providers().stream().map(name -> {
-            ProviderAdapter adapter = real.create(name);
-            if (adapter == null || !name.equals(adapter.providerName())) {
-                throw new ExtensionConfigurationException(replay.live().getSimpleName() + ".create(\"" + name + "\") returned "
-                        + (adapter == null ? "null" : "an adapter named \"" + adapter.providerName() + "\"")
-                        + "; it must return the adapter for the provider it was asked for.");
-            }
-            return session.provider(adapter);
-        }).toArray(ProviderAdapter[]::new);
-        context.getStore(NAMESPACE).put(SESSION, session);
-        return recorded;
+        return settings.providers().stream()
+                .map(provider -> session.provider(liveAdapter(real, provider)))
+                .toArray(ProviderAdapter[]::new);
+    }
+
+    private static ProviderAdapter liveAdapter(LiveProviders live, String provider) {
+        ProviderAdapter adapter = live.create(provider);
+        if (adapter == null || !provider.equals(adapter.providerName())) {
+            throw new ExtensionConfigurationException(live.getClass().getSimpleName() + ".create(\"" + provider + "\") returned "
+                    + (adapter == null ? "null" : "an adapter named \"" + adapter.providerName() + "\"")
+                    + "; it must return the adapter for the provider it was asked for.");
+        }
+        return adapter;
     }
 
     /**
