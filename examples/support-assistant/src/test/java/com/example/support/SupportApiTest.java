@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.Reply;
 import com.aether.gateway.testkit.Streaming;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -128,6 +129,7 @@ class SupportApiTest {
     }
 
     private MvcTestResult ask(String path, String question) {
-        return mvc.post().uri(path).contentType(MediaType.APPLICATION_JSON).content("{\"question\": \"%s\"}".formatted(question)).exchange();
+        return mvc.post().uri(path).contentType(MediaType.APPLICATION_JSON).content("{\"question\": \"%s\"}".formatted(question))
+                .exchange(Duration.ofSeconds(10));
     }
 }
