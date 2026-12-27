@@ -33,8 +33,11 @@ public class ProviderBaseUrlValidator {
         InetAddress[] resolve(String host) throws UnknownHostException;
     }
 
-    private static final String ALLOW_LIST_ADVICE = "; if this is a self-hosted provider you trust, list its host in "
-            + AllowedProviderHosts.PROPERTY + " (" + AllowedProviderHosts.ENV_VAR + ")";
+    private static final String SELF_HOSTED_GUIDE =
+            "https://ashish-codejourney.github.io/aether-gateway/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others";
+
+    private static final String ALLOW_LIST_ADVICE = " by default; if this is a self-hosted provider you trust, list its host in "
+            + AllowedProviderHosts.PROPERTY + " (" + AllowedProviderHosts.ENV_VAR + "). See " + SELF_HOSTED_GUIDE;
 
     private static final String NEVER_ALLOW_LISTABLE_ADVICE = "; link-local and cloud metadata addresses cannot be allow-listed in "
             + AllowedProviderHosts.PROPERTY;
@@ -119,6 +122,6 @@ public class ProviderBaseUrlValidator {
 
     private static String privateAddress(String providerName, InetAddress address) {
         return "Provider '" + providerName + "' base URL resolves to a private/reserved address ("
-                + address.getHostAddress() + "), rejected per F9.3";
+                + address.getHostAddress() + "), which is refused";
     }
 }
