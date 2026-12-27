@@ -130,6 +130,37 @@ class AetherReplayEngineTest {
         assertThat(CountedLive.CREATED).hasValue(1);
     }
 
+    public static class CountedWhenMissing extends ScriptedLive {
+
+        static final AtomicInteger CREATED = new AtomicInteger();
+
+        public CountedWhenMissing() {
+            CREATED.incrementAndGet();
+        }
+    }
+
+    @Fixture
+    @AetherReplay(live = CountedWhenMissing.class)
+    static class RecordsWhatIsMissing {
+
+        @Test
+        void asksTheProvider(AetherTestGateway gateway) {
+            assertThat(gateway.chat("gpt-4o", "Can I get a refund?").text()).isEqualTo("live answer from primary");
+        }
+    }
+
+    @Test
+    void recordMissingRecordsATestWithoutACassetteAndOnlyReplaysOneThatHasIt() throws IOException {
+        CountedWhenMissing.CREATED.set(0);
+
+        run(RecordsWhatIsMissing.class, Map.of("aether.testkit.mode", "record-missing")).testEvents().assertStatistics(stats -> stats.succeeded(1));
+        assertThat(cassetteFiles()).hasSize(1);
+        assertThat(CountedWhenMissing.CREATED).hasValue(1);
+
+        run(RecordsWhatIsMissing.class, Map.of("aether.testkit.mode", "record-missing")).testEvents().assertStatistics(stats -> stats.succeeded(1));
+        assertThat(CountedWhenMissing.CREATED).hasValue(1);
+    }
+
     @Fixture
     @AetherReplay(live = ScriptedLive.class, mode = CassetteMode.RECORD)
     static class AsksToRecordInItsAnnotation {
