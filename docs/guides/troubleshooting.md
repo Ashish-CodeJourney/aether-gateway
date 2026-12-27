@@ -81,7 +81,7 @@ These codes describe a provider that did not give a usable answer. All are retri
 | Code | Cause |
 |---|---|
 | `502 provider_unreachable` | DNS, connection or TLS failure to the provider's `baseUrl`, or the connection was closed before any response |
-| `504 provider_timeout` | The provider accepted the request and did not answer within its [limit](routing.md#timeouts). The message names the provider and the limit, for example `Provider openai did not answer within 2m (timeouts.response)` |
+| `504 provider_timeout` | The provider accepted the request and did not answer within its [limit](routing.md#timeouts). The message names the provider and the limit, for example `Provider openai did not answer within 5m (timeouts.response)` |
 | `502 provider_invalid_response` | A `200` with an empty body, a body that is not the provider's JSON (often a proxy's HTML error page), or a stream chunk that cannot be parsed. Check that `baseUrl` points at the API and not at a login page or load balancer |
 | `502 provider_connection_lost` | The connection dropped while the response or stream was being read, typically an idle timeout on a proxy between the gateway and the provider |
 
@@ -89,16 +89,16 @@ Since 1.6.0: `provider_timeout`, `provider_invalid_response` and `provider_conne
 
 ## A request ends with `504 provider_timeout`
 
-The request ran out of time: either the last provider tried did not answer within its limit, or the whole request used up its budget (`timeouts.request`, five minutes by default). The message says which, and `X-Aether-Failover-Chain` lists the providers that were tried. Up to 1.6.0 nothing was cut and these requests hung instead.
+The request ran out of time: either the last provider tried did not answer within its limit, or the whole request used up its budget (`timeouts.request`, ten minutes by default). The message says which, and `X-Aether-Failover-Chain` lists the providers that were tried. Up to 1.6.0 nothing was cut and these requests hung instead.
 
 | The message names | Meaning | What to do |
 |---|---|---|
-| `timeouts.response` | A non-streamed call took longer than the limit (default `2m`) | For a model that is slow and not stuck, raise `response` on the route or the provider. Long answers are better streamed: a stream is bounded by its pauses, not its length |
-| `timeouts.firstChunk` | A stream sent nothing for that long (default `2m`) | Raise `firstChunk` for reasoning models that think before they answer |
-| `timeouts.streamIdle` | A stream stopped in the middle (default `1m`). The client sees this as the final `error` event | Usually the provider or a proxy in between. Raise `streamIdle` only if the model really pauses that long |
-| `timeouts.request` | The request ran out of time across all its attempts (default `5m`) | Shorten the per-attempt limits so a slow provider leaves time for the next one, or raise `request` |
+| `timeouts.response` | A non-streamed call took longer than the limit (default `5m`) | For a model that is slow and not stuck, raise `response` on the route or the provider. Long answers are better streamed: a stream is bounded by its pauses, not its length |
+| `timeouts.firstChunk` | A stream sent nothing for that long (default `5m`) | Raise `firstChunk` for reasoning models that think before they answer |
+| `timeouts.streamIdle` | A stream stopped in the middle (default `2m`). The client sees this as the final `error` event | Usually the provider or a proxy in between. Raise `streamIdle` only if the model really pauses that long |
+| `timeouts.request` | The request ran out of time across all its attempts (default `10m`) | Shorten the per-attempt limits so a slow provider leaves time for the next one, or raise `request` |
 
-A timed-out attempt is retried once on the same provider before the next is tried, so a silent provider costs twice its limit. For routes that serve interactive traffic, set limits that match the model: seconds, not minutes. All of this is in the [routing guide](routing.md#timeouts).
+A provider that times out is not tried a second time for that request: the next one in the chain is tried at once, so a silent provider costs one limit. With the defaults that is five minutes. For routes that serve interactive traffic, set limits that match the model, seconds and not minutes ([Fast failover](routing.md#fast-failover)). A client that reads a stream slowly does not cause a timeout: the limits count only the time the gateway spent waiting for the provider. All of this is in the [routing guide](routing.md#timeouts).
 
 A connection that could not be opened within `connect` (default `5s`) is `502 provider_unreachable`, not a timeout.
 

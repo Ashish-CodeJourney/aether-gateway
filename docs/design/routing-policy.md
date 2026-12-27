@@ -159,7 +159,8 @@ Streaming requests (`"stream": true`) walk the chain the same way, with
 the same breakers, bulkheads, retries and timeout budget, but only up to
 the stream's first chunk. A retryable failure before then (408, 429,
 any 5xx, a timeout, an unreachable provider, a lost connection or an
-unusable response) moves on to the next member; a terminal one (any
+unusable response) moves on to the next member, after one more try on
+the same member unless the failure was a timeout; a terminal one (any
 other 4xx) is returned immediately. Once a chunk has been sent to the
 client the stream is committed to that provider: a later failure ends
 the stream with an `error` event rather than switching providers, which

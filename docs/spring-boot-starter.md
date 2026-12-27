@@ -85,10 +85,11 @@ aether:
     location: classpath:routing.yaml   # default; any Spring resource location, e.g. file:/etc/aether/routing.yaml
     timeouts:                          # limits on calls to providers; these are the defaults
       connect: 5s
-      response: 2m                     # a call that is not streamed
-      first-chunk: 2m                  # a stream's first chunk
-      stream-idle: 1m                  # silence between two chunks
-      request: 5m                      # one request across retries and failovers
+      response: 5m                     # a call that is not streamed
+      first-chunk: 5m                  # a stream's first chunk
+      stream-idle: 2m                  # silence between two chunks
+      request: 10m                     # one request across retries and failovers
+      batch-transfer: 30m              # a call of a batch, in place of response
   cost-model:
     location: classpath:cost-model.yaml   # optional; no CostModelPort bean without it
   cache:

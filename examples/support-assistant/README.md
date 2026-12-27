@@ -89,7 +89,7 @@ WARN  AttemptLog       : Attempt 2 on primary/unreachable-model failed_over: pro
 INFO  SupportAssistant : Answered by fallback/echo in 1 model call(s), tools []: ...
 ```
 
-The router tries a provider twice before moving on. After three failures the primary's circuit opens and it is skipped without a call (`circuit_open`) for five seconds.
+The router tries a failing provider twice before moving on (once, if it timed out). After three failures the primary's circuit opens and it is skipped without a call (`circuit_open`) for five seconds.
 
 ## Real providers
 
@@ -148,7 +148,7 @@ Three things in them are worth copying:
 - **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The starter's circuit breakers live as long as the context, so `SupportApiTest` starts a fresh one for every test (`@DirtiesContext`).
 - **An `AetherTestGateway` bean**: declared in a `@TestConfiguration`, it replaces the starter's three use cases with no `@Primary`, because each of the starter's beans backs off for an application bean of its type. Use it when the routes can be built in the test; use `MockProviders` when the test should run on the application's own routing file.
 
-The timeout test scripts a four second timeout. The primary is tried twice, so the virtual clock moves on eight seconds before the fallback answers, and the test itself takes milliseconds. The gateway's own [limits](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts) (two minutes for one attempt, five for the whole request) are far from being reached.
+The timeout test scripts a four second timeout. A provider that times out is not tried again, so the virtual clock moves on four seconds before the fallback answers, and the test itself takes milliseconds. The gateway's own [limits](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts) (five minutes for one attempt, ten for the whole request) are far from being reached.
 
 ## Rough edges
 
@@ -166,7 +166,7 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
 | [#205](https://github.com/Ashish-CodeJourney/aether-gateway/issues/205) Internal ids in messages and Javadoc | none |
 
-The gateway bounds every provider call itself ([timeouts](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts): two minutes for an answer or a stream's first piece, one minute of silence in a stream, five minutes for a request, all configurable). `support.assistant.stream-timeout` is the application's own limit on a whole streamed reply, which the gateway does not have.
+The gateway bounds every provider call itself ([timeouts](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts): five minutes for an answer or a stream's first piece, two minutes of silence in a stream, ten minutes for a request, all configurable). `support.assistant.stream-timeout` is the application's own limit on a whole streamed reply, which the gateway does not have.
 
 ## What it is not
 
