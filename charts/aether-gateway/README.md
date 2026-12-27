@@ -215,8 +215,8 @@ vLLM and other OpenAI-compatible servers work the same way with `type: openai-co
 | `redis.existingSecret` | `""` | Secret with the Redis password |
 | `redis.passwordKey` | `SPRING_DATA_REDIS_PASSWORD` | Key of the password in the Secret |
 | `redis.password` | `""` | Inline password, rendered into a release-owned Secret. Prefer `existingSecret` |
-| `modelCache.existingClaim` | `""` | PersistentVolumeClaim for the embedding model cache. ReadWriteMany lets replicas on different nodes share it |
-| `modelCache.emptyDir` | `{}` | Used when no claim is set. Every new pod, including each pod of a rolling update, downloads the model and its native library (about 530MB) before it is ready |
+| `modelCache.existingClaim` | `""` | PersistentVolumeClaim mounted at `/onnx-cache`. Needed only where the gateway downloads the embedding model itself (an image up to 1.6.0, or `AETHER_CACHE_EMBEDDING_MODEL_DIR` set to empty): it keeps the download across rescheduling. Images after 1.6.0 carry the model and download nothing |
+| `modelCache.emptyDir` | `{}` | Used when no claim is set |
 
 ### Keys
 
@@ -308,7 +308,7 @@ networkPolicy:
 | `podDisruptionBudget.maxUnavailable` | `1` | Pods that may be down during a voluntary disruption |
 | `terminationGracePeriodSeconds` | `50` | Must cover `preStopSleepSeconds` + the gateway's 30s shutdown phase |
 | `preStopSleepSeconds` | `10` | Wait before SIGTERM, so the Service stops routing to the pod first |
-| `startupProbe`, `readinessProbe`, `livenessProbe` | see `values.yaml` | Probes on `/actuator/health/readiness` and `/actuator/health/liveness`. The startup probe allows 5 minutes, for the model download on a cold start |
+| `startupProbe`, `readinessProbe`, `livenessProbe` | see `values.yaml` | Probes on `/actuator/health/readiness` and `/actuator/health/liveness`. The startup probe allows 5 minutes: images after 1.6.0 start in seconds, images up to 1.6.0 download the embedding model first |
 | `topologySpreadConstraints`, `affinity`, `nodeSelector`, `tolerations`, `priorityClassName` | empty | Scheduling |
 
 ### Observability
