@@ -189,10 +189,24 @@ The [support assistant sample](../examples/support-assistant/README.md) is a com
 
 A smaller one, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
 
+## Spring AI
+
+An application written against Spring AI does not have to call these beans directly. Add the optional `aether-spring-ai` module next to the starter and it registers a Spring AI `ChatModel` and `EmbeddingModel` on top of them, so `ChatClient`, tool calling, structured output and streaming go through the router, with a route alias as the model name:
+
+```kotlin
+implementation("io.github.ashish-codejourney:aether-spring-ai:<version>")
+```
+
+```java
+String answer = chatClientBuilder.build().prompt().user(question).call().content();
+```
+
+See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with the release after 1.6.0.
+
 ## What this first version does not do
 
 - **Cache and cost are not applied automatically.** The cache, quota, request log and cost model are available as beans, but the use cases do not consult them on their own: in the gateway that composition happens in the HTTP layer, which the starter leaves out. Call `CachePort` and `CostModelPort` around your own calls for now; a composed use case is a follow-up.
 - **No Redis or Postgres adapters.** The starter keeps JDBC, Redis, Postgres and the ONNX embedding model off your classpath and wires in-memory adapters only. Shared breaker hints, durable quotas and the semantic cache are a follow-up, to be auto-configured with `@ConditionalOnClass` / `@ConditionalOnBean` when the application already has those connections.
-- **No Spring AI `ChatModel`.** [ADR-007](/docs/adr/spring-ai-scope-embeddings-only/) limits Spring AI to in-process embeddings because its chat abstraction normalises requests and drops fields the gateway must pass through. Wrapping the gateway in a `ChatModel` would reintroduce that loss, so the starter does not provide one; an ArchUnit test keeps Spring AI out of the starter.
+- **No Spring AI in the starter itself.** The starter does not bring Spring AI and an ArchUnit test keeps it out; a `ChatModel` and an `EmbeddingModel` on these beans come from the optional [`aether-spring-ai`](#spring-ai) module.
 - **No placeholders in `routing.yaml`.** The file is read as written: `${...}` is not resolved against the Spring environment, so a base URL, a model or the order of a chain cannot come from a property or an environment variable ([#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197)). Use one file per environment and select it with `aether.routing.location`.
 - **No hot reload endpoint.** `RoutingPolicyRepository.reload()` can be called from your own code; there is no admin API.
