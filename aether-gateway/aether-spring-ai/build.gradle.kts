@@ -21,6 +21,7 @@ dependencies {
     testImplementation("org.springframework.ai:spring-ai-autoconfigure-model-tool")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("io.projectreactor:reactor-test")
+    testImplementation("io.micrometer:micrometer-observation-test")
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
     testImplementation(libs.archunit.junit5)
