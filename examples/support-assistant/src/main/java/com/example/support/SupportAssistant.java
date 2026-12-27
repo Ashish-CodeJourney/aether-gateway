@@ -11,6 +11,7 @@ import com.aether.gateway.core.port.CostModelPort;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -56,6 +57,15 @@ public class SupportAssistant {
         return converse(openingMessages(question), List.of(), this::complete);
     }
 
+    /**
+     * The same conversation, streamed: {@code onText} receives each piece of
+     * the answer as it arrives, on the calling thread, and the summary is
+     * returned once the answer is complete.
+     */
+    public SupportAnswer stream(String question, Consumer<String> onText) {
+        return converse(openingMessages(question), List.of(), messages -> streamed(messages, onText));
+    }
+
     /** The tool loop: run the tools the model asks for and ask again, until it answers in text. */
     private SupportAnswer converse(List<ChatMessage> messages, List<Turn> earlierTurns, Function<List<ChatMessage>, Turn> ask) {
         Turn turn = ask.apply(messages);
@@ -76,6 +86,11 @@ public class SupportAssistant {
             case ProviderResponse.ProviderError error -> throw new AssistantUnavailableException(error.errorCode(), error.message());
             case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("A call that was not streamed returned a stream chunk");
         };
+    }
+
+    private Turn streamed(List<ChatMessage> messages, Consumer<String> onText) {
+        AttemptLog attempts = new AttemptLog();
+        return StreamedReply.read(chatStream.stream(request(messages, true), attempts), attempts, properties.streamTimeout(), onText);
     }
 
     private ChatCompletionRequest request(List<ChatMessage> messages, boolean stream) {
