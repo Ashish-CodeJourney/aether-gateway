@@ -115,7 +115,7 @@ SUPPORT_ROUTE=ollama-first ./gradlew bootRun --args='--spring.profiles.active=pr
 
 Things to know:
 
-- **A provider with no key still loads.** If the router reaches it, the provider answers 401, and a 4xx ends the chain: the next provider is not tried. Pick a route whose providers you have keys for, or delete the others from the chain.
+- **A provider with no key still loads, and is passed over.** The startup log has one `WARN` per provider whose key variable is unset, naming the variable. When the router reaches that provider it does not call it and tries the next one in the chain, so `anthropic-first` without `ANTHROPIC_API_KEY` is served by Ollama. To refuse to start instead, set `aether.routing.fail-on-missing-credentials=true`. A key that is set but wrong is different: the provider answers 401, and a 4xx ends the chain.
 - **The local Ollama address has to be allowed.** Aether refuses a provider on a loopback or private address unless its host is listed; `application-providers.yml` lists `localhost` in `aether.security.allowed-provider-hosts`. See [self-hosted models](../../docs/guides/providers.md#self-hosted-models-ollama-vllm-and-others).
 - **The routing file takes no `${...}` placeholders.** To use another OpenAI-compatible endpoint (vLLM, LiteLLM, a hosted one), other models or a remote Ollama, edit `routing-providers.yaml`, or point `aether.routing.location` at your own file (`file:/etc/support/routing.yaml`).
 - **Every provider's host is resolved at startup**, so this profile needs DNS even for a route that begins at the local Ollama.
@@ -157,7 +157,7 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#195](https://github.com/Ashish-CodeJourney/aether-gateway/issues/195) An application's own `ChatCompletionUseCase` bean does not replace the starter's router | `MockProviders` replaces the providers instead of the router |
 | [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` failed with a `NullPointerException` at startup | fixed in the release after 1.6.0: `anthropic` and `openai` default to their vendor's endpoint, and a type that needs a `baseUrl` says so by name. The providers in `routing-providers.yaml` keep theirs |
 | [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` takes no `${...}` placeholders | one routing file per profile, one route per starting provider |
-| [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable is silent at startup and ends the chain with a 401 | documented above |
+| [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable was silent at startup and ended the chain with a 401 | fixed in the release after 1.6.0: a warning at startup, and the provider is passed over (see above) |
 | [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that does not resolve stops the application from starting | `ProvidersProfileTest` skips itself without DNS |
 | [#200](https://github.com/Ashish-CodeJourney/aether-gateway/issues/200) The cost of a call needs the upstream model, an undocumented observer and a hand-written price list | `AttemptLog`, `Turn`, `cost-model.yaml` |
 | [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | tests written around the ten second budget; `@DirtiesContext` |
