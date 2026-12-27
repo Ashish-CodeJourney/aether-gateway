@@ -145,6 +145,8 @@ The gateway reads credentials at startup. After changing an existing Secret, res
 - `costModel.config` unset: [`files/cost-model.yaml`](files/cost-model.yaml), a copy of [`aether-gateway/cost-model.yaml`](../../aether-gateway/cost-model.yaml). A test fails the build when the two differ.
 - `policies.config` unset: no policy rules.
 
+`routing.config` may use [`${NAME}` placeholders](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#placeholders-in-routingyaml), which the gateway resolves from its environment: set the variables with `extraEnv`. Helm leaves `${...}` alone. A placeholder cannot expand a credential; provider keys go in `secrets`.
+
 `helm upgrade` with a changed policy rolls the pods, because the pod template carries a checksum of the ConfigMap. The gateway can also reload without a restart: set `rollOnConfigChange: false`, upgrade, wait for the kubelet to refresh the mounted files (a minute or two), then call `POST /admin/routes/reload` (and `/admin/cost-model/reload`, `/admin/policies/reload`) on each pod. An invalid file is refused and the previous one stays in force.
 
 To manage the ConfigMap yourself, set `existingConfigMap` to its name. It needs the keys `routing.yaml` and `cost-model.yaml`, and may have `policies.yaml`.

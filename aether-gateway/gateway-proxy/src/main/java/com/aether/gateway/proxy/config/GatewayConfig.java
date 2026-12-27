@@ -176,7 +176,7 @@ public class GatewayConfig {
     private int anthropicAutoCacheSystemMinChars;
 
     /**
-     * Issue #193 (ADR-038): how long a call to a provider may take, for
+     * How long a call to a provider may take, for
      * every provider and route that does not set its own in routing.yaml.
      * A value that cannot be a limit stops the gateway from starting.
      */
@@ -204,6 +204,9 @@ public class GatewayConfig {
     public RoutingPolicyRepository routingPolicyRepository(
             @Value("${aether.routing.config-path}") String routingConfigPath,
             @Value("${aether.security.allowed-provider-hosts:}") String allowedProviderHosts,
+            @Value("${aether.routing.fail-on-missing-credentials:false}") boolean failOnMissingCredentials,
+            @Value("${aether.security.allowed-routing-placeholders:}") java.util.List<String> allowedRoutingPlaceholders,
+            Environment routingEnvironment,
             com.aether.gateway.core.domain.credentials.ProviderCredentialVault providerCredentialVault,
             com.aether.gateway.core.domain.credentials.ProviderKeyMappings providerKeyMappings,
             ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
@@ -213,11 +216,17 @@ public class GatewayConfig {
                 providerAdapterFactories.orderedStream().toList(),
                 new BuiltInProviderAdapters(new BuiltInProviderAdapters.Settings(anthropicDefaultMaxTokens, anthropicAutoCacheSystemMinChars)),
                 providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext).withTimeouts(upstreamTimeouts),
-                providerCredentialVault::reveal)
-                .passingBlankApiKeysThrough();
+                providerCredentialVault::reveal);
+        org.slf4j.Logger routingLog = org.slf4j.LoggerFactory.getLogger(RoutingPolicyRepository.class);
         return new RoutingPolicyRepository(Path.of(routingConfigPath),
                 providerConfig -> bringYourOwnKey(providerConfig, adapters, providerCredentialVault, providerKeyMappings),
-                com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts));
+                com.aether.gateway.router.routing.RoutingLoadOptions.defaults()
+                        .allowing(com.aether.gateway.router.routing.AllowedProviderHosts.parse(allowedProviderHosts))
+                        .checkingCredentialsWith(adapters::missingCredentials)
+                        .failingOnMissingCredentials(failOnMissingCredentials)
+                        .resolvingPlaceholdersWith(name -> java.util.Optional.ofNullable(routingEnvironment.getProperty(name)))
+                        .allowingOnlyPlaceholders(allowedRoutingPlaceholders)
+                        .reportingWarningsTo(routingLog::warn));
     }
 
     // Issue #115: an API key mapped to a stored credential for this

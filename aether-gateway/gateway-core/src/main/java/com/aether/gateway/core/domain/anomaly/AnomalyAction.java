@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.anomaly;
 import java.util.Arrays;
 import java.util.Locale;
 
-/** Issue #116: what happens when a key's spend spikes; {@code alert} only notifies, {@code block} also pauses the key. */
+/** What happens when a key's spend spikes; {@code alert} only notifies, {@code block} also pauses the key. */
 public enum AnomalyAction {
     ALERT,
     BLOCK;

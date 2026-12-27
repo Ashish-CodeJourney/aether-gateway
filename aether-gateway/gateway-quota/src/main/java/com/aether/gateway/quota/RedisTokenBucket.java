@@ -5,7 +5,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Duration;
 import java.util.List;
 
-/** F5.1: RPS token bucket, backed by lua/token_bucket.lua. */
+/** RPS token bucket, backed by lua/token_bucket.lua. */
 public class RedisTokenBucket {
 
     private static final Duration KEY_TTL = Duration.ofMinutes(2);

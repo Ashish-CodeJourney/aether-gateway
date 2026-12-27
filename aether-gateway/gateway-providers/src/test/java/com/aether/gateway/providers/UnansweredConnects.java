@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * An address where a connection attempt is never answered (issue #193),
+ * An address where a connection attempt is never answered,
  * which is what a firewall that drops packets looks like from the
  * gateway. It is a listening socket that never accepts, with its queue
  * of pending connections filled: the kernel then ignores further

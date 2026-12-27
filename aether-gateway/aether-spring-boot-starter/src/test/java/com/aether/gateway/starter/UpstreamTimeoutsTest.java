@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Issue #193: the starter bounds every upstream call. The limits come
+ * The starter bounds every upstream call. The limits come
  * from {@code aether.routing.timeouts.*} and from the {@code timeouts:}
  * blocks of routing.yaml, reach every provider adapter factory through
  * its context, and are enforced by the router whatever the adapter does.

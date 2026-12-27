@@ -54,27 +54,29 @@ class ProviderAdapterResolverTest {
         return new ProviderAdapterResolver(List.of(custom), BUILT_IN, context(environment), NO_STORED_CREDENTIALS);
     }
 
+    private static final Map<String, String> KEY_SET = Map.of("MY_KEY", "sk-env");
+
     private static ProviderConfig provider(String type) {
         return new ProviderConfig("p", "https://8.8.8.8", type, "MY_KEY");
     }
 
     @Test
     void theBuiltInFactoryBuildsATypeNoCustomFactoryTakes() {
-        ProviderAdapter adapter = resolver(Map.of(), accepting("custom", "fake-test")).apply(provider("openai"));
+        ProviderAdapter adapter = resolver(KEY_SET, accepting("custom", "fake-test")).apply(provider("openai"));
 
-        assertThat(adapter).isEqualTo(new Built("built-in", "p", "openai", "https://8.8.8.8", null));
+        assertThat(adapter).isEqualTo(new Built("built-in", "p", "openai", "https://8.8.8.8", "sk-env"));
     }
 
     @Test
     void aCustomFactoryBuildsATypeTheBuiltInOneDoesNotKnow() {
-        ProviderAdapter adapter = resolver(Map.of(), accepting("custom", "fake-test")).apply(provider("fake-test"));
+        ProviderAdapter adapter = resolver(KEY_SET, accepting("custom", "fake-test")).apply(provider("fake-test"));
 
-        assertThat(adapter).isEqualTo(new Built("custom", "p", "fake-test", "https://8.8.8.8", null));
+        assertThat(adapter).isEqualTo(new Built("custom", "p", "fake-test", "https://8.8.8.8", "sk-env"));
     }
 
     @Test
     void customFactoriesAreAskedInOrderAndBeforeTheBuiltInOne() {
-        ProviderAdapterResolver resolver = resolver(Map.of(),
+        ProviderAdapterResolver resolver = resolver(KEY_SET,
                 accepting("first", "fake-test"), accepting("second", "fake-test", "openai"));
 
         assertThat(resolver.apply(provider("fake-test"))).extracting("factory").isEqualTo("first");
@@ -88,19 +90,9 @@ class ProviderAdapterResolverTest {
     }
 
     @Test
-    void aProviderWhoseKeyVariableIsUnsetBlankOrUnnamedHasNoApiKey() {
-        assertThat(resolver(Map.of()).apply(provider("openai"))).extracting("apiKey").isNull();
-        assertThat(resolver(Map.of("MY_KEY", "  ")).apply(provider("openai"))).extracting("apiKey").isNull();
+    void aProviderThatNamesNoKeyVariableIsBuiltWithNoApiKey() {
         assertThat(resolver(Map.of("MY_KEY", "sk-env")).apply(new ProviderConfig("p", "https://8.8.8.8", "openai", null)))
                 .extracting("apiKey").isNull();
-    }
-
-    @Test
-    void theGatewayStillHandsABlankKeyVariableToTheAdapterUnchanged() {
-        ProviderAdapterResolver asTheGatewayAlwaysHas = resolver(Map.of("MY_KEY", "  ")).passingBlankApiKeysThrough();
-
-        assertThat(asTheGatewayAlwaysHas.apply(provider("gemini"))).extracting("apiKey").isEqualTo("  ");
-        assertThat(resolver(Map.of()).passingBlankApiKeysThrough().apply(provider("gemini"))).extracting("apiKey").isNull();
     }
 
     @Test
@@ -163,7 +155,7 @@ class ProviderAdapterResolverTest {
             return Optional.empty();
         };
 
-        resolver(Map.of("REGION_HINT", "eu"), recording).apply(provider("openai"));
+        resolver(Map.of("REGION_HINT", "eu", "MY_KEY", "sk-env"), recording).apply(provider("openai"));
 
         assertThat(seen).singleElement().satisfies(context -> {
             assertThat(context.environmentVariable("REGION_HINT")).contains("eu");

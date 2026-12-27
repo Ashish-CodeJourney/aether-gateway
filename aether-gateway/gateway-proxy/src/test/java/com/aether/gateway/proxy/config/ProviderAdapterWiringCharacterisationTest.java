@@ -3,8 +3,8 @@ package com.aether.gateway.proxy.config;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
-import com.aether.gateway.core.domain.credentials.CredentialStorageDisabledException;
 import com.aether.gateway.core.domain.ResponseFormat;
+import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.providers.azure.AzureOpenAiAdapter;
@@ -21,7 +21,10 @@ import com.aether.gateway.providers.vertex.VertexPublisher;
 import com.aether.gateway.providers.vertex.VertexSettings;
 import com.aether.gateway.proxy.AetherGatewayApplication;
 import com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter;
+import com.aether.gateway.router.credentials.CredentialsMissingProviderAdapter;
 import com.aether.gateway.router.credentials.StoredCredentialProviderAdapter;
+import com.aether.gateway.router.routing.AddressCheckedProviderAdapter;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,14 +32,16 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Issue #170: pins which adapter the gateway builds for every provider
@@ -47,9 +52,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * nothing here opens a connection. The one deliberate change since: an
  * unrecognised type used to be built as the mock adapter and now stops
  * the gateway from loading the file (see {@link UnknownProviderTypeTest}).
+ * Since issue #198 a provider whose credential variables are unset is
+ * replaced by one that never calls upstream, so every variable the file
+ * names is set here; {@link ProviderAdapterWiringWithoutCredentialsCharacterisationTest}
+ * pins the same file with none set.
  */
 @SpringBootTest(
-        classes = AetherGatewayApplication.class,
+        classes = {AetherGatewayApplication.class, ProviderAdapterWiringCharacterisationTest.EveryVariableSet.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "aether.routing.config-path=src/test/resources/every-provider-type-routing.yaml",
@@ -59,6 +68,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         })
 @ActiveProfiles("lite")
 class ProviderAdapterWiringCharacterisationTest {
+
+    /** Every variable a provider in the routing file names, itself or by its type's default. */
+    static final Map<String, String> EVERY_VARIABLE = Map.ofEntries(
+            Map.entry("AZURE_OPENAI_API_KEY", "k"), Map.entry("AWS_ACCESS_KEY_ID", "AKID"), Map.entry("AWS_SECRET_ACCESS_KEY", "s"),
+            Map.entry("OPENROUTER_API_KEY", "k"), Map.entry("MISTRAL_API_KEY", "k"), Map.entry("DEEPSEEK_API_KEY", "k"),
+            Map.entry("XAI_API_KEY", "k"), Map.entry("TOGETHER_API_KEY", "k"), Map.entry("GROQ_API_KEY", "k"),
+            Map.entry("COHERE_API_KEY", "k"));
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class EveryVariableSet {
+
+        @Bean
+        ProviderAdapterContext everyVariableSet() {
+            return ProviderAdapterResolver.systemContext().withEnvironment(EVERY_VARIABLE);
+        }
+    }
 
     private static final boolean BRINGS_OWN_KEY = true;
     private static final boolean GATEWAY_KEY_ONLY = false;
@@ -85,6 +110,7 @@ class ProviderAdapterWiringCharacterisationTest {
                 Arguments.of("bedrock-default-chain", BedrockAdapter.class, GATEWAY_KEY_ONLY),
                 Arguments.of("bedrock-converse", BedrockConverseAdapter.class, GATEWAY_KEY_ONLY),
                 Arguments.of("vertex-claude", VertexAdapter.class, GATEWAY_KEY_ONLY),
+                Arguments.of("vertex-static", CredentialsMissingProviderAdapter.class, GATEWAY_KEY_ONLY),
                 Arguments.of("vertex-gemini", VertexAdapter.class, GATEWAY_KEY_ONLY),
                 Arguments.of("openrouter", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
                 Arguments.of("mistral", OpenAiCompatibleAdapter.class, BRINGS_OWN_KEY),
@@ -103,8 +129,16 @@ class ProviderAdapterWiringCharacterisationTest {
         ProviderAdapter registered = routing.adapterFor(provider).orElseThrow();
 
         assertThat(registered.providerName()).isEqualTo(provider);
-        assertThat(registered instanceof BringYourOwnKeyProviderAdapter).isEqualTo(bringsOwnKey);
+        assertThat(unguarded(registered) instanceof BringYourOwnKeyProviderAdapter).isEqualTo(bringsOwnKey);
         assertThat(providerDefault(registered)).isExactlyInstanceOf(adapterType);
+    }
+
+    @ParameterizedTest
+    @MethodSource("adapterForEveryProvider")
+    void everyProviderWithAnAddressIsReachedOnlyThroughItsAddressCheck(String provider) {
+        boolean hasNoAddress = List.of("untyped", "mock", "echo").contains(provider);
+
+        assertThat(routing.adapterFor(provider).orElseThrow() instanceof AddressCheckedProviderAdapter).isEqualTo(!hasNoAddress);
     }
 
     @Test
@@ -131,17 +165,22 @@ class ProviderAdapterWiringCharacterisationTest {
         var structuredOutput = new ChatCompletionRequest("m1", List.of(new ChatMessage("user", "hello")), false, null, List.of(), null,
                 null, null, new ResponseFormat.JsonSchema("answer", "{\"type\":\"object\"}", true));
 
-        assertThat(routing.adapterFor("deepseek").orElseThrow().invoke(structuredOutput))
+        assertThat(unguarded(routing.adapterFor("deepseek").orElseThrow()).invoke(structuredOutput))
                 .isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> assertThat(error.httpStatus()).isEqualTo(400));
     }
 
     @Test
-    void aProviderNamingAStoredCredentialReadsItFromTheVaultOnEachCall() {
+    void aProviderNamingAStoredCredentialThatCannotBeReadIsPassedOverOnEachCall() {
         ProviderAdapter stored = routing.adapterFor("stored").orElseThrow();
 
-        assertThatThrownBy(() -> stored.invoke(chat()))
-                .isInstanceOf(CredentialStorageDisabledException.class)
-                .hasMessageContaining("AETHER_CREDENTIALS_MASTER_KEY");
+        assertThat(stored.invoke(chat())).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                error -> assertThat(error.errorCode()).isEqualTo("provider_credentials_missing"));
+        assertThat(routing.providerProblems())
+                .filteredOn(problem -> problem.provider().equals("stored"))
+                .singleElement()
+                .satisfies(problem -> assertThat(problem.detail())
+                        .startsWith("stored credential 'team-key' (credentialsRef) cannot be read: ")
+                        .contains("AETHER_CREDENTIALS_MASTER_KEY"));
     }
 
     @Test
@@ -158,9 +197,15 @@ class ProviderAdapterWiringCharacterisationTest {
     }
 
     private static ProviderAdapter providerDefault(ProviderAdapter registered) {
-        return registered instanceof BringYourOwnKeyProviderAdapter
-                ? (ProviderAdapter) ReflectionTestUtils.getField(registered, "providerDefault")
-                : registered;
+        ProviderAdapter unguarded = unguarded(registered);
+        return unguarded instanceof BringYourOwnKeyProviderAdapter
+                ? (ProviderAdapter) ReflectionTestUtils.getField(unguarded, "providerDefault")
+                : unguarded;
+    }
+
+    /** Issue #199: what the address check lets calls through to, so these tests do not depend on DNS. */
+    private static ProviderAdapter unguarded(ProviderAdapter registered) {
+        return registered instanceof AddressCheckedProviderAdapter checked ? checked.delegate() : registered;
     }
 
     private static ChatCompletionRequest chat() {

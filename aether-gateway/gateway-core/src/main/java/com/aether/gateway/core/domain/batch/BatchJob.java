@@ -5,13 +5,13 @@ import com.aether.gateway.core.domain.RequestAttribution;
 import java.time.Instant;
 
 /**
- * Issue #26: one batch, pinned to a single provider for its whole life.
+ * One batch, pinned to a single provider for its whole life.
  * {@code status} uses OpenAI's batch status names (validating,
  * in_progress, finalizing, completed, failed, expired, cancelling,
  * cancelled), whichever provider runs it. {@code outputFileId} is the
  * gateway's id of the results file, null until the batch has one.
  * {@code attribution} is the end customer and feature the batch was
- * created for (issue #109), carried onto its billed request log entry.
+ * created for, carried onto its billed request log entry.
  * {@code errorFileId} is the gateway's id of the provider's error file,
  * and {@code reservedTokens} the estimate reserved against the key's
  * budget at creation, settled against real usage once the batch ends.

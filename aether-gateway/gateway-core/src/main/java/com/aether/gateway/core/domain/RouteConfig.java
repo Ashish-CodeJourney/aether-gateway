@@ -12,13 +12,13 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * F2.3: a routing.yaml route entry, model alias to an ordered provider chain, plus F4.7's optional per-route cache config.
- * Issue #28: a tiered route has no chain of its own; {@code tiering} names the cheap and strong routes it chooses between.
- * Issue #113: {@code optimise} holds the route's opt-in cost optimisations, all off by default.
- * Issue #114: {@code canary} says whether a per-request marker guards the system prompt against leakage (off by default).
- * Issue #29: an A/B route has no chain of its own either; {@code abSplit} names the routes it splits traffic between.
- * Issue #29: {@code shadow} optionally mirrors a share of the route's traffic to a candidate route (off by default).
- * Issue #193: {@code timeouts} holds the limits the route sets for calls made through it; a limit it leaves out is inherited.
+ * A routing.yaml route entry, model alias to an ordered provider chain, plus optional per-route cache config.
+ * A tiered route has no chain of its own; {@code tiering} names the cheap and strong routes it chooses between.
+ * {@code optimise} holds the route's opt-in cost optimisations, all off by default.
+ * {@code canary} says whether a per-request marker guards the system prompt against leakage (off by default).
+ * An A/B route has no chain of its own either; {@code abSplit} names the routes it splits traffic between.
+ * {@code shadow} optionally mirrors a share of the route's traffic to a candidate route (off by default).
+ * {@code timeouts} holds the limits the route sets for calls made through it; a limit it leaves out is inherited.
  */
 public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering,
                           Optional<AbPolicy> abSplit, OptimisationSettings optimise, CanaryMode canary,
@@ -89,22 +89,22 @@ public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfi
         return new RouteConfig(alias, List.of(), RouteCacheConfig.DISABLED, Optional.empty(), Optional.of(policy));
     }
 
-    /** Issue #113: the same route with its opt-in {@code optimise:} block. */
+    /** The same route with its opt-in {@code optimise:} block. */
     public RouteConfig withOptimise(OptimisationSettings settings) {
         return new RouteConfig(alias, chain, cache, tiering, abSplit, settings, canary, shadow, timeouts);
     }
 
-    /** Issue #114: the same route with its {@code canary:} mode. */
+    /** The same route with its {@code canary:} mode. */
     public RouteConfig withCanary(CanaryMode mode) {
         return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, mode, shadow, timeouts);
     }
 
-    /** Issue #29: the same route mirroring a share of its traffic to a candidate route. */
+    /** The same route mirroring a share of its traffic to a candidate route. */
     public RouteConfig withShadow(Optional<ShadowPolicy> policy) {
         return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, canary, policy, timeouts);
     }
 
-    /** Issue #193: the same route with the limits of its {@code timeouts:} block. */
+    /** The same route with the limits of its {@code timeouts:} block. */
     public RouteConfig withTimeouts(TimeoutOverrides limits) {
         return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, canary, shadow, limits);
     }

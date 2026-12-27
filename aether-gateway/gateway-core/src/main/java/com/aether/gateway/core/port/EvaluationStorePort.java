@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.eval.EvaluationSuite;
 import java.util.List;
 import java.util.Optional;
 
-/** Issue #30: golden-case suites per prompt, and the stored results of every evaluation run. */
+/** Golden-case suites per prompt, and the stored results of every evaluation run. */
 public interface EvaluationStorePort {
 
     void saveSuite(EvaluationSuite suite);

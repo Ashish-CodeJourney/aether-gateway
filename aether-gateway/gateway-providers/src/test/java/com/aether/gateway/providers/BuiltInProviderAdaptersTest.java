@@ -147,7 +147,7 @@ class BuiltInProviderAdaptersTest {
     }
 
     /**
-     * Issue #193: the one built-in type whose factory-built adapter cannot
+     * The one built-in type whose factory-built adapter cannot
      * be pointed at a plain-HTTP stub, with the reason. Its adapter class
      * is held to the same limits in {@link UpstreamFailureContractTest}.
      */

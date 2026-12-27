@@ -16,7 +16,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * Issue #187: the one place a failed upstream call is turned into an
+ * The one place a failed upstream call is turned into an
  * {@link UpstreamFailure}, used by every adapter for chat, streaming and
  * embeddings. An adapter wraps its HTTP call and the reading of the
  * answer in one {@code try} and hands whatever was thrown to
@@ -109,7 +109,7 @@ public final class UpstreamFailures {
 
     /**
      * A connection that was never made is a provider that cannot be
-     * reached, not one that is slow to answer (issue #193). By name for
+     * reached, not one that is slow to answer. By name for
      * the same reason: the JDK's {@code HttpConnectTimeoutException} and
      * Netty's {@code ConnectTimeoutException} both match.
      */

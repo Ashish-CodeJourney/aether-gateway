@@ -14,7 +14,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Issue #193: the {@code timeouts:} block of a provider and of a chain route in routing.yaml. */
+/** The {@code timeouts:} block of a provider and of a chain route in routing.yaml. */
 class RoutingYamlTimeoutsTest {
 
     private final RoutingYamlParser parser = new RoutingYamlParser();

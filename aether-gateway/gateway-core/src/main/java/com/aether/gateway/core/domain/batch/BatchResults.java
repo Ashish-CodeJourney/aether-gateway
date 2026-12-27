@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.batch;
 import java.util.List;
 
 /**
- * Issue #26: a batch's results with the token usage summed across its
+ * A batch's results with the token usage summed across its
  * lines. A provider that speaks OpenAI's batch format returns its output
  * file as {@code jsonl}; any other provider returns one
  * {@link BatchOutcome} per line in {@code outcomes}, and the gateway

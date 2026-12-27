@@ -23,11 +23,14 @@ import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.routing.AllowedProviderHosts;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
+import com.aether.gateway.router.routing.RoutingLoadOptions;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -35,10 +38,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
 
 import java.time.Duration;
 import java.time.InstantSource;
+import java.util.Optional;
 
 @AutoConfiguration
 @EnableConfigurationProperties(AetherProperties.class)
@@ -98,14 +103,23 @@ public class AetherAutoConfiguration {
     public RoutingPolicyRepository aetherRoutingPolicyRepository(
             AetherProperties properties, ResourceLoader resourceLoader, ProviderCredentialVault vault,
             ObjectProvider<ProviderAdapterFactory> providerAdapterFactories,
-            ObjectProvider<ProviderAdapterContext> providerAdapterContext) {
+            ObjectProvider<ProviderAdapterContext> providerAdapterContext, Environment environment) {
+        ProviderAdapterResolver adapters = ProviderAdapters.resolver(properties.providers().anthropic(),
+                providerAdapterFactories.orderedStream().toList(),
+                providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext)
+                        .withTimeouts(properties.routing().timeouts().limits()),
+                vault::reveal);
+        Log log = LogFactory.getLog(RoutingPolicyRepository.class);
         return new RoutingPolicyRepository(
                 ResourcePaths.resolve(resourceLoader, properties.routing().location()),
-                ProviderAdapters.resolver(properties.providers().anthropic(), providerAdapterFactories.orderedStream().toList(),
-                        providerAdapterContext.getIfAvailable(ProviderAdapterResolver::systemContext)
-                                .withTimeouts(properties.routing().timeouts().limits()),
-                        vault::reveal),
-                AllowedProviderHosts.of(properties.security().allowedProviderHosts()));
+                adapters,
+                RoutingLoadOptions.defaults()
+                        .allowing(AllowedProviderHosts.of(properties.security().allowedProviderHosts()))
+                        .checkingCredentialsWith(adapters::missingCredentials)
+                        .failingOnMissingCredentials(properties.routing().failOnMissingCredentials())
+                        .resolvingPlaceholdersWith(name -> Optional.ofNullable(environment.getProperty(name)))
+                        .allowingOnlyPlaceholders(properties.security().allowedRoutingPlaceholders())
+                        .reportingWarningsTo(log::warn));
     }
 
     // Not a ChatCompletionUseCase, ChatStreamUseCase or EmbeddingUseCase

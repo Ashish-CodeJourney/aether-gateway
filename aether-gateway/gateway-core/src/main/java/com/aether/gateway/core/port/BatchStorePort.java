@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.batch.BatchJob;
 import java.util.List;
 import java.util.Optional;
 
-/** Issue #26: driven port for batch jobs and their files, so ownership and billing survive across requests. */
+/** Driven port for batch jobs and their files, so ownership and billing survive across requests. */
 public interface BatchStorePort {
 
     void saveFile(BatchFile file);

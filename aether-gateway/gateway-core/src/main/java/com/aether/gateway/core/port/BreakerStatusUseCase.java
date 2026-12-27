@@ -5,7 +5,7 @@ import com.aether.gateway.core.domain.ProviderBreakerStatus;
 import java.util.List;
 import java.util.Optional;
 
-/** F3.8: driving port behind GET /admin/providers/{name}/breaker. */
+/** Reports circuit breaker state per provider and model, as served by GET /admin/providers/{name}/breaker. */
 public interface BreakerStatusUseCase {
     List<ProviderBreakerStatus> allStatuses();
 

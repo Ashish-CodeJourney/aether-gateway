@@ -83,6 +83,7 @@ Put a `routing.yaml` on the classpath (the same format as the gateway's, see [Ro
 aether:
   routing:
     location: classpath:routing.yaml   # default; any Spring resource location, e.g. file:/etc/aether/routing.yaml
+    fail-on-missing-credentials: false # true: do not start when a provider's key variable is unset
     timeouts:                          # limits on calls to providers; these are the defaults
       connect: 5s
       response: 5m                     # a call that is not streamed
@@ -105,7 +106,9 @@ aether:
 
 A call that reaches one of the `timeouts` is cut, recorded as `504 provider_timeout` and failed over to the next provider; a provider or a route can set its own in `routing.yaml`. See [Timeouts](/docs/guides/routing/#timeouts). Up to 1.6.0 the starter had no such limits and a provider that never answered held the calling thread.
 
-A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others).
+A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others). A host that does not resolve at all does not: the application starts, logs a `WARN`, and does not call that provider until its host resolves and its addresses pass the same check, so a test or a restart needs no DNS. See [when a provider host does not resolve](/docs/guides/providers/#when-a-provider-host-does-not-resolve).
+
+A provider whose key variable is not set does not stop the application. At startup it logs one `WARN` per such provider, naming the provider and the variable (logger `com.aether.gateway.router.routing.RoutingPolicyRepository`), and at request time that provider is passed over: the next one in the chain is tried, and if there is none the call returns `401 provider_credentials_missing`. Set `aether.routing.fail-on-missing-credentials=true` to fail the context instead, which is the safer choice in production. `RoutingPolicyRepository.providerProblems()` lists the providers concerned at any time. See [missing credentials](/docs/guides/providers/#missing-credentials) for what is checked per provider type.
 
 Provider credentials are read from the environment variables named by each provider's `apiKeyEnvVar`, exactly as in the gateway.
 
@@ -251,6 +254,10 @@ record Assistant(ChatCompletionUseCase chat) {
 }
 ```
 
+A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
+
+The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
+
 The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back, reading a stream, and pricing a call.
 
 A smaller one, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
@@ -274,5 +281,5 @@ See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is map
 - **Cache and cost are not applied automatically.** The cache, quota, request log and cost model are available as beans, but the use cases do not consult them on their own: in the gateway that composition happens in the HTTP layer, which the starter leaves out. Call `CachePort` and `CostModelPort` around your own calls for now; a composed use case is a follow-up.
 - **No durable or shared stores.** The starter keeps JDBC drivers, Redis, Postgres and the ONNX embedding model [off your classpath](#what-it-adds-to-your-classpath) and wires in-memory adapters only. Shared breaker hints, durable quotas and the semantic cache are a follow-up, to be auto-configured with `@ConditionalOnClass` / `@ConditionalOnBean` when the application already has those connections.
 - **No Spring AI in the starter itself.** The starter does not bring Spring AI and an ArchUnit test keeps it out; a `ChatModel` and an `EmbeddingModel` on these beans come from the optional [`aether-spring-ai`](#spring-ai) module.
-- **No placeholders in `routing.yaml`.** The file is read as written: `${...}` is not resolved against the Spring environment, so a base URL, a model or the order of a chain cannot come from a property or an environment variable ([#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197)). Use one file per environment and select it with `aether.routing.location`.
+- **Placeholders in `routing.yaml`.** A text value may use `${NAME}` and `${NAME:default}`, resolved against the Spring environment, so a base URL, a model or a region can come from a property or an environment variable: `baseUrl: ${support.ollama-url:http://localhost:11434}`. A placeholder never expands a credential or one of the starter's own `aether.*` and `spring.*` properties, and `aether.security.allowed-routing-placeholders` can limit placeholders to the names you list. The rules are in the [routing guide](/docs/guides/routing/#placeholders-in-routingyaml). The order of a chain is not a text value: use one route per order, as the sample application does.
 - **No hot reload endpoint.** `RoutingPolicyRepository.reload()` can be called from your own code; there is no admin API.

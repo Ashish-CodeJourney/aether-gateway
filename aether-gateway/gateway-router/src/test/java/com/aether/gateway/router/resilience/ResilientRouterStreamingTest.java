@@ -269,7 +269,7 @@ class ResilientRouterStreamingTest {
             assertThat(failure.errorCode()).isEqualTo("no_healthy_provider");
             assertThat(failure.getMessage()).contains("mock-primary", "mock-fallback");
         });
-        assertThat(attributionOf(publisher)).isEqualTo(new StreamAttribution(null, 2, List.of("mock-primary", "mock-fallback")));
+        assertThat(attributionOf(publisher)).isEqualTo(new StreamAttribution(null, 2, List.of("mock-primary", "mock-fallback"), 4));
     }
 
     @Test
@@ -294,7 +294,7 @@ class ResilientRouterStreamingTest {
         var publisher = router(primary, fallback).stream(streamingRequest());
         drain(publisher);
 
-        assertThat(attributionOf(publisher)).isEqualTo(new StreamAttribution("mock-fallback", 1, List.of("mock-primary", "mock-fallback")));
+        assertThat(attributionOf(publisher)).isEqualTo(new StreamAttribution("mock-fallback", 1, List.of("mock-primary", "mock-fallback"), 3));
     }
 
     @Test
@@ -310,7 +310,7 @@ class ResilientRouterStreamingTest {
                 .blockLast(Duration.ofSeconds(5));
 
         assertThat(seenAtFirstChunk).singleElement()
-                .isEqualTo(Optional.of(new StreamAttribution("mock-fallback", 1, List.of("mock-primary", "mock-fallback"))));
+                .isEqualTo(Optional.of(new StreamAttribution("mock-fallback", 1, List.of("mock-primary", "mock-fallback"), 3)));
     }
 
     @Test

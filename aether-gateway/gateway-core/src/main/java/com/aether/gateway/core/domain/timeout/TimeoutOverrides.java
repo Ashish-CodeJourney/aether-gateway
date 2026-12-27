@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Issue #193: the limits a provider or a route sets for itself in
+ * The limits a provider or a route sets for itself in
  * routing.yaml. A limit it does not name is inherited.
  */
 public record TimeoutOverrides(Map<UpstreamLimit, Duration> limits) {

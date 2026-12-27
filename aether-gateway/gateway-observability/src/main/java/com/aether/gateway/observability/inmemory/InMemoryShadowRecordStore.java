@@ -11,7 +11,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
 
-/** Issue #29: shadow records in a bounded ring buffer, for tests and gateways run without a database. */
+/** Shadow records in a bounded ring buffer, for tests and gateways run without a database. */
 public class InMemoryShadowRecordStore implements ShadowRecordPort {
 
     private final int capacity;

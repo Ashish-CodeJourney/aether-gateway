@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.CreatedApiKey;
 import java.util.List;
 import java.util.Optional;
 
-/** F8.1: full API key CRUD, deferred from Phase 06 (M3) which only needed {@link ApiKeyLookupPort}'s read slice. */
+/** Creates, lists, updates and deletes API keys. {@link ApiKeyLookupPort} is the lookup used to authenticate a request. */
 public interface ApiKeyAdminPort {
 
     CreatedApiKey create(String name, List<String> tags, Integer rpsLimit, Integer concurrencyLimit, Long monthlyTokenBudget,

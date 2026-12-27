@@ -38,7 +38,7 @@ import java.util.Optional;
 import java.util.concurrent.Flow;
 
 /**
- * Issue #59: Azure OpenAI. The request and response bodies are exactly the
+ * Azure OpenAI. The request and response bodies are exactly the
  * OpenAI chat-completions and embeddings shapes, so the translation is
  * {@link OpenAiWireMapping}'s, shared with every OpenAI-compatible
  * provider; only the URL (deployment or {@code /openai/v1/}), the
@@ -80,7 +80,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                 RestClient.builder(), RestClient.builder(), WebClient.builder());
     }
 
-    /** As above, with the HTTP clients to fetch tokens and to call Azure with, so the caller decides their timeouts (issue #193). */
+    /** As above, with the HTTP clients to fetch tokens and to call Azure with, so the caller decides their timeouts. */
     public static AzureOpenAiAdapter create(String providerName, String baseUrl, String apiVersion, java.util.Map<String, String> deployments,
                                             AzureAuthSettings auth, String apiKey, java.util.Map<String, String> env,
                                             java.util.function.Consumer<String> tokenUrlValidator,

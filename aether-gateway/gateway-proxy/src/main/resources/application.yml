@@ -107,8 +107,9 @@ aether:
     backoff: ${AETHER_BUDGET_ALERTS_BACKOFF:PT1S}
   routing:
     config-path: ${ROUTING_CONFIG_PATH:routing.yaml}
-    # Issue #193 (ADR-038): how long a call to a provider may take before
-    # it is given up as 504 provider_timeout and the request moves on to
+    fail-on-missing-credentials: ${AETHER_ROUTING_FAIL_ON_MISSING_CREDENTIALS:false}
+    # How long a call to a provider may take before it is given up
+    # as 504 provider_timeout and the request moves on to
     # the next provider. These are the limits for every provider and
     # route that does not set its own `timeouts:` in routing.yaml. They
     # are generous on purpose: a reasoning model can work for minutes
@@ -166,6 +167,11 @@ aether:
     # ranges. Empty rejects every private provider address (F9.3).
     # Link-local and cloud metadata addresses are refused regardless.
     allowed-provider-hosts: ${AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS:}
+    # Issue #197, ADR-039: when set, the only variables a ${NAME}
+    # placeholder in routing.yaml may use (comma-separated). Empty: any
+    # variable that is not a credential or one of the gateway's own
+    # settings.
+    allowed-routing-placeholders: ${AETHER_SECURITY_ALLOWED_ROUTING_PLACEHOLDERS:}
   admin:
     # F8.5: blank means every /admin/** request is rejected (fail
     # closed) - there is no implicit dev bypass.

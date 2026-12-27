@@ -36,7 +36,7 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Issue #193: what happens to the connection when the gateway gives up
+ * What happens to the connection when the gateway gives up
  * on a silent provider. A limit that only stopped waiting would leave the
  * socket open, and a provider that hangs would pile connections up; these
  * tests watch the provider's side of each connection.

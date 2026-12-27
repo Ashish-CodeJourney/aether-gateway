@@ -13,12 +13,8 @@ import java.util.Optional;
  * The routing policy a test gateway hands the real router: named adapters
  * and routes held in memory.
  *
- * <p>Seam for routing.yaml-driven wiring (issue #170): once the pluggable
- * {@code ProviderAdapterFactory} exists, a harness built from a
- * routing.yaml only has to produce these two maps, by parsing the file
- * with the router's own parser and resolving each provider through a
- * factory that returns the test's {@link MockLlm} for it. Nothing else in
- * the gateway needs to change.
+ * <p>These two maps are all the router needs from a routing policy. The
+ * harness builds them in code and does not read a routing.yaml.
  */
 final class HarnessRouting implements RoutingSource {
 

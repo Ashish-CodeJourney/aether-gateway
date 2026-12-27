@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Issue #193: what the gateway does with its timeout settings when it
+ * What the gateway does with its timeout settings when it
  * starts. Left alone they are the documented defaults; a value that
  * cannot be a limit, in a property or in routing.yaml, stops the gateway
  * from starting and says which setting is wrong.

@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import java.util.List;
 
 /**
- * Issue #193: the limits routing.yaml gives one provider. {@code own} is
+ * The limits routing.yaml gives one provider. {@code own} is
  * the provider's {@code timeouts:} block. {@code longestOfItsRoutes} is,
  * for each limit, the longest value any route through the provider sets.
  *

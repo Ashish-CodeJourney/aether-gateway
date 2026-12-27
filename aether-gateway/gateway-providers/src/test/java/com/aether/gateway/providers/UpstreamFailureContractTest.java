@@ -59,7 +59,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * to the caller), or {@code raw} (an untyped exception escaped, which
  * the rule never allows).
  *
- * <p>Issue #193: the adapters' HTTP clients are the ones the gateway
+ * <p>The adapters' HTTP clients are the ones the gateway
  * builds for them ({@link UpstreamHttp}), so the rows where a provider
  * goes silent prove the limits the gateway really applies. Each of those
  * rows shortens only the limit it is about and leaves the others long.

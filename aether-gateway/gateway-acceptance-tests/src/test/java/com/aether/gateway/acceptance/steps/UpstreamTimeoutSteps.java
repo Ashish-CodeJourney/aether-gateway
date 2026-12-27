@@ -13,7 +13,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Issue #193: a provider that accepts a request and does not answer. The
+ * A provider that accepts a request and does not answer. The
  * routes these steps call are defined in {@link AcceptanceEnvironment}
  * with a one-second limit on the provider, and each uses an upstream
  * model name of its own so that the timeouts here do not open the

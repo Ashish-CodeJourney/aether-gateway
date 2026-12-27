@@ -5,7 +5,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListSet;
 
 /**
- * Issue #108: the per-request ledger behind a receipt's
+ * The per-request ledger behind a receipt's
  * {@code optimizations_applied}. One instance lives for exactly one request;
  * any step that changes what the request costs calls {@link #record(String)}
  * with a short snake_case name (built-ins: {@code cache}, {@code tier},

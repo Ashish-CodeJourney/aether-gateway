@@ -33,17 +33,17 @@ import com.aether.gateway.providers.vertex.VertexSettings;
 import java.util.Optional;
 
 /**
- * Issue #170 (ADR-034): the one place that maps a routing.yaml provider
+ * The one place that maps a routing.yaml provider
  * {@code type} to its adapter, shared by the gateway and the Spring Boot
  * starter. Every credential is read through the
  * {@link ProviderAdapterContext} - never from the process environment
  * directly - and is never logged or handed to anything that serialises
- * configuration back out (F9.2).
+ * configuration back out.
  *
- * <p>Issue #193: every HTTP client an adapter uses, including the ones
- * that fetch cloud credentials and tokens, comes from {@link UpstreamHttp}
- * with the limits the context carries, so no built-in adapter can wait
- * on a silent provider for ever.
+ * <p>Every HTTP client an adapter uses, including the ones that fetch
+ * cloud credentials and tokens, comes from {@link UpstreamHttp} with the
+ * limits the context carries, so no built-in adapter can wait on a
+ * silent provider for ever.
  */
 public final class BuiltInProviderAdapters implements ProviderAdapterFactory {
 

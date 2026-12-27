@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Issue #32: turns policies.yaml into a {@link PolicySet}, rejecting anything it does not understand. */
+/** Turns policies.yaml into a {@link PolicySet}, rejecting anything it does not understand. */
 public final class PolicyYamlParser {
 
     private static final Set<String> DOCUMENT_KEYS = Set.of("mode", "providerRegions", "rules");

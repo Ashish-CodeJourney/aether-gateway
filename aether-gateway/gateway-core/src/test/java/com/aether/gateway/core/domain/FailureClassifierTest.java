@@ -89,4 +89,21 @@ class FailureClassifierTest {
         assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderResponse.ProviderError("provider_error", "bad request", 400, false))).isFalse();
         assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderStreamException(404, "provider_error", "no such model", false))).isFalse();
     }
+
+    @Test
+    void missingCredentialsAreRecognisedByTheirCodeOnBothKindsOfFailure() {
+        ProviderResponse.ProviderError error = UpstreamFailure.credentialsMissing("no key").asProviderError();
+        ProviderStreamException streamFailure = UpstreamFailure.credentialsMissing("no key").asStreamException();
+
+        assertThat(FailureClassifier.isMissingCredentials(error)).isTrue();
+        assertThat(FailureClassifier.isMissingCredentials(streamFailure)).isTrue();
+    }
+
+    @Test
+    void anUpstream401IsNotMissingCredentials() {
+        var upstream401 = new ProviderResponse.ProviderError("provider_error", "401 Unauthorized", 401, false);
+
+        assertThat(FailureClassifier.isMissingCredentials(upstream401)).isFalse();
+        assertThat(FailureClassifier.isMissingCredentials(new ProviderStreamException(401, "provider_error", "401", false))).isFalse();
+    }
 }

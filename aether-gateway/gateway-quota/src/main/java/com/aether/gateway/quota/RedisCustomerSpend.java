@@ -11,7 +11,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
-/** Issue #109: per-customer monthly spend in Redis, reserved atomically by customer_budget_reserve.lua. */
+/** Per-customer monthly spend in Redis, reserved atomically by customer_budget_reserve.lua. */
 public class RedisCustomerSpend implements CustomerSpendPort {
 
     private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM").withZone(ZoneOffset.UTC);

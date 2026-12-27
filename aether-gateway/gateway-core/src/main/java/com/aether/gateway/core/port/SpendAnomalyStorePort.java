@@ -6,7 +6,7 @@ import com.aether.gateway.core.domain.anomaly.SpendAnomalyState;
 import java.time.Instant;
 import java.util.Optional;
 
-/** Issue #116: per-key spend anomaly settings and pause state; a key with nothing stored is not watched. */
+/** Per-key spend anomaly settings and pause state; a key with nothing stored is not watched. */
 public interface SpendAnomalyStorePort {
 
     Optional<SpendAnomalyState> find(String keyId);

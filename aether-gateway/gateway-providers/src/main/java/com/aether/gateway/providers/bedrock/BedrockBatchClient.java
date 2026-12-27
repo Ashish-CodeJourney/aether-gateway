@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Issue #26: Amazon Bedrock batch inference. Bedrock reads batch input
+ * Amazon Bedrock batch inference. Bedrock reads batch input
  * from S3 and writes results there, so the gateway writes each batch's
  * records ({@code recordId} and {@code modelInput}) to the configured
  * S3 location, starts a model invocation job on it, and reads the job's

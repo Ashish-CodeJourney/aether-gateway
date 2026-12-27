@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain;
 import java.util.Optional;
 
 /**
- * F4.5: bypass cache when temperature > 0.3, tools are in play, or X-Aether-No-Cache is set.
+ * Bypass cache when temperature > 0.3, tools are in play, or X-Aether-No-Cache is set.
  * "Tools in play" covers tool definitions and any assistant tool call or tool result in the
  * conversation: an agent loop's next step depends on tool results the cache knows nothing
  * about, so tool-calling traffic is never cached (see also the controller's store guard).

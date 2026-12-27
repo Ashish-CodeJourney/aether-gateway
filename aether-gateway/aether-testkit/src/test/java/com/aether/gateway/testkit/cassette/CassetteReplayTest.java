@@ -513,7 +513,7 @@ class CassetteReplayTest {
     }
 
     /**
-     * Issue #193: the gateway's limit on one attempt holds for a replayed
+     * The gateway's limit on one attempt holds for a replayed
      * call as well, on the clock its recorded time is spent on. Replayed
      * without timings the same call is instant, so no limit is reached.
      */

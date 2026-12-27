@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Issue #113: opt-in request rewrites that cut cost without changing meaning.
+ * Opt-in request rewrites that cut cost without changing meaning.
  * Steps run in a fixed order: output_cap, whitespace, dedupe_system,
  * compact_tool_schemas. With every step off the request is returned as the
  * same instance, so nothing downstream can tell the optimiser ran.

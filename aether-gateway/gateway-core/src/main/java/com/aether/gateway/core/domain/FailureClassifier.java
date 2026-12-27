@@ -1,9 +1,9 @@
 package com.aether.gateway.core.domain;
 
 /**
- * F3.5: the one rule for which upstream failures are worth retrying and
+ * The one rule for which upstream failures are worth retrying and
  * failing over, shared by chat, streaming and embeddings and by every
- * provider adapter (issue #187).
+ * provider adapter.
  *
  * <p>A request timeout (408), a rate limit (429) and any server error
  * (5xx, including 529 "overloaded" and the 52x statuses a CDN in front
@@ -53,5 +53,21 @@ public final class FailureClassifier {
     /** The streaming counterpart of {@link #failsOver(ProviderResponse.ProviderError)}: the same rule. */
     public static boolean failsOver(ProviderStreamException failure) {
         return failure.retryable() || isRetryable(failure.httpStatus());
+    }
+
+    /**
+     * The gateway has no credentials for this provider, so
+     * nothing was sent upstream. Unlike a 401 the provider itself
+     * answered, this says nothing about the request: the router moves
+     * on to the next chain member, without retrying and without
+     * counting the attempt for or against the provider's breaker.
+     */
+    public static boolean isMissingCredentials(ProviderResponse.ProviderError error) {
+        return UpstreamFailure.CREDENTIALS_MISSING.equals(error.errorCode());
+    }
+
+    /** The streaming counterpart of {@link #isMissingCredentials(ProviderResponse.ProviderError)}. */
+    public static boolean isMissingCredentials(ProviderStreamException failure) {
+        return UpstreamFailure.CREDENTIALS_MISSING.equals(failure.errorCode());
     }
 }

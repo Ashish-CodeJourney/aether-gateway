@@ -18,7 +18,7 @@ public interface SessionGuardPort {
     void releaseTurn(String keyId, SessionId sessionId);
 
     /**
-     * Issue #110: atomically merges the requested run limits into those already
+     * Atomically merges the requested run limits into those already
      * fixed for the session (each limit can only go down) and returns the result.
      */
     RunLimits fixRunLimits(String keyId, SessionId sessionId, RunLimits requested);

@@ -304,7 +304,7 @@ class UpstreamFailureRoutingTest {
         return failuresAnotherProviderMayNotHave().filter(failure -> !failure.equals(TIMED_OUT));
     }
 
-    /** Issue #193: a chain whose last provider did not answer in time ends as a timeout, not as "no healthy provider". */
+    /** A chain whose last provider did not answer in time ends as a timeout, not as "no healthy provider". */
     @org.junit.jupiter.api.Test
     void whenTheLastProviderTimedOutTheCallerGetsProviderTimeoutOnAllThreeCalls() {
         Chain chat = Chain.of(Provider.failing("primary", Reported.status(503)), Provider.failing("fallback", TIMED_OUT));

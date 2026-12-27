@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Issue #115: AES-256-GCM with a fresh random 96-bit nonce per write. The
+ * AES-256-GCM with a fresh random 96-bit nonce per write. The
  * credential name is the associated data, so a ciphertext copied onto
  * another row fails to open. New writes always use {@code current};
  * {@code retired} keys only decrypt, which is what lets a master-key

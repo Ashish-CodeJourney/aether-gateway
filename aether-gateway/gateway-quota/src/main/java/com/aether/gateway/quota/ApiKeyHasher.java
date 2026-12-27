@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
-/** F9.1: API keys are stored as salted hashes, never plaintext. SHA-256 over the raw key; infeasible to reverse for a high-entropy generated key. */
+/** API keys are stored as salted hashes, never plaintext. SHA-256 over the raw key; infeasible to reverse for a high-entropy generated key. */
 public final class ApiKeyHasher {
 
     private ApiKeyHasher() {

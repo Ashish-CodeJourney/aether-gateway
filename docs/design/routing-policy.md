@@ -228,8 +228,9 @@ routes:
 - **`bedrock`**: `region` is required and is also the SigV4 signing
   region. Credentials are read from the three named env vars; the session
   token is only sent when its variable is set. Without an access key and
-  secret, the adapter fails every call with a terminal `401
-  provider_credentials_missing` instead of reaching AWS. Bedrock's typed
+  secret the provider is reported at load and answers every call with
+  `401 provider_credentials_missing` instead of reaching AWS; the router
+  passes it over to the next chain member (issue #198). Bedrock's typed
   errors map onto the rule every provider follows: `ThrottlingException`
   (429), 5xx and mid-stream `throttlingException` (429) /
   `serviceUnavailableException` (503) / `modelTimeoutException` (408) are

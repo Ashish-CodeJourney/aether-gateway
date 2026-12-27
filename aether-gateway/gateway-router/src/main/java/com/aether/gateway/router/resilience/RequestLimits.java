@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Issue #193: the limits that hold for a request, shared by the chat,
+ * The limits that hold for a request, shared by the chat,
  * streaming and embeddings routers. A route's {@code timeouts:} win over
  * its provider's, and a provider's over the global ones.
  */
@@ -35,22 +35,23 @@ record RequestLimits(UpstreamTimeouts global, Duration requestBudget, RoutingSou
      * and {@code 502 no_healthy_provider} for every other way a chain
      * runs out.
      */
-    ProviderResponse.ProviderError chainExhausted(String model, List<String> attempted, int attemptCount, RouteConfig route,
-                                                  TimeoutBudget budget, Optional<ProviderResponse.ProviderError> lastCallTimedOut) {
+    ProviderResponse.ProviderError chainExhausted(String model, List<String> attempted, int attemptCount, int upstreamAttempts,
+                                                  RouteConfig route, TimeoutBudget budget,
+                                                  Optional<ProviderResponse.ProviderError> lastCallTimedOut) {
         if (lastCallTimedOut.isPresent()) {
             return new ProviderResponse.ProviderError(AttemptLimit.ERROR_CODE,
                     lastCallTimedOut.get().message() + "; no provider answered for model " + model + " (attempted: " + attempted + ")",
-                    504, false, attemptCount, attempted);
+                    504, false, attemptCount, attempted, upstreamAttempts);
         }
         if (budget.isExhausted()) {
             return new ProviderResponse.ProviderError(AttemptLimit.ERROR_CODE,
                     "The request for model " + model + " ran out of time: its " + AttemptLimit.text(requestBudgetOf(route))
                             + " were used up before a provider answered (timeouts.request) (attempted: " + attempted + ")",
-                    504, false, attemptCount, attempted);
+                    504, false, attemptCount, attempted, upstreamAttempts);
         }
         return new ProviderResponse.ProviderError("no_healthy_provider",
                 "All providers unavailable for model " + model + " (attempted: " + attempted + ")",
-                502, false, attemptCount, attempted);
+                502, false, attemptCount, attempted, upstreamAttempts);
     }
 
     static Optional<ProviderResponse.ProviderError> timeoutIn(ProviderResponse.ProviderError failure) {

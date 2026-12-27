@@ -8,14 +8,14 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Issue #170: everything outside routing.yaml that building a provider
+ * Everything outside routing.yaml that building a provider
  * adapter reaches for - environment variables, the home directory that
  * cloud credential files live under, the clock, the check a token
  * endpoint must pass - plus the API key already resolved for the
  * provider being built ({@code null} when it has none). A test passes
  * its own values to stay off the real environment.
  *
- * <p>Issue #193: {@code timeouts} are the limits resolved for the
+ * <p>{@code timeouts} are the limits resolved for the
  * provider being built - the global defaults with the provider's own
  * {@code timeouts:} applied. The built-in adapters configure their HTTP
  * clients from them; a custom factory should do the same with its own

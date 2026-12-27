@@ -2,7 +2,7 @@ package com.aether.gateway.core.port;
 
 import com.aether.gateway.core.domain.CustomerBudgets;
 
-/** Issue #109: each key's per-customer monthly dollar budgets; {@link CustomerBudgets#NONE} when nothing is stored. */
+/** Each key's per-customer monthly dollar budgets; {@link CustomerBudgets#NONE} when nothing is stored. */
 public interface CustomerBudgetStorePort {
 
     CustomerBudgetStorePort EMPTY = new CustomerBudgetStorePort() {

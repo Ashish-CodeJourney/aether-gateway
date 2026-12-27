@@ -14,7 +14,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 /**
- * The AWS default credential chain, hand-rolled per ADR-011: environment
+ * The AWS default credential chain, implemented without the AWS SDK: environment
  * keys, the shared credentials/config profile, web identity (IRSA), the
  * ECS/EKS container endpoint, then EC2 instance metadata (IMDSv2). The
  * first source that yields credentials wins; temporary credentials are
@@ -34,7 +34,7 @@ public final class AwsDefaultCredentialChain implements AwsCredentialsProvider {
         return standard(env, home, clock, RestClient.builder());
     }
 
-    /** The standard chain, fetching remote credentials with this HTTP client so the caller decides its timeouts (issue #193). */
+    /** The standard chain, fetching remote credentials with this HTTP client so the caller decides its timeouts. */
     public static AwsDefaultCredentialChain standard(Map<String, String> env, Path home, Clock clock, RestClient.Builder restBuilder) {
         return standard(env, home, AwsCredentialEndpoints.aws(), clock, restBuilder, Executors.newVirtualThreadPerTaskExecutor());
     }

@@ -150,7 +150,7 @@ Whether a provider honours an option is that provider's business: Aether's adapt
 | the provider's model name | `ChatResponseMetadata.getModel()` (calls only; a streamed response has none) |
 | response id | `ChatResponseMetadata.getId()` |
 | the provider that answered | `response.getMetadata().get(AetherMetadata.PROVIDER)` |
-| attempts made, and the providers tried in order | `AetherMetadata.ATTEMPTS`, `AetherMetadata.FAILOVER_CHAIN` |
+| calls made to providers for the request (retries and failovers included), and the providers tried in order | `AetherMetadata.ATTEMPTS`, `AetherMetadata.FAILOVER_CHAIN` |
 
 ## Tool calling
 

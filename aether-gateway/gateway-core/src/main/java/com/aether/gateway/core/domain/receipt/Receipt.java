@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Issue #108: what one request cost, what it would have cost without the
+ * What one request cost, what it would have cost without the
  * gateway, and why. Money is carried as decimal strings so the canonical
  * form never depends on floating-point formatting.
  *

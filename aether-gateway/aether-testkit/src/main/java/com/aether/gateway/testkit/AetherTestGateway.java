@@ -558,7 +558,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
          * starter ({@code aether.routing.timeouts.request}). An attempt
          * that takes longer than what is left of it, or than the
          * gateway's default limit on one attempt (2 minutes), is a
-         * {@code provider_timeout} (issue #193).
+         * {@code provider_timeout}.
          */
         public Builder timeoutBudget(Duration budget) {
             this.timeoutBudget = Durations.requireNotNegative(budget, "the timeout budget");

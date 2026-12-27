@@ -22,7 +22,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * Issue #26: Anthropic's Message Batches API ({@code /v1/messages/batches}).
+ * Anthropic's Message Batches API ({@code /v1/messages/batches}).
  * Anthropic has no batch file API, so the gateway keeps the input and each
  * line is sent as a Messages request in the batch's {@code requests}.
  * Statuses map to OpenAI's names: {@code in_progress} stays in_progress,

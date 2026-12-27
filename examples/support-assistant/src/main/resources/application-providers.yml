@@ -2,7 +2,9 @@ aether:
   routing:
     location: classpath:routing-providers.yaml
   security:
-    allowed-provider-hosts: localhost   # Ollama on this machine; a private address is refused unless listed
+    # Ollama on this machine; a private address is refused unless listed.
+    # A remote Ollama on a private network needs its host here too.
+    allowed-provider-hosts: ${SUPPORT_ALLOWED_PROVIDER_HOSTS:localhost}
 
 support:
   assistant:

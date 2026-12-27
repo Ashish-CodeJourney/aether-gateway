@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntFunction;
 
 /**
- * A provider that goes silent (issue #193). It accepts every connection,
+ * A provider that goes silent. It accepts every connection,
  * reads the request, writes a fixed opening of a response - nothing, the
  * headers, or the headers and a first chunk - and then says nothing more
  * and keeps the connection open. Closing it frees every socket at once,

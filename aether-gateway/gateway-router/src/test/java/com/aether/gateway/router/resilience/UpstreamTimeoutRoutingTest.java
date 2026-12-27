@@ -48,7 +48,7 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Issue #193: the routers bound every attempt in time, whatever the
+ * The routers bound every attempt in time, whatever the
  * adapter does. A provider that never answers is cut at its limit or at
  * what is left of the request's time, the upstream call is cancelled, the
  * failure counts against the provider's circuit breaker, its bulkhead
@@ -1135,5 +1135,33 @@ class UpstreamTimeoutRoutingTest {
                 served -> assertThat(served.servedByProvider()).isEqualTo(FALLBACK));
         assertThat(primary.calls).hasValue(1);
         assertThat(took).isLessThan(Duration.ofSeconds(10));
+    }
+
+    // ---- a call that was cut was still a call ----
+
+    @Test
+    void anAttemptCutAtItsLimitCountsAsAnUpstreamAttemptOnAllThreeCalls() {
+        UpstreamTimeouts cutSoon = limits(Map.of(UpstreamLimit.RESPONSE, SHORT, UpstreamLimit.FIRST_CHUNK, SHORT));
+
+        ProviderResponse chat = new Resilience().chat(Routing.of(Hanging.named(PRIMARY), new Healthy(FALLBACK)), cutSoon, 1)
+                .complete(chat(false));
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = new Resilience()
+                .chat(Routing.of(Hanging.named(PRIMARY), new Healthy(FALLBACK)), cutSoon, 1).stream(chat(true));
+        drain(stream);
+        EmbeddingOutcome embedded = new Resilience().embeddings(Routing.of(Hanging.named(PRIMARY), new Healthy(FALLBACK)), cutSoon, 1)
+                .embed(new EmbeddingRequest("alias", List.of("hello"), null));
+        ProviderResponse nobodyAnswered = new Resilience().chat(Routing.of(Hanging.named(PRIMARY)), cutSoon, 1).complete(chat(false));
+
+        assertThat(chat).isInstanceOfSatisfying(ProviderResponse.Completion.class, served -> {
+            assertThat(served.upstreamAttempts()).as("one call that was cut, one that answered").isEqualTo(2);
+            assertThat(served.attemptCount()).as("tries on the provider that answered").isEqualTo(1);
+        });
+        assertThat(((com.aether.gateway.core.domain.AttributedStream) stream).attribution().orElseThrow().upstreamAttempts()).isEqualTo(2);
+        assertThat(embedded).isInstanceOfSatisfying(EmbeddingOutcome.Success.class,
+                served -> assertThat(served.upstreamAttempts()).isEqualTo(2));
+        assertThat(nobodyAnswered).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
+            assertThat(error.errorCode()).isEqualTo("provider_timeout");
+            assertThat(error.upstreamAttempts()).isEqualTo(1);
+        });
     }
 }

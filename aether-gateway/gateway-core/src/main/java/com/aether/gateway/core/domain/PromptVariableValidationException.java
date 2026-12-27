@@ -2,7 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.util.Set;
 
-/** F7.6: a prompt render was rejected because the supplied variables don't exactly match the declared set. */
+/** A prompt render was rejected because the supplied variables don't exactly match the declared set. */
 public class PromptVariableValidationException extends RuntimeException {
 
     public PromptVariableValidationException(Set<String> missing, Set<String> unexpected) {

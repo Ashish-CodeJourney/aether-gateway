@@ -41,6 +41,18 @@ class AetherChatModelFailureTest {
     }
 
     @Test
+    void theAttemptsOfACallRetriedOnThePrimaryAndServedByTheFallbackAreEveryProviderCall() {
+        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.serviceUnavailable());
+        MockLlm fallback = MockLlm.named("fallback").alwaysReplies("Answered by the fallback");
+        AetherTestGateway gateway = AetherTestGateway.builder().providers(primary, fallback).maxRetriesPerProvider(1).build();
+
+        ChatResponse response = chatModelOn(gateway).call(new Prompt("hello"));
+
+        assertThatAether(gateway).attempted("primary", "primary", "fallback");
+        assertThat(response.getMetadata().<Integer>get(AetherMetadata.ATTEMPTS)).isEqualTo(3);
+    }
+
+    @Test
     void everyProviderDownIsATransientFailureNamingTheProvidersTried() {
         MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.serviceUnavailable());
         MockLlm fallback = MockLlm.named("fallback").alwaysFails(Failure.rateLimited());

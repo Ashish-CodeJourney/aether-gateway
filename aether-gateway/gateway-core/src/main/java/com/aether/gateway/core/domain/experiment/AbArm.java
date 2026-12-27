@@ -3,7 +3,7 @@ package com.aether.gateway.core.domain.experiment;
 import java.util.Optional;
 
 /**
- * Issue #29: one arm of an A/B route, a named chain route receiving a share of traffic proportional to its weight.
+ * One arm of an A/B route, a named chain route receiving a share of traffic proportional to its weight.
  * An arm may also name a prompt-registry version or alias: a request that sends {@code X-Aether-Prompt} then
  * renders that version of the same prompt, so two arms on one route compare prompt versions.
  */

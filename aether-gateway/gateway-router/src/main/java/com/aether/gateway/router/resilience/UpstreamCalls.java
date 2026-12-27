@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -84,15 +85,27 @@ final class UpstreamCalls {
 
     /** The caller stopped waiting, so the upstream call was cancelled. Nothing is held against the provider. */
     static final class Cancelled extends RuntimeException {
-        private Cancelled() {
+        private final boolean whileCallingTheProvider;
+
+        private Cancelled(boolean whileCallingTheProvider) {
             super("the caller stopped waiting for the provider", null, false, false);
+            this.whileCallingTheProvider = whileCallingTheProvider;
+        }
+
+        /** False when the caller had gone before the provider was called at all. */
+        boolean whileCallingTheProvider() {
+            return whileCallingTheProvider;
         }
     }
 
     /**
      * Calls the provider and returns its answer. {@code blamedOnProvider}
      * names the failure an answer stands for when it is one the breaker
-     * should count, since adapters return failures as values.
+     * should count, since adapters return failures as values. An answer
+     * that {@code neverCalledUpstream} accepts says nothing about the
+     * provider's health (it had no credentials to be called with): the
+     * breaker gets its permission back and records neither a success nor
+     * a failure.
      *
      * @throws io.github.resilience4j.bulkhead.BulkheadFullException when the provider has no free slot
      * @throws CallNotPermittedException when the provider's circuit is open
@@ -100,14 +113,14 @@ final class UpstreamCalls {
      * @throws Cancelled when the caller was interrupted, before the call or while waiting for it
      */
     <T> T call(Supplier<T> upstream, Bulkhead bulkhead, CircuitBreaker breaker, Duration limit,
-               Function<T, Optional<Throwable>> blamedOnProvider) {
+               Function<T, Optional<Throwable>> blamedOnProvider, Predicate<T> neverCalledUpstream) {
         if (Thread.currentThread().isInterrupted()) {
-            throw new Cancelled();
+            throw new Cancelled(false);
         }
         try {
             bulkhead.acquirePermission();
         } catch (AcquirePermissionCancelledException interruptedWhileWaitingForASlot) {
-            throw new Cancelled();
+            throw new Cancelled(false);
         }
         try {
             breaker.acquirePermission();
@@ -125,6 +138,10 @@ final class UpstreamCalls {
         } catch (RuntimeException failure) {
             breaker.onError(breaker.getCurrentTimestamp() - started, breaker.getTimestampUnit(), failure);
             throw failure;
+        }
+        if (neverCalledUpstream.test(answer)) {
+            breaker.releasePermission();
+            return answer;
         }
         long took = breaker.getCurrentTimestamp() - started;
         blamedOnProvider.apply(answer).ifPresentOrElse(
@@ -175,7 +192,7 @@ final class UpstreamCalls {
         } catch (InterruptedException callerGone) {
             call.interrupt();
             Thread.currentThread().interrupt();
-            throw new Cancelled();
+            throw new Cancelled(true);
         } catch (ExecutionException thrownByTheCall) {
             throw rethrown(thrownByTheCall.getCause());
         }
@@ -191,7 +208,7 @@ final class UpstreamCalls {
             Thread.sleep(wait);
         } catch (InterruptedException callerGone) {
             Thread.currentThread().interrupt();
-            throw new Cancelled();
+            throw new Cancelled(false);
         }
     }
 

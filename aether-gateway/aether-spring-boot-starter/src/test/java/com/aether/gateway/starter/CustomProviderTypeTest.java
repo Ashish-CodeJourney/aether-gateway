@@ -81,6 +81,9 @@ class CustomProviderTypeTest {
                     model: fake-1
             """;
 
+    private static final ProviderAdapterContext FAKE_KEY_SET =
+            ProviderAdapterResolver.systemContext().withEnvironment(Map.of("FAKE_TEST_KEY", "sk-fake"));
+
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(AetherAutoConfiguration.class));
 
@@ -90,6 +93,7 @@ class CustomProviderTypeTest {
     @Test
     void aFactoryBeanAddsAProviderTypeAndARequestRoutesToIt() throws IOException {
         runner.withPropertyValues("aether.routing.location=file:" + routing(FAKE_ROUTING))
+                .withBean(ProviderAdapterContext.class, () -> FAKE_KEY_SET)
                 .withBean(ProviderAdapterFactory.class, () -> answering("fake-test", "answered in-process"))
                 .run(context -> {
                     ProviderResponse response = context.getBean(ChatCompletionUseCase.class).complete(chat("fake"));
@@ -102,8 +106,21 @@ class CustomProviderTypeTest {
     }
 
     @Test
+    void aCustomTypeNamingAKeyVariableThatIsNotSetIsPassedOverLikeAnyOtherProvider() throws IOException {
+        ProviderAdapterContext nothingSet = ProviderAdapterResolver.systemContext().withEnvironment(Map.of());
+
+        runner.withPropertyValues("aether.routing.location=file:" + routing(FAKE_ROUTING))
+                .withBean(ProviderAdapterContext.class, () -> nothingSet)
+                .withBean(ProviderAdapterFactory.class, () -> answering("fake-test", "answered in-process"))
+                .run(context -> assertThat(context.getBean(ChatCompletionUseCase.class).complete(chat("fake")))
+                        .isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
+                                error -> assertThat(error.errorCode()).isEqualTo("provider_credentials_missing")));
+    }
+
+    @Test
     void factoryBeansAreAskedInTheirDeclaredOrder() throws IOException {
         runner.withPropertyValues("aether.routing.location=file:" + routing(FAKE_ROUTING))
+                .withBean(ProviderAdapterContext.class, () -> FAKE_KEY_SET)
                 .withUserConfiguration(TwoFactoriesForTheSameType.class)
                 .run(context -> assertThat(contentOf(context.getBean(ChatCompletionUseCase.class).complete(chat("fake"))))
                         .isEqualTo("from the first factory"));

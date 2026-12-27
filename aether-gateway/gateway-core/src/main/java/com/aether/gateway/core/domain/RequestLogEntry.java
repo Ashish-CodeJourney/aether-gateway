@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** F6.2: one row of the structured request log, matching db/migrations' request_log table exactly. */
+/** One row of the structured request log, matching db/migrations' request_log table exactly. */
 public record RequestLogEntry(
         UUID id,
         UUID apiKeyId,
@@ -81,7 +81,7 @@ public record RequestLogEntry(
                 status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, null, null);
     }
 
-    /** Issue #109: the end customer and product feature the caller attributed this request to (both optional). */
+    /** The end customer and product feature the caller attributed this request to (both optional). */
     public RequestLogEntry withAttribution(String customer, String feature) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
@@ -89,21 +89,21 @@ public record RequestLogEntry(
                 toolResultFlags, linkedRequestId);
     }
 
-    /** Issue #28: what a tiered request saved against always using the strong tier; null for any other request. */
+    /** What a tiered request saved against always using the strong tier; null for any other request. */
     public RequestLogEntry withTierSavings(BigDecimal saved) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
                 status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, saved, toolResultFlags, linkedRequestId);
     }
 
-    /** Issue #31: the prompt-injection rules this request's tool results matched (rule names only, never content). */
+    /** The prompt-injection rules this request's tool results matched (rule names only, never content). */
     public RequestLogEntry withToolResultFlags(List<String> rules) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,
                 status, errorCode, createdAt, sessionId, toolCalls, tier, tierClassified, abArm, customerId, featureId, tierSavingsUsd, rules, linkedRequestId);
     }
 
-    /** Issue #111: the request this entry's call was made for (a cache judge's call names the request it judged); null otherwise. */
+    /** The request this entry's call was made for (a cache judge's call names the request it judged); null otherwise. */
     public RequestLogEntry withLinkedRequest(UUID linked) {
         return new RequestLogEntry(id, apiKeyId, traceId, routeAlias, provider, model, promptId, promptVersion, streamed, cacheOutcome,
                 similarity, inputTokens, outputTokens, costUsd, savedUsd, ttfbMs, totalMs, attemptCount, failoverChain,

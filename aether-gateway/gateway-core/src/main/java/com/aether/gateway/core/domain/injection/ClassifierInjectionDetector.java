@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Issue #31: runs the rule-based detector first and asks the classifier only about text
+ * Runs the rule-based detector first and asks the classifier only about text
  * the rules found clean, within a latency budget. An overrun or error fails open (the
  * text passes) or closed (reported as {@code classifier_unavailable}). Each classifier
  * consultation reports one outcome: injection, clean, fail_open or fail_closed.

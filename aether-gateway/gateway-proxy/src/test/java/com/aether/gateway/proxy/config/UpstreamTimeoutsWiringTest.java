@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Issue #193: the gateway bounds every upstream call, over HTTP and end
+ * The gateway bounds every upstream call, over HTTP and end
  * to end. The limits come from {@code aether.routing.timeouts.*} and the
  * {@code timeouts:} blocks of routing.yaml, reach every provider adapter
  * factory through its context exactly as they do in the Spring Boot

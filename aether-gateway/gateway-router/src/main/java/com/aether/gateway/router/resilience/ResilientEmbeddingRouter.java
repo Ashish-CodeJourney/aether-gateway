@@ -43,7 +43,7 @@ import java.util.function.LongSupplier;
  * route, since retrying can never help. {@code attemptCount} counts every
  * provider call made across the whole chain.
  *
- * <p>Issue #193: every call is bounded by the {@code response} limit and
+ * <p>Every call is bounded by the {@code response} limit and
  * by what is left of the request's budget, exactly as a chat call that
  * is not streamed is in {@link ResilientRouter}.
  */
@@ -178,6 +178,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         private final AtomicInteger calls = new AtomicInteger();
         private boolean anySupported;
         private ProviderResponse.ProviderError lastCallTimedOut;
+        private EmbeddingOutcome.Failure lastHadNoCredentials;
+    }
+
+    private static boolean hasNoCredentials(EmbeddingOutcome outcome) {
+        return outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.isMissingCredentials(failure.error());
     }
 
     @Override
@@ -198,18 +203,24 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 continue;
             }
             attempts.providers.add(member.provider());
+            attempts.lastHadNoCredentials = null;
             Optional<EmbeddingOutcome> outcome = attemptMember(request.withModel(member.model()), route.get(), member, adapter.get(), budget, attempts);
             if (outcome.isPresent()) {
                 return outcome.get();
             }
         }
 
+        if (attempts.lastHadNoCredentials != null) {
+            ProviderResponse.ProviderError error = attempts.lastHadNoCredentials.error();
+            return failure(error.errorCode(), error.message(), error.httpStatus(), attempts.providers, attempts.calls.get());
+        }
         if (!attempts.anySupported && !attempts.providers.isEmpty()) {
             return failure(EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED,
                     "Route " + request.model() + " has no provider that supports embeddings (attempted: " + attempts.providers + ")",
                     400, attempts.providers, attempts.calls.get());
         }
-        return new EmbeddingOutcome.Failure(limits.chainExhausted(request.model(), attempts.providers, attempts.calls.get(), route.get(), budget,
+        return new EmbeddingOutcome.Failure(limits.chainExhausted(request.model(), attempts.providers, attempts.calls.get(), attempts.calls.get(),
+                route.get(), budget,
                 Optional.ofNullable(attempts.lastCallTimedOut)));
     }
 
@@ -227,16 +238,23 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             EmbeddingOutcome outcome;
             boolean cutAtItsLimit = false;
             try {
-                // Retryable failures are handed to the breaker as
-                // exceptions purely so it counts them, as in ResilientRouter.
-                outcome = calls.call(() -> {
+                // A failure another provider may not have is reported to
+                // the breaker by the call itself, as in ResilientRouter. A
+                // provider with no credentials was never called: it is not
+                // counted, and its breaker is left as it was.
+                outcome = calls.call(() -> adapter.embed(downstreamRequest), bulkhead, breaker, limit.duration(),
+                        ResilientEmbeddingRouter::blamedOnTheProvider, ResilientEmbeddingRouter::hasNoCredentials);
+                if (!hasNoCredentials(outcome)) {
                     attempts.calls.incrementAndGet();
-                    return adapter.embed(downstreamRequest);
-                }, bulkhead, breaker, limit.duration(), ResilientEmbeddingRouter::blamedOnTheProvider);
+                }
             } catch (UpstreamCalls.TimedOut e) {
+                attempts.calls.incrementAndGet();
                 outcome = new EmbeddingOutcome.Failure(limit.timedOut(member.provider()));
                 cutAtItsLimit = true;
             } catch (UpstreamCalls.Cancelled e) {
+                if (e.whileCallingTheProvider()) {
+                    attempts.calls.incrementAndGet();
+                }
                 return Optional.of(cancelledWhileCalling(member, attempts));
             } catch (CallNotPermittedException e) {
                 budget.spend(elapsedSince(start));
@@ -252,6 +270,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 return Optional.empty();
             }
             attempts.anySupported = true;
+            if (hasNoCredentials(outcome)) {
+                // nothing was called, so nothing to retry
+                attempts.lastHadNoCredentials = (EmbeddingOutcome.Failure) outcome;
+                return Optional.empty();
+            }
             if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
                 attempts.lastCallTimedOut = RequestLimits.timeoutIn(failure.error()).orElse(null);
                 failures++;
@@ -318,7 +341,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     }
 
     private static EmbeddingOutcome.Failure failure(String code, String message, int status, List<String> chain, int calls) {
-        return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain));
+        return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain, calls));
     }
 
     private Duration elapsedSince(long startNanos) {

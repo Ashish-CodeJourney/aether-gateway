@@ -8,7 +8,7 @@ import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import java.time.Duration;
 
 /**
- * Issue #193: how long one attempt may take, and which limit that is.
+ * How long one attempt may take, and which limit that is.
  * An attempt has its own limit ({@code response}, or {@code firstChunk}
  * for a stream) but never more than what is left of the request's time,
  * so the limit that binds is the shorter of the two; {@code name} says

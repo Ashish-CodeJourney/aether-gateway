@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Issue #108: Ed25519 keys that sign receipts. One key is active and signs;
+ * Ed25519 keys that sign receipts. One key is active and signs;
  * every key in the ring (active and retired) verifies, so rotating keeps old
  * receipts checkable. Public keys are X.509 SubjectPublicKeyInfo, base64.
  * A key pair's encoded form is {@code <pkcs8-base64>.<x509-base64>}.

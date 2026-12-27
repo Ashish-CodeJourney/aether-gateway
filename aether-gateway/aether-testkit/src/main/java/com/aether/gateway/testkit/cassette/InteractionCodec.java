@@ -237,7 +237,7 @@ final class InteractionCodec {
                     .withNumber("promptTokens", success.response().promptTokens())
                     .with("servedBy", success.servedByProvider())
                     .with("servedModel", success.servedModel())
-                    .withNumber("attempts", success.attemptCount() == 1 ? null : success.attemptCount())
+                    .withNumber("attempts", success.upstreamAttempts() == 1 ? null : success.upstreamAttempts())
                     .with("failoverChain", success.failoverChain())
                     .build());
             case EmbeddingOutcome.Failure failure -> Map.of("error", error(failure.error()));
@@ -265,7 +265,7 @@ final class InteractionCodec {
                         .build()).toList())
                 .with("usage", usage(response.usage()))
                 .with("servedBy", completion.servedByProvider())
-                .withNumber("attempts", completion.attemptCount() == 1 ? null : completion.attemptCount())
+                .withNumber("attempts", completion.upstreamAttempts() == 1 ? null : completion.upstreamAttempts())
                 .with("failoverChain", completion.failoverChain())
                 .build();
     }
@@ -289,7 +289,7 @@ final class InteractionCodec {
                 .with("message", error.message())
                 .withNumber("status", error.httpStatus())
                 .with("retryable", (Object) error.retryable())
-                .withNumber("attempts", error.attemptCount() == 1 ? null : error.attemptCount())
+                .withNumber("attempts", error.upstreamAttempts() == 1 ? null : error.upstreamAttempts())
                 .with("failoverChain", error.failoverChain())
                 .build();
     }

@@ -297,6 +297,6 @@ providers:
 
 Google token URLs must be `https` on `oauth2`, `sts` or `iamcredentials.googleapis.com`, or a host in `AETHER_VERTEX_TOKEN_HOSTS`.
 
-Credentials are fetched on first request and refreshed before expiry. No source: `401 provider_credentials_missing`. A failing source: retryable `502 provider_auth_unavailable`, so the router fails over.
+Credentials are fetched on first request and refreshed before expiry. No source: `401 provider_credentials_missing`, and the router moves on to the next provider without retrying ([missing credentials](providers.md#missing-credentials)). A failing source: retryable `502 provider_auth_unavailable`, so the router fails over.
 
 Not yet: AWS SSO, `role_arn`/`source_profile`/`credential_process` profiles, and Google external accounts sourced from AWS or an executable.
