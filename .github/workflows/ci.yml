@@ -52,6 +52,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: ./.github/actions/model-cache
+        with:
+          name: acceptance
+          path: |
+            /tmp/aether-onnx-cache
+            ~/.djl.ai
+          warm-dir: /tmp/aether-onnx-cache
+
       # ArchUnit's hexagonal-boundary tests (ADR-009) live as plain
       # JUnit tests under gateway-core/src/test, so they run here too,
       # not as a separate stage.
@@ -92,6 +100,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: ./.github/actions/model-cache
+        with:
+          name: integration
+          path: |
+            /tmp/aether-onnx-cache-test
+            /tmp/aether-onnx-cache-test-mpnet
+            ~/.djl.ai
+          warm-dir: /tmp/aether-onnx-cache-test
+
       - name: "Integration tests (Testcontainers: Postgres+pgvector, Redis; real ONNX embedding model)"
         run: ./gradlew integrationTest
 
@@ -120,6 +137,14 @@ jobs:
           java-version: "25"
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - uses: ./.github/actions/model-cache
+        with:
+          name: acceptance
+          path: |
+            /tmp/aether-onnx-cache
+            ~/.djl.ai
+          warm-dir: /tmp/aether-onnx-cache
 
       # Runs the actual built boot jars as separate OS processes against
       # Testcontainers-managed infra (ADR-009), never against gateway
@@ -219,8 +244,22 @@ jobs:
     name: Docker Compose smoke test
     needs: docker-build-and-scan
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.yml:.github/compose.ci-model-cache.yml
+      AETHER_CI_MODEL_CACHE: /tmp/aether-compose-model-cache
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/model-cache
+        with:
+          name: compose
+          path: /tmp/aether-compose-model-cache
+
+      # The gateway runs as its own user, so it needs to write here.
+      - name: Prepare the model cache directory
+        run: |
+          mkdir -p "$AETHER_CI_MODEL_CACHE"
+          chmod -R a+rwX "$AETHER_CI_MODEL_CACHE"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -245,6 +284,10 @@ jobs:
           tags: aether-mock-provider:local
           load: true
           cache-from: type=gha,scope=mock-provider
+
+      # Compose does not retry a failed pull by itself.
+      - name: Pull the service images
+        run: aether-gateway/gradle/retry-transport.sh docker compose pull --ignore-buildable
 
       - name: Start the stack
         run: docker compose up -d --no-build
@@ -288,6 +331,11 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+      # What the gateway wrote belongs to its user; the cache is saved as the runner's.
+      - name: Make the model cache readable
+        if: always()
+        run: sudo chmod -R a+rwX "$AETHER_CI_MODEL_CACHE"
 
   # ADR-010: the lite image on its own - one `docker run`, no other
   # container - must serve a request and answer the repeat from cache.
@@ -349,10 +397,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: examples/integrations/node/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: examples/integrations/python/requirements.txt
 
       - name: Integration examples (Vercel AI SDK, LangChain, LlamaIndex, Anthropic SDK)
         env:

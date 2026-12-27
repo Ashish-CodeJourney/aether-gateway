@@ -60,17 +60,27 @@ jobs:
       - name: Install kubeconform and yq (pinned, checksum-verified)
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
-          curl -fsSL -o "$RUNNER_TEMP/dl/kubeconform.tar.gz" \
+          curl -fsSL --retry 5 --retry-connrefused -o "$RUNNER_TEMP/dl/kubeconform.tar.gz" \
             "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz"
           echo "$KUBECONFORM_SHA256  $RUNNER_TEMP/dl/kubeconform.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/dl/kubeconform.tar.gz" -C "$RUNNER_TEMP/bin" kubeconform
-          curl -fsSL -o "$RUNNER_TEMP/bin/yq" \
+          curl -fsSL --retry 5 --retry-connrefused -o "$RUNNER_TEMP/bin/yq" \
             "https://github.com/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64"
           echo "$YQ_SHA256  $RUNNER_TEMP/bin/yq" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/yq"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # The schemas kubeconform downloads. The key holds the script, which
+      # sets the Kubernetes version; raise the v1 to discard them.
+      - name: Restore the Kubernetes schemas
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kubeconform-schemas
+          key: kubeconform-schemas-v1-${{ hashFiles('.github/scripts/chart-validate.sh') }}
+
       - name: Lint, render and validate the chart
+        env:
+          SCHEMA_CACHE_DIR: /home/runner/.cache/kubeconform-schemas
         run: .github/scripts/chart-validate.sh
 
   install:
