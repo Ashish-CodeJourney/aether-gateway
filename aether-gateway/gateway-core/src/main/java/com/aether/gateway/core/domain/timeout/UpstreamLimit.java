@@ -3,10 +3,10 @@ package com.aether.gateway.core.domain.timeout;
 import java.time.Duration;
 
 /**
- * Issue #193: the five limits on a call to an upstream provider. Each has
- * one name, used for the {@code timeouts:} block of a provider or route in
- * routing.yaml and, hyphenated, for the global
- * {@code aether.routing.timeouts.*} properties.
+ * The limits on a call to an upstream provider. Each has one name, used
+ * for the {@code timeouts:} block of a provider or route in routing.yaml
+ * and, hyphenated, for the global {@code aether.routing.timeouts.*}
+ * properties.
  */
 public enum UpstreamLimit {
 
@@ -19,7 +19,13 @@ public enum UpstreamLimit {
     /** A streamed call: the longest silence between two chunks. */
     STREAM_IDLE("streamIdle"),
     /** One request across every attempt, retries and failovers included; for a stream, until its first chunk. */
-    REQUEST("request");
+    REQUEST("request"),
+    /**
+     * One upload or download of a batch file. A batch is not a request a
+     * client waits on, and its files can be large, so it has a limit of
+     * its own that is set for the whole gateway only.
+     */
+    BATCH_TRANSFER("batchTransfer");
 
     /** Longer than this is taken for a mistake in the unit, not a limit anyone means. */
     public static final Duration LONGEST = Duration.ofHours(1);
