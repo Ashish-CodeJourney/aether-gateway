@@ -11,6 +11,9 @@ import com.aether.gateway.core.port.CachePort;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor;
@@ -75,6 +78,10 @@ class SemanticCacheWiringTest {
     void filesThatAreNotThePinnedModelAreRefused(@TempDir Path directory) throws IOException {
         Files.writeString(directory.resolve("tokenizer.json"), "{}");
         Files.writeString(directory.resolve("model.onnx"), "not the model");
+        // Files written a moment ago could still be arriving; these have been there a while.
+        FileTime anHourAgo = FileTime.from(Instant.now().minus(Duration.ofHours(1)));
+        Files.setLastModifiedTime(directory.resolve("tokenizer.json"), anHourAgo);
+        Files.setLastModifiedTime(directory.resolve("model.onnx"), anHourAgo);
 
         runner.withPropertyValues("aether.cache.embedding.model-dir=" + directory).run(context -> {
             ManagedEmbeddingModel model = context.getBean(ManagedEmbeddingModel.class);

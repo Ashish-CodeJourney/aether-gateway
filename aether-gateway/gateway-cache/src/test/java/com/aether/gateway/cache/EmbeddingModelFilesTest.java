@@ -13,7 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -311,6 +313,20 @@ class EmbeddingModelFilesTest {
                 .isNotInstanceOf(EmbeddingModelChecksumException.class)
                 .hasMessageContaining(directory.resolve("model.onnx").toString())
                 .hasMessageContaining((MODEL.length - 3) + " of " + MODEL.length + " bytes");
+    }
+
+    @Test
+    void aShortLocalFileThatHasStoppedChangingIsRefusedNotWaitedFor(@TempDir Path directory) throws IOException {
+        Path model = directory.resolve("model.onnx");
+        Files.write(model, Arrays.copyOf(MODEL, MODEL.length - 3));
+        Files.setLastModifiedTime(model, FileTime.from(Instant.now().minus(Duration.ofMinutes(10))));
+        Files.write(directory.resolve("tokenizer.json"), TOKENIZER);
+
+        assertThatThrownBy(() -> EmbeddingModelFiles.load(manifest(), new EmbeddingModelFiles.LocalDirectory(directory)))
+                .as("a truncated file, a Git LFS pointer or a saved error page is the wrong file, not a copy in progress")
+                .isInstanceOf(EmbeddingModelChecksumException.class)
+                .hasMessageContaining(model.toString())
+                .hasMessageContaining("Nothing was loaded");
     }
 
     @Test
