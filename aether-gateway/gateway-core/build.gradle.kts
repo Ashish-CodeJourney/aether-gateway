@@ -21,9 +21,13 @@ dependencies {
 }
 
 // The conventions tests read the production sources of every module
-// (string literals shown to users, Javadoc of the published API) and the
-// documentation pages that messages link to.
+// (string literals shown to users, Javadoc of the published API), the
+// guide examples in the modules' tests, and the documentation pages that
+// messages link to and the examples are shown in.
 tasks.test {
+    inputs.files(fileTree(rootDir) { include("*/src/test/java/**/guide/*.java") })
+        .withPropertyName("guideExamples")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(fileTree(rootDir) { include("*/src/main/java/**/*.java") })
         .withPropertyName("productionSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
