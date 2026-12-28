@@ -64,11 +64,18 @@ reports, often a dated snapshot that no price list has.
 7. **The gateway prices by the served model too.** It used to look the
    price up by the serving provider's name, which picked the wrong model on a
    route that lists one provider twice. An answer that does not name its
-   model is still priced the old way.
+   model is still priced the old way. An entry named after the route alias
+   prices a model that has none of its own, as before, because routes that
+   fail over between vendors rely on it: the vendors have different ids for
+   one model. The exception is an alias that names another model the same
+   provider has on the route. Using it would bring the wrong price back, so
+   that request is unpriced and flagged.
 
 8. **An incomplete price is no price.** An entry whose input or output price
    is missing, or that has a negative price, used to count as zero or below.
-   Now its model is unpriced, in the gateway and in `CostEstimator`, and the
+   Now it prices only the calls whose prices it has: an embedding needs the
+   input price alone (`CostModelPort.inputOnlyPricingFor`). For any other
+   call its model is unpriced, in the gateway and in `CostEstimator`, and the
    load logs a warning. It is not a load error, because files with such
    entries are deployed. Nothing stands in for the entry, neither a `"*"`
    entry nor the built-in list: a price the operator did not mean would hide

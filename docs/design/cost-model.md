@@ -55,15 +55,16 @@ pricing before relying on them.
 Embedding models (`POST /v1/embeddings`) use the same entry shape with
 `outputPricePerMillion: 0.0`, since an embedding has no completion
 tokens; cost is `input_tokens * inputPricePerMillion / 1,000,000`. The
-embeddings endpoint reports `0` for a model with no entry.
+output price may also be left out.
 
-An entry must have both an input and an output price; write `0` for a
-price of nothing. If one is missing, or any price is negative, the file
-still loads, but the entry is not used: its model is
+A chat model's entry must have both an input and an output price; write `0`
+for a price of nothing. An embedding needs only the input price. If a price
+that a request needs is missing, or is negative, the file still loads, but
+the entry does not price that request: its model is
 [unpriced](#built-in-catalogue-and-unpriced-models), and no `"*"` or
-built-in price takes its place. Each load logs one warning per such entry,
-naming the provider, the model and the price at fault. A price that is not
-a number makes the whole file invalid.
+built-in price takes its place. Each load logs one warning per incomplete
+entry, naming the provider, the model and the price at fault. A price that
+is not a number makes the whole file invalid.
 
 ### Which entry prices a request
 
@@ -71,8 +72,13 @@ The entry of the model that served it. A route may list one provider more
 than once with different models, and after a failover or a retry the price
 is that of the attempt that produced the answer, for chat, streams,
 embeddings, cache judges, classifiers and shadow calls alike. If that model
-has no entry, an entry whose `model` is the route alias is used, unless the
-alias is also the name of another model on the route.
+has no entry, an entry whose `model` is the route alias is used. So a route
+`claude-sonnet-4-5` that fails over from Anthropic's `claude-sonnet-4-5` to
+Bedrock's `anthropic.claude-sonnet-4-5-20250929-v1:0` needs one entry, for
+`claude-sonnet-4-5`. The alias entry is not used in one case: when the same
+provider is on the route with both the model that served and another model
+whose name is the alias. The entry is then that other model's price, and the
+one that served is unpriced until it has an entry.
 
 ## Built-in catalogue and unpriced models
 
@@ -102,7 +108,8 @@ priced.
 When a provider serves a request and no usable entry matches, the request is
 recorded at `$0` and flagged rather than silently treated as free:
 
-- the response carries `X-Aether-Cost-Unpriced: true` (non-streamed);
+- the response carries `X-Aether-Cost-Unpriced: true` (chat that is not
+  streamed, and embeddings);
 - `aether_gateway_unpriced_requests_total{provider,model}` increases;
 - the gateway logs one warning per (provider, model) naming the model to
   add or complete.

@@ -312,9 +312,9 @@ models:
     outputPricePerMillion: 0
 ```
 
-Give every entry both prices, and write `0` for a price of nothing. An entry with a price missing or negative is logged as a warning when the file loads and makes the cost unknown; the built-in price does not take its place.
+Give every entry both prices, and write `0` for a price of nothing; only an embedding model needs no output price. An entry with a price missing or negative is logged as a warning when the file loads and makes the cost unknown; the built-in price does not take its place.
 
-To use only your own prices, define your own `CostModelPort` bean. The file format, prompt-cache prices included, is described in [Cost model](design/cost-model.md). The estimate covers the call that answered, at the standard rate: not failed attempts, batch or service-tier rates, or taxes.
+To use only your own prices, define your own `CostModelPort` bean. If you have several, mark one `@Primary`; without one there is no `CostEstimator` bean unless you define it. The file format, prompt-cache prices included, is described in [Cost model](design/cost-model.md). The estimate covers the call that answered, at the standard rate: not failed attempts, batch or service-tier rates, or taxes.
 
 ### Watching attempts
 
@@ -334,7 +334,7 @@ The outer function runs when an attempt starts, the inner one once when it ends,
 
 - **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call never overlap. One observer passed to several calls hears them all, possibly at once.
 - **Do not block.** The router waits for the observer to return.
-- **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. Up to 1.6.0 the exception reached the caller.
+- **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. The first failure of an observer class is logged with its stack trace; after that there is at most one line a minute, with the number of failures since the last. Up to 1.6.0 the exception reached the caller.
 
 The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back and reading a stream.
 
