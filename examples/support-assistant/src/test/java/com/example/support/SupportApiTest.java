@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The whole application: the HTTP endpoints, the starter's own router and
- * the application's routing.yaml and cost-model.yaml, with scripted mocks
+ * the application's routing.yaml, with scripted mocks
  * in place of the providers.
  */
 @SpringBootTest

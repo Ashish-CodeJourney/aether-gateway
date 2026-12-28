@@ -2,15 +2,13 @@ package com.example.support;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
-import com.aether.gateway.core.domain.CostCalculator;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.cost.CostEstimate;
+import com.aether.gateway.core.domain.cost.CostEstimator;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
-import com.aether.gateway.core.port.CostModelPort;
-import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -37,19 +35,20 @@ public class SupportAssistant {
     private final ChatCompletionUseCase chat;
     private final ChatStreamUseCase chatStream;
     private final OrderLookupTool orderLookup;
-    private final CostModelPort prices;
+    private final CostEstimator costs;
     private final SupportProperties properties;
+    private final AttemptLog attemptLog = new AttemptLog();
 
     public SupportAssistant(
             ChatCompletionUseCase chat,
             ChatStreamUseCase chatStream,
             OrderLookupTool orderLookup,
-            CostModelPort prices,
+            CostEstimator costs,
             SupportProperties properties) {
         this.chat = chat;
         this.chatStream = chatStream;
         this.orderLookup = orderLookup;
-        this.prices = prices;
+        this.costs = costs;
         this.properties = properties;
     }
 
@@ -80,17 +79,15 @@ public class SupportAssistant {
     }
 
     private Turn complete(List<ChatMessage> messages) {
-        AttemptLog attempts = new AttemptLog();
-        return switch (chat.complete(request(messages, false), attempts)) {
-            case ProviderResponse.Completion completion -> Turn.of(completion, attempts);
+        return switch (chat.complete(request(messages, false), attemptLog)) {
+            case ProviderResponse.Completion completion -> Turn.of(completion, costs.estimate(completion));
             case ProviderResponse.ProviderError error -> throw new AssistantUnavailableException(error.errorCode(), error.message());
             case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("A call that was not streamed returned a stream chunk");
         };
     }
 
     private Turn streamed(List<ChatMessage> messages, Consumer<String> onText) {
-        AttemptLog attempts = new AttemptLog();
-        return StreamedReply.read(chatStream.stream(request(messages, true), attempts), attempts, properties.streamTimeout(), onText);
+        return StreamedReply.read(chatStream.stream(request(messages, true), attemptLog), costs, properties.streamTimeout(), onText);
     }
 
     private ChatCompletionRequest request(List<ChatMessage> messages, boolean stream) {
@@ -116,21 +113,11 @@ public class SupportAssistant {
                 turns.size(),
                 turns.stream().flatMap(turn -> turn.toolCalls().stream()).map(ToolCall::functionName).toList(),
                 turns.stream().map(turn -> TokenUsage.of(turn.usage())).reduce(TokenUsage.NONE, TokenUsage::plus),
-                estimatedCost(turns));
+                CostEstimate.total(turns.stream().map(Turn::cost).toList()).amountUsd());
         log.info("Answered by {}/{} in {} model call(s), tools {}: {} prompt + {} completion tokens, estimated cost {}",
                 answer.provider(), answer.model(), answer.llmCalls(), answer.toolsUsed(),
                 answer.usage().promptTokens(), answer.usage().completionTokens(),
                 answer.estimatedCostUsd().map(cost -> cost.toPlainString() + " USD").orElse("unknown (no price for a model used)"));
         return answer;
-    }
-
-    /** Each call is priced by the provider and model that served it; one unpriced call makes the total unknown. */
-    private Optional<BigDecimal> estimatedCost(List<Turn> turns) {
-        List<Optional<BigDecimal>> costs = turns.stream()
-                .map(turn -> prices.pricingFor(turn.provider(), turn.model()).map(pricing -> CostCalculator.costUsd(pricing, turn.usage())))
-                .toList();
-        return costs.stream().allMatch(Optional::isPresent)
-                ? Optional.of(costs.stream().flatMap(Optional::stream).reduce(BigDecimal.ZERO, BigDecimal::add))
-                : Optional.empty();
     }
 }
