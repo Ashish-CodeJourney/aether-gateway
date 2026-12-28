@@ -68,24 +68,30 @@ class ParameterContractTest {
             echo                       | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored
             """;
 
+    static final List<String> TOOLS =
+            List.of("{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}");
+
     private static final ChatCompletionRequest BASE = new ChatCompletionRequest(UpstreamFailureFixtures.MODEL,
-            List.of(new ChatMessage("user", "hi")), false, null,
-            List.of("{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}"));
+            List.of(new ChatMessage("user", "hi")), false, null, TOOLS);
 
     private static ChatCompletionRequest with(RequestParameter parameter) {
+        return with(BASE, parameter);
+    }
+
+    static ChatCompletionRequest with(ChatCompletionRequest base, RequestParameter parameter) {
         GenerationOptions none = GenerationOptions.NONE;
         return switch (parameter) {
-            case TEMPERATURE -> BASE.withTemperature(0.4);
-            case TOP_P -> BASE.withOptions(none.withTopP(0.8));
-            case TOP_K -> BASE.withOptions(none.withTopK(40));
-            case MAX_TOKENS -> BASE.withOptions(none.withMaxTokens(64));
-            case STOP -> BASE.withOptions(none.withStop(List.of("END")));
-            case SEED -> BASE.withOptions(none.withSeed(7L));
-            case FREQUENCY_PENALTY -> BASE.withOptions(none.withFrequencyPenalty(0.5));
-            case PRESENCE_PENALTY -> BASE.withOptions(none.withPresencePenalty(0.25));
-            case LOGIT_BIAS -> BASE.withOptions(none.withLogitBias(Map.of("42", -50)));
-            case PARALLEL_TOOL_CALLS -> BASE.withOptions(none.withParallelToolCalls(false));
-            case REASONING_EFFORT -> BASE.withThinking(new ThinkingConfig(16_384));
+            case TEMPERATURE -> base.withTemperature(0.4);
+            case TOP_P -> base.withOptions(none.withTopP(0.8));
+            case TOP_K -> base.withOptions(none.withTopK(40));
+            case MAX_TOKENS -> base.withOptions(none.withMaxTokens(64));
+            case STOP -> base.withOptions(none.withStop(List.of("END")));
+            case SEED -> base.withOptions(none.withSeed(7L));
+            case FREQUENCY_PENALTY -> base.withOptions(none.withFrequencyPenalty(0.5));
+            case PRESENCE_PENALTY -> base.withOptions(none.withPresencePenalty(0.25));
+            case LOGIT_BIAS -> base.withOptions(none.withLogitBias(Map.of("42", -50)));
+            case PARALLEL_TOOL_CALLS -> base.withOptions(none.withParallelToolCalls(false));
+            case REASONING_EFFORT -> base.withThinking(new ThinkingConfig(16_384));
         };
     }
 

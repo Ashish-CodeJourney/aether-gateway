@@ -107,6 +107,57 @@ class ParameterRangesAndModelsTest {
         assertThat(sent("bedrock-converse", request).path("inferenceConfig").propertyNames()).containsExactly("maxTokens");
     }
 
+    @ParameterizedTest
+    @CsvSource({"anthropic, claude-opus-5-5, 1.7, 0.8", "bedrock-converse, claude-opus-5-5, 1.7, 0.8", "anthropic, claude-opus-5-5, 1.7, 0.995"})
+    void aTemperatureTheModelDoesNotTakeIsReportedWhateverItsValue(String type, String model, double temperature, double topP) {
+        ChatCompletionRequest request = request(model, temperature, NONE.withTopP(topP));
+
+        assertThat(WireCapture.leaves(sent(type, request)).keySet()).noneMatch(field -> field.contains("temperature") || field.contains("top"));
+        assertThat(ignored(type, request)).containsExactlyInAnyOrder(TEMPERATURE, TOP_P);
+        assertThat(ignored(type, thinking(request("claude-sonnet-4-5", temperature, NONE)))).contains(TEMPERATURE);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"anthropic, test-model", "bedrock, test-model", "vertex, test-model", "bedrock-converse, test-model", "together, test-model"})
+    void aStrictRequestCountsATemperatureTheProviderWouldLowerAsIgnored(String type, String model) {
+        ChatCompletionRequest strict = request(model, 1.7, NONE.withStrict(true));
+
+        assertThat(ignored(type, strict)).containsExactly(TEMPERATURE);
+        assertThat(ignored(type, strict.withTemperature(0.7))).isEmpty();
+        assertThat(ignored(type, strict.withOptions(NONE))).isEmpty();
+    }
+
+    @Test
+    void aStrictRequestCountsEveryValueCohereOrGeminiWouldChange() {
+        GenerationOptions options = NONE.withFrequencyPenalty(1.5).withPresencePenalty(0.5).withTopP(1.0).withStrict(true);
+
+        assertThat(ignored("cohere", request("command-a", null, options))).containsExactlyInAnyOrder(FREQUENCY_PENALTY, TOP_P);
+        assertThat(ignored("cohere", request("command-a", null, options.withStrict(false)))).isEmpty();
+        assertThat(ignored("gemini", request("gemini-2.5-flash", null, options.withFrequencyPenalty(2.0)))).containsExactly(FREQUENCY_PENALTY);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"openai, o3, 1.0, 1.0", "azure-openai, gpt-5, 1.0, 1.0", "openai, gpt-5.4, 1.0, 1.0",
+            "gemini, gemini-3.6-flash, 1.0, 0.95", "vertex (publisher: google), gemini-3.5-flash-lite, 1.0, 0.95"})
+    void theDefaultOfAModelThatTakesNoSamplingIsLeftOutWithoutAReport(String type, String model, double temperature, double topP) {
+        ChatCompletionRequest request = thinking(request(model, temperature, NONE.withTopP(topP).withStrict(true)));
+
+        assertThat(WireCapture.leaves(sent(type, request)).keySet()).noneMatch(field -> field.contains("temperature") || field.contains("top"));
+        assertThat(ignored(type, request)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"openai", "azure-openai", "openrouter", "mistral", "xai", "groq", "ollama", "gemini", "anthropic", "mock"})
+    void aValueThatIsTheApisDefaultIsNeverSent(String type) {
+        ChatCompletionRequest plain = new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), false, null,
+                ParameterContractTest.TOOLS);
+        ChatCompletionRequest defaults = plain.withOptions(NONE.withFrequencyPenalty(0.0).withPresencePenalty(0.0)
+                .withParallelToolCalls(true).withLogitBias(Map.of("42", 0)));
+
+        assertThat(sent(type, defaults)).isEqualTo(sent(type, plain));
+        assertThat(ignored(type, defaults)).isEmpty();
+    }
+
     @Test
     void theirDefaultTemperatureIsLeftOutWithoutAReport() {
         ChatCompletionRequest request = request("claude-opus-5-5", 1.0, NONE);
@@ -158,7 +209,7 @@ class ParameterRangesAndModelsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"gemini-2.5-flash", "gemini-3.5-flash-lite"})
+    @ValueSource(strings = {"gemini-2.5-flash", "gemini-3.1-pro-preview"})
     void earlierGeminiModelsGetThem(String model) {
         assertThat(ignored("gemini", request(model, 0.3, NONE.withTopK(40).withFrequencyPenalty(0.5)))).isEmpty();
     }
@@ -184,7 +235,7 @@ class ParameterRangesAndModelsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"gpt-4o", "gpt-4.1-mini", "gpt-5-chat-latest", "gpt-6-astra", "my-deployment", "llama-3.3-70b"})
+    @ValueSource(strings = {"gpt-4o", "gpt-4.1-mini", "my-deployment", "llama-3.3-70b"})
     void otherModelsBehindAnOpenAiApiGetThem(String model) {
         assertThat(ignored("openai", request(model, 0.3, NONE.withFrequencyPenalty(0.5).withLogitBias(Map.of("1", 1))))).isEmpty();
     }
