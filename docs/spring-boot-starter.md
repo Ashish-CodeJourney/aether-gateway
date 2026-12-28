@@ -256,7 +256,7 @@ record Assistant(ChatCompletionUseCase chat) {
 
 A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
 
-**Parameters a provider lacks.** `GenerationOptions` holds the optional parameters (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, and the call refused with `unsupported_parameter` when none is left, make the request strict:
+**Parameters a provider lacks.** `GenerationOptions` holds the optional parameters (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
 
 ```java
 var options = GenerationOptions.NONE.withSeed(7L).withFrequencyPenalty(0.5).withStrict(true);

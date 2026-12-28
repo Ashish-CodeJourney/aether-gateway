@@ -14,8 +14,8 @@ import java.util.TreeMap;
  * @param presencePenalty from -2 to 2, positive values make the model move to new topics
  * @param logitBias a bias from -100 to 100 for each token id of the provider's own tokenizer
  * @param parallelToolCalls false asks for at most one tool call in an answer
- * @param strict true refuses the request when no provider on its route supports every parameter it
- *     asks for; false, the default, leaves out what the provider does not support and reports it
+ * @param strict true refuses the request when no provider on its route applies every parameter it
+ *     asks for as asked; false, the default, leaves out what the provider does not support and reports it
  */
 public record GenerationOptions(
         Integer maxTokens, List<String> stop, Double topP, Integer topK, Long seed,

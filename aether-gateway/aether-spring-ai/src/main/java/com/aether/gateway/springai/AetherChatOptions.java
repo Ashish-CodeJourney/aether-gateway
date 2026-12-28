@@ -141,7 +141,7 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
         return parallelToolCalls;
     }
 
-    /** True refuses a call rather than have a provider ignore one of its options. */
+    /** True refuses a call rather than have a provider ignore one of its options or change its value. */
     public Boolean getStrictParameters() {
         return strictParameters;
     }

@@ -279,7 +279,7 @@ The model does not retry. By the time it throws, the router has already retried 
 | `aether.spring-ai.chat.options.frequency-penalty` | *(none)* | Default frequency penalty, -2 to 2 |
 | `aether.spring-ai.chat.options.presence-penalty` | *(none)* | Default presence penalty, -2 to 2 |
 | `aether.spring-ai.chat.options.parallel-tool-calls` | *(none)* | `false` asks for at most one tool call per answer |
-| `aether.spring-ai.chat.options.strict-parameters` | *(none)* | `true` refuses a call rather than have a provider ignore one of its options |
+| `aether.spring-ai.chat.options.strict-parameters` | *(none)* | `true` refuses a call rather than have a provider ignore one of its options or change its value |
 | `aether.spring-ai.embedding.options.model` | *(none)* | Route alias for embedding requests that name no model |
 | `aether.spring-ai.embedding.options.dimensions` | *(none)* | Default embedding size; also what `dimensions()` returns |
 | `spring.ai.model.chat` | *(unset)* | Spring AI's own selector between chat models. Unset or `aether` keeps `AetherChatModel`; any other value turns it off |

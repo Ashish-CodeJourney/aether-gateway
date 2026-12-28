@@ -136,7 +136,7 @@ Anthropic requests and results over the same pipeline. See the
 | `X-Aether-No-Cache` | Skip the cache for this request: no lookup and no write-back. Presence is what counts, whatever the value |
 | `X-Aether-Cache-Threshold` | Per-request stricter similarity threshold (between the route's threshold and 1.0, else `400 invalid_request`) |
 | `X-Aether-Prompt` | `name@alias` or `name@version` from the prompt registry |
-| `X-Aether-Strict-Parameters` | `true`: refuse the request (`400 unsupported_parameter`) rather than have a provider ignore one of its parameters. Default `false` |
+| `X-Aether-Strict-Parameters` | `true`: refuse the request (`400 unsupported_parameter`) rather than have a provider ignore one of its parameters or change its value. Default `false` |
 
 ## Response headers
 

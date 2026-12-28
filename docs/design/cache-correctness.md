@@ -283,7 +283,12 @@ before this was stored name none.
 
 A [strict](../guides/api.md#sampling-and-output-length) request that sets
 parameters has a key of its own, so it is never answered from an entry
-whose provider may have ignored one.
+whose provider may have ignored one. Its `params:` token covers every
+parameter, `temperature`, `max_tokens`, `stop`, `top_p`, `top_k`, `seed`
+and the reasoning budget included, so a paraphrase is a semantic hit only
+if it is strict and asks for the same values. For other requests those
+older parameters are not in the fingerprint: a semantic hit may have been
+generated with other values, and the header does not say so.
 
 ## Namespace isolation (F4.4)
 

@@ -67,12 +67,13 @@ one that does not.
    - a debug log line.
 
    A value that asks for the default (a penalty of 0, `n: 1`, `store:
-   false`) asks for nothing, and is not reported.
+   false`, `parallel_tool_calls: true`) asks for nothing. It is not
+   reported, and not sent either, because a provider can only reject it.
 
 5. **Strict requests.** `X-Aether-Strict-Parameters: true`, or
    `GenerationOptions.withStrict(true)`, turns "left out and reported"
    into "not acceptable". The router passes over chain members that
-   would ignore a parameter, so a provider further down the chain that
+   would ignore a parameter or change its value, so a provider further down the chain that
    supports them all serves the request, and answers
    `400 unsupported_parameter` when there is none. Lenient is the
    default.
@@ -81,12 +82,29 @@ one that does not.
    documents a narrower one**, and never sent if the provider would
    reject them. Temperature is capped at 1 for Claude; Cohere's
    penalties are capped at 1, and a negative one is reported as ignored
-   because Cohere has no such thing.
+   because Cohere has no such thing. Whether a parameter is ignored is
+   decided from the value the caller sent, not from the capped one. The
+   cap is in the guide and in the debug log, and for a strict request it
+   counts as ignoring the parameter.
+
+   **Rules for a model go by its name.** A parameter the gateway did not
+   send to a model before is only sent if the provider documents support
+   for it in that model. Within a family the gateway recognises, a name
+   without a version and a version newer than any it knows get the
+   newest known rule: a parameter left out is reported, while one sent
+   by mistake fails the request. Fine-tuned models follow their base.
+   Names outside every family, such as a local server's, get the
+   provider's general mapping. `ModelParameterRulesTest` holds each rule
+   with the page it comes from.
 
 7. **Cache keys.** The new parameters are part of the exact-match key and
    of the semantic fingerprint. A request without them keeps the key it
    had. The list of ignored parameters is stored with the cached answer,
-   so a hit reports what the answer was generated without.
+   so a hit reports what the answer was generated without. For a strict
+   request every parameter is part of the semantic fingerprint, because
+   an answer generated with another temperature was not generated as
+   asked. For lenient requests the older parameters stay out of it, as
+   before.
 
 8. **Batches.** A provider that reads the uploaded file itself gets every
    field as it was sent, and answers for it line by line. For a provider
