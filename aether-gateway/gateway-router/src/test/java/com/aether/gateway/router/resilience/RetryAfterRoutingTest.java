@@ -1,0 +1,445 @@
+package com.aether.gateway.router.resilience;
+
+import com.aether.gateway.core.domain.AttemptOutcome;
+import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.ChatCompletionChoice;
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
+import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.Embedding;
+import com.aether.gateway.core.domain.EmbeddingOutcome;
+import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.EmbeddingResponse;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.domain.RouteConfig;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
+import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.router.routing.RoutingSource;
+import io.github.resilience4j.bulkhead.BulkheadRegistry;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.Flux;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.Flow;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * What the routers do with the wait a provider asks for: it takes the
+ * place of the computed backoff before a second try, it never holds up a
+ * move to another provider, other requests leave the provider alone until
+ * it has passed, and a caller nobody could serve is told how long to wait.
+ */
+class RetryAfterRoutingTest {
+
+    enum Call { CHAT, STREAM, EMBEDDINGS }
+
+    private static final class Time implements SimulatedTime {
+        private long nanos;
+
+        @Override
+        public long getAsLong() {
+            return nanos;
+        }
+
+        @Override
+        public void pass(Duration duration) {
+            nanos += duration.toNanos();
+        }
+
+        Duration elapsed() {
+            return Duration.ofNanos(nanos);
+        }
+    }
+
+    /** Fails with each of the given failures in turn, then answers. */
+    private static final class Provider implements ProviderAdapter {
+        private final String name;
+        private final Deque<UpstreamFailure> failures;
+        private String callerWithAKeyOfItsOwn;
+        private int calls;
+
+        private Provider(String name, UpstreamFailure... failures) {
+            this.name = name;
+            this.failures = new ArrayDeque<>(List.of(failures));
+        }
+
+        private Optional<UpstreamFailure> next() {
+            calls++;
+            return Optional.ofNullable(failures.poll());
+        }
+
+        @Override
+        public String providerName() {
+            return name;
+        }
+
+        @Override
+        public boolean usesKeyOfCaller(String apiKeyId) {
+            return apiKeyId != null && apiKeyId.equals(callerWithAKeyOfItsOwn);
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            return next().<ProviderResponse>map(UpstreamFailure::asProviderError).orElseGet(() -> new ProviderResponse.Completion(
+                    new ChatCompletionResponse("id", "chat.completion", 0L, request.model(),
+                            List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "hi"), "stop")), Usage.of(1, 1))));
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            return JdkFlowAdapter.publisherToFlowPublisher(next()
+                    .map(failure -> Flux.<ProviderResponse.StreamChunk>error(failure.asStreamException()))
+                    .orElseGet(() -> Flux.just(new ProviderResponse.StreamChunk("s", 0, "hi", true))));
+        }
+
+        @Override
+        public EmbeddingOutcome embed(EmbeddingRequest request) {
+            return next().<EmbeddingOutcome>map(UpstreamFailure::asEmbeddingFailure).orElseGet(() -> new EmbeddingOutcome.Success(
+                    new EmbeddingResponse(request.model(), List.of(new Embedding(0, List.of(0.1f))), 1)));
+        }
+    }
+
+    /** What a call came to: who served it, or the error it ended with. */
+    private record Result(String servedBy, ProviderResponse.ProviderError error) {
+    }
+
+    private static final class Gateway {
+        private final Time time = new Time();
+        private final List<String> outcomes = new ArrayList<>();
+        private final ResilientRouter chat;
+        private final ResilientEmbeddingRouter embeddings;
+
+        private Gateway(Duration maxWait, int retries, Duration budget, Provider... providers) {
+            Map<String, ProviderAdapter> adapters = new LinkedHashMap<>();
+            Arrays.stream(providers).forEach(provider -> adapters.put(provider.name, provider));
+            RouteConfig route = new RouteConfig("alias", adapters.keySet().stream().map(name -> new ChainMember(name, "m", null)).toList());
+            RoutingSource routing = new RoutingSource() {
+                @Override
+                public Optional<RouteConfig> routeFor(String alias) {
+                    return Optional.of(route);
+                }
+
+                @Override
+                public Optional<ProviderAdapter> adapterFor(String name) {
+                    return Optional.of(adapters.get(name));
+                }
+
+                @Override
+                public Map<String, RouteConfig> allRoutes() {
+                    return Map.of("alias", route);
+                }
+            };
+            RetryRules rules = new RetryRules(new RetryBackoff(0, 0), retries, maxWait);
+            UpstreamTimeouts limits = UpstreamTimeouts.DEFAULTS.with(TimeoutOverrides.of(Map.of(UpstreamLimit.REQUEST, budget)));
+            this.chat = new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, limits, null, time);
+            this.embeddings = new ResilientEmbeddingRouter(
+                    routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, limits, null, time);
+        }
+
+        static Gateway of(Provider... providers) {
+            return new Gateway(Duration.ofSeconds(10), 1, Duration.ofMinutes(5), providers);
+        }
+
+        Result call(Call call) {
+            return callAs(null, call);
+        }
+
+        Result callAs(String apiKeyId, Call call) {
+            return switch (call) {
+                case CHAT -> chat(apiKeyId);
+                case STREAM -> stream(apiKeyId);
+                case EMBEDDINGS -> embed(apiKeyId);
+            };
+        }
+
+        private ChatCompletionRequest request(String apiKeyId, boolean stream) {
+            ChatCompletionRequest request = new ChatCompletionRequest("alias", List.of(new ChatMessage("user", "hi")), stream);
+            return apiKeyId == null ? request : request.withAttribution(request.attribution().forApiKey(apiKeyId));
+        }
+
+        private Result chat(String apiKeyId) {
+            return switch (chat.complete(request(apiKeyId, false), this::observe)) {
+                case ProviderResponse.Completion completion -> new Result(completion.servedByProvider(), null);
+                case ProviderResponse.ProviderError error -> new Result(null, error);
+                case ProviderResponse.StreamChunk chunk -> throw new AssertionError(chunk);
+            };
+        }
+
+        private Result stream(String apiKeyId) {
+            var stream = (com.aether.gateway.core.domain.AttributedStream) chat.stream(request(apiKeyId, true), this::observe);
+            try {
+                JdkFlowAdapter.flowPublisherToFlux(stream).blockLast(Duration.ofSeconds(5));
+                return new Result(stream.attribution().orElseThrow().servedByProvider(), null);
+            } catch (ProviderStreamException failure) {
+                return new Result(null, UpstreamFailure.from(failure).asProviderError());
+            }
+        }
+
+        private Result embed(String apiKeyId) {
+            EmbeddingRequest request = new EmbeddingRequest("alias", List.of("hi"), null);
+            return switch (embeddings.embed(apiKeyId == null ? request : request.forApiKey(apiKeyId))) {
+                case EmbeddingOutcome.Success success -> new Result(success.servedByProvider(), null);
+                case EmbeddingOutcome.Failure failure -> new Result(null, failure.error());
+            };
+        }
+
+        private com.aether.gateway.core.port.ProviderAttemptObserver.InFlightAttempt observe(
+                com.aether.gateway.core.domain.ProviderAttempt attempt) {
+            return outcome -> outcomes.add(attempt.provider() + " " + outcome.outcome()
+                    + outcome.errorType().map(type -> " " + type).orElse("")
+                    + outcome.retryAfter().map(wait -> " " + wait).orElse(""));
+        }
+    }
+
+    private static UpstreamFailure failure(int status) {
+        return UpstreamFailure.httpStatus(status, "upstream failed");
+    }
+
+    private static UpstreamFailure askingToWait(int status, int seconds) {
+        return failure(status).withRetryAfter(Optional.of(Duration.ofSeconds(seconds)));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void theSameProviderIsAskedAgainAfterTheWaitItAskedFor(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 3));
+        Provider fallback = new Provider("fallback");
+        Gateway gateway = Gateway.of(primary, fallback);
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(3));
+        assertThat(fallback.calls).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aWaitOfExactlyTheLongestAllowedIsHonoured(Call call) {
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(503, 10)), new Provider("fallback"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(10));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aWaitLongerThanTheLongestAllowedMovesOnAtOnce(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 11));
+        Gateway gateway = Gateway.of(primary, new Provider("fallback"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        assertThat(primary.calls).isEqualTo(1);
+        assertThat(gateway.time.elapsed()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aWaitThatWouldUseUpTheRequestsTimeMovesOnAtOnce(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 5));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 1, Duration.ofSeconds(5), primary, new Provider("fallback"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        assertThat(primary.calls).isEqualTo(1);
+        assertThat(gateway.time.elapsed()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aProviderThatIsNotAskedAgainDoesNotHoldUpTheNextOne(Call call) {
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5),
+                new Provider("primary", askingToWait(429, 3)), new Provider("fallback"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        assertThat(gateway.time.elapsed()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void whenEveryProviderFailedTheCallerIsToldTheShortestWait(Call call) {
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(429, 40)), new Provider("second", askingToWait(503, 25)),
+                new Provider("third", failure(503), failure(503)));
+
+        ProviderResponse.ProviderError error = gateway.call(call).error();
+
+        assertThat(error.errorCode()).isEqualTo("no_healthy_provider");
+        assertThat(error.httpStatus()).isEqualTo(502);
+        assertThat(error.retryAfter()).contains(Duration.ofSeconds(25));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void whatCountsIsTheLastThingEachProviderSaid(Call call) {
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(429, 2), askingToWait(429, 30)));
+
+        assertThat(gateway.call(call).error().retryAfter()).contains(Duration.ofSeconds(30));
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(2));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aWaitIsNotPassedOnWhenTheLastFailureWasOfAnotherKind(Call call) {
+        assertThat(Gateway.of(new Provider("primary", askingToWait(429, 30)), new Provider("fallback", failure(500), failure(500)))
+                .call(call).error().retryAfter()).isEmpty();
+        assertThat(Gateway.of(new Provider("primary", askingToWait(429, 30)), new Provider("fallback", UpstreamFailure.timedOut("slow")))
+                .call(call).error().retryAfter()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aTerminalFailureNeverCarriesAWaitEvenWhenItsAdapterReportsOne(Call call) {
+        ProviderResponse.ProviderError error = Gateway.of(new Provider("primary", askingToWait(429, 30)), new Provider("fallback", askingToWait(400, 5)))
+                .call(call).error();
+
+        assertThat(error.httpStatus()).isEqualTo(400);
+        assertThat(error.retryAfter()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void otherRequestsPassOverTheProviderUntilTheWaitIsOver(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 4));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), primary, new Provider("fallback"));
+        gateway.call(call);
+
+        gateway.time.pass(Duration.ofMillis(3999));
+        assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        assertThat(primary.calls).isEqualTo(1);
+
+        gateway.time.pass(Duration.ofMillis(1));
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aProviderIsLeftAloneNoLongerThanTheLongestWait(Call call) {
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(429, 3600)), new Provider("fallback"));
+        gateway.call(call);
+
+        gateway.time.pass(Duration.ofSeconds(10));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void whenTheOnlyProviderIsLeftAloneTheCallerIsToldHowMuchLonger(Call call) {
+        Provider only = new Provider("only", askingToWait(429, 8));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), only);
+        gateway.call(call);
+        gateway.time.pass(Duration.ofSeconds(3));
+
+        ProviderResponse.ProviderError error = gateway.call(call).error();
+
+        assertThat(error.errorCode()).isEqualTo("no_healthy_provider");
+        assertThat(error.retryAfter()).contains(Duration.ofSeconds(5));
+        assertThat(error.upstreamAttempts()).isZero();
+        assertThat(only.calls).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aLongestWaitOfZeroNeitherWaitsNorLeavesTheProviderAlone(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 1));
+        Gateway gateway = new Gateway(Duration.ZERO, 1, Duration.ofMinutes(5), primary, new Provider("fallback"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aLimitOnACallersOwnKeyIsNoReasonToKeepOthersFromTheProviderNorTheOtherWayRound(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 9), askingToWait(429, 9));
+        primary.callerWithAKeyOfItsOwn = "key-byok";
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), primary, new Provider("fallback"));
+
+        assertThat(gateway.callAs("key-byok", call).servedBy()).isEqualTo("fallback");
+        assertThat(gateway.callAs("key-other", call).servedBy()).isEqualTo("fallback");
+        assertThat(primary.calls).as("the provider's own key was still tried").isEqualTo(2);
+        assertThat(gateway.callAs("key-other", call).servedBy()).isEqualTo("fallback");
+        assertThat(primary.calls).as("and is now left alone").isEqualTo(2);
+        assertThat(gateway.callAs("key-byok", call).servedBy()).isEqualTo("primary");
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"CHAT", "STREAM"})
+    void theAttemptObserverSeesTheWaitAndThePassingOver(Call call) {
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5),
+                new Provider("primary", askingToWait(429, 4)), new Provider("fallback"));
+
+        gateway.call(call);
+        gateway.time.pass(Duration.ofSeconds(1));
+        gateway.call(call);
+
+        assertThat(gateway.outcomes).containsExactly(
+                "primary failed_over provider_error PT4S", "fallback served",
+                "primary failed_over " + AttemptOutcome.WAITING_RETRY_AFTER + " PT3S", "fallback served");
+    }
+
+    @Test
+    void theWaitIsTakenFromTheRequestsTime() {
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 3, Duration.ofSeconds(8),
+                new Provider("primary", askingToWait(429, 3), askingToWait(429, 3), askingToWait(429, 3)), new Provider("fallback"));
+
+        assertThat(gateway.call(Call.CHAT).servedBy()).isEqualTo("fallback");
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(6));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void onTheWallClockTheWaitIsReallyWaited(Call call) {
+        Provider primary = new Provider("primary", failure(429).withRetryAfter(Optional.of(Duration.ofMillis(150))));
+        Map<String, ProviderAdapter> adapters = Map.of("primary", primary);
+        RouteConfig route = new RouteConfig("alias", List.of(new ChainMember("primary", "m", null)));
+        RoutingSource routing = new RoutingSource() {
+            @Override
+            public Optional<RouteConfig> routeFor(String alias) {
+                return Optional.of(route);
+            }
+
+            @Override
+            public Optional<ProviderAdapter> adapterFor(String name) {
+                return Optional.ofNullable(adapters.get(name));
+            }
+
+            @Override
+            public Map<String, RouteConfig> allRoutes() {
+                return Map.of("alias", route);
+            }
+        };
+        RetryBackoff backoff = new RetryBackoff(0, 0);
+        long started = System.nanoTime();
+
+        boolean answered = switch (call) {
+            case CHAT -> new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), backoff, 1,
+                    UpstreamTimeouts.DEFAULTS, null).complete(new ChatCompletionRequest("alias", List.of(new ChatMessage("user", "hi")), false))
+                    instanceof ProviderResponse.Completion;
+            case STREAM -> JdkFlowAdapter.flowPublisherToFlux(new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(),
+                    BulkheadRegistry.ofDefaults(), backoff, 1, UpstreamTimeouts.DEFAULTS, null)
+                    .stream(new ChatCompletionRequest("alias", List.of(new ChatMessage("user", "hi")), true))).blockLast() != null;
+            case EMBEDDINGS -> new ResilientEmbeddingRouter(routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), backoff, 1,
+                    UpstreamTimeouts.DEFAULTS, null).embed(new EmbeddingRequest("alias", List.of("hi"), null)) instanceof EmbeddingOutcome.Success;
+        };
+
+        assertThat(answered).isTrue();
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofMillis(150));
+    }
+}
