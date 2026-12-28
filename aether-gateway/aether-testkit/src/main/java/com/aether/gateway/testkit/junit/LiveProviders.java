@@ -15,7 +15,8 @@ import java.util.List;
  *     private final String apiKey = System.getenv("OPENAI_API_KEY");
  *
  *     public ProviderAdapter create(String providerName) {
- *         return new OpenAiCompatibleAdapter(providerName, "https://api.openai.com/v1", apiKey, RestClient.builder(), WebClient.builder());
+ *         return new OpenAiCompatibleAdapter(providerName, "https://api.openai.com/v1", apiKey, OpenAiCompatiblePreset.OPENAI,
+ *                 RestClient.builder(), WebClient.builder());
  *     }
  *
  *     public List<String> secrets() {

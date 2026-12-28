@@ -76,10 +76,10 @@ public final class ClaudeParameters {
 
     /**
      * {@code claude-opus-4-5} as each platform writes it: with a date, with
-     * {@code @} and a date on Vertex AI, and on Bedrock behind
+     * {@code @} and a date or {@code default} on Vertex AI, and on Bedrock behind
      * {@code anthropic.} or a region and with a version.
      */
     private static Pattern named(String models) {
-        return Pattern.compile("(([a-z]+\\.)?anthropic\\.)?claude-(" + models + ")([-@]\\d{8})?(-v\\d+(:\\d+)?)?");
+        return Pattern.compile("(([a-z]+\\.)?anthropic\\.)?claude-(" + models + ")([-@]\\d{8}|@default)?(-v\\d+(:\\d+)?)?");
     }
 }

@@ -68,7 +68,7 @@ class NewlySentParametersTest {
     private static final String DATE = "(-20\\d\\d-\\d\\d-\\d\\d)?";
     /** Spelled as any of the platforms does; a spelling of another platform still names the same model. */
     private static final String CLAUDE_WITH_PARALLEL_TOOLS = "(([a-z]+\\.)?anthropic\\.)?claude-((fable|mythos)-5(-[12])?|mythos-preview"
-            + "|opus-(5(-[56])?|4-[5678])|sonnet-(5(-[56])?|4-6)|haiku-(5-5|4-5))([-@]\\d{8})?(-v\\d+(:\\d+)?)?";
+            + "|opus-(5(-[56])?|4-[5678])|sonnet-(5(-[56])?|4-6)|haiku-(5-5|4-5))([-@]\\d{8}|@default)?(-v\\d+(:\\d+)?)?";
     private static final String CLAUDE_PARALLEL = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use";
 
     private static final List<Allowed> ALLOWED = List.of(
@@ -145,7 +145,7 @@ class NewlySentParametersTest {
             "grok-4.7", "grok-4.20-0309-reasoning", "grok-4.20-multi-agent-0309", "grok-5", "llama-3.3-70b-versatile", "openai/gpt-oss-120b",
             "qwen/qwen3.8-27b", "mistral-large", "command-a", "amazon.nova-pro-v1:0", "prod", "test-model");
     private static final List<String> PREFIXES = List.of("", "", "", "", "my-", "openai/", "ft:", "models/", "anthropic.", "us.anthropic.", "x");
-    private static final List<String> SUFFIXES = List.of("", "", "", "-latest", "-2025-08-07", "-20251101", "@20251101", "-preview", "-tts", "-chat",
+    private static final List<String> SUFFIXES = List.of("", "", "", "-latest", "-2025-08-07", "-20251101", "@20251101", "@default", "-preview", "-tts", "-chat",
             "-chat-latest", "-search-preview", "-audio-preview", "-0613", "-v1:0", ":my-org::id", "-local", "x", "-prod", " ", "\n");
 
     private static List<String> names() {

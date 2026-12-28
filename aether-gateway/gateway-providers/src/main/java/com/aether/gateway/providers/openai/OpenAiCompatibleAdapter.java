@@ -50,6 +50,11 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
     private final OpenAiBatchClient batchClient;
     private final OpenAiCompatiblePreset preset;
 
+    /**
+     * For a server that takes every parameter of OpenAI's API. For OpenAI
+     * itself use {@link OpenAiCompatiblePreset#OPENAI}: some of its models
+     * answer with an error to a parameter that others take.
+     */
     public OpenAiCompatibleAdapter(
             String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         this(providerName, baseUrl, apiKey, OpenAiCompatiblePreset.GENERIC, restBuilder, webBuilder);

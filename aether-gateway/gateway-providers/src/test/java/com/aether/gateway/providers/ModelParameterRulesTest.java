@@ -124,6 +124,7 @@ class ModelParameterRulesTest {
             anthropic,bedrock,vertex | claude-opus-5-6 | no | parallel_tool_calls | seed | claude-parallel
             anthropic,bedrock,vertex | claude-opus-4-5-20251101 | no | parallel_tool_calls | seed | claude-parallel
             bedrock | us.anthropic.claude-sonnet-4-6-v1:0 | no | parallel_tool_calls | seed | claude-parallel
+            vertex | claude-opus-5-6@default | no | parallel_tool_calls | temperature | claude-parallel
             vertex | claude-haiku-4-5@20251001 | no | parallel_tool_calls | seed | claude-parallel
             anthropic,bedrock,vertex | claude-3-5-sonnet-latest | no | temperature top_p top_k | seed parallel_tool_calls | as-before
             anthropic,bedrock,vertex | claude-opus-4-1 | yes | top_p | temperature top_k parallel_tool_calls | as-before
