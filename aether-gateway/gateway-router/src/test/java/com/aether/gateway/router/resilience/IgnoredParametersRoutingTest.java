@@ -57,7 +57,7 @@ class IgnoredParametersRoutingTest {
             return new Provider(name, Set.of(unsupported), false, new CopyOnWriteArrayList<>());
         }
 
-        Provider down() {
+        Provider thatIsDown() {
             return new Provider(name, unsupported, true, modelsCalled);
         }
 
@@ -150,7 +150,7 @@ class IgnoredParametersRoutingTest {
     @Test
     void afterAFailoverOnlyTheProviderThatAnsweredCountsAndEachAttemptNamesItsOwn() {
         List<ProviderAttempt> attempts = new CopyOnWriteArrayList<>();
-        ResilientRouter router = routerOver(Provider.without("a", FREQUENCY_PENALTY).down(), Provider.without("b", SEED));
+        ResilientRouter router = routerOver(Provider.without("a", FREQUENCY_PENALTY).thatIsDown(), Provider.without("b", SEED));
 
         var completion = (ProviderResponse.Completion) router.complete(request(TUNED), recordingInto(attempts));
 
@@ -161,7 +161,7 @@ class IgnoredParametersRoutingTest {
     @Test
     void aStreamReportsThemOnItsAttributionAndItsAttempts() {
         List<ProviderAttempt> attempts = new CopyOnWriteArrayList<>();
-        ResilientRouter router = routerOver(Provider.without("a", FREQUENCY_PENALTY).down(), Provider.without("b", SEED));
+        ResilientRouter router = routerOver(Provider.without("a", FREQUENCY_PENALTY).thatIsDown(), Provider.without("b", SEED));
 
         Read read = read(router.stream(request(TUNED), recordingInto(attempts)));
 

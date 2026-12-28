@@ -3,6 +3,8 @@ package com.aether.gateway.core.domain;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -42,6 +44,21 @@ public enum RequestParameter {
         Set<RequestParameter> asked = EnumSet.noneOf(RequestParameter.class);
         Arrays.stream(values()).filter(parameter -> parameter.isAskedForBy(request)).forEach(asked::add);
         return Collections.unmodifiableSet(asked);
+    }
+
+    /** An unmodifiable copy in declaration order; null is no parameters. */
+    static Set<RequestParameter> copyOf(Set<RequestParameter> parameters) {
+        return parameters == null || parameters.isEmpty() ? Set.of() : Collections.unmodifiableSet(EnumSet.copyOf(parameters));
+    }
+
+    /** The names of {@code parameters}, in declaration order. */
+    public static List<String> wireNames(Set<RequestParameter> parameters) {
+        return copyOf(parameters).stream().map(RequestParameter::wireName).toList();
+    }
+
+    /** The parameter with this name in the chat completions API, empty when there is none. */
+    public static Optional<RequestParameter> named(String wireName) {
+        return Arrays.stream(values()).filter(parameter -> parameter.wireName.equals(wireName)).findFirst();
     }
 
     /** The parameter's name in the chat completions API, such as {@code frequency_penalty}. */

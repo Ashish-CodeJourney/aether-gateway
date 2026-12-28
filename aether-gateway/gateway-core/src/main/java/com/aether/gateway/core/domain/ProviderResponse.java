@@ -1,6 +1,7 @@
 package com.aether.gateway.core.domain;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * What a provider call, or a routed call, came back with. A sealed
@@ -28,12 +29,21 @@ public sealed interface ProviderResponse permits
      * @param upstreamAttempts how many calls were made to providers for this request, on every
      *     provider tried: retries and failovers included. A provider that was skipped because its
      *     circuit was open or its bulkhead full was not called and is not counted.
+     * @param ignoredParameters the parameters the request asked for that the provider that answered
+     *     has no equivalent for; the answer was generated without them
      */
     record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
-                      int upstreamAttempts)
+                      int upstreamAttempts, Set<RequestParameter> ignoredParameters)
             implements ProviderResponse {
         public Completion {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+            ignoredParameters = RequestParameter.copyOf(ignoredParameters);
+        }
+
+        /** A completion that ignored no parameter. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, Set.of());
         }
 
         /** A completion whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

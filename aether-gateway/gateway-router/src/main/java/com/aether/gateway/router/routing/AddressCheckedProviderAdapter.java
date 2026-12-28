@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
@@ -12,6 +13,7 @@ import reactor.core.publisher.Flux;
 
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 /**
@@ -54,6 +56,11 @@ public final class AddressCheckedProviderAdapter implements ProviderAdapter {
         return verdict.allowsCalls()
                 ? delegate.invokeStreaming(request)
                 : JdkFlowAdapter.publisherToFlowPublisher(Flux.error(() -> unreachable(verdict).asStreamException()));
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return delegate.ignoredParameters(request);
     }
 
     @Override

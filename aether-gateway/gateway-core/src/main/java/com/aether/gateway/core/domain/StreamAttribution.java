@@ -1,6 +1,7 @@
 package com.aether.gateway.core.domain;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Which provider a stream ended up on and how it got there: what a
@@ -11,10 +12,19 @@ import java.util.List;
  * @param failoverChain the providers the router turned to, in order
  * @param upstreamAttempts how many calls were made to providers for this stream, on every provider
  *     tried: retries and failovers included, zero when no provider was called
+ * @param ignoredParameters the parameters the request asked for that the provider that served the
+ *     stream has no equivalent for; the answer was generated without them
  */
-public record StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
+public record StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
+                                Set<RequestParameter> ignoredParameters) {
     public StreamAttribution {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+        ignoredParameters = RequestParameter.copyOf(ignoredParameters);
+    }
+
+    /** An attribution of a stream that ignored no parameter. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, Set.of());
     }
 
     /** An attribution whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

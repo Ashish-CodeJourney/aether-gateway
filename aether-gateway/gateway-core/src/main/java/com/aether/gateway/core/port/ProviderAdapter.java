@@ -4,10 +4,13 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.Flow;
+import java.util.stream.Collectors;
 
 /**
  * Normalises a request, invokes a specific named provider, and
@@ -19,12 +22,35 @@ import java.util.concurrent.Flow;
  */
 public interface ProviderAdapter {
 
+    /** What an adapter that does not override {@link #ignoredParameters} is taken to leave out. */
+    Set<RequestParameter> PARAMETERS_AN_OLDER_ADAPTER_DOES_NOT_KNOW = Set.of(
+            RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS,
+            RequestParameter.PARALLEL_TOOL_CALLS);
+
     /** The name this adapter is registered under in routing.yaml (e.g. "mock-primary"). */
     String providerName();
 
     ProviderResponse invoke(ChatCompletionRequest request);
 
     Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request);
+
+    /**
+     * The parameters {@code request} asks for that this provider has no
+     * equivalent for. A call with the same request leaves them out
+     * rather than failing, and the router reports them, or passes over
+     * this provider when the request is
+     * {@linkplain com.aether.gateway.core.domain.GenerationOptions#strict() strict}.
+     *
+     * <p>Override it to say what the adapter really does. The default is
+     * for an adapter written before the penalties, {@code logit_bias}
+     * and {@code parallel_tool_calls} existed: it cannot be sending
+     * those, and is taken to honour the older parameters.
+     */
+    default Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return RequestParameter.askedForBy(request).stream()
+                .filter(PARAMETERS_AN_OLDER_ADAPTER_DOES_NOT_KNOW::contains)
+                .collect(Collectors.toUnmodifiableSet());
+    }
 
     /**
      * Not every provider has an embeddings API (Anthropic does not), so
