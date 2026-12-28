@@ -6,26 +6,28 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.UnmatchedRequestError;
+import com.aether.gateway.testkit.junit.AetherMock;
+import com.aether.gateway.testkit.junit.AetherTest;
 import org.junit.jupiter.api.Test;
 
 /**
- * A mock never invents an answer. This builds the gateway by hand because
- * under {@code @AetherTest} an unmatched request fails the test even when
- * the error is caught, which is the behaviour this test demonstrates.
+ * A mock never invents an answer. Under {@code @AetherTest} an unmatched
+ * request fails the test even when the application catches the error, so
+ * a test that means to send one says so.
  */
+@AetherTest
 class UnscriptedQuestionTest {
 
     @Test
-    void aQuestionNoRuleMatchesFailsWithTheRequestAndTheScriptedRules() {
-        MockLlm primary = MockLlm.named("primary");
+    void aQuestionNoRuleMatchesFailsWithTheRequestAndTheScriptedRules(
+            AetherTestGateway gateway, @AetherMock("primary") MockLlm primary) {
         primary.when(request().lastUserMessageContains("refund")).thenReply("Refund approved");
+        gateway.expectUnmatchedRequests();
 
-        try (AetherTestGateway gateway = AetherTestGateway.of(primary)) {
-            assertThatThrownBy(() -> Assistants.assistantOn(gateway).answer("Do you deliver to Mars?"))
-                    .isInstanceOf(UnmatchedRequestError.class)
-                    .hasMessageContaining("no scripted rule matches")
-                    .hasMessageContaining("Do you deliver to Mars?")
-                    .hasMessageContaining("last user message contains \"refund\"");
-        }
+        assertThatThrownBy(() -> Assistants.assistantOn(gateway).answer("Do you deliver to Mars?"))
+                .isInstanceOf(UnmatchedRequestError.class)
+                .hasMessageContaining("no scripted rule matches")
+                .hasMessageContaining("Do you deliver to Mars?")
+                .hasMessageContaining("last user message contains \"refund\"");
     }
 }
