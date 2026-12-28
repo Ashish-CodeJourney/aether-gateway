@@ -55,7 +55,9 @@ do not depend on each other.
    test and is held by the context, never in a static field.
 5. **Tests of one context take turns** through a JUnit resource lock
    derived from the merged context configuration. Tests of different
-   contexts run in parallel.
+   contexts run in parallel. The lock is on the class: with locks on
+   methods only, JUnit can start a nested class on a thread that waits
+   inside another locked test, and then fails it.
 6. **Starter and Spring AI are `compileOnly`.** The POM brings the
    TestKit and nothing else a user might not have; the build runs a
    test of each use on a classpath without the other's libraries.

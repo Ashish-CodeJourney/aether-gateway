@@ -199,7 +199,7 @@ Spring starts one application context for all test classes with the same configu
 - **`@SpringAiCassettes` classes share one too**, in a replay run. A class with `mode = RECORD` in its annotation gets a context of its own, because that one needs the real key.
 - **A class with one of these annotations and a class without never share one.**
 
-JUnit's [parallel execution](https://docs.junit.org/current/user-guide/#writing-tests-parallel-execution) is safe without any setting. Tests on different contexts run at the same time. Tests on the same context take turns, since they use the same beans and could not tell their calls apart. If an LLM test suite must run faster in parallel, test the assistant without Spring, with [`@AetherTest`](testkit.md), where every test has its own gateway.
+JUnit's [parallel execution](https://docs.junit.org/current/user-guide/#writing-tests-parallel-execution) is safe without any setting. Tests on different contexts run at the same time. Tests on the same context take turns, since they use the same beans and could not tell their calls apart. The methods of one class, and the `@Nested` classes inside an annotated class, run one after the other. If an LLM test suite must run faster in parallel, test the assistant without Spring, with [`@AetherTest`](testkit.md), where every test has its own gateway.
 
 Calls your application makes on other threads belong to the test that is running. Wait for them before the test ends.
 
