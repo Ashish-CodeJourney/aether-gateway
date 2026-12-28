@@ -179,7 +179,7 @@ An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBacko
         "aether.routing.circuit-breaker.minimum-calls=1000"})
 ```
 
-A test that is about the breaker can close them all between scenarios through the bean, `registry.getAllCircuitBreakers().forEach(CircuitBreaker::reset)`. That takes `io.github.resilience4j:resilience4j-circuitbreaker` on the test's compile classpath; the starter brings it at run time only.
+A test that is about the breaker can close them all between scenarios with the [TestKit](guides/testkit.md): `Circuits.closeAll(context.getBean("aetherCircuitBreakerRegistry"))`, where `context` is the `ApplicationContext`. It needs no Resilience4j on the test's compile classpath. If your application replaces the registry, pass your own bean.
 
 ### Supported provider types
 
