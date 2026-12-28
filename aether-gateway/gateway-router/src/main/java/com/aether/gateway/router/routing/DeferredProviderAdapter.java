@@ -138,4 +138,9 @@ final class DeferredProviderAdapter implements ProviderAdapter {
     public Optional<BatchCapability> batches(String apiKeyId) {
         return adapter().flatMap(adapter -> adapter.batches(apiKeyId));
     }
+
+    @Override
+    public boolean usesKeyOfCaller(String apiKeyId) {
+        return adapter().map(adapter -> adapter.usesKeyOfCaller(apiKeyId)).orElse(false);
+    }
 }

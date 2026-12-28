@@ -190,7 +190,9 @@ class RetryAfterRoutingTest {
                 JdkFlowAdapter.flowPublisherToFlux(stream).blockLast(Duration.ofSeconds(5));
                 return new Result(stream.attribution().orElseThrow().servedByProvider(), null);
             } catch (ProviderStreamException failure) {
-                return new Result(null, UpstreamFailure.from(failure).asProviderError());
+                var route = stream.attribution().orElseThrow();
+                return new Result(null, new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(),
+                        failure.retryable(), 1, route.failoverChain(), route.upstreamAttempts(), failure.retryAfter()));
             }
         }
 

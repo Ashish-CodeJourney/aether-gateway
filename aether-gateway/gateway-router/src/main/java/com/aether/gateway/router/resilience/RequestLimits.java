@@ -33,11 +33,13 @@ record RequestLimits(UpstreamTimeouts global, Duration requestBudget, RoutingSou
      * request. It is {@code 504 provider_timeout} when the request ran
      * out of time or the last provider called did not answer in time,
      * and {@code 502 no_healthy_provider} for every other way a chain
-     * runs out.
+     * runs out, which is the one that passes on {@code retryAfter}: how
+     * long the providers asked to be left alone.
      */
     ProviderResponse.ProviderError chainExhausted(String model, List<String> attempted, int attemptCount, int upstreamAttempts,
                                                   RouteConfig route, TimeoutBudget budget,
-                                                  Optional<ProviderResponse.ProviderError> lastCallTimedOut) {
+                                                  Optional<ProviderResponse.ProviderError> lastCallTimedOut,
+                                                  Optional<Duration> retryAfter) {
         if (lastCallTimedOut.isPresent()) {
             return new ProviderResponse.ProviderError(AttemptLimit.ERROR_CODE,
                     lastCallTimedOut.get().message() + "; no provider answered for model " + model + " (attempted: " + attempted + ")",
@@ -51,7 +53,7 @@ record RequestLimits(UpstreamTimeouts global, Duration requestBudget, RoutingSou
         }
         return new ProviderResponse.ProviderError("no_healthy_provider",
                 "All providers unavailable for model " + model + " (attempted: " + attempted + ")",
-                502, false, attemptCount, attempted, upstreamAttempts);
+                502, false, attemptCount, attempted, upstreamAttempts, retryAfter);
     }
 
     static Optional<ProviderResponse.ProviderError> timeoutIn(ProviderResponse.ProviderError failure) {

@@ -74,6 +74,11 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
         return delegateFor(apiKeyId).batches();
     }
 
+    @Override
+    public boolean usesKeyOfCaller(String apiKeyId) {
+        return apiKeyId != null && credentialFor.apply(apiKeyId, providerName()).isPresent();
+    }
+
     private ProviderAdapter delegateFor(String apiKeyId) {
         if (apiKeyId == null) {
             return providerDefault;

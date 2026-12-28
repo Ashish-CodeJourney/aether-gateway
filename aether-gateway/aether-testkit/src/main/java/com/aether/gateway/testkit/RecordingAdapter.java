@@ -129,6 +129,11 @@ final class RecordingAdapter implements ProviderAdapter {
         return delegate.batches(apiKeyId);
     }
 
+    @Override
+    public boolean usesKeyOfCaller(String apiKeyId) {
+        return delegate.usesKeyOfCaller(apiKeyId);
+    }
+
     private Duration since(Instant startedAt) {
         return Duration.between(startedAt, clock.instant());
     }
