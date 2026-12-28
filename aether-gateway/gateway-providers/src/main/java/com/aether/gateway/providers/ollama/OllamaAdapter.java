@@ -71,7 +71,8 @@ public class OllamaAdapter implements ProviderAdapter {
 
     private static final ParameterSupport PARAMETERS =
             ParameterSupport.ignoring(RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS,
-                    RequestParameter.REASONING_EFFORT);
+                    RequestParameter.REASONING_EFFORT)
+                    .leavingOutDefaultsOf(RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY);
 
     private static final JsonMapper FORMAT_JSON = JsonMapper.builder().build();
 

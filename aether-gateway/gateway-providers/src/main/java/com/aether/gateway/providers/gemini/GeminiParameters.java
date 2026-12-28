@@ -26,13 +26,11 @@ import static com.aether.gateway.core.domain.RequestParameter.TOP_P;
  * <a href="https://aistudio.google.com/docs/whats-new-gemini-3.6">what's new in Gemini 3.6</a>
  * and Firebase's
  * <a href="https://firebase.google.com/docs/ai-logic/model-parameters">model parameters</a>.
- * Patterns name documented models in full: see
- * {@link ParameterSupport#sendingOnlyTo}.
+ * No page names a model in service that takes a penalty, so none is sent
+ * one.
  */
 public final class GeminiParameters {
 
-    /** Sent for the 2 the chat completions API allows and Gemini's half-open range does not. */
-    private static final double HIGHEST_PENALTY = 1.99;
     private static final double DEFAULT_TEMPERATURE = 1;
     private static final double DEFAULT_TOP_P = 0.95;
     private static final int DEFAULT_TOP_K = 64;
@@ -54,27 +52,17 @@ public final class GeminiParameters {
             + "|nano-banana-(2\\.1|3)|2\\.5-(flash|pro)-preview-tts|3\\.1-flash-tts-preview|3\\.8-flash(-lite)?-tts)");
     private static final Pattern FIXED_TOP_K_ON_VERTEX = Pattern.compile(
             "gemini-(2\\.5-flash(-lite)?|3\\.1-pro-preview(-customtools)?|3\\.1-flash-lite|3\\.5-flash)");
-    /**
-     * In service on Vertex AI and before Gemini 3.6 Flash, from which on the
-     * <a href="https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference">reference</a>
-     * says a penalty returns an error.
-     */
-    private static final Pattern PENALISED_ON_VERTEX = Pattern.compile("gemini-3\\.1-(pro-preview|flash-lite)");
-
-    /** On the Gemini API, which documents no model in service as taking penalties. */
-    public static final ParameterSupport GEMINI_API = withSamplingOf(GeminiParameters::ignoredOnTheGeminiApi)
-            .alsoIgnoring(request -> EnumSet.of(FREQUENCY_PENALTY, PRESENCE_PENALTY));
+    /** On the Gemini API. */
+    public static final ParameterSupport GEMINI_API = withSamplingOf(GeminiParameters::ignoredOnTheGeminiApi);
 
     /** On Vertex AI. */
-    public static final ParameterSupport VERTEX_AI = withSamplingOf(GeminiParameters::ignoredOnVertexAi)
-            .sendingOnlyTo(PENALISED_ON_VERTEX, FREQUENCY_PENALTY, PRESENCE_PENALTY)
-            .withPenaltiesAtMost(HIGHEST_PENALTY);
+    public static final ParameterSupport VERTEX_AI = withSamplingOf(GeminiParameters::ignoredOnVertexAi);
 
     private GeminiParameters() {
     }
 
     private static ParameterSupport withSamplingOf(Function<String, Set<RequestParameter>> ignoredByModel) {
-        return ParameterSupport.ignoring(LOGIT_BIAS, PARALLEL_TOOL_CALLS)
+        return ParameterSupport.ignoring(FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS, PARALLEL_TOOL_CALLS)
                 .alsoDroppingDefaults(request -> withoutDefaults(request, ignoredByModel.apply(request.model())))
                 .alsoIgnoring(request -> ignoredByModel.apply(request.model()));
     }

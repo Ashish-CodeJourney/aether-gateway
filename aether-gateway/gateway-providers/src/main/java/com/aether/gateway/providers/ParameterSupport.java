@@ -21,8 +21,9 @@ import java.util.stream.Stream;
  * {@link #ignoredIn} what it reports; both follow from the same
  * declaration, so they cannot disagree. A value the caller wrote down is
  * sent even if it is the chat completions API's default, because the
- * server or the model may have another; where it is not supported it is
- * left out without a report, since it asks for nothing there.
+ * model may have another, unless {@link #leavingOutDefaultsOf} says
+ * otherwise; where it is not sent it is left out without a report, since
+ * it asks for nothing there.
  *
  * <p>Every rule sees the values the caller sent. They are only mapped
  * into the provider's range once it is settled what is sent at all.
@@ -68,14 +69,17 @@ public final class ParameterSupport {
     }
 
     /**
-     * Sends {@code parameters} only to {@code models}, whose provider
-     * documents that they take them. For parameters the gateway did not
-     * always send: any other name, known or not, goes on getting what it
-     * got, because one the model rejects fails the whole request.
+     * Sends {@code parameters} only to the models {@link DocumentedParameters}
+     * has for {@code type}. For parameters the gateway did not always
+     * send: any other name, known or not, goes on getting what it got,
+     * because one the model rejects fails the whole request.
      */
-    public ParameterSupport sendingOnlyTo(Pattern models, RequestParameter... parameters) {
+    public ParameterSupport sendingOnlyWhereDocumented(String type, RequestParameter... parameters) {
         Set<RequestParameter> limited = Set.of(parameters);
-        return alsoIgnoring(request -> models.matcher(request.model()).matches() ? Set.of() : limited);
+        return alsoIgnoring(request -> {
+            Set<RequestParameter> taken = DocumentedParameters.takenBy(type, request.model());
+            return limited.stream().filter(parameter -> !taken.contains(parameter)).collect(Collectors.toUnmodifiableSet());
+        });
     }
 
     /**
@@ -91,6 +95,18 @@ public final class ParameterSupport {
     /** Also leaves out, without a report, a value that says what the model does anyway. */
     public ParameterSupport alsoDroppingDefaults(UnaryOperator<ChatCompletionRequest> removal) {
         return new ParameterSupport(request -> removal.apply(withoutDefaults.apply(request)), unsupported, ranges);
+    }
+
+    /**
+     * Also leaves out, without a report, a value of {@code parameters}
+     * that is the chat completions API's default. Some SDKs write
+     * {@code parallel_tool_calls: true} on every request with tools, and
+     * a server nothing is known about may reject the field.
+     */
+    public ParameterSupport leavingOutDefaultsOf(RequestParameter... parameters) {
+        List<RequestParameter> all = List.of(parameters);
+        return alsoDroppingDefaults(request -> without(
+                all.stream().filter(parameter -> !parameter.isAskedForBy(request)).collect(Collectors.toUnmodifiableSet()), request));
     }
 
     /**

@@ -13,27 +13,17 @@ import java.util.regex.Pattern;
  * Request parameters on the APIs that speak OpenAI's chat completions
  * format. They all take the same field names, but not the same fields:
  * each constant names what that provider's own reference rules out or
- * does not list. Patterns name documented models in full: see
- * {@link ParameterSupport#sendingOnlyTo}.
+ * does not list. The models that are sent what the gateway did not
+ * always send are in {@link com.aether.gateway.providers.DocumentedParameters}.
  */
 public final class OpenAiParameters {
 
     private static final String DATE = "(-\\d{4}-\\d{2}-\\d{2})?";
 
-    /**
-     * The models that do not reason. The penalties and {@code logit_bias}
-     * are in the reference of the endpoint, and only reasoning models are
-     * documented as rejecting them.
-     */
-    private static final String NOT_REASONING = "(gpt-4o(-mini)?|gpt-4\\.1(-mini|-nano)?|gpt-4(-turbo)?)" + DATE + "|gpt-4-\\d{4}";
-    /**
-     * On the chat completions API: see "API and feature support" in
-     * <a href="https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning">Azure's reasoning
-     * guide</a>. {@code gpt-5.4-mini} and the o-series are listed there as
-     * not making parallel calls, and GPT-6 takes no tools on this API
-     * unless reasoning is off.
-     */
-    private static final String GPT_5_WITH_PARALLEL_TOOLS = "gpt-5(-mini|-nano|\\.1|\\.2|\\.4|\\.4-nano|\\.5|\\.6-sol|\\.6-terra|\\.6-luna)?" + DATE;
+    /** What the gateway did not always send to these APIs. */
+    private static final RequestParameter[] NEWLY_SENT = {
+            RequestParameter.TOP_K, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS,
+            RequestParameter.PARALLEL_TOOL_CALLS};
 
     /** Take no sampling parameters at all; a fine-tuned model follows the one it is based on. */
     private static final Pattern NEVER_SAMPLED = Pattern.compile(
@@ -42,59 +32,38 @@ public final class OpenAiParameters {
     private static final Pattern SAMPLED_UNLESS_REASONING = Pattern.compile("gpt-(5\\.1(-codex(-mini|-max)?)?|5\\.2(-codex)?|5\\.3-codex"
             + "|5\\.4(-mini|-nano|-pro)?|5\\.5|5\\.6-(sol|terra|luna)|6-(sol|luna)|6\\.1-(sol|terra)|6\\.2-sol)" + DATE);
 
-    /** An OpenAI-compatible server the operator chose: it is sent what it is asked for, whatever its models are called. */
-    static final ParameterSupport ANY_SERVER = ParameterSupport.ignoring(RequestParameter.TOP_K);
-
     /**
-     * OpenAI itself. Parallel tool calls: OpenAI's
-     * <a href="https://developers.openai.com/api/docs/guides/function-calling">function calling guide</a>
-     * and <a href="https://developers.openai.com/cookbook/examples/gpt4-1_prompting_guide">GPT-4.1 guide</a>.
+     * An OpenAI-compatible server the operator chose: it is sent what it
+     * is asked for, whatever its models are called, but no value that
+     * asks for nothing.
      */
-    public static final ParameterSupport OPENAI = openAiModels(
-            orFineTuned(NOT_REASONING + "|gpt-3\\.5-turbo(-\\d{4})?"),
-            orFineTuned("(gpt-4o(-mini)?|gpt-4\\.1(-mini|-nano)?)" + DATE) + "|" + GPT_5_WITH_PARALLEL_TOOLS);
+    static final ParameterSupport ANY_SERVER = ParameterSupport.ignoring(RequestParameter.TOP_K).leavingOutDefaultsOf(
+            RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS);
 
-    /**
-     * Azure OpenAI, where the name is that of a deployment: one called
-     * like its model gets the model's parameters. Parallel tool calls:
-     * <a href="https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure">Azure's
-     * model list</a>, which does not list them for GPT-4.1.
-     */
-    public static final ParameterSupport AZURE_OPENAI = openAiModels(
-            NOT_REASONING + "|gpt-35-turbo(-\\d{4})?", "gpt-4o(-mini)?" + DATE + "|" + GPT_5_WITH_PARALLEL_TOOLS);
+    /** OpenAI itself. */
+    public static final ParameterSupport OPENAI = openAiModels("openai");
+
+    /** Azure OpenAI, where the name is that of a deployment: one called like its model gets the model's parameters. */
+    public static final ParameterSupport AZURE_OPENAI = openAiModels("azure-openai");
 
     /** The mock provider: OpenAI's fields, whatever the model is called. */
     public static final ParameterSupport MOCK = ANY_SERVER;
 
-    /**
-     * "If the chosen model doesn't support a request parameter, then the
-     * parameter is ignored": <a href="https://openrouter.ai/docs/api/reference/overview">API overview</a>.
-     */
-    static final ParameterSupport OPENROUTER = ParameterSupport.ignoring();
+    static final ParameterSupport OPENROUTER = documented("openrouter");
 
-    static final ParameterSupport MISTRAL = ParameterSupport.ignoring(RequestParameter.LOGIT_BIAS);
+    static final ParameterSupport MISTRAL = documented("mistral");
 
-    static final ParameterSupport DEEPSEEK = ParameterSupport.ignoring(
-            RequestParameter.TOP_K, RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY,
-            RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS);
+    static final ParameterSupport DEEPSEEK = documented("deepseek", RequestParameter.SEED);
 
-    /** Models: xAI's <a href="https://docs.grok.com/docs/models">model list</a>; those that reason reject {@code stop}. */
-    static final ParameterSupport XAI = ParameterSupport.ignoring(
-                    RequestParameter.TOP_K, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS)
-            .sendingOnlyTo(Pattern.compile("grok-4\\.([3567](-latest)?|20-0309-(non-)?reasoning)"), RequestParameter.PARALLEL_TOOL_CALLS)
+    /** The models that reason reject {@code stop}. */
+    static final ParameterSupport XAI = documented("xai")
             .neverSendingTo(Pattern.compile("grok-4\\.([3567](-latest)?|20-0309-reasoning)"), RequestParameter.STOP);
 
-    static final ParameterSupport TOGETHER = ParameterSupport.ignoring(RequestParameter.PARALLEL_TOOL_CALLS)
-            .withTemperatureAtMost(1);
+    static final ParameterSupport TOGETHER = documented("together").withTemperatureAtMost(1);
 
-    /** Models: the parallel column in Groq's <a href="https://console.groq.com/docs/tool-use/overview">tool use guide</a>. */
-    static final ParameterSupport GROQ = ParameterSupport.ignoring(
-                    RequestParameter.TOP_K, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS)
-            .sendingOnlyTo(Pattern.compile("qwen/qwen3\\.8-27b|minimaxai/minimax-m2\\.7|meta-models/muse-spark-open"
-                    + "|llama-3\\.3-70b-versatile|llama-3\\.1-8b-instant"), RequestParameter.PARALLEL_TOOL_CALLS);
+    static final ParameterSupport GROQ = documented("groq");
 
-    static final ParameterSupport COHERE = ParameterSupport.ignoring(
-                    RequestParameter.TOP_K, RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS)
+    static final ParameterSupport COHERE = documented("cohere")
             .withPenaltiesAtMost(1)
             .alsoMapping(RequestParameter.TOP_P, OpenAiParameters::withCohereTopP)
             .alsoIgnoring(OpenAiParameters::negativePenalties);
@@ -105,17 +74,18 @@ public final class OpenAiParameters {
     private OpenAiParameters() {
     }
 
+    private static ParameterSupport documented(String type, RequestParameter... ignored) {
+        return ParameterSupport.ignoring(ignored).sendingOnlyWhereDocumented(type, NEWLY_SENT);
+    }
+
     /**
      * The reasoning models answer 400 to parameters they do not support:
      * see "Unsupported parameters" in
      * <a href="https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning">Azure's reasoning
      * guide</a>.
      */
-    private static ParameterSupport openAiModels(String withPenalties, String withParallelTools) {
-        return ANY_SERVER
-                .sendingOnlyTo(Pattern.compile(withPenalties),
-                        RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS)
-                .sendingOnlyTo(Pattern.compile(withParallelTools), RequestParameter.PARALLEL_TOOL_CALLS)
+    private static ParameterSupport openAiModels(String type) {
+        return documented(type)
                 .alsoDroppingDefaults(OpenAiParameters::withoutDefaults)
                 .alsoIgnoring(request -> takesNoSampling(request)
                         ? EnumSet.of(RequestParameter.TEMPERATURE, RequestParameter.TOP_P) : EnumSet.noneOf(RequestParameter.class));

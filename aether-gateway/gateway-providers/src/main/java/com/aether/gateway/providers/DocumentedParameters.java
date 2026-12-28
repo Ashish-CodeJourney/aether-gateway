@@ -53,9 +53,13 @@ public final class DocumentedParameters {
         }
 
         /** What a name has to match in full to be one of {@code models}. */
-        public Pattern of(List<String> models) {
-            String names = models.stream().map(model -> model.replace(".", "\\.")).collect(Collectors.joining("|", "(", ")"));
-            return Pattern.compile(shape.formatted(names));
+        Pattern of(List<String> models) {
+            return of(models.stream().map(model -> model.replace(".", "\\.")).collect(Collectors.joining("|", "(", ")")));
+        }
+
+        /** The same for names given as a regular expression. */
+        public Pattern of(String models) {
+            return Pattern.compile(shape.formatted(models));
         }
     }
 

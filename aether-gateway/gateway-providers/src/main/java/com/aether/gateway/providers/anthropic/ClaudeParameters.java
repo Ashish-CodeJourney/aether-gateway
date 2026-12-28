@@ -2,6 +2,7 @@ package com.aether.gateway.providers.anthropic;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.providers.DocumentedParameters;
 import com.aether.gateway.providers.ParameterSupport;
 
 import java.util.EnumSet;
@@ -23,17 +24,10 @@ public final class ClaudeParameters {
     private static final String WITHOUT_SAMPLING = "(fable|mythos)-5(-1|-2)?|mythos-preview|opus-(4-7|4-8|5|5-5|5-6)|sonnet-(5|5-5|5-6)|haiku-5-5";
     /** Claude 4.5 and 4.6. */
     private static final String WITH_ONE_OF_TEMPERATURE_AND_TOP_P = "opus-4-[56]|sonnet-4-[56]|haiku-4-5";
-    /**
-     * The models of Anthropic's
-     * <a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use">parallel tool use</a>
-     * page, which covers Bedrock and Vertex AI as well.
-     */
-    private static final String WITH_PARALLEL_TOOLS = WITHOUT_SAMPLING + "|opus-4-[56]|sonnet-4-6|haiku-4-5";
-
     /** For the Messages API, on Anthropic's own endpoint, Bedrock and Vertex AI. */
     static final ParameterSupport MESSAGES_API = ParameterSupport
             .ignoring(RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS)
-            .sendingOnlyTo(named(WITH_PARALLEL_TOOLS), RequestParameter.PARALLEL_TOOL_CALLS)
+            .sendingOnlyWhereDocumented("anthropic", RequestParameter.PARALLEL_TOOL_CALLS)
             .withTemperatureAtMost(1)
             .alsoDroppingDefaults(ClaudeParameters::withoutDefaults)
             .alsoIgnoring(ClaudeParameters::ignoredByModel);
@@ -74,12 +68,7 @@ public final class ClaudeParameters {
         return NOT_SAMPLED.matcher(model).matches();
     }
 
-    /**
-     * {@code claude-opus-4-5} as each platform writes it: with a date, with
-     * {@code @} and a date or {@code default} on Vertex AI, and on Bedrock behind
-     * {@code anthropic.} or a region and with a version.
-     */
     private static Pattern named(String models) {
-        return Pattern.compile("(([a-z]+\\.)?anthropic\\.)?claude-(" + models + ")([-@]\\d{8}|@default)?(-v\\d+(:\\d+)?)?");
+        return DocumentedParameters.Naming.CLAUDE.of("claude-(" + models + ")");
     }
 }
