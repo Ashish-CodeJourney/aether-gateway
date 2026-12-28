@@ -1,0 +1,25 @@
+# The routing file of the test application: real provider types, on a host
+# that does not exist, with key variables that are set nowhere.
+providers:
+  primary:
+    type: openai
+    baseUrl: https://primary.invalid/v1
+    apiKeyEnvVar: SLICE_TEST_PRIMARY_KEY_NEVER_SET
+    timeouts:
+      response: 2s
+  fallback:
+    type: anthropic
+    baseUrl: ${SLICE_TEST_FALLBACK_URL:https://fallback.invalid/v1}
+    apiKeyEnvVar: SLICE_TEST_FALLBACK_KEY_NEVER_SET
+  spare:
+    type: ollama
+    baseUrl: http://spare.invalid:11434
+
+routes:
+  - alias: support
+    chain:
+      - { provider: primary, model: gpt-5-mini }
+      - { provider: fallback, model: claude-haiku-5-5 }
+  - alias: search
+    chain:
+      - { provider: spare, model: nomic-embed-text }

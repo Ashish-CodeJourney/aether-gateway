@@ -101,6 +101,7 @@ val publishedModules = mapOf(
     "aether-spring-boot-starter" to "Spring Boot starter for Aether Gateway: in-process LLM routing, failover and resilience.",
     "aether-testkit" to "Aether TestKit: deterministic in-process testing for Java AI applications, with a scripted mock LLM, failure simulation, a JUnit 5 extension and fluent assertions.",
     "aether-spring-ai" to "Spring AI ChatModel and EmbeddingModel backed by Aether Gateway's in-process routing: failover, circuit breakers and retries across every provider a route lists.",
+    "aether-testkit-spring" to "Aether TestKit for Spring Boot tests: scripted mock providers behind an application's own routing file, and recorded Spring AI ChatModel calls replayed without a key or a network.",
     "gateway-core" to "core",
     "gateway-router" to "router",
     "gateway-providers" to "providers",
@@ -119,7 +120,7 @@ val libraryJavaVersion = 21
 // Published modules whose tests are also compiled for Java 21 and run a
 // second time on a Java 21 runtime (testJava21). Only possible where the
 // tests depend on nothing but other published modules.
-val modulesTestedOnLibraryJava = setOf("aether-spring-boot-starter", "aether-testkit", "aether-spring-ai")
+val modulesTestedOnLibraryJava = setOf("aether-spring-boot-starter", "aether-testkit", "aether-spring-ai", "aether-testkit-spring")
 
 abstract class VerifyClassFileVersion : DefaultTask() {
 
@@ -234,12 +235,12 @@ val releaseVersion: String = providers.gradleProperty("releaseVersion")
 // Central rejects an artifact whose dependencies are missing, so fail any
 // build where the starter or the TestKit reaches a project module that is
 // not published.
-val publishedEntryPoints = listOf("aether-spring-boot-starter", "aether-testkit", "aether-spring-ai")
+val publishedEntryPoints = listOf("aether-spring-boot-starter", "aether-testkit", "aether-spring-ai", "aether-testkit-spring")
 
 // ADR-035: the TestKit is a test library. No other module may depend on it
 // outside its test scope, so it can never reach a production classpath or
 // a published POM.
-val testOnlyModules = setOf(":aether-testkit")
+val testOnlyModules = setOf(":aether-testkit", ":aether-testkit-spring")
 val productionScopes = setOf("api", "implementation", "runtimeOnly", "compileOnly", "compileOnlyApi")
 
 gradle.projectsEvaluated {
