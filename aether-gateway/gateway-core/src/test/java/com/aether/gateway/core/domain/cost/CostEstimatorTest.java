@@ -63,6 +63,24 @@ class CostEstimatorTest {
     }
 
     @Test
+    void anAnswerPricedWithAnEntryThatCannotBeUsedIsUnknownAndSaysSo() {
+        CostEstimator incomplete = new CostEstimator(new CostModelPort() {
+            @Override
+            public Optional<ModelPricing> pricingFor(String provider, String model) {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean hasUnusableEntryFor(String provider, String model) {
+                return true;
+            }
+        });
+
+        assertThat(incomplete.estimate("primary", "m", new Usage(1_000, 500, 1_500))).isInstanceOfSatisfying(CostEstimate.Unknown.class,
+                unknown -> assertThat(unknown.reason()).contains("'primary'", "'m'", "missing or negative price"));
+    }
+
+    @Test
     void anAnswerThatDoesNotSayWhoServedItIsUnknown() {
         assertThat(costs.estimate(new Completion(response(new Usage(1_000, 500, 1_500)))).amountUsd()).isEmpty();
     }
