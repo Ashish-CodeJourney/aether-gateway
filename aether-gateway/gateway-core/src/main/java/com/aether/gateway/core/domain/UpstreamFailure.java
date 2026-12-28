@@ -1,5 +1,8 @@
 package com.aether.gateway.core.domain;
 
+import java.time.Duration;
+import java.util.Optional;
+
 /**
  * One failed call to an upstream provider, classified.
  * Adapters build every failure through this type, so the same failure
@@ -11,8 +14,19 @@ package com.aether.gateway.core.domain;
  * for a status the provider sent, and is always true for a failure to
  * get a usable answer at all: an unreachable host, a timeout, a
  * connection lost part-way, an empty or unreadable body.
+ *
+ * @param retryAfter how long the provider asked to be left alone, empty when it did not say
  */
-public record UpstreamFailure(int httpStatus, String errorCode, String message, boolean retryable) {
+public record UpstreamFailure(int httpStatus, String errorCode, String message, boolean retryable, Optional<Duration> retryAfter) {
+
+    public UpstreamFailure {
+        retryAfter = RetryAfter.usable(retryAfter);
+    }
+
+    /** A failure whose provider did not say when to come back. */
+    public UpstreamFailure(int httpStatus, String errorCode, String message, boolean retryable) {
+        this(httpStatus, errorCode, message, retryable, Optional.empty());
+    }
 
     /** The provider answered with an error status. */
     public static final String PROVIDER_ERROR = "provider_error";
@@ -67,15 +81,21 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
 
     /** A stream failure an adapter has already classified, unchanged. */
     public static UpstreamFailure from(ProviderStreamException failure) {
-        return new UpstreamFailure(failure.httpStatus(), failure.errorCode(), failure.getMessage(), failure.retryable());
+        return new UpstreamFailure(failure.httpStatus(), failure.errorCode(), failure.getMessage(), failure.retryable(),
+                failure.retryAfter());
+    }
+
+    /** This failure with the wait its provider asked for. */
+    public UpstreamFailure withRetryAfter(Optional<Duration> hint) {
+        return new UpstreamFailure(httpStatus, errorCode, message, retryable, hint);
     }
 
     public ProviderResponse.ProviderError asProviderError() {
-        return new ProviderResponse.ProviderError(errorCode, message, httpStatus, retryable);
+        return new ProviderResponse.ProviderError(errorCode, message, httpStatus, retryable).withRetryAfter(retryAfter);
     }
 
     public ProviderStreamException asStreamException() {
-        return new ProviderStreamException(httpStatus, errorCode, message, retryable);
+        return new ProviderStreamException(httpStatus, errorCode, message, retryable, retryAfter);
     }
 
     public EmbeddingOutcome.Failure asEmbeddingFailure() {

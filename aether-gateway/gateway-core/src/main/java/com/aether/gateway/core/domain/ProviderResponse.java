@@ -1,6 +1,8 @@
 package com.aether.gateway.core.domain;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * What a provider call, or a routed call, came back with. A sealed
@@ -108,12 +110,28 @@ public sealed interface ProviderResponse permits
      * @param failoverChain the providers the router turned to, in order
      * @param upstreamAttempts how many calls were made to providers for this request, on every
      *     provider tried: retries and failovers included, zero when no provider was called
+     * @param retryAfter how long to wait before the next request, empty when nobody said. From an
+     *     adapter it is what the provider asked for. From the router, once every provider has
+     *     failed, it is the shortest such wait among them, and the gateway sends it as
+     *     {@code Retry-After}
      */
     record ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
-                         int upstreamAttempts)
+                         int upstreamAttempts, Optional<Duration> retryAfter)
             implements ProviderResponse {
         public ProviderError {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+            retryAfter = RetryAfter.usable(retryAfter);
+        }
+
+        /** An error with no word on when to come back. */
+        public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
+                             int upstreamAttempts) {
+            this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, Optional.empty());
+        }
+
+        /** This error with the wait to observe before the next request. */
+        public ProviderError withRetryAfter(Optional<Duration> hint) {
+            return new ProviderError(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, hint);
         }
 
         /** An error whose total number of provider calls is not stated: taken to be {@code attemptCount}. */
