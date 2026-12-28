@@ -16,9 +16,11 @@ import org.springframework.ai.embedding.observation.EmbeddingModelObservationCon
 import org.springframework.ai.embedding.observation.EmbeddingModelObservationConvention;
 import org.springframework.ai.embedding.observation.EmbeddingModelObservationDocumentation;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -101,14 +103,20 @@ public final class AetherEmbeddingModel implements EmbeddingModel {
                 .map(embedding -> new Embedding(floats(embedding.vector()), embedding.index()))
                 .toList();
         int promptTokens = success.response().promptTokens();
-        Map<String, Object> routing = success.servedByProvider() == null ? Map.of() : Map.of(
-                AetherMetadata.PROVIDER, success.servedByProvider(),
-                AetherMetadata.ATTEMPTS, success.upstreamAttempts(),
-                AetherMetadata.FAILOVER_CHAIN, success.failoverChain());
+        Map<String, Object> routing = success.servedByProvider() == null ? Map.of() : routingOf(success);
         return new EmbeddingResponse(vectors, new EmbeddingResponseMetadata(
                 success.response().model() == null ? "" : success.response().model(),
                 new DefaultUsage(promptTokens, 0, promptTokens),
                 routing));
+    }
+
+    private static Map<String, Object> routingOf(EmbeddingOutcome.Success success) {
+        Map<String, Object> routing = new HashMap<>(Map.of(
+                AetherMetadata.PROVIDER, success.servedByProvider(),
+                AetherMetadata.ATTEMPTS, success.upstreamAttempts(),
+                AetherMetadata.FAILOVER_CHAIN, success.failoverChain()));
+        Optional.ofNullable(success.servedModel()).ifPresent(model -> routing.put(AetherMetadata.MODEL, model));
+        return Map.copyOf(routing);
     }
 
     private static float[] floats(List<Float> vector) {

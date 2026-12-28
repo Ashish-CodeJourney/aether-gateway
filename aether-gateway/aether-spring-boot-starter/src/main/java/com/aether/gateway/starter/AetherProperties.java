@@ -142,6 +142,12 @@ public record AetherProperties(
         static final RetryAfter DEFAULTS = new RetryAfter(null);
     }
 
+    /**
+     * {@code location} is a file of the application's own prices, in the
+     * format of the gateway's cost-model.yaml. They take precedence over
+     * the built-in list, which still prices every model the file leaves
+     * out; with no file the built-in list is used alone.
+     */
     public record CostModel(String location) {
     }
 

@@ -2,6 +2,7 @@ package com.aether.gateway.starter;
 
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.domain.cost.CostEstimator;
 import com.aether.gateway.core.domain.credentials.ProviderCredentialVault;
 import com.aether.gateway.core.port.CachePort;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
@@ -79,7 +80,8 @@ class ReplaceableBeansTest {
                 new Replaceable<>(CachePort.class, () -> new InMemoryExactMatchCache(1, 1024, clock)),
                 new Replaceable<>(QuotaPort.class, () -> new InMemoryQuotaAdapter(clock)),
                 new Replaceable<>(RequestLogPort.class, () -> new InMemoryRequestLog(1)),
-                new Replaceable<>(CostModelPort.class, () -> (provider, model) -> Optional.empty()));
+                new Replaceable<>(CostModelPort.class, () -> (provider, model) -> Optional.empty()),
+                new Replaceable<>(CostEstimator.class, () -> new CostEstimator((provider, model) -> Optional.empty())));
     }
 
     @ParameterizedTest(name = "{0}")

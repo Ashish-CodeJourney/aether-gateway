@@ -12,21 +12,52 @@ import java.util.Optional;
  * @param failoverChain the providers that were tried, in the order they were tried
  * @param upstreamAttempts how many calls were made to providers for this stream, on every provider
  *     tried: retries and failovers included, zero when no provider was called
+ * @param servedModel the model that provider was called with: the {@code model} of its chain member
+ *     in routing.yaml, which prices are listed by. Null when no provider served the stream
+ * @param usage the tokens the provider reported, empty until the chunk that carries them (the last)
+ *     has arrived, and for good when it reports none
+ * @param cacheHit whether the stream was replayed from a cache, so that no provider was called for
+ *     it. The router never sets it
  * @param endedBy the provider that served the stream, or the one whose failure it ended with before
  *     its first chunk, and the model it was called with. When every provider failed it is the last
  *     one that was called; empty when none was
  */
 public record StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
-                                Optional<EndedBy> endedBy) {
+                                String servedModel, Optional<Usage> usage, boolean cacheHit, Optional<EndedBy> endedBy) {
     public StreamAttribution {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+        usage = usage == null ? Optional.empty() : usage;
         endedBy = endedBy == null ? Optional.empty() : endedBy;
     }
 
-    /** An attribution that names no model: it ended on the provider that served it, if one did. */
-    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
+    /** An attribution of a stream that ended on the provider that served it, if one did. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
+                             String servedModel, Optional<Usage> usage, boolean cacheHit) {
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, usage, cacheHit,
+                Optional.ofNullable(servedByProvider).map(provider -> new EndedBy(provider, servedModel)));
+    }
+
+    /** An attribution of a stream that {@code endedBy} served, or that failed on it when {@code servedByProvider} is null. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
+                             Optional<EndedBy> endedBy) {
         this(servedByProvider, attemptCount, failoverChain, upstreamAttempts,
-                Optional.ofNullable(servedByProvider).map(provider -> new EndedBy(provider, null)));
+                servedByProvider == null ? null : endedBy.map(EndedBy::model).orElse(null), Optional.empty(), false, endedBy);
+    }
+
+    /** An attribution that does not say which model served the stream or what it used. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, Optional.empty(), false);
+    }
+
+    /** The attribution of a stream replayed from a cache; {@code original} is what the call it was kept from used. */
+    public static StreamAttribution fromCache(Usage original) {
+        return new StreamAttribution(null, 0, List.of(), 0, null, Optional.ofNullable(original), true);
+    }
+
+    /** This attribution with the usage the provider has now reported. */
+    public StreamAttribution withUsage(Usage reported) {
+        return new StreamAttribution(servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel,
+                Optional.ofNullable(reported), cacheHit, endedBy);
     }
 
     /** An attribution whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

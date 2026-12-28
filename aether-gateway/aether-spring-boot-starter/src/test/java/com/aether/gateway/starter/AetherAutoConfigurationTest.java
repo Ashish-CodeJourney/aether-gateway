@@ -166,11 +166,6 @@ class AetherAutoConfigurationTest {
                                 .isEqualByComparingTo(new BigDecimal("0.50"))));
     }
 
-    @Test
-    void hasNoCostModelWithoutALocation() {
-        runner.run(context -> assertThat(context).doesNotHaveBean(CostModelPort.class));
-    }
-
     private Path writeRouting(MockWebServer primary, MockWebServer fallback) throws IOException {
         return Files.writeString(tempDir.resolve("routing.yaml"), """
                 providers:

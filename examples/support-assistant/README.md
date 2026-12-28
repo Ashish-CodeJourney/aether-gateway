@@ -12,7 +12,8 @@ It is a separate Gradle build that takes both libraries by their Maven coordinat
 | Asking the model through the starter's `ChatCompletionUseCase` | `SupportAssistant.answer` |
 | A tool the model can call (order lookup), with the tool loop in the application | `OrderLookupTool`, `SupportAssistant.converse` |
 | Streaming, tool calls included, over server-sent events | `SupportAssistant.stream`, `StreamedReply`, `SupportController` |
-| Which provider and model served each answer, its token usage and estimated cost | `AttemptLog`, `SupportAnswer`, `cost-model.yaml` |
+| Which provider and model served each answer, its token usage and estimated cost | `SupportAssistant.complete`, `StreamedReply.read`, `SupportAnswer` |
+| Logging every attempt that failed, with an observer | `AttemptLog` |
 | Tests on scripted providers: failover, rate limits, timeouts, tool calls, streams | `src/test/java` |
 
 The sample does not use Spring AI yet: it calls the starter's use cases directly and runs the tool loop itself. For `ChatClient` on the same router, see the optional [`aether-spring-ai`](../../docs/guides/spring-ai.md) module.
@@ -40,7 +41,7 @@ No key and no network are needed: both providers in `routing.yaml` are Aether's 
 ```console
 $ curl -s localhost:8080/support/answers -H 'Content-Type: application/json' \
     -d '{"question":"Where is my order A-1001?"}'
-{"answer":"Echo: Where is my order A-1001?","provider":"primary","model":"echo","llmCalls":1,"toolsUsed":[],"usage":{"promptTokens":71,"completionTokens":7,"totalTokens":78},"estimatedCostUsd":0.0000460}
+{"answer":"Echo: Where is my order A-1001?","provider":"primary","model":"gpt-5-mini","llmCalls":1,"toolsUsed":[],"usage":{"promptTokens":71,"completionTokens":7,"totalTokens":78},"estimatedCostUsd":0.00003175}
 
 $ curl -sN localhost:8080/support/answers/stream -H 'Content-Type: application/json' \
     -d '{"question":"Where is my order A-1001?"}'
@@ -53,16 +54,16 @@ data:{"text":"Where "}
 ...
 
 event:summary
-data:{"answer":"Echo: Where is my order A-1001?","provider":"primary","model":"echo","llmCalls":1,"toolsUsed":[],"usage":{"promptTokens":71,"completionTokens":7,"totalTokens":78},"estimatedCostUsd":0.0000460}
+data:{"answer":"Echo: Where is my order A-1001?","provider":"primary","model":"gpt-5-mini","llmCalls":1,"toolsUsed":[],"usage":{"promptTokens":71,"completionTokens":7,"totalTokens":78},"estimatedCostUsd":0.00003175}
 ```
 
 The application also logs one line per answer:
 
 ```text
-Answered by primary/echo in 1 model call(s), tools []: 71 prompt + 7 completion tokens, estimated cost 0.0000460 USD
+Answered by primary/gpt-5-mini in 1 model call(s), tools []: 71 prompt + 7 completion tokens, estimated cost 0.00003175 USD
 ```
 
-The echo provider never calls a tool, so the order lookup only happens with a real model or in the tests. The echo prices in `cost-model.yaml` are made up so that a cost appears.
+The echo provider never calls a tool, so the order lookup only happens with a real model or in the tests. It ignores the model name too: `routing.yaml` names `gpt-5-mini` only so that the answers are priced, at that model's list price.
 
 ### The API
 
@@ -86,7 +87,7 @@ The `outage` profile loads `routing-outage.yaml`: the primary is an OpenAI-compa
 ```text
 WARN  AttemptLog       : Attempt 1 on primary/unreachable-model failed_over: provider_unreachable
 WARN  AttemptLog       : Attempt 2 on primary/unreachable-model failed_over: provider_unreachable
-INFO  SupportAssistant : Answered by fallback/echo in 1 model call(s), tools []: ...
+INFO  SupportAssistant : Answered by fallback/gpt-5-mini in 1 model call(s), tools []: ...
 ```
 
 The router tries a failing provider twice before moving on (once, if it timed out). After three failures the primary's circuit opens and it is skipped without a call (`circuit_open`) for five seconds. All of these are [settings](../../docs/spring-boot-starter.md#resilience-and-timeouts) (`aether.routing.retries.*`, `aether.routing.circuit-breaker.*`).
@@ -119,7 +120,7 @@ Things to know:
 - **The local Ollama address has to be allowed.** Aether refuses a provider on a loopback or private address unless its host is listed; `application-providers.yml` lists `localhost` in `aether.security.allowed-provider-hosts`. See [self-hosted models](../../docs/guides/providers.md#self-hosted-models-ollama-vllm-and-others).
 - **Addresses and models come from the environment.** `routing-providers.yaml` uses `${NAME:default}` placeholders, so another OpenAI-compatible endpoint (vLLM, LiteLLM, a hosted one), other models or a remote Ollama need no edit: set `SUPPORT_OPENAI_COMPATIBLE_URL`, `SUPPORT_OLLAMA_URL` (and `SUPPORT_ALLOWED_PROVIDER_HOSTS` if it is on a private address), `SUPPORT_ANTHROPIC_MODEL`, `SUPPORT_OLLAMA_MODEL` or `SUPPORT_OPENAI_COMPATIBLE_MODEL`. A key cannot come from a placeholder; `apiKeyEnvVar` names its variable. For anything else, point `aether.routing.location` at your own file (`file:/etc/support/routing.yaml`).
 - **Starting does not need DNS.** A provider whose host does not resolve is kept with a warning and passed over until it does; a host that resolves to a private address still stops the application unless it is allow-listed.
-- **Prices** for the three models are in `cost-model.yaml`, copied from the vendors' list prices at the time of writing. A model that is not in that file has no estimated cost.
+- **Prices are built in.** The starter carries the gateway's own price list, which has the Anthropic and OpenAI models above. A model it does not have, such as `llama3.2` on your own machine, has no estimated cost (`null`, not zero). To price it, or to replace a list price with your own rate, point `aether.cost-model.location` at a file with just those entries ([how](../../docs/spring-boot-starter.md#what-an-answer-cost)).
 - With a real model, ask about an order to see the tool call: the answer comes back with `"llmCalls":2,"toolsUsed":["lookup_order"]`.
 
 None of the three is exercised by this repository's CI, which has no keys: the profile is only loaded, never called.
@@ -130,7 +131,7 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 ./gradlew test
 ```
 
-39 tests, no network and no key.
+40 tests, no network and no key.
 
 | Test class | How it is wired | What it covers |
 |---|---|---|
@@ -140,7 +141,7 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 | `SupportApiTest` | `@SpringBootTest` and MockMvc, the starter's own router, a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
 | `SupportApiOnTestGatewayTest` | `@SpringBootTest` and MockMvc, an `AetherTestGateway` bean in place of the starter's router | failover and streaming over HTTP on routes built in the test; `routing.yaml` is not read |
 | `KeylessProfilesTest` | `@SpringBootTest`, nothing replaced | the default and `outage` profiles answer with the echo provider |
-| `ProvidersProfileTest` | starts the `providers` profile for each route | the real-provider routing file loads; no provider is called |
+| `ProvidersProfileTest` | starts the `providers` profile for each route | the real-provider routing file loads, and its hosted models have a price; no provider is called |
 
 Three things in them are worth copying:
 
@@ -160,7 +161,6 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` took no `${...}` placeholders | fixed in the release after 1.6.0: `routing-providers.yaml` takes its base URLs and models from variables with defaults. A placeholder cannot expand a credential. The order of a chain is still not a placeholder, hence one route per starting provider |
 | [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable was silent at startup and ended the chain with a 401 | fixed in the release after 1.6.0: a warning at startup, and the provider is passed over (see above) |
 | [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that did not resolve stopped the application from starting | fixed in the release after 1.6.0: the application starts, warns and does not call that provider until its host resolves and passes the address check. `ProvidersProfileTest` no longer skips itself without DNS |
-| [#200](https://github.com/Ashish-CodeJourney/aether-gateway/issues/200) The cost of a call needs the upstream model, an undocumented observer and a hand-written price list | `AttemptLog`, `Turn`, `cost-model.yaml` |
 | [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
 

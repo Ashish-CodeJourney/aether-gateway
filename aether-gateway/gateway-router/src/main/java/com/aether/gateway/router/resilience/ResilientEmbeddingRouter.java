@@ -334,7 +334,8 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         TimeoutBudget budget = new TimeoutBudget(limits.requestBudgetOf(route.get()));
         List<ChainMember> order = routeResolver.resolveAttemptOrder(route.get(), random);
         ChainWalk walk = new ChainWalk(order, nanoClock, onPassedOver);
-        Attempts attempts = new Attempts(new WaitsAskedFor(nanoClock), walk, leftAlone.forRequest(order, routingSource, request.apiKeyId()), observer);
+        Attempts attempts = new Attempts(new WaitsAskedFor(nanoClock), walk, leftAlone.forRequest(order, routingSource, request.apiKeyId()),
+                ContainedAttemptObserver.around(observer));
         while (!budget.isExhausted()) {
             ChainWalk.Step step = walk.next().orElse(null);
             if (step == null) {

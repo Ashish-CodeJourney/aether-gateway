@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.ProviderAttempt;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ProviderAttemptObserver;
+import com.aether.gateway.router.resilience.ContainedAttemptObserver;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -82,12 +83,13 @@ final class CallRecorder {
         }
 
         ProviderAttemptObserver observing(ProviderAttemptObserver alsoNotify) {
+            ProviderAttemptObserver contained = ContainedAttemptObserver.around(alsoNotify);
             return attempt -> {
                 OpenAttempt open = new OpenAttempt(attempt);
                 attempts.add(open);
                 Target target = new Target.OneAttempt(open);
                 waiting.set(target);
-                ProviderAttemptObserver.InFlightAttempt downstream = alsoNotify.started(attempt);
+                ProviderAttemptObserver.InFlightAttempt downstream = contained.started(attempt);
                 return outcome -> {
                     open.outcome = outcome;
                     if (waiting.get() == target) {

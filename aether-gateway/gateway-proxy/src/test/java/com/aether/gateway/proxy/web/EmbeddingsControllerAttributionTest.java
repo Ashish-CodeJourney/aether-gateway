@@ -48,7 +48,7 @@ class EmbeddingsControllerAttributionTest {
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final MetricsPort metricsPort = mock(MetricsPort.class);
     private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
-    private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final CostModelPort costModelPort = mock(CostModelPort.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final InMemoryCustomerBudgetStore budgets = new InMemoryCustomerBudgetStore();
     private final InMemoryCustomerSpend spend = new InMemoryCustomerSpend();
 

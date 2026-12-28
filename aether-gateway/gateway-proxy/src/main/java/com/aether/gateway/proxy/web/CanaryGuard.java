@@ -42,7 +42,7 @@ record CanaryGuard(String route, CanaryMode mode, Canary canary) {
         var choices = body.choices().stream().map(this::strip).toList();
         return new ProviderResponse.Completion(new ChatCompletionResponse(body.id(), body.object(), body.created(), body.model(), choices, body.usage()),
                 completion.servedByProvider(), ReportedAttempts.of(completion), completion.failoverChain(), completion.upstreamAttempts(),
-                completion.servedModel());
+                completion.servedModel(), completion.cacheHit());
     }
 
     private ChatCompletionChoice strip(ChatCompletionChoice choice) {

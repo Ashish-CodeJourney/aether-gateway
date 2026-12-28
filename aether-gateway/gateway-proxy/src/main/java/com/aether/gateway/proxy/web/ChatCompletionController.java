@@ -19,7 +19,6 @@ import com.aether.gateway.core.domain.CacheTemplate;
 import com.aether.gateway.core.domain.PromptTemplateRenderer;
 import com.aether.gateway.core.domain.PromptVariableValidationException;
 import com.aether.gateway.core.domain.PromptVersion;
-import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.QuotaDecision;
@@ -143,7 +142,7 @@ import java.util.function.Function;
 public class ChatCompletionController {
 
     private static final Logger log = LoggerFactory.getLogger(ChatCompletionController.class);
-    private final java.util.Set<String> warnedUnpriced = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final UnpricedModels unpricedModels;
     private static final String QUOTA_REMAINING_HEADER = "X-Aether-Quota-Remaining";
     private static final String CACHE_HEADER = "X-Aether-Cache";
     private static final String SIMILARITY_HEADER = "X-Aether-Similarity";
@@ -152,7 +151,6 @@ public class ChatCompletionController {
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
     private static final String COST_HEADER = "X-Aether-Cost-USD";
     private static final String TIER_SAVINGS_HEADER = "X-Aether-Tier-Savings-USD";
-    private static final String COST_UNPRICED_HEADER = "X-Aether-Cost-Unpriced";
     private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
     private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
@@ -323,6 +321,7 @@ public class ChatCompletionController {
         this.cachePort = cachePort;
         this.routingSource = routingSource;
         this.metricsPort = metricsPort;
+        this.unpricedModels = new UnpricedModels(metricsPort);
         this.requestLogPort = requestLogPort;
         this.costModelPort = costModelPort;
         this.promptRegistryPort = promptRegistryPort;
@@ -753,18 +752,18 @@ public class ChatCompletionController {
         if (!(answer instanceof ProviderResponse.Completion completion)) {
             throw new IllegalStateException(classifier + " route did not complete");
         }
-        costSink.accept(logClassifierCall(question, key, completion.response().usage(), completion.endedBy().orElse(null), ReportedAttempts.of(completion),
+        costSink.accept(logClassifierCall(question, key, completion.response().usage(), ServingModel.of(completion), ReportedAttempts.of(completion),
                 completion.failoverChain(), "OK", null, elapsedMillis(start), linkedRequestId));
         return completion;
     }
 
     private BigDecimal logClassifierCall(
-            ChatCompletionRequest question, ApiKeyContext key, Usage usage, EndedBy endedBy, int attempts, List<String> failoverChain,
+            ChatCompletionRequest question, ApiKeyContext key, Usage usage, ServingModel servedBy, int attempts, List<String> failoverChain,
             String status, String errorCode, long totalMs, UUID linkedRequestId) {
-        String servedByProvider = endedBy != null ? endedBy.provider() : null;
-        Optional<ChainMember> member = pricedChainMember(endedBy, question.model());
-        String model = member.map(ChainMember::model).orElse(question.model());
-        ModelPricing pricing = resolvePricing(servedByProvider, member, question.model());
+        String servedByProvider = servedBy.provider();
+        ServingModel serving = servingOn(question.model(), servedBy);
+        String model = Optional.ofNullable(serving.model()).orElse(question.model());
+        ModelPricing pricing = pricingOf(serving, question.model());
         BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
         String provider = servedByProvider != null ? servedByProvider : (pricing != null ? pricing.provider() : null);
         String keyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
@@ -819,9 +818,9 @@ public class ChatCompletionController {
         };
         long totalMs = elapsedMillis(start);
         Usage usage = completion.response().usage();
-        Optional<ChainMember> member = pricedChainMember(completion.endedBy().orElse(null), request.model());
-        String model = member.map(ChainMember::model).orElse(request.model());
-        ModelPricing pricing = resolvePricing(completion.servedByProvider(), member, request.model());
+        ServingModel serving = servingOn(request.model(), ServingModel.of(completion));
+        String model = Optional.ofNullable(serving.model()).orElse(request.model());
+        ModelPricing pricing = pricingOf(serving, request.model());
         BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
         String provider = completion.servedByProvider() != null ? completion.servedByProvider() : (pricing != null ? pricing.provider() : null);
         metricsPort.recordRequest(new RequestMetrics(
@@ -1010,8 +1009,7 @@ public class ChatCompletionController {
                 : selection.abArm() != null ? selection.targetAlias()
                 : routingSource.routeFor(selection.routeAlias()).flatMap(RouteConfig::tiering)
                         .map(policy -> policy.strongAlias()).orElse(selection.targetAlias());
-        Optional<ChainMember> member = pricedChainMember(null, baselineAlias);
-        return Optional.ofNullable(resolvePricing(null, member, baselineAlias)).map(pricing -> CostCalculator.costUsd(pricing, usage));
+        return pricingOfPrimary(baselineAlias).map(pricing -> CostCalculator.costUsd(pricing, usage));
     }
 
     private static ResponseEntity<Object> attachTrimmedBytesHeader(ResponseEntity<Object> response, long trimmedBytes) {
@@ -1049,7 +1047,7 @@ public class ChatCompletionController {
             HttpStatus status, String code, String detail) {
         metricsPort.recordKeyRefusal(code);
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(new SessionGate.Check.NoSession(), domainRequest, key, null, "BYPASS", false, null,
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, key, ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), code.toUpperCase(java.util.Locale.ROOT), code);
         var body = new ErrorEnvelopeDto("https://aether.dev/problems/" + code, code, status.value(), detail, "/v1/chat/completions");
         return ResponseEntity.status(status).body((Object) body);
@@ -1352,7 +1350,7 @@ public class ChatCompletionController {
         QuotaOutcome.Proceed proceed = (QuotaOutcome.Proceed) quotaOutcome;
         reconcileAndReleaseOnFailure(proceed.key(), proceed.allowed());
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(proceed.session(), domainRequest, proceed.key(), null, "BYPASS", false, null,
+        recordObservability(proceed.session(), domainRequest, proceed.key(), ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "TOOL_RESULT_BLOCKED", "tool_result_rejected");
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/tool_result_rejected", "tool_result_rejected", HttpStatus.BAD_REQUEST.value(),
@@ -1369,7 +1367,7 @@ public class ChatCompletionController {
         QuotaOutcome.Proceed proceed = (QuotaOutcome.Proceed) quotaOutcome;
         reconcileAndReleaseOnFailure(proceed.key(), proceed.allowed());
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(proceed.session(), domainRequest, proceed.key(), null, "BYPASS", false, null,
+        recordObservability(proceed.session(), domainRequest, proceed.key(), ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "PII_BLOCKED", "pii_detected");
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/pii_detected", "pii_detected", HttpStatus.BAD_REQUEST.value(),
@@ -1474,15 +1472,14 @@ public class ChatCompletionController {
                 customerBudgets.exceededMessage(domainRequest.attribution()),
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(exceeded.session(), domainRequest, exceeded.key(), null, "BYPASS", false, null,
+        recordObservability(exceeded.session(), domainRequest, exceeded.key(), ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "CUSTOMER_BUDGET_EXCEEDED", CustomerBudgetGate.ERROR_CODE);
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
     }
 
     /** Issue #109: a pessimistic price for the request before routing, on the route's primary model; zero when unpriced. */
     private BigDecimal estimatedCostUsd(ChatCompletionRequest domainRequest, long estimatedTokens) {
-        Optional<ChainMember> primary = pricedChainMember(null, domainRequest.model());
-        return Optional.ofNullable(resolvePricing(null, primary, domainRequest.model()))
+        return pricingOfPrimary(domainRequest.model())
                 .map(pricing -> CostCalculator.costUsd(pricing, Usage.of(0, (int) Math.min(Integer.MAX_VALUE, estimatedTokens))))
                 .orElse(BigDecimal.ZERO);
     }
@@ -1497,7 +1494,7 @@ public class ChatCompletionController {
                 "Session rejected: " + errorCode,
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(rejected.rejection(), domainRequest, rejected.key(), null, "BYPASS", false, null,
+        recordObservability(rejected.rejection(), domainRequest, rejected.key(), ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "SESSION_REJECTED", errorCode);
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
     }
@@ -1511,7 +1508,7 @@ public class ChatCompletionController {
                 "Quota exceeded: " + rejected.reason(),
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(session, domainRequest, null, null, "BYPASS", false, null,
+        recordObservability(session, domainRequest, null, ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "QUOTA_EXCEEDED", rejected.reason());
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(QUOTA_REMAINING_HEADER, String.valueOf(rejected.remainingMonthlyTokens()))
@@ -1527,7 +1524,7 @@ public class ChatCompletionController {
                 "Too many unauthenticated requests from this address",
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(new SessionGate.Check.NoSession(), domainRequest, null, null, "BYPASS", false, null,
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, null, ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "IP_RATE_LIMITED", "ip_rate_limited");
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body((Object) body);
     }
@@ -1546,7 +1543,7 @@ public class ChatCompletionController {
                 "A valid API key is required. Send it as 'Authorization: Bearer <key>'.",
                 "/v1/chat/completions");
         long totalMs = elapsedMillis(requestStartNanos);
-        recordObservability(new SessionGate.Check.NoSession(), domainRequest, null, null, "BYPASS", false, null,
+        recordObservability(new SessionGate.Check.NoSession(), domainRequest, null, ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "UNAUTHENTICATED", "unauthenticated");
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .header("WWW-Authenticate", "Bearer realm=\"aether-gateway\"")
@@ -1573,7 +1570,7 @@ public class ChatCompletionController {
         long outputTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
         long totalMs = elapsedMillis(requestStartNanos);
         CostOutcome cost = recordObservability(
-                session, domainRequest, key, null, cacheHeaderValue, true, similarity,
+                session, domainRequest, key, ServingModel.NONE, cacheHeaderValue, true, similarity,
                 Usage.of((int) inputTokens, (int) outputTokens), totalMs, totalMs, 1, List.of(),
                 "OK", null, null, List.of(), genAiTelemetry::record, cacheLookup.tier(), cacheLookup.entryId());
 
@@ -1664,7 +1661,7 @@ public class ChatCompletionController {
             ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
-        CostOutcome cost = recordObservability(session, domainRequest, key, completion.endedBy().orElse(null), cacheHeaderValue, false, null,
+        CostOutcome cost = recordObservability(session, domainRequest, key, ServingModel.of(completion), cacheHeaderValue, false, null,
                 completion.response().usage(), totalMs, totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "BLOCKED", CanaryGuard.ERROR_CODE,
                 completion.response(), finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
@@ -1718,8 +1715,8 @@ public class ChatCompletionController {
     }
 
     /** Who charges for an answer it did not give: the provider that ended the request, if it reported usage. */
-    private static EndedBy chargedBy(Optional<Usage> usage, Optional<EndedBy> endedBy) {
-        return usage.isPresent() ? endedBy.orElse(null) : null;
+    private static ServingModel chargedBy(Optional<Usage> usage, Optional<EndedBy> endedBy) {
+        return usage.isPresent() ? ServingModel.of(endedBy) : ServingModel.NONE;
     }
 
     private void reconcileAndReleaseOnFailure(ApiKeyContext key, QuotaDecision.Allowed allowed) {
@@ -1744,7 +1741,7 @@ public class ChatCompletionController {
             case ProviderResponse.Completion completion -> {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
-                        session, domainRequest, key, completion.endedBy().orElse(null), cacheHeaderValue, false, null,
+                        session, domainRequest, key, ServingModel.of(completion), cacheHeaderValue, false, null,
                         usage, totalMs, totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "OK", canaryLeak, completion.response(),
                         finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.ok()
@@ -1755,7 +1752,7 @@ public class ChatCompletionController {
                         .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(completion)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
                 if (cost.unpriced()) {
-                    builder.header(COST_UNPRICED_HEADER, "true");
+                    builder.header(UnpricedModels.HEADER, "true");
                 }
                 if (canaryLeak != null) {
                     builder.header(CANARY_LEAK_HEADER, "true");
@@ -1897,16 +1894,14 @@ public class ChatCompletionController {
         AtomicReference<Usage> reportedUsage = new AtomicReference<>();
         String streamId = "aether-" + UUID.randomUUID();
         metricsPort.streamStarted();
-        EndedBy servedBy = attribution.endedBy().orElse(null);
-        String chunkModel = pricedChainMember(servedBy, domainRequest.model())
-                .map(ChainMember::model)
+        String chunkModel = Optional.ofNullable(servingOn(domainRequest.model(), ServingModel.of(attribution)).model())
                 .orElse(domainRequest.model());
 
         AtomicReference<CostOutcome> settled = new AtomicReference<>();
         Function<String, CostOutcome> settle = status -> {
             long totalMs = elapsedMillis(requestStartNanos);
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
-            CostOutcome outcome = recordObservability(session, domainRequest, key, servedBy, cacheLookup.decision().headerValue(), false, null,
+            CostOutcome outcome = recordObservability(session, domainRequest, key, ServingModel.of(attribution), cacheLookup.decision().headerValue(), false, null,
                     StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), status,
                     canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
@@ -2055,17 +2050,17 @@ public class ChatCompletionController {
      * without recomputing it.
      */
     private CostOutcome recordObservability(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, EndedBy endedBy,
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, ServingModel servedBy,
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             long inputTokens, long outputTokens, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
-        return recordObservability(session, domainRequest, key, endedBy, cacheOutcomeLabel, isCacheHit, similarity,
+        return recordObservability(session, domainRequest, key, servedBy, cacheOutcomeLabel, isCacheHit, similarity,
                 Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null,
                 List.of(), genAiTelemetry::record, Optional.empty(), UUID.randomUUID());
     }
 
     private CostOutcome recordObservability(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, EndedBy endedBy,
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, ServingModel servedBy,
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             Usage usage, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode,
@@ -2075,10 +2070,10 @@ public class ChatCompletionController {
         long inputTokens = usage.promptTokens();
         long outputTokens = usage.completionTokens();
 
-        String servedByProvider = endedBy != null ? endedBy.provider() : null;
-        Optional<ChainMember> pricedMember = pricedChainMember(endedBy, domainRequest.model());
-        String upstreamModel = pricedMember.map(ChainMember::model).orElse(domainRequest.model());
-        ModelPricing pricing = resolvePricing(servedByProvider, pricedMember, domainRequest.model());
+        String servedByProvider = servedBy.provider();
+        ServingModel priced = servingOn(domainRequest.model(), servedBy);
+        String upstreamModel = Optional.ofNullable(priced.model()).orElse(domainRequest.model());
+        ModelPricing pricing = pricingOf(priced, domainRequest.model());
         BigDecimal amount = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
         BigDecimal providerCacheSavedUsd = pricing != null ? CostCalculator.providerCacheSavingsUsd(pricing, usage) : BigDecimal.ZERO;
         BigDecimal costUsd = isCacheHit ? BigDecimal.ZERO : amount;
@@ -2091,8 +2086,7 @@ public class ChatCompletionController {
         String attributedProvider = servedByProvider != null ? servedByProvider : (pricing != null ? pricing.provider() : null);
         boolean unpriced = servedByProvider != null && pricing == null && !isCacheHit;
         if (unpriced) {
-            metricsPort.unpricedRequest(servedByProvider, upstreamModel);
-            warnOnceUnpriced(servedByProvider, upstreamModel);
+            unpricedModels.served(servedByProvider, upstreamModel);
         }
 
         UUID apiKeyId = key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID;
@@ -2144,8 +2138,7 @@ public class ChatCompletionController {
                     .flatMap(RouteConfig::tiering)
                     .map(TierPolicy::strongAlias)
                     .orElse(decision.targetAlias());
-            Optional<ChainMember> strongMember = pricedChainMember(null, strongAlias);
-            Optional<BigDecimal> strongCostUsd = Optional.ofNullable(resolvePricing(null, strongMember, strongAlias))
+            Optional<BigDecimal> strongCostUsd = pricingOfPrimary(strongAlias)
                     .map(pricing -> CostCalculator.costUsd(pricing, usage));
             BigDecimal saved = TierSavings.estimate(decision, costUsd, strongCostUsd);
             tierSavingsLedger.record(selection.routeAlias(), decision.effective(), costUsd, saved);
@@ -2154,43 +2147,23 @@ public class ChatCompletionController {
         }));
     }
 
-    private void warnOnceUnpriced(String provider, String model) {
-        if (warnedUnpriced.add(provider + "|" + model)) {
-            log.warn("No price for provider '{}' model '{}' in the cost model; its requests are recorded at $0. "
-                    + "Add it to cost-model.yaml and POST /admin/cost-model/reload.", provider, model);
-        }
+    /**
+     * Whose price applies: the attempt that served the request, or - for a
+     * cache hit, where no provider call happened and the stored response
+     * carries no attribution - the route's primary (first) member, as a
+     * defensible stand-in for "what this would have cost had it gone to
+     * the provider" (F4.9/F6.4).
+     */
+    private ServingModel servingOn(String routeAlias, ServingModel servedBy) {
+        return servedBy.on(routingSource.routeFor(routeAlias));
     }
 
-    /**
-     * The route chain member whose price applies: the one that ended
-     * the request, as the router reports it, or - for a cache hit, where no provider call happened
-     * and the stored response carries no attribution - the route's
-     * primary (first) member, as a defensible stand-in for "what this
-     * would have cost had it gone to the provider" (F4.9/F6.4).
-     */
-    private Optional<ChainMember> pricedChainMember(EndedBy endedBy, String routeAlias) {
-        if (endedBy != null && endedBy.model() != null) {
-            return Optional.of(new ChainMember(endedBy.provider(), endedBy.model(), null));
-        }
-        return routingSource.routeFor(routeAlias)
-                .flatMap(route -> route.chain().stream()
-                        .filter(member -> endedBy == null || member.provider().equals(endedBy.provider()))
-                        .findFirst());
+    private ModelPricing pricingOf(ServingModel serving, String routeAlias) {
+        return serving.pricing(costModelPort, routeAlias, routingSource.routeFor(routeAlias)).orElse(null);
     }
 
-    /**
-     * Prices are configured per (provider, upstream model), and a route
-     * alias need not be a model name ("claude" -> claude-haiku-5-5), so
-     * the upstream model is tried first and the alias only as a fallback.
-     */
-    private ModelPricing resolvePricing(String servedByProvider, Optional<ChainMember> pricedMember, String routeAlias) {
-        String provider = servedByProvider != null ? servedByProvider : pricedMember.map(ChainMember::provider).orElse(null);
-        if (provider == null) {
-            return null;
-        }
-        return pricedMember.flatMap(member -> costModelPort.pricingFor(provider, member.model()))
-                .or(() -> costModelPort.pricingFor(provider, routeAlias))
-                .orElse(null);
+    private Optional<ModelPricing> pricingOfPrimary(String routeAlias) {
+        return Optional.ofNullable(pricingOf(servingOn(routeAlias, ServingModel.NONE), routeAlias));
     }
 
     private static List<String> finishReasons(ChatCompletionResponse response) {

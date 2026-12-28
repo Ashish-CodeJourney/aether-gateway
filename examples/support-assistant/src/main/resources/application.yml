@@ -11,8 +11,6 @@ spring:
 aether:
   routing:
     location: classpath:routing.yaml
-  cost-model:
-    location: classpath:cost-model.yaml
 
 support:
   assistant:
