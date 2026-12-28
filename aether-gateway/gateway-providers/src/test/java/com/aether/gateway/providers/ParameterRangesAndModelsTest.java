@@ -67,10 +67,9 @@ class ParameterRangesAndModelsTest {
         assertThat(ignored(type, hot)).isEmpty();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"gemini", "vertex (publisher: google)"})
-    void aPenaltyOfTwoIsSentJustBelowGeminisOpenUpperBound(String type) {
-        JsonNode config = sent(type, request("gemini-2.5-flash", null, NONE.withFrequencyPenalty(2.0).withPresencePenalty(-2.0)))
+    @Test
+    void aPenaltyOfTwoIsSentJustBelowGeminisOpenUpperBound() {
+        JsonNode config = sent("vertex (publisher: google)", request("gemini-3.1-pro-preview", null, NONE.withFrequencyPenalty(2.0).withPresencePenalty(-2.0)))
                 .path("generationConfig");
 
         assertThat(config.path("frequencyPenalty").asDouble()).isEqualTo(1.99);
@@ -133,7 +132,8 @@ class ParameterRangesAndModelsTest {
 
         assertThat(ignored("cohere", request("command-a", null, options))).containsExactlyInAnyOrder(FREQUENCY_PENALTY, TOP_P);
         assertThat(ignored("cohere", request("command-a", null, options.withStrict(false)))).isEmpty();
-        assertThat(ignored("gemini", request("gemini-2.5-flash", null, options.withFrequencyPenalty(2.0)))).containsExactly(FREQUENCY_PENALTY);
+        assertThat(ignored("vertex (publisher: google)", request("gemini-3.1-pro-preview", null, options.withFrequencyPenalty(2.0))))
+                .containsExactly(FREQUENCY_PENALTY);
     }
 
     @ParameterizedTest
@@ -146,16 +146,35 @@ class ParameterRangesAndModelsTest {
         assertThat(ignored(type, request)).isEmpty();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"openai", "azure-openai", "openrouter", "mistral", "xai", "groq", "ollama", "gemini", "anthropic", "mock"})
-    void aValueThatIsTheApisDefaultIsNeverSent(String type) {
-        ChatCompletionRequest plain = new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), false, null,
-                ParameterContractTest.TOOLS);
-        ChatCompletionRequest defaults = plain.withOptions(NONE.withFrequencyPenalty(0.0).withPresencePenalty(0.0)
-                .withParallelToolCalls(true).withLogitBias(Map.of("42", 0)));
+    private static ChatCompletionRequest withExplicitDefaults(String model) {
+        return new ChatCompletionRequest(model, List.of(new ChatMessage("user", "hi")), false, null, ParameterContractTest.TOOLS)
+                .withOptions(NONE.withFrequencyPenalty(0.0).withPresencePenalty(-0.0).withParallelToolCalls(true).withLogitBias(Map.of("42", 0)));
+    }
 
-        assertThat(sent(type, defaults)).isEqualTo(sent(type, plain));
-        assertThat(ignored(type, defaults)).isEmpty();
+    /** The server's or the model's own default can be another one: a caller that writes the value down wants it. */
+    @ParameterizedTest
+    @CsvSource({"openai, gpt-4o", "azure-openai, gpt-4o", "openai-compatible, llama-3", "mock, m"})
+    void anExplicitDefaultIsSentToAModelThatTakesTheParameter(String type, String model) {
+        assertThat(WireCapture.leaves(sent(type, withExplicitDefaults(model)))).containsEntry("frequency_penalty", "0.0")
+                .containsEntry("presence_penalty", "-0.0").containsEntry("parallel_tool_calls", "true").containsEntry("logit_bias", "{\"42\":0}");
+        assertThat(ignored(type, withExplicitDefaults(model))).isEmpty();
+    }
+
+    @Test
+    void anExplicitDefaultIsSentUnderAProvidersOwnNameToo() {
+        assertThat(WireCapture.leaves(sent("ollama", withExplicitDefaults("llama3")))).containsEntry("options.frequency_penalty", "0.0");
+        assertThat(WireCapture.leaves(sent("anthropic", withExplicitDefaults("claude-opus-5-6"))))
+                .containsEntry("tool_choice.disable_parallel_tool_use", "false").containsEntry("tool_choice.type", "\"auto\"");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"openai, o3", "openai, gpt-5.4-mini", "azure-openai, prod-chat", "gemini, gemini-2.5-pro", "deepseek, deepseek-chat",
+            "anthropic, claude-3-5-sonnet-latest", "groq, openai/gpt-oss-120b", "xai, grok-3"})
+    void anExplicitDefaultIsLeftOutWithoutAReportWhereTheModelDoesNotTakeTheParameter(String type, String model) {
+        ChatCompletionRequest defaults = withExplicitDefaults(model);
+
+        assertThat(sent(type, defaults)).isEqualTo(sent(type, defaults.withOptions(NONE)));
+        assertThat(ignored(type, defaults.withOptions(defaults.options().withStrict(true)))).isEmpty();
     }
 
     @Test
@@ -209,9 +228,15 @@ class ParameterRangesAndModelsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"gemini-2.5-flash", "gemini-3.1-pro-preview"})
-    void earlierGeminiModelsGetThem(String model) {
-        assertThat(ignored("gemini", request(model, 0.3, NONE.withTopK(40).withFrequencyPenalty(0.5)))).isEmpty();
+    @ValueSource(strings = {"gemini-2.5-flash-lite", "gemini-3.1-pro-preview"})
+    void earlierGeminiModelsGetTheirSamplingParametersButNoPenalties(String model) {
+        assertThat(ignored("gemini", request(model, 0.3, NONE.withTopK(40).withFrequencyPenalty(0.5)))).containsExactly(FREQUENCY_PENALTY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.7-flash"})
+    void aStrictRequestIsNotSentToAGeminiNameThatIsServedByAModelWithoutSampling(String model) {
+        assertThat(ignored("gemini", request(model, 0.3, NONE.withStrict(true)))).containsExactly(TEMPERATURE);
     }
 
     @ParameterizedTest
@@ -235,15 +260,15 @@ class ParameterRangesAndModelsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"gpt-4o", "gpt-4.1-mini", "my-deployment", "llama-3.3-70b"})
-    void otherModelsBehindAnOpenAiApiGetThem(String model) {
+    @ValueSource(strings = {"gpt-4o", "gpt-4.1-mini"})
+    void openAiModelsThatDoNotReasonGetThem(String model) {
         assertThat(ignored("openai", request(model, 0.3, NONE.withFrequencyPenalty(0.5).withLogitBias(Map.of("1", 1))))).isEmpty();
     }
 
     @Test
     void grokReasoningModelsTakeNoStopSequences() {
         assertThat(ignored("xai", request("grok-4.5", null, NONE.withStop(List.of("END"))))).containsExactly(STOP);
-        assertThat(ignored("xai", request("grok-4.20-non-reasoning", null, NONE.withStop(List.of("END"))))).isEmpty();
+        assertThat(ignored("xai", request("grok-4.20-0309-non-reasoning", null, NONE.withStop(List.of("END"))))).isEmpty();
     }
 
     @Test

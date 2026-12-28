@@ -58,7 +58,7 @@ class ParameterContractTest {
             groq                       | temperature | top_p | ignored | max_tokens | stop | seed | ignored | ignored | ignored | parallel_tool_calls | reasoning_effort
             cohere                     | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | ignored | ignored | reasoning_effort
             ollama                     | options.temperature | options.top_p | options.top_k | options.num_predict | options.stop | options.seed | options.frequency_penalty | options.presence_penalty | ignored | ignored | ignored
-            gemini                     | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
+            gemini                     | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | ignored | ignored | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
             vertex (publisher: google) | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
             anthropic                  | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
             vertex                     | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
@@ -67,6 +67,12 @@ class ParameterContractTest {
             mock                       | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
             echo                       | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored
             """;
+
+    /** Where a parameter only goes to models documented as taking it: one that takes all the type's models can. */
+    private static final Map<String, String> DOCUMENTED_MODELS = Map.of(
+            "openai", "gpt-4o", "azure-openai", "gpt-4o", "vertex (publisher: google)", "gemini-3.1-pro-preview",
+            "anthropic", "claude-opus-5-6", "bedrock", "claude-opus-5-6", "vertex", "claude-opus-5-6", "xai", "grok-4.7",
+            "groq", "llama-3.3-70b-versatile");
 
     static final List<String> TOOLS =
             List.of("{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}");
@@ -164,19 +170,23 @@ class ParameterContractTest {
     }
 
     private static List<String> row(Fixture fixture, BiFunction<Fixture, ChatCompletionRequest, JsonNode> send) {
-        Map<String, String> without = WireCapture.leaves(send.apply(fixture, BASE));
-        return Arrays.stream(RequestParameter.values()).map(parameter -> cell(fixture, parameter, without, send)).toList();
+        ChatCompletionRequest documented = BASE.withModel(DOCUMENTED_MODELS.getOrDefault(fixture.type(), BASE.model()));
+        return Arrays.stream(RequestParameter.values()).map(parameter -> {
+            String anyModel = cell(fixture, parameter, BASE, send);
+            return IGNORED.equals(anyModel) ? cell(fixture, parameter, documented, send) : anyModel;
+        }).toList();
     }
 
-    private static String cell(Fixture fixture, RequestParameter parameter, Map<String, String> without,
+    private static String cell(Fixture fixture, RequestParameter parameter, ChatCompletionRequest base,
                                BiFunction<Fixture, ChatCompletionRequest, JsonNode> send) {
-        JsonNode body = send.apply(fixture, with(parameter));
+        Map<String, String> without = WireCapture.leaves(send.apply(fixture, base));
+        JsonNode body = send.apply(fixture, with(base, parameter));
         if (body == null) {
             return REFUSED;
         }
         TreeMap<String, String> sent = WireCapture.leaves(body);
         sent.entrySet().removeIf(field -> field.getValue().equals(without.get(field.getKey())));
-        Set<RequestParameter> reported = WireCapture.adapter(fixture, "http://unused.test").ignoredParameters(with(parameter));
+        Set<RequestParameter> reported = WireCapture.adapter(fixture, "http://unused.test").ignoredParameters(with(base, parameter));
         if (sent.isEmpty()) {
             return reported.equals(Set.of(parameter)) ? IGNORED : "LOST, reported " + reported;
         }

@@ -27,6 +27,9 @@ public record OpenAiCompatiblePreset(
 
     public static final OpenAiCompatiblePreset GENERIC = new OpenAiCompatiblePreset(NO_DOCUMENT_URLS, true, ANY_EFFORT, true, true);
 
+    /** OpenAI itself. */
+    public static final OpenAiCompatiblePreset OPENAI = GENERIC;
+
     private static final Map<String, OpenAiCompatiblePreset> PRESETS = Map.of(
             "openrouter", preset(true, ANY_EFFORT, true, false, OpenAiParameters.OPENROUTER),
             "mistral", new OpenAiCompatiblePreset(NO_DOCUMENT_URLS, true, ANY_EFFORT, true, false, OpenAiParameters.MISTRAL, true),
