@@ -294,7 +294,7 @@ AttributedStream.attributionOf(stream).ifPresent(served -> served.servedModel())
 |---|---|---|
 | `Estimated(usd)` | the model has a price and the provider reported usage | the amount, a `BigDecimal` in US dollars |
 | `CacheHit()` | the answer came from a cache, so no provider was called | zero |
-| `Unknown(reason)` | no price for that provider and model, or no usage reported | empty, never zero |
+| `Unknown(reason)` | no price for that provider and model, an entry with a price missing or negative, or no usage reported | empty, never zero |
 
 For an answer that took several calls, such as a tool loop, `CostEstimate.total(costs)` adds them up; one unknown part makes the total unknown. The router has no cache and never reports a cache hit. If you keep answers yourself, in `CachePort` for example, return them as `Completion.fromCache(response)` and they are priced as one.
 
@@ -311,6 +311,8 @@ models:
     inputPricePerMillion: 0
     outputPricePerMillion: 0
 ```
+
+Give every entry both prices, and write `0` for a price of nothing. An entry with a price missing or negative is logged as a warning when the file loads and makes the cost unknown; the built-in price does not take its place.
 
 To use only your own prices, define your own `CostModelPort` bean. The file format, prompt-cache prices included, is described in [Cost model](design/cost-model.md). The estimate covers the call that answered, at the standard rate: not failed attempts, batch or service-tier rates, or taxes.
 

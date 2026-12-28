@@ -55,9 +55,24 @@ pricing before relying on them.
 Embedding models (`POST /v1/embeddings`) use the same entry shape with
 `outputPricePerMillion: 0.0`, since an embedding has no completion
 tokens; cost is `input_tokens * inputPricePerMillion / 1,000,000`. The
-embeddings endpoint looks an entry up by the serving chain member's
-upstream model first, then by the route alias, and reports `0` for a
-model with no entry.
+embeddings endpoint reports `0` for a model with no entry.
+
+An entry must have both an input and an output price; write `0` for a
+price of nothing. If one is missing, or any price is negative, the file
+still loads, but the entry is not used: its model is
+[unpriced](#built-in-catalogue-and-unpriced-models), and no `"*"` or
+built-in price takes its place. Each load logs one warning per such entry,
+naming the provider, the model and the price at fault. A price that is not
+a number makes the whole file invalid.
+
+### Which entry prices a request
+
+The entry of the model that served it. A route may list one provider more
+than once with different models, and after a failover or a retry the price
+is that of the attempt that produced the answer, for chat, streams,
+embeddings, cache judges, classifiers and shadow calls alike. If that model
+has no entry, an entry whose `model` is the route alias is used, unless the
+alias is also the name of another model on the route.
 
 ## Built-in catalogue and unpriced models
 
@@ -84,13 +99,13 @@ its pricing page does not show API model IDs. Local models (Ollama) have
 no list price; add your own entries at `0` if you want them counted as
 priced.
 
-When a provider serves a request and no entry matches, the request is
+When a provider serves a request and no usable entry matches, the request is
 recorded at `$0` and flagged rather than silently treated as free:
 
 - the response carries `X-Aether-Cost-Unpriced: true` (non-streamed);
 - `aether_gateway_unpriced_requests_total{provider,model}` increases;
 - the gateway logs one warning per (provider, model) naming the model to
-  add.
+  add or complete.
 
 Cache hits and failed requests are never flagged.
 
@@ -185,7 +200,7 @@ route/model) as a defensible stand-in for "what this would have cost
 had it gone to the provider" - not a guess at which specific provider
 would have actually served it, but the natural default given no better
 signal exists. This choice is implemented once, in
-`ChatCompletionController.resolvePricing`, and used identically for
+`ServingModel` (`gateway-proxy`), and used identically for
 both the `X-Aether-Cost-USD` response header and the `request_log`/
 metrics values, so the three surfaces never disagree with each other.
 

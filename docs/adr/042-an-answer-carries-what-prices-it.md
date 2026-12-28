@@ -61,6 +61,19 @@ reports, often a dated snapshot that no price list has.
    in a log statement should not cost the caller an answer, or leave a
    bulkhead slot or a circuit breaker waiting.
 
+7. **The gateway prices by the served model too.** It used to look the
+   price up by the serving provider's name, which picked the wrong model on a
+   route that lists one provider twice. An answer that does not name its
+   model is still priced the old way.
+
+8. **An incomplete price is no price.** An entry whose input or output price
+   is missing, or that has a negative price, used to count as zero or below.
+   Now its model is unpriced, in the gateway and in `CostEstimator`, and the
+   load logs a warning. It is not a load error, because files with such
+   entries are deployed. Nothing stands in for the entry, neither a `"*"`
+   entry nor the built-in list: a price the operator did not mean would hide
+   the mistake.
+
 ## Consequences
 
 - An application that sets no price file now has a `CostModelPort` bean, and
@@ -71,6 +84,8 @@ reports, often a dated snapshot that no price list has.
 - Prices are looked up by provider name and model. Most entries apply to any
   provider name; a few are listed for one name only, and a provider named
   differently in `routing.yaml` has no price for those models.
+- A cache hit still costs nothing, and its savings are valued at the route's
+  first model: stored answers do not say which model gave them.
 - `CostEstimator` prices the answer that was served. Attempts that failed are
   not in it; a provider may still bill some of them.
 - Records with more components: code that takes `Completion` or
