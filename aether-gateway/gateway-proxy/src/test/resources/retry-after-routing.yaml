@@ -21,3 +21,5 @@ routes:
     chain: [{ provider: busy, model: "50" }]
   - alias: fails-over
     chain: [{ provider: busy, model: "7506" }, { provider: echo, model: echo-1 }]
+  - alias: fails-over-embeddings
+    chain: [{ provider: busy, model: "7507" }, { provider: echo, model: echo-1 }]

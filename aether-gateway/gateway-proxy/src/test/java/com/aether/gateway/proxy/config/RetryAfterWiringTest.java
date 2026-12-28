@@ -85,6 +85,9 @@ class RetryAfterWiringTest {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private io.micrometer.core.instrument.MeterRegistry meters;
+
     @LocalServerPort
     private int port;
 
@@ -121,6 +124,26 @@ class RetryAfterWiringTest {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("Retry-After")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            /v1/chat/completions | fails-over            | "messages":[{"role":"user","content":"hi"}]
+            /v1/embeddings       | fails-over-embeddings | "input":"hi"
+            """)
+    void requestsThatPassAProviderOverAreCounted(String path, String model, String rest) throws Exception {
+        double before = passedOver();
+
+        for (int request = 0; request < 10; request++) {
+            post(path, model, rest);
+        }
+
+        assertThat(passedOver()).isGreaterThan(before);
+    }
+
+    private double passedOver() {
+        var counter = meters.find("aether_gateway_provider_passed_over_total").tag("provider", "busy").counter();
+        return counter == null ? 0 : counter.count();
     }
 
     private HttpResponse<String> post(String path, String model, String rest) throws Exception {
