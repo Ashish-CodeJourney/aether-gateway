@@ -62,7 +62,7 @@ class RetryAfterTest {
     @Test
     void anEmbeddingsCallShowsTheProviderItPassedOverToo() {
         MockLlm primary = MockLlm.named("primary").embeddingsFail(Failure.rateLimited(THREE_SECONDS));
-        AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback"));
+        AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").embeds(4));
         gateway.embed("text-embedding-3-small", "first");
 
         gateway.embed("text-embedding-3-small", "second");

@@ -141,9 +141,9 @@ public final class Failure {
 
     /**
      * How long the provider asks to be left alone, as a real one does with
-     * a {@code Retry-After} header. If the gateway retries this provider
-     * it waits that long first, on the virtual clock; until then its other
-     * calls pass the provider over; and if no provider can serve the call,
+     * a {@code Retry-After} header. If the gateway can call no other
+     * provider it waits that long, on the virtual clock, and asks again;
+     * until then its other calls try the provider last; and if no provider can serve the call,
      * its error carries the wait. As with a real adapter, a failure that
      * is not retryable carries none.
      */

@@ -256,14 +256,16 @@ public class GatewayConfig {
             RetryBackoff retryBackoff,
             UpstreamTimeouts upstreamTimeouts,
             @Value("${aether.routing.retry-after.max-wait:}") String maxRetryAfterWait,
-            ObjectProvider<BreakerHintGateway> breakerHintGateway) {
+            ObjectProvider<BreakerHintGateway> breakerHintGateway,
+            MetricsPort metrics) {
         return new ResilientRouter(
                 routingPolicyRepository,
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
-                breakerHintGateway.getIfAvailable());
+                breakerHintGateway.getIfAvailable(),
+                metrics::recordProviderPassedOver);
     }
 
     @Bean
@@ -286,14 +288,16 @@ public class GatewayConfig {
             RetryBackoff retryBackoff,
             UpstreamTimeouts upstreamTimeouts,
             @Value("${aether.routing.retry-after.max-wait:}") String maxRetryAfterWait,
-            ObjectProvider<BreakerHintGateway> breakerHintGateway) {
+            ObjectProvider<BreakerHintGateway> breakerHintGateway,
+            MetricsPort metrics) {
         return new ResilientEmbeddingRouter(
                 routingPolicyRepository,
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
-                breakerHintGateway.getIfAvailable());
+                breakerHintGateway.getIfAvailable(),
+                metrics::recordProviderPassedOver);
     }
 
     @Bean

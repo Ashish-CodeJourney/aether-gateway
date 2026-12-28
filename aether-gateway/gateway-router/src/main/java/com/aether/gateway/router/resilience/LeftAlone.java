@@ -2,20 +2,29 @@ package com.aether.gateway.router.resilience;
 
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.router.routing.RoutingSource;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 
 /**
  * The providers that asked not to be called for a while, kept by
  * provider and model as circuit breakers are. Until that time has passed
- * other requests pass such a provider over, as they do one whose circuit
- * is open, instead of finding out one by one that it still refuses. It is
- * not a circuit breaker: one answer is enough, the provider says for how
- * long, and nothing is measured or probed.
+ * other requests prefer another provider, instead of finding out one by
+ * one that this one still refuses. It is not a circuit breaker: one
+ * answer is enough, the provider says for how long, nothing is measured
+ * or probed, and a request that no other provider can serve calls it all
+ * the same.
+ *
+ * <p>A provider is left alone for a limited time only, but what it asked
+ * for is remembered in full, because that is what a caller nobody could
+ * serve is told.
  *
  * <p>A caller that brings its own key to a provider has that key's
  * limits, not the gateway's: what a provider says to one is not held
@@ -23,36 +32,84 @@ import java.util.function.LongSupplier;
  */
 final class LeftAlone {
 
+    private record Asked(long leftAloneUntilNanos, long readyAtNanos) {
+
+        Asked orLater(Asked other) {
+            return new Asked(later(leftAloneUntilNanos, other.leftAloneUntilNanos), later(readyAtNanos, other.readyAtNanos));
+        }
+
+        private static long later(long one, long other) {
+            return one - other > 0 ? one : other;
+        }
+    }
+
     private final LongSupplier nanoClock;
     private final Duration atMost;
-    private final ConcurrentMap<String, Long> untilNanos = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Asked> asked = new ConcurrentHashMap<>();
 
     LeftAlone(LongSupplier nanoClock, Duration atMost) {
         this.nanoClock = nanoClock;
         this.atMost = atMost;
     }
 
-    void askedToWait(ChainMember member, ProviderAdapter adapter, String apiKeyId, Optional<Duration> retryAfter) {
-        if (retryAfter.isEmpty() || atMost.isZero() || adapter.usesKeyOfCaller(apiKeyId)) {
-            return;
+    /**
+     * What one request sees. Whose key it uses at each provider is looked
+     * up here, once, because the lookup may read a database and the
+     * request may later be on a thread that must not block.
+     */
+    ForOneRequest forRequest(List<ChainMember> chain, RoutingSource routing, String apiKeyId) {
+        if (apiKeyId == null || atMost.isZero()) {
+            return new ForOneRequest(Set.of());
         }
-        Duration wait = retryAfter.get().compareTo(atMost) < 0 ? retryAfter.get() : atMost;
-        long until = nanoClock.getAsLong() + wait.toNanos();
-        untilNanos.merge(keyOf(member), until, (known, asked) -> asked - known > 0 ? asked : known);
+        return new ForOneRequest(chain.stream()
+                .map(ChainMember::provider)
+                .distinct()
+                .filter(provider -> routing.adapterFor(provider).filter(adapter -> mayUseKeyOfCaller(adapter, apiKeyId)).isPresent())
+                .collect(Collectors.toUnmodifiableSet()));
     }
 
-    /** How much longer the provider is to be left alone by this caller; empty when it may be called. */
-    Optional<Duration> timeLeft(ChainMember member, ProviderAdapter adapter, String apiKeyId) {
-        Long until = untilNanos.get(keyOf(member));
-        if (until == null) {
-            return Optional.empty();
+    /** A failed lookup is no reason to refuse the request; the provider is then called as if nobody had asked for a wait. */
+    private static boolean mayUseKeyOfCaller(ProviderAdapter adapter, String apiKeyId) {
+        try {
+            return adapter.usesKeyOfCaller(apiKeyId);
+        } catch (RuntimeException unknown) {
+            return true;
         }
-        long left = until - nanoClock.getAsLong();
-        if (left <= 0) {
-            untilNanos.remove(keyOf(member), until);
-            return Optional.empty();
+    }
+
+    final class ForOneRequest {
+
+        private final Set<String> providersCalledWithKeyOfCaller;
+
+        private ForOneRequest(Set<String> providersCalledWithKeyOfCaller) {
+            this.providersCalledWithKeyOfCaller = providersCalledWithKeyOfCaller;
         }
-        return adapter.usesKeyOfCaller(apiKeyId) ? Optional.empty() : Optional.of(Duration.ofNanos(left));
+
+        void askedToWait(ChainMember member, Optional<Duration> retryAfter) {
+            if (retryAfter.isEmpty() || atMost.isZero() || providersCalledWithKeyOfCaller.contains(member.provider())) {
+                return;
+            }
+            Duration wait = retryAfter.get();
+            long now = nanoClock.getAsLong();
+            long leftAloneFor = (wait.compareTo(atMost) < 0 ? wait : atMost).toNanos();
+            asked.merge(keyOf(member), new Asked(now + leftAloneFor, now + wait.toNanos()), Asked::orLater);
+        }
+
+        /** While the provider is to be left alone: what is left of the wait it asked for. Empty when it may be called. */
+        Optional<Duration> timeLeft(ChainMember member) {
+            Asked before = asked.get(keyOf(member));
+            if (before == null) {
+                return Optional.empty();
+            }
+            long now = nanoClock.getAsLong();
+            if (before.leftAloneUntilNanos() - now <= 0) {
+                asked.remove(keyOf(member), before);
+                return Optional.empty();
+            }
+            return providersCalledWithKeyOfCaller.contains(member.provider())
+                    ? Optional.empty()
+                    : Optional.of(Duration.ofNanos(before.readyAtNanos() - now));
+        }
     }
 
     private static String keyOf(ChainMember member) {

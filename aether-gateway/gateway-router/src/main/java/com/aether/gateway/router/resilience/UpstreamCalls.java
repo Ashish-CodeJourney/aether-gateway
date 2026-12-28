@@ -209,6 +209,11 @@ final class UpstreamCalls {
         }
     }
 
+    /** Whether waits are made on simulated time, where requests do not run at once and nothing has to be spread out. */
+    boolean isSimulated() {
+        return simulated.isPresent();
+    }
+
     /**
      * Waits before a retry. On simulated time the clock is moved on
      * instead.

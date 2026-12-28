@@ -25,8 +25,16 @@ import java.util.stream.Stream;
  *   <li>{@code x-amz-retry-after}: milliseconds (AWS services);</li>
  *   <li>{@code Retry-After}: seconds or a date (every provider that sends one);</li>
  *   <li>{@code google.rpc.RetryInfo} in the error body (Gemini, Vertex AI);</li>
- *   <li>{@code X-RateLimit-Reset} as a time in milliseconds (OpenRouter).</li>
+ *   <li>{@code X-RateLimit-Reset} as a time in milliseconds (OpenRouter), on a 429 only.</li>
  * </ul>
+ *
+ * All but the last ask for a wait in so many words, so they count on any
+ * failure that may pass. The last says when a limit resets, which a
+ * provider may also mention when it failed for another reason; it is a
+ * wait only for a request that hit the limit.
+ *
+ * <p>A date is measured from the {@code Date} of the same response when
+ * it has one, since the provider's clock may differ from this one.
  *
  * The first readable one wins, in that order. The other headers that say
  * when a limit resets ({@code x-ratelimit-reset-requests},
@@ -40,18 +48,30 @@ final class RetryHints {
     private static final Pattern SECONDS = Pattern.compile("(\\d+(?:\\.\\d+)?)s");
     private static final Pattern EPOCH_MILLIS = Pattern.compile("\\d{13}");
 
+    private static final int TOO_MANY_REQUESTS = 429;
+
     private RetryHints() {
     }
 
-    static Optional<Duration> in(HttpHeaders headers, String body, Instant now) {
+    static Optional<Duration> in(int status, HttpHeaders headers, String body, Instant gatewaysNow) {
+        Instant now = dateOf(headers).orElse(gatewaysNow);
         return Stream.<Supplier<Optional<Duration>>>of(
                         () -> RetryAfter.parseMillis(headers.getFirst("retry-after-ms")),
                         () -> RetryAfter.parseMillis(headers.getFirst("x-amz-retry-after")),
                         () -> RetryAfter.parse(headers.getFirst(HttpHeaders.RETRY_AFTER), now),
                         () -> retryInfo(body, now),
-                        () -> resetTime(headers.getFirst("X-RateLimit-Reset"), now))
+                        () -> status == TOO_MANY_REQUESTS ? resetTime(headers.getFirst("X-RateLimit-Reset"), now) : Optional.empty())
                 .flatMap(hint -> hint.get().stream())
                 .findFirst();
+    }
+
+    private static Optional<Instant> dateOf(HttpHeaders headers) {
+        try {
+            long date = headers.getDate();
+            return date < 0 ? Optional.empty() : Optional.of(Instant.ofEpochMilli(date));
+        } catch (IllegalArgumentException unreadable) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<Duration> resetTime(String header, Instant now) {

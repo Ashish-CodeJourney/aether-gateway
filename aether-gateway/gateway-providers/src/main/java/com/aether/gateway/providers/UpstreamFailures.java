@@ -77,7 +77,7 @@ public final class UpstreamFailures {
     private static UpstreamFailure answeredWith(int status, String message, HttpHeaders headers, Supplier<String> body) {
         UpstreamFailure failure = UpstreamFailure.httpStatus(status, message);
         return failure.retryable()
-                ? failure.withRetryAfter(RetryHints.in(headers == null ? HttpHeaders.EMPTY : headers, body.get(), Instant.now()))
+                ? failure.withRetryAfter(RetryHints.in(status, headers == null ? HttpHeaders.EMPTY : headers, body.get(), Instant.now()))
                 : failure;
     }
 

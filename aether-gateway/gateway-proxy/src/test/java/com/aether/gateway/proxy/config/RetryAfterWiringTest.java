@@ -52,7 +52,7 @@ class RetryAfterWiringTest {
 
     private static final Map<String, Integer> CALLS = new ConcurrentHashMap<>();
 
-    /** Always answers 429 and asks for as many milliseconds as its model is named after. */
+    /** Always answers 429 and asks for as many milliseconds as its model is named after; the model "ready" embeds. */
     @TestConfiguration(proxyBeanMethods = false)
     static class BusyProviderType {
 
@@ -81,7 +81,10 @@ class RetryAfterWiringTest {
 
         @Override
         public EmbeddingOutcome embed(EmbeddingRequest request) {
-            return busy(request.model()).asEmbeddingFailure();
+            return "ready".equals(request.model())
+                    ? new EmbeddingOutcome.Success(new com.aether.gateway.core.domain.EmbeddingResponse(request.model(),
+                            java.util.List.of(new com.aether.gateway.core.domain.Embedding(0, java.util.List.of(0.1f))), 1))
+                    : busy(request.model()).asEmbeddingFailure();
         }
     }
 

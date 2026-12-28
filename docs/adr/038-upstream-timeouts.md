@@ -267,8 +267,8 @@ What was missing was anything that produced it.
 - Added with #188: a wait the provider asks for (`Retry-After` and its
   equivalents) takes the place of the backoff before a second try, and is
   spent from the `request` budget by the same rule: a wait that would
-  leave no time is not made. It is honoured up to
-  `aether.routing.retry-after.max-wait`; until it is over, other requests
-  pass the provider over. That pause is kept beside the circuit breaker
+  leave no time is not made. It is made only when no other provider of
+  the chain can be called, up to `aether.routing.retry-after.max-wait`;
+  until it is over, other requests try the provider last. That pause is kept beside the circuit breaker
   and not in it: one answer is enough to start it, the provider sets its
   length, and it must not read as an outage.

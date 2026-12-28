@@ -248,10 +248,15 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
 
     @Override
     public EmbeddingOutcome embed(EmbeddingRequest request) {
+        return embed(request, ProviderAttemptObserver.NOOP);
+    }
+
+    @Override
+    public EmbeddingOutcome embed(EmbeddingRequest request, ProviderAttemptObserver observer) {
         requireOpen();
         CallRecorder.OpenCall call = recorder.open(Operation.EMBEDDING, request.model());
-        EmbeddingOutcome outcome = call.collectingDirectly(() -> embeddingRouter.embed(request));
-        List<Attempt> attempts = embeddingAttempts(call.directInteractions());
+        EmbeddingOutcome outcome = embeddingRouter.embed(request, call.observing(observer));
+        List<Attempt> attempts = call.attempts();
         switch (outcome) {
             case EmbeddingOutcome.Success success -> call.finish(attempts, Optional.ofNullable(success.servedByProvider()), Optional.empty(),
                     new Usage(success.response().promptTokens(), 0, success.response().promptTokens()), this::costOf);
@@ -376,26 +381,6 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                     ? Optional.of(new Usage(success.response().promptTokens(), 0, success.response().promptTokens()))
                     : Optional.<Usage>empty();
         });
-    }
-
-    private static List<Attempt> embeddingAttempts(List<ProviderInteraction> interactions) {
-        List<ProviderInteraction.Embedding> tried = interactions.stream()
-                .filter(ProviderInteraction.Embedding.class::isInstance)
-                .map(ProviderInteraction.Embedding.class::cast)
-                .toList();
-        List<Attempt> attempts = new ArrayList<>();
-        for (int index = 0; index < tried.size(); index++) {
-            ProviderInteraction.Embedding exchange = tried.get(index);
-            boolean last = index == tried.size() - 1;
-            attempts.add(switch (exchange.outcome()) {
-                case EmbeddingOutcome.Success success -> new Attempt(index + 1, exchange.provider(), exchange.request().model(),
-                        Attempt.Outcome.SERVED, Optional.empty(), Optional.of(exchange));
-                case EmbeddingOutcome.Failure failure -> new Attempt(index + 1, exchange.provider(), exchange.request().model(),
-                        last ? Attempt.Outcome.FAILED : Attempt.Outcome.FAILED_OVER,
-                        Optional.of(failure.error().errorCode()), Optional.of(exchange), failure.error().retryAfter());
-            });
-        }
-        return attempts;
     }
 
     private static Usage usageOrNone(Usage usage) {
