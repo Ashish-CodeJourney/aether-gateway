@@ -9,7 +9,7 @@ import java.util.Optional;
  * @param model            the model that provider ran, as named in routing.yaml
  * @param llmCalls         model calls this answer took: one, plus one for each round of tool calls
  * @param usage            tokens across all of those calls
- * @param estimatedCostUsd empty when a model that was used has no entry in cost-model.yaml
+ * @param estimatedCostUsd empty when a model that was used has no price
  */
 public record SupportAnswer(
         String answer,

@@ -1,11 +1,12 @@
 package com.example.support;
 
-import com.aether.gateway.core.domain.ProviderAttempt;
+import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
-import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.cost.CostEstimator;
 import java.time.Duration;
 import java.util.List;
 import java.util.SortedMap;
@@ -26,28 +27,32 @@ import java.util.function.Consumer;
  */
 final class StreamedReply implements Flow.Subscriber<StreamChunk> {
 
+    /** For a stream that did not come from Aether's router, as in a unit test. */
+    private static final StreamAttribution NOT_ROUTED = new StreamAttribution("unknown", 0, List.of(), 0);
+
     private final Consumer<String> onText;
     private final CompletableFuture<Void> ended = new CompletableFuture<>();
     private final StringBuilder text = new StringBuilder();
     private final SortedMap<Integer, ToolCallParts> toolCalls = new TreeMap<>();
     private Flow.Subscription subscription;
-    private Usage usage;
     private RuntimeException listenerFailure;
 
     private StreamedReply(Consumer<String> onText) {
         this.onText = onText;
     }
 
-    static Turn read(Flow.Publisher<StreamChunk> stream, AttemptLog attempts, Duration timeout, Consumer<String> onText) {
+    static Turn read(Flow.Publisher<StreamChunk> stream, CostEstimator costs, Duration timeout, Consumer<String> onText) {
         StreamedReply reply = new StreamedReply(onText);
         stream.subscribe(reply);
         reply.awaitEnd(timeout);
+        StreamAttribution served = AttributedStream.attributionOf(stream).orElse(NOT_ROUTED);
         return new Turn(
                 reply.text.toString(),
                 reply.toolCalls.values().stream().map(ToolCallParts::toToolCall).toList(),
-                reply.usage,
-                attempts.served().map(ProviderAttempt::provider).orElse("unknown"),
-                attempts.served().map(ProviderAttempt::model).orElse("unknown"));
+                served.usage().orElse(null),
+                served.servedByProvider(),
+                served.servedModel(),
+                costs.estimate(served));
     }
 
     @Override
@@ -59,9 +64,6 @@ final class StreamedReply implements Flow.Subscriber<StreamChunk> {
     @Override
     public void onNext(StreamChunk chunk) {
         chunk.toolCallDeltas().forEach(delta -> toolCalls.computeIfAbsent(delta.index(), index -> new ToolCallParts()).add(delta));
-        if (chunk.usage() != null) {
-            usage = chunk.usage();
-        }
         if (chunk.deltaContent() == null || chunk.deltaContent().isEmpty()) {
             return;
         }

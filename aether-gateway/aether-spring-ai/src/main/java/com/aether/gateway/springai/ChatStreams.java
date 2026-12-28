@@ -103,6 +103,8 @@ final class ChatStreams {
             ChatResponseMetadata.Builder metadata = ChatResponseMetadata.builder().id(responseId);
             attribution().ifPresent(served -> metadata
                     .keyValue(AetherMetadata.PROVIDER, served.servedByProvider())
+                    .keyValue(AetherMetadata.MODEL, served.servedModel())
+                    .keyValue(AetherMetadata.CACHE_HIT, served.cacheHit())
                     .keyValue(AetherMetadata.ATTEMPTS, served.upstreamAttempts())
                     .keyValue(AetherMetadata.FAILOVER_CHAIN, served.failoverChain()));
             if (usage != null) {
@@ -112,7 +114,7 @@ final class ChatStreams {
         }
 
         private Optional<StreamAttribution> attribution() {
-            return routed instanceof AttributedStream attributed ? attributed.attribution() : Optional.empty();
+            return AttributedStream.attributionOf(routed);
         }
     }
 

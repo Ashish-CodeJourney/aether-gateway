@@ -56,7 +56,7 @@ The starter brings Aether's own modules and the library families below, and noth
 | Reactor | `reactor-core`, for streamed responses |
 | Resilience4j | circuit breakers and bulkheads |
 | Micrometer | the metrics, observation and tracing APIs; no registry and no exporter |
-| Jackson and SnakeYAML | provider JSON, `routing.yaml` and `cost-model.yaml` |
+| Jackson and SnakeYAML | provider JSON, `routing.yaml` and price files |
 | SLF4J and JSpecify | the logging facade and nullness annotations |
 
 **No JDBC driver, no connection pool and no database or Redis client.** The cache, the quota store, the request log and the credential store the starter wires are all in memory. The internal modules also hold the gateway's SQLite, Postgres and Redis stores; the starter excludes what those need (`sqlite-jdbc`, the Postgres driver, Spring's JDBC and Redis starters, the ONNX embedding model) and does not wire them.
@@ -104,7 +104,7 @@ aether:
     bulkhead:                          # one per provider
       max-concurrent-calls: 50
   cost-model:
-    location: classpath:cost-model.yaml   # optional; no CostModelPort bean without it
+    location: classpath:my-prices.yaml   # optional; your own prices, asked before the built-in list
   cache:
     max-entries: 10000
     max-bytes: 67108864
@@ -262,7 +262,8 @@ The built-in factory reads through the same context, so this also controls the v
 | `CachePort` | in-memory exact-match cache (bounded by `aether.cache.*`) |
 | `QuotaPort` | in-memory quota adapter |
 | `RequestLogPort` | in-memory request log (last 10,000 entries) |
-| `CostModelPort` | `CostModelRepository`, only when `aether.cost-model.location` is set |
+| `CostModelPort` | the gateway's built-in price list, behind the file `aether.cost-model.location` names, if any |
+| `CostEstimator` | prices an answer with that `CostModelPort` ([below](#what-an-answer-cost)) |
 | `ProviderCredentialStorePort`, `ProviderCredentialVault` | in-memory encrypted credential store and the vault `credentialsRef` providers read from, sealed with `aether.credentials.master-key` |
 | `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff` | built from the [resilience settings](#resilience-and-timeouts) |
 | `RoutingPolicyRepository`, `InstantSource` | the same as the gateway |
@@ -309,9 +310,86 @@ record Assistant(ChatCompletionUseCase chat) {
 
 A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
 
+`servedModel()` is the model that provider was called with, as your `routing.yaml` names it; `response().model()` is what the provider calls it, often a dated snapshot.
+
 The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
 
-The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back, reading a stream, and pricing a call.
+### What an answer cost
+
+An answer carries everything its price depends on, and the `CostEstimator` bean does the sum:
+
+```java
+@Service
+record PricedAssistant(ChatCompletionUseCase chat, CostEstimator costs) {
+
+    void ask(ChatCompletionRequest request) {
+        if (chat.complete(request) instanceof ProviderResponse.Completion answer) {
+            Optional<BigDecimal> usd = costs.estimate(answer).amountUsd();
+            log.info("{}/{} used {} tokens, {}", answer.servedByProvider(), answer.servedModel(),
+                    answer.response().usage().totalTokens(), usd.map(cost -> cost + " USD").orElse("cost unknown"));
+        }
+    }
+}
+```
+
+A stream is priced once it has ended, because providers report usage with the last chunk:
+
+```java
+Flow.Publisher<StreamChunk> stream = chatStream.stream(request);
+// ... read it to the end ...
+costs.estimate(stream).amountUsd();
+AttributedStream.attributionOf(stream).ifPresent(served -> served.servedModel());   // also the provider, usage and attempts
+```
+
+`CostEstimator` and `CostEstimate` are in `com.aether.gateway.core.domain.cost`. An estimate is one of three things, and `amountUsd()` reads all of them:
+
+| `CostEstimate` | When | `amountUsd()` |
+|---|---|---|
+| `Estimated(usd)` | the model has a price and the provider reported usage | the amount, a `BigDecimal` in US dollars |
+| `CacheHit()` | the answer came from a cache, so no provider was called | zero |
+| `Unknown(reason)` | no price for that provider and model, an entry with a price missing or negative, or no usage reported | empty, never zero |
+
+For an answer that took several calls, such as a tool loop, `CostEstimate.total(costs)` adds them up; one unknown part makes the total unknown. The router has no cache and never reports a cache hit. If you keep answers yourself, in `CachePort` for example, return them as `Completion.fromCache(response)` and they are priced as one.
+
+**Where prices come from.** The starter has the [gateway's price list](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/aether-gateway/cost-model.yaml) built in: vendors' standard list prices at the time of the release. For a model it does not have, or a rate of your own, point `aether.cost-model.location` at a file with just those entries. Your file is asked first, and the built-in list still prices everything it leaves out:
+
+```yaml
+models:
+  - provider: "*"             # any provider name in routing.yaml, or one of them
+    model: gpt-5-mini         # the chain member's model, not the route alias
+    inputPricePerMillion: 0.20
+    outputPricePerMillion: 1.60
+  - provider: ollama
+    model: llama3.2
+    inputPricePerMillion: 0
+    outputPricePerMillion: 0
+```
+
+Give every entry both prices, and write `0` for a price of nothing; only an embedding model needs no output price. An entry with a price missing or negative is logged as a warning when the file loads and makes the cost unknown; the built-in price does not take its place.
+
+To use only your own prices, define your own `CostModelPort` bean. If you have several, mark one `@Primary`; without one there is no `CostEstimator` bean unless you define it. The file format, prompt-cache prices included, is described in [Cost model](design/cost-model.md). The estimate covers the call that answered, at the standard rate: not failed attempts, batch or service-tier rates, or taxes.
+
+### Watching attempts
+
+To log or count every attempt at a provider, retries and failovers included, pass a `ProviderAttemptObserver`. You do not need one to learn who answered or what it cost.
+
+```java
+ProviderAttemptObserver logFailures = attempt -> outcome -> {
+    if (!AttemptOutcome.served().equals(outcome)) {
+        log.warn("Attempt {} on {}/{} {}: {}", attempt.number(), attempt.provider(), attempt.model(),
+                outcome.outcome(), outcome.errorType().orElse("unknown"));
+    }
+};
+chat.complete(request, logFailures);
+```
+
+The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
+
+- **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call never overlap. One observer passed to several calls hears them all, possibly at once.
+- **Do not block.** The router waits for the observer to return.
+- **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. The first failure of an observer class is logged with its stack trace; after that there is at most one line a minute, with the number of failures since the last. Up to 1.6.0 the exception reached the caller.
+
+The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back and reading a stream.
 
 A smaller one, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
 
@@ -331,7 +409,7 @@ See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is map
 
 ## What this first version does not do
 
-- **Cache and cost are not applied automatically.** The cache, quota, request log and cost model are available as beans, but the use cases do not consult them on their own: in the gateway that composition happens in the HTTP layer, which the starter leaves out. Call `CachePort` and `CostModelPort` around your own calls for now; a composed use case is a follow-up.
+- **Cache and quota are not applied automatically.** The cache, quota and request log are available as beans, but the use cases do not consult them on their own: in the gateway that composition happens in the HTTP layer, which the starter leaves out. Call them around your own calls for now; a composed use case is a follow-up. The cost of an answer is [one call](#what-an-answer-cost), but nothing adds costs up or enforces a budget.
 - **No durable or shared stores.** The starter keeps JDBC drivers, Redis, Postgres and the ONNX embedding model [off your classpath](#what-it-adds-to-your-classpath) and wires in-memory adapters only. Shared breaker hints, durable quotas and the semantic cache are a follow-up, to be auto-configured with `@ConditionalOnClass` / `@ConditionalOnBean` when the application already has those connections.
 - **No Spring AI in the starter itself.** The starter does not bring Spring AI and an ArchUnit test keeps it out; a `ChatModel` and an `EmbeddingModel` on these beans come from the optional [`aether-spring-ai`](#spring-ai) module.
 - **Placeholders in `routing.yaml`.** A text value may use `${NAME}` and `${NAME:default}`, resolved against the Spring environment, so a base URL, a model or a region can come from a property or an environment variable: `baseUrl: ${support.ollama-url:http://localhost:11434}`. A placeholder never expands a credential or one of the starter's own `aether.*` and `spring.*` properties, and `aether.security.allowed-routing-placeholders` can limit placeholders to the names you list. The rules are in the [routing guide](/docs/guides/routing/#placeholders-in-routingyaml). The order of a chain is not a text value: use one route per order, as the sample application does.

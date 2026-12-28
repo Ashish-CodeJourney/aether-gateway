@@ -46,7 +46,7 @@ class EmbeddingsControllerPiiTest {
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final MetricsPort metricsPort = mock(MetricsPort.class);
     private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
-    private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final CostModelPort costModelPort = mock(CostModelPort.class, org.mockito.Mockito.CALLS_REAL_METHODS);
 
     private WebTestClient client(PiiPolicy policy) {
         var key = new ApiKeyContext(KEY_ID, 10, 5, 10_000_000L);

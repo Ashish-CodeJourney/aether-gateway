@@ -204,7 +204,7 @@ curl -X POST http://localhost:8080/v1/embeddings \
 - `input` is a string or up to 2048 strings. Token-id arrays are rejected with `400`.
 - `encoding_format` is `float` (default) or `base64`; `dimensions` is passed to providers that support it.
 - Supported: OpenAI-compatible (`openai`, `openai-compatible`, `openrouter`, `mistral`, `together`, `cohere`), Ollama, Gemini and `mock`. Providers without embeddings (Anthropic) are skipped; if none in the route qualifies, `400 embeddings_not_supported`.
-- Same auth, quota and failover as chat. Cost uses `cost-model.yaml` with output price `0` (matched by upstream model, then alias; unpriced is `0`). Embeddings are never cached, so there is no `X-Aether-Cache`.
+- Same auth, quota and failover as chat. Cost uses the input price in `cost-model.yaml` of the model that served, or else of the route alias ([which entry applies](../design/cost-model.md#which-entry-prices-a-request)); an output price is not needed. Without a usable price the cost is `0` and the response carries `X-Aether-Cost-Unpriced: true`. Embeddings are never cached, so there is no `X-Aether-Cache`.
 - Errors carry RFC 9457 fields plus OpenAI's `error` object.
 
 ## Batch API
@@ -260,7 +260,7 @@ providers:
 | `X-Aether-Cache` | `MISS`, `EXACT_HIT`, `SEMANTIC_HIT`, or `BYPASS` (`X-Aether-No-Cache`, tools, `temperature > 0.3`, or caching off); with [`cache.verify`](caching.md#verified-semantic-cache), `SEMANTIC_VERIFIED_HIT` or `SEMANTIC_REJECTED` |
 | `X-Aether-Cache-Verify-Ms`, `X-Aether-Cache-Verify-Cost-USD` | Only when a [cache judge](caching.md#verified-semantic-cache) ran: its latency and cost |
 | `X-Aether-Cost-USD` | Real cost of a miss, `0` for a hit; absent on streams ([streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
-| `X-Aether-Cost-Unpriced` | `true` when the model has no price in `cost-model.yaml`, so cost `0` means unknown ([cost model](../design/cost-model.md#built-in-catalogue-and-unpriced-models)). Non-streamed only |
+| `X-Aether-Cost-Unpriced` | `true` when the model has no usable price in `cost-model.yaml`, so cost `0` means unknown ([cost model](../design/cost-model.md#built-in-catalogue-and-unpriced-models)). Non-streamed chat, and embeddings |
 | `X-Aether-Provider` | Provider that served the request |
 | `X-Aether-Attempts` | Tries on that provider, retries included; tries on a provider the gateway failed over from are not counted. When no provider answered: the number of providers tried. On `/v1/embeddings`: every provider call made for the request |
 | `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |

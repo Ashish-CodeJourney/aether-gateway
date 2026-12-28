@@ -3,6 +3,8 @@ package com.aether.gateway.observability;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,5 +36,14 @@ class ShippedCostModelTest {
             assertThat(p.cacheWritePricePerMillion()).isGreaterThan(p.inputPricePerMillion());
             assertThat(p.cacheReadPricePerMillion()).isLessThan(p.inputPricePerMillion());
         });
+    }
+
+    @Test
+    void everyEntryIsComplete() {
+        List<String> warnings = new ArrayList<>();
+
+        new CostModelRepository(Path.of("../cost-model.yaml").toAbsolutePath().normalize(), new CostModelYamlParser(), warnings::add);
+
+        assertThat(warnings).isEmpty();
     }
 }
