@@ -74,7 +74,8 @@ class ProviderAdapterWiringCharacterisationTest {
             Map.entry("AZURE_OPENAI_API_KEY", "k"), Map.entry("AWS_ACCESS_KEY_ID", "AKID"), Map.entry("AWS_SECRET_ACCESS_KEY", "s"),
             Map.entry("OPENROUTER_API_KEY", "k"), Map.entry("MISTRAL_API_KEY", "k"), Map.entry("DEEPSEEK_API_KEY", "k"),
             Map.entry("XAI_API_KEY", "k"), Map.entry("TOGETHER_API_KEY", "k"), Map.entry("GROQ_API_KEY", "k"),
-            Map.entry("COHERE_API_KEY", "k"));
+            Map.entry("COHERE_API_KEY", "k"), Map.entry("OPENAI_API_KEY", "k"), Map.entry("ANTHROPIC_API_KEY", "k"),
+            Map.entry("GEMINI_API_KEY", "k"));
 
     @TestConfiguration(proxyBeanMethods = false)
     static class EveryVariableSet {

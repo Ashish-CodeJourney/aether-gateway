@@ -94,6 +94,27 @@ class RequiredProviderSettingsTest {
         });
     }
 
+    @Test
+    void aChainNamingAnUndeclaredProviderFailsAtStartup() throws IOException {
+        Path routing = routing("""
+                providers:
+                  primary:
+                    type: echo
+                routes:
+                  - alias: chat
+                    chain:
+                      - { provider: primry, model: m1 }
+                """);
+
+        runner.withPropertyValues("aether.routing.location=file:" + routing).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .rootCause()
+                    .isInstanceOf(RoutingConfigurationException.class)
+                    .hasMessageContaining("Route 'chat' chain member 1 names provider 'primry'");
+        });
+    }
+
     private Path routing(String yaml) throws IOException {
         return Files.writeString(tempDir.resolve("routing.yaml"), yaml);
     }

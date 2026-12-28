@@ -15,7 +15,8 @@ agreed on before the work is done.
 ```bash
 docker compose up -d          # full local stack - see the Getting Started guide
 cd aether-gateway
-./gradlew test                # unit tests
+./gradlew test                # unit tests and the full-mode acceptance suite (needs Docker)
+./gradlew test -x :gateway-acceptance-tests:test  # unit tests only
 ./gradlew integrationTest     # Testcontainers-backed integration tests (needs Docker)
 ./gradlew :gateway-acceptance-tests:test  # full Cucumber acceptance suite
 ```

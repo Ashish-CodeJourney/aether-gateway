@@ -1,5 +1,8 @@
 package com.aether.gateway.router.routing;
 
+import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
+import com.aether.gateway.core.domain.provider.ProviderTypeSettings;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -12,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * {@code ${NAME}} and {@code ${NAME:default}} in the
@@ -48,10 +52,12 @@ final class RoutingPlaceholders {
     private static final List<String> SECRET_WORDS = List.of("KEY", "SECRET", "TOKEN", "PASS", "PWD", "CREDENTIAL", "PRIVATE",
             "AUTH", "CERT", "DSN", "JDBC", "WEBHOOK", "COOKIE");
     private static final List<String> OWN_SETTINGS = List.of("AETHER_", "SPRING_", "MANAGEMENT_", "OTEL_", "GATEWAY_DB_");
-    private static final Set<String> BUILT_IN_CREDENTIAL_VARIABLES = Set.of(
-            "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "AZURE_OPENAI_API_KEY",
-            "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
-            "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS");
+    // The provider types' own default key variables, and the cloud variables their adapters read.
+    private static final Set<String> BUILT_IN_CREDENTIAL_VARIABLES = Stream.concat(
+            BuiltInProviderTypes.settings().stream().map(ProviderTypeSettings::defaultApiKeyEnvVar).flatMap(Optional::stream),
+            Stream.of("GOOGLE_API_KEY", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+                    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS"))
+            .collect(Collectors.toUnmodifiableSet());
     private static final Pattern URL_WITH_PASSWORD = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://[^/?#\\s@]*:[^/?#\\s@]+@");
     private static final int SHORTEST_VALUE_TAKEN_FOR_A_CREDENTIAL = 8;
 

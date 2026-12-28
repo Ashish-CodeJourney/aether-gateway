@@ -79,6 +79,24 @@ class RequiredProviderSettingsTest {
                 .hasMessageContaining("Provider 'azure' of type 'azure-openai' requires 'resource' or 'endpoint'");
     }
 
+    @Test
+    void aChainNamingAnUndeclaredProviderFailsAtStartup(@TempDir Path tempDir) throws IOException {
+        Path routing = Files.writeString(tempDir.resolve("routing.yaml"), """
+                providers:
+                  primary:
+                    type: echo
+                routes:
+                  - alias: chat
+                    chain:
+                      - { provider: primry, model: m1 }
+                """);
+
+        assertThatThrownBy(() -> start(routing, tempDir))
+                .rootCause()
+                .isInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Route 'chat' chain member 1 names provider 'primry'");
+    }
+
     private static void start(Path routing, Path tempDir) {
         new SpringApplicationBuilder(AetherGatewayApplication.class)
                 .profiles("lite")

@@ -60,6 +60,7 @@ class ProviderAdapterWiringWithoutCredentialsCharacterisationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"azure-api-key", "bedrock-static", "bedrock-converse", "vertex-static",
+            "gemini-at-its-own-endpoint", "anthropic-at-its-own-endpoint", "openai-at-its-own-endpoint",
             "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere"})
     void aProviderWhoseCredentialVariablesAreUnsetIsReplacedByOneThatNeverCallsUpstream(String provider) {
         assertThat(providerDefault(provider)).isExactlyInstanceOf(CredentialsMissingProviderAdapter.class);
@@ -72,7 +73,6 @@ class ProviderAdapterWiringWithoutCredentialsCharacterisationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"untyped", "mock", "echo", "ollama", "gemini", "anthropic", "openai", "openai-compatible",
-            "gemini-at-its-own-endpoint", "anthropic-at-its-own-endpoint", "openai-at-its-own-endpoint",
             "azure-managed-identity", "bedrock-default-chain", "vertex-claude", "vertex-gemini"})
     void aProviderThatNamesNoVariableOrUsesAnAmbientSourceIsBuiltAsBefore(String provider) {
         assertThat(providerDefault(provider)).isNotInstanceOf(CredentialsMissingProviderAdapter.class);
@@ -84,6 +84,7 @@ class ProviderAdapterWiringWithoutCredentialsCharacterisationTest {
                 .filteredOn(problem -> problem.kind() == ProviderProblem.Kind.CREDENTIALS_MISSING)
                 .extracting(ProviderProblem::provider).containsExactlyInAnyOrder(
                 "azure-api-key", "bedrock-static", "bedrock-converse", "vertex-static",
+                "gemini-at-its-own-endpoint", "anthropic-at-its-own-endpoint", "openai-at-its-own-endpoint",
                 "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere", "stored");
     }
 

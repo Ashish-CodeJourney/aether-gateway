@@ -16,7 +16,8 @@ import java.util.stream.Collectors;
  * registered {@link com.aether.gateway.core.port.ProviderAdapterFactory}.
  *
  * <p>Each type also declares, in {@link #settings()}, where
- * its base URL comes from and which settings it requires.
+ * its base URL comes from, which settings it requires and which key
+ * variable it reads when none is named.
  */
 public final class BuiltInProviderTypes {
 
@@ -29,18 +30,19 @@ public final class BuiltInProviderTypes {
             requiresBaseUrl("ollama", "the address of your Ollama server, for example http://localhost:11434"),
             requiresBaseUrl("openai-compatible", "the base URL of the OpenAI-compatible endpoint, version segment included,"
                     + " for example http://vllm:8000/v1"),
-            defaultsTo("openai", "https://api.openai.com/v1"),
-            defaultsTo("anthropic", "https://api.anthropic.com/v1"),
-            defaultsTo("gemini", "https://generativelanguage.googleapis.com"),
-            defaultsTo("openrouter", "https://openrouter.ai/api/v1"),
-            defaultsTo("mistral", "https://api.mistral.ai/v1"),
-            defaultsTo("deepseek", "https://api.deepseek.com"),
-            defaultsTo("xai", "https://api.x.ai/v1"),
-            defaultsTo("together", "https://api.together.ai/v1"),
-            defaultsTo("groq", "https://api.groq.com/openai/v1"),
-            defaultsTo("cohere", "https://api.cohere.ai/compatibility/v1"),
-            derived("azure-openai", "https://{resource}.openai.azure.com",
+            defaultsTo("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+            defaultsTo("anthropic", "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+            defaultsTo("gemini", "https://generativelanguage.googleapis.com", "GEMINI_API_KEY"),
+            defaultsTo("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+            defaultsTo("mistral", "https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+            defaultsTo("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+            defaultsTo("xai", "https://api.x.ai/v1", "XAI_API_KEY"),
+            defaultsTo("together", "https://api.together.ai/v1", "TOGETHER_API_KEY"),
+            defaultsTo("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+            defaultsTo("cohere", "https://api.cohere.ai/compatibility/v1", "COHERE_API_KEY"),
+            new ProviderTypeSettings("azure-openai", BaseUrl.DERIVED, "https://{resource}.openai.azure.com", List.of(
                     new Required(List.of("resource", "endpoint"), "the Azure OpenAI resource name, or the full endpoint URL")),
+                    "AZURE_OPENAI_API_KEY"),
             derived("bedrock", "https://bedrock-runtime.{region}.amazonaws.com", BEDROCK_REGION),
             derived("bedrock-converse", "https://bedrock-runtime.{region}.amazonaws.com", BEDROCK_REGION),
             derived("vertex", "https://{region}-aiplatform.googleapis.com",
@@ -75,8 +77,8 @@ public final class BuiltInProviderTypes {
         return new ProviderTypeSettings(type, BaseUrl.REQUIRED, null, List.of(new Required(List.of("baseUrl"), meaning)));
     }
 
-    private static ProviderTypeSettings defaultsTo(String type, String endpoint) {
-        return new ProviderTypeSettings(type, BaseUrl.DEFAULT, endpoint, List.of());
+    private static ProviderTypeSettings defaultsTo(String type, String endpoint, String apiKeyEnvVar) {
+        return new ProviderTypeSettings(type, BaseUrl.DEFAULT, endpoint, List.of(), apiKeyEnvVar);
     }
 
     private static ProviderTypeSettings derived(String type, String pattern, Required... required) {
