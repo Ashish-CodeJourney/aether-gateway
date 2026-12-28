@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.EndedBy;
 import com.aether.gateway.core.domain.PayloadOutcome;
 import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.CacheDecision;
@@ -746,21 +747,22 @@ public class ChatCompletionController {
         }
         reconcileAndRelease(key, allowed, answer);
         if (answer instanceof ProviderResponse.ProviderError error && error.usage().isPresent()) {
-            logClassifierCall(question, key, usageOf(error), chargedBy(error.usage(), error.failoverChain()), ReportedAttempts.of(error),
+            logClassifierCall(question, key, usageOf(error), chargedBy(error.usage(), error.endedBy()), ReportedAttempts.of(error),
                     error.failoverChain(), "FAILED", error.errorCode(), elapsedMillis(start), linkedRequestId);
         }
         if (!(answer instanceof ProviderResponse.Completion completion)) {
             throw new IllegalStateException(classifier + " route did not complete");
         }
-        costSink.accept(logClassifierCall(question, key, completion.response().usage(), completion.servedByProvider(), ReportedAttempts.of(completion),
+        costSink.accept(logClassifierCall(question, key, completion.response().usage(), completion.endedBy().orElse(null), ReportedAttempts.of(completion),
                 completion.failoverChain(), "OK", null, elapsedMillis(start), linkedRequestId));
         return completion;
     }
 
     private BigDecimal logClassifierCall(
-            ChatCompletionRequest question, ApiKeyContext key, Usage usage, String servedByProvider, int attempts, List<String> failoverChain,
+            ChatCompletionRequest question, ApiKeyContext key, Usage usage, EndedBy endedBy, int attempts, List<String> failoverChain,
             String status, String errorCode, long totalMs, UUID linkedRequestId) {
-        Optional<ChainMember> member = pricedChainMember(servedByProvider, question.model());
+        String servedByProvider = endedBy != null ? endedBy.provider() : null;
+        Optional<ChainMember> member = pricedChainMember(endedBy, question.model());
         String model = member.map(ChainMember::model).orElse(question.model());
         ModelPricing pricing = resolvePricing(servedByProvider, member, question.model());
         BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
@@ -817,7 +819,7 @@ public class ChatCompletionController {
         };
         long totalMs = elapsedMillis(start);
         Usage usage = completion.response().usage();
-        Optional<ChainMember> member = pricedChainMember(completion.servedByProvider(), request.model());
+        Optional<ChainMember> member = pricedChainMember(completion.endedBy().orElse(null), request.model());
         String model = member.map(ChainMember::model).orElse(request.model());
         ModelPricing pricing = resolvePricing(completion.servedByProvider(), member, request.model());
         BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
@@ -1662,7 +1664,7 @@ public class ChatCompletionController {
             ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
-        CostOutcome cost = recordObservability(session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
+        CostOutcome cost = recordObservability(session, domainRequest, key, completion.endedBy().orElse(null), cacheHeaderValue, false, null,
                 completion.response().usage(), totalMs, totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "BLOCKED", CanaryGuard.ERROR_CODE,
                 completion.response(), finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
@@ -1715,9 +1717,9 @@ public class ChatCompletionController {
         };
     }
 
-    /** The provider that charges for an answer it did not give: the last one tried, since it ended the request. */
-    private static String chargedBy(Optional<Usage> usage, List<String> failoverChain) {
-        return usage.isPresent() && !failoverChain.isEmpty() ? failoverChain.getLast() : null;
+    /** Who charges for an answer it did not give: the provider that ended the request, if it reported usage. */
+    private static EndedBy chargedBy(Optional<Usage> usage, Optional<EndedBy> endedBy) {
+        return usage.isPresent() ? endedBy.orElse(null) : null;
     }
 
     private void reconcileAndReleaseOnFailure(ApiKeyContext key, QuotaDecision.Allowed allowed) {
@@ -1742,7 +1744,7 @@ public class ChatCompletionController {
             case ProviderResponse.Completion completion -> {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
-                        session, domainRequest, key, completion.servedByProvider(), cacheHeaderValue, false, null,
+                        session, domainRequest, key, completion.endedBy().orElse(null), cacheHeaderValue, false, null,
                         usage, totalMs, totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "OK", canaryLeak, completion.response(),
                         finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.ok()
@@ -1773,7 +1775,7 @@ public class ChatCompletionController {
                         error.httpStatus(),
                         error.message(),
                         "/v1/chat/completions");
-                CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(error.usage(), error.failoverChain()), cacheHeaderValue, false, null,
+                CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(error.usage(), error.endedBy()), cacheHeaderValue, false, null,
                         usageOf(error), totalMs, totalMs, ReportedAttempts.of(error), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(CACHE_HEADER, cacheHeaderValue)
@@ -1859,7 +1861,7 @@ public class ChatCompletionController {
         settleQuota(key, allowed, usage.totalTokens());
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
-        CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(failure.usage(), attribution.failoverChain()), cacheHeaderValue, false, null,
+        CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(failure.usage(), attribution.endedBy()), cacheHeaderValue, false, null,
                 usage, totalMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
@@ -1895,7 +1897,8 @@ public class ChatCompletionController {
         AtomicReference<Usage> reportedUsage = new AtomicReference<>();
         String streamId = "aether-" + UUID.randomUUID();
         metricsPort.streamStarted();
-        String chunkModel = pricedChainMember(attribution.servedByProvider(), domainRequest.model())
+        EndedBy servedBy = attribution.endedBy().orElse(null);
+        String chunkModel = pricedChainMember(servedBy, domainRequest.model())
                 .map(ChainMember::model)
                 .orElse(domainRequest.model());
 
@@ -1903,7 +1906,7 @@ public class ChatCompletionController {
         Function<String, CostOutcome> settle = status -> {
             long totalMs = elapsedMillis(requestStartNanos);
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
-            CostOutcome outcome = recordObservability(session, domainRequest, key, attribution.servedByProvider(), cacheLookup.decision().headerValue(), false, null,
+            CostOutcome outcome = recordObservability(session, domainRequest, key, servedBy, cacheLookup.decision().headerValue(), false, null,
                     StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), status,
                     canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
@@ -2052,17 +2055,17 @@ public class ChatCompletionController {
      * without recomputing it.
      */
     private CostOutcome recordObservability(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, String servedByProvider,
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, EndedBy endedBy,
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             long inputTokens, long outputTokens, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode) {
-        return recordObservability(session, domainRequest, key, servedByProvider, cacheOutcomeLabel, isCacheHit, similarity,
+        return recordObservability(session, domainRequest, key, endedBy, cacheOutcomeLabel, isCacheHit, similarity,
                 Usage.of((int) inputTokens, (int) outputTokens), ttfbMs, totalMs, attemptCount, failoverChain, status, errorCode, null,
                 List.of(), genAiTelemetry::record, Optional.empty(), UUID.randomUUID());
     }
 
     private CostOutcome recordObservability(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, String servedByProvider,
+            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, EndedBy endedBy,
             String cacheOutcomeLabel, boolean isCacheHit, Double similarity,
             Usage usage, long ttfbMs, long totalMs,
             int attemptCount, List<String> failoverChain, String status, String errorCode,
@@ -2072,7 +2075,8 @@ public class ChatCompletionController {
         long inputTokens = usage.promptTokens();
         long outputTokens = usage.completionTokens();
 
-        Optional<ChainMember> pricedMember = pricedChainMember(servedByProvider, domainRequest.model());
+        String servedByProvider = endedBy != null ? endedBy.provider() : null;
+        Optional<ChainMember> pricedMember = pricedChainMember(endedBy, domainRequest.model());
         String upstreamModel = pricedMember.map(ChainMember::model).orElse(domainRequest.model());
         ModelPricing pricing = resolvePricing(servedByProvider, pricedMember, domainRequest.model());
         BigDecimal amount = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
@@ -2158,16 +2162,19 @@ public class ChatCompletionController {
     }
 
     /**
-     * The route chain member whose price applies: the one that served
-     * the request, or - for a cache hit, where no provider call happened
+     * The route chain member whose price applies: the one that ended
+     * the request, as the router reports it, or - for a cache hit, where no provider call happened
      * and the stored response carries no attribution - the route's
      * primary (first) member, as a defensible stand-in for "what this
      * would have cost had it gone to the provider" (F4.9/F6.4).
      */
-    private Optional<ChainMember> pricedChainMember(String servedByProvider, String routeAlias) {
+    private Optional<ChainMember> pricedChainMember(EndedBy endedBy, String routeAlias) {
+        if (endedBy != null && endedBy.model() != null) {
+            return Optional.of(new ChainMember(endedBy.provider(), endedBy.model(), null));
+        }
         return routingSource.routeFor(routeAlias)
                 .flatMap(route -> route.chain().stream()
-                        .filter(member -> servedByProvider == null || member.provider().equals(servedByProvider))
+                        .filter(member -> endedBy == null || member.provider().equals(endedBy.provider()))
                         .findFirst());
     }
 
