@@ -183,4 +183,34 @@ class RoutingPolicyRepositoryCredentialsTest {
 
         assertThat(repository.providerProblems()).isEmpty();
     }
+
+    @Test
+    void aHostedTypeAtATypedBaseUrlThatNamesNoKeyIsWarnedThatItIsCalledWithoutOne() throws IOException {
+        Path routing = routing("""
+                providers:
+                  fast:
+                    type: groq
+                    baseUrl: https://8.8.8.8
+                  named:
+                    type: openai
+                    baseUrl: https://8.8.8.8
+                    apiKeyEnvVar: MY_KEY
+                  stored:
+                    type: openai
+                    baseUrl: https://8.8.8.8
+                    credentialsRef: team-key
+                  server:
+                    type: openai-compatible
+                    baseUrl: https://8.8.8.8
+                  hosted:
+                    type: openai
+                routes: []
+                """);
+
+        new RoutingPolicyRepository(routing, provider -> STUB_ADAPTER, options());
+
+        assertThat(warnings).singleElement().asString()
+                .isEqualTo("Provider 'fast' of type 'groq' sets 'baseUrl' and names no apiKeyEnvVar or credentialsRef, so it is"
+                        + " called without a key: GROQ_API_KEY is used only with the default base URL.");
+    }
 }

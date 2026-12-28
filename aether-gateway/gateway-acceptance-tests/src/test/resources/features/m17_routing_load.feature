@@ -33,6 +33,15 @@ Feature: Routing configuration is checked when it is loaded
     And the rejection says "Route 'incomplete' chain member 1 (provider 'echo') requires 'model'"
     And a chat completion through the "mock" route is still served
 
+  @m17 @issue-214
+  Scenario: A chain member naming a provider that is not declared is rejected instead of being skipped
+    Given an operator adds a route "typo-route" that tries "mock-primry" before "mock-fallback"
+    When the operator reloads the routing policy
+    Then the reload is rejected as a bad request
+    And the rejection says "Route 'typo-route' chain member 1 names provider 'mock-primry', which is not declared"
+    And the rejection says "mock-fallback, mock-primary"
+    And a chat completion through the "mock" route is still served
+
   @m17 @issue-198
   Scenario: A provider whose key variable is not set is passed over to the next provider and shown as having no credentials
     Given an operator adds an "openai" provider named "keyless" whose key variable "AETHER_ACCEPTANCE_KEY_NEVER_SET" is not set
