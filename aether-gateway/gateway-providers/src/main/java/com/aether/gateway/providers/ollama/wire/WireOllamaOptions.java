@@ -12,5 +12,11 @@ public record WireOllamaOptions(
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> stop,
         @JsonProperty("top_p") Double topP,
         @JsonProperty("top_k") Integer topK,
-        Long seed) {
+        Long seed,
+        @JsonProperty("frequency_penalty") Double frequencyPenalty,
+        @JsonProperty("presence_penalty") Double presencePenalty) {
+
+    public WireOllamaOptions(Double temperature, Integer numPredict, List<String> stop, Double topP, Integer topK, Long seed) {
+        this(temperature, numPredict, stop, topP, topK, seed, null, null);
+    }
 }

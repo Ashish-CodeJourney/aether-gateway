@@ -2,6 +2,7 @@ package com.aether.gateway.core.domain.experiment;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.port.ShadowRecordPort;
 import org.junit.jupiter.api.Test;
 
@@ -112,6 +113,18 @@ class ShadowMirrorTest {
             assertThat(record.judgeScore()).isNull();
             assertThat(record.createdAt()).isEqualTo(NOW);
         });
+    }
+
+    @Test
+    void aStrictRequestIsMirroredWithItsParametersButNotItsStrictness() {
+        Recording candidate = answering("four");
+        ShadowMirror mirror = new ShadowMirror(storeWithSpend(BigDecimal.ZERO, new ArrayList<>()), candidate.caller(), Runnable::run, CLOCK, NO_METRICS);
+        var options = GenerationOptions.NONE.withFrequencyPenalty(0.5);
+        var strict = new ChatCompletionRequest("chat", List.of(new ChatMessage("user", "hi")), false, 0.0, List.of(), null, null, options.withStrict(true));
+
+        mirror.mirror(policy(100, Optional.empty()), new ShadowMirror.Primary("chat", "r-1", strict, "key-1", 120, "4"));
+
+        assertThat(candidate.calls()).singleElement().satisfies(call -> assertThat(call.options()).isEqualTo(options));
     }
 
     @Test

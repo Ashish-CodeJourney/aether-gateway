@@ -20,6 +20,7 @@ import com.aether.gateway.providers.gemini.wire.WireGeminiRequest;
 import com.aether.gateway.providers.gemini.wire.WireGeminiResponse;
 import com.aether.gateway.providers.gemini.wire.WireGeminiSystemInstruction;
 import com.aether.gateway.providers.gemini.wire.WireGeminiThinkingConfig;
+import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.gemini.wire.WireGeminiUsageMetadata;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
@@ -59,13 +60,17 @@ public final class GeminiMessages {
     }
 
     public static WireGeminiRequest toWireRequest(ChatCompletionRequest request) {
+        return toWireRequest(request, GeminiParameters.GEMINI_API);
+    }
+
+    public static WireGeminiRequest toWireRequest(ChatCompletionRequest request, ParameterSupport parameters) {
         try {
             return new WireGeminiRequest(
                     GeminiRequestTranslation.contents(request.messages()),
                     systemInstruction(request.messages()),
                     GeminiRequestTranslation.tools(request.tools()),
                     GeminiRequestTranslation.toolConfig(request.toolChoice()),
-                    generationConfig(request));
+                    generationConfig(parameters.fit(request)));
         } catch (GeminiRequestTranslation.UnknownToolCallIdException e) {
             throw new ProviderStreamException(400, INVALID_REQUEST, e.getMessage(), false);
         }
@@ -134,6 +139,7 @@ public final class GeminiMessages {
         }
         return new WireGeminiGenerationConfig(
                 request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed(),
+                options.frequencyPenalty(), options.presencePenalty(),
                 request.thinking() == null ? null : new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true),
                 format instanceof ResponseFormat.Text ? null : "application/json",
                 format instanceof ResponseFormat.JsonSchema schema ? GeminiSchemaConversion.responseSchema(schema.schemaJson()) : null);

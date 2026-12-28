@@ -1,6 +1,7 @@
 package com.aether.gateway.core.domain;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * What a provider call, or a routed call, came back with. A sealed
@@ -33,12 +34,27 @@ public sealed interface ProviderResponse permits
      *     the name the provider reports, often a dated snapshot. Null when no router was involved
      * @param cacheHit whether the answer came from a cache, so that no provider was called for it.
      *     The router never sets it; code that keeps answers does, with {@link #fromCache}
+     * @param ignoredParameters the parameters the request asked for that the provider that answered
+     *     has no equivalent for; the answer was generated without them
      */
     record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
-                      int upstreamAttempts, String servedModel, boolean cacheHit)
+                      int upstreamAttempts, String servedModel, boolean cacheHit, Set<RequestParameter> ignoredParameters)
             implements ProviderResponse {
         public Completion {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+            ignoredParameters = RequestParameter.copyOf(ignoredParameters);
+        }
+
+        /** A completion that ignored no parameter. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, String servedModel, boolean cacheHit) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, cacheHit, Set.of());
+        }
+
+        /** A completion that does not say which model it was served by, and was not cached. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, Set<RequestParameter> ignoredParameters) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, false, ignoredParameters);
         }
 
         /** A completion that does not say which model it was served by, and was not cached. */

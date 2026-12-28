@@ -2,6 +2,7 @@ package com.aether.gateway.springai;
 
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.Usage;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -27,7 +28,8 @@ final class ChatResponses {
                 .keyValue(AetherMetadata.MODEL, completion.servedModel())
                 .keyValue(AetherMetadata.CACHE_HIT, completion.cacheHit())
                 .keyValue(AetherMetadata.ATTEMPTS, completion.upstreamAttempts())
-                .keyValue(AetherMetadata.FAILOVER_CHAIN, completion.failoverChain());
+                .keyValue(AetherMetadata.FAILOVER_CHAIN, completion.failoverChain())
+                .keyValue(AetherMetadata.IGNORED_PARAMETERS, RequestParameter.wireNames(completion.ignoredParameters()));
         if (completion.response().usage() != null) {
             metadata.usage(usage(completion.response().usage()));
         }

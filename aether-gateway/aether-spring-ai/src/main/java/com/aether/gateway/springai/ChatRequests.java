@@ -38,8 +38,17 @@ final class ChatRequests {
                 toolDefinitions(options.getToolCallbacks()),
                 options.getToolChoice() == null ? null : toolChoice(options.getToolChoice()),
                 null,
-                new GenerationOptions(options.getMaxTokens(), options.getStopSequences(), options.getTopP(), options.getTopK(), options.getSeed()),
+                generationOptions(options),
                 options.getResponseFormat());
+    }
+
+    private static GenerationOptions generationOptions(AetherChatOptions options) {
+        return new GenerationOptions(options.getMaxTokens(), options.getStopSequences(), options.getTopP(), options.getTopK(), options.getSeed())
+                .withFrequencyPenalty(options.getFrequencyPenalty())
+                .withPresencePenalty(options.getPresencePenalty())
+                .withLogitBias(options.getLogitBias())
+                .withParallelToolCalls(options.getParallelToolCalls())
+                .withStrict(Boolean.TRUE.equals(options.getStrictParameters()));
     }
 
     private static Stream<ChatMessage> messages(Message message) {

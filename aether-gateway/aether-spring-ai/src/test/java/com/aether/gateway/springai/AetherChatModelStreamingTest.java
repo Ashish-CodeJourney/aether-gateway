@@ -3,6 +3,7 @@ package com.aether.gateway.springai;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
@@ -360,13 +361,16 @@ class AetherChatModelStreamingTest {
     }
 
     @Test
-    void optionsAetherCannotCarryAreRefusedWhenTheStreamIsRequested() {
-        MockLlm primary = MockLlm.named("primary").alwaysReplies("ok");
+    void everyResponseNamesTheParametersTheProviderIgnored() {
+        MockLlm primary = MockLlm.named("primary").ignores(RequestParameter.PRESENCE_PENALTY).alwaysReplies("one two");
         AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
 
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> model.stream(new Prompt("hello", ChatOptions.builder().presencePenalty(0.5).build())))
-                .withMessageContaining("presencePenalty");
+        List<ChatResponse> responses = model.stream(new Prompt("hello", ChatOptions.builder().presencePenalty(0.5).build()))
+                .collectList().block(TIMEOUT);
+
+        assertThat(primary.lastRequest().options().presencePenalty()).isEqualTo(0.5);
+        assertThat(responses).isNotEmpty().allSatisfy(response ->
+                assertThat(response.getMetadata().<List<String>>get(AetherMetadata.IGNORED_PARAMETERS)).containsExactly("presence_penalty"));
     }
 
     @Test

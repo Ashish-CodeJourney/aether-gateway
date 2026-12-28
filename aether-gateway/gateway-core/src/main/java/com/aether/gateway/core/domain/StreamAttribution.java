@@ -2,6 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Which provider a stream ended up on and how it got there: what a
@@ -18,17 +19,32 @@ import java.util.Optional;
  *     has arrived, and for good when it reports none
  * @param cacheHit whether the stream was replayed from a cache, so that no provider was called for
  *     it. The router never sets it
+ * @param ignoredParameters the parameters the request asked for that the provider that served the
+ *     stream has no equivalent for; the answer was generated without them
  */
 public record StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
-                                String servedModel, Optional<Usage> usage, boolean cacheHit) {
+                                String servedModel, Optional<Usage> usage, boolean cacheHit, Set<RequestParameter> ignoredParameters) {
     public StreamAttribution {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
         usage = usage == null ? Optional.empty() : usage;
+        ignoredParameters = RequestParameter.copyOf(ignoredParameters);
+    }
+
+    /** An attribution of a stream that ignored no parameter. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
+                             String servedModel, Optional<Usage> usage, boolean cacheHit) {
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, usage, cacheHit, Set.of());
     }
 
     /** An attribution that does not say which model served the stream or what it used. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
+                             Set<RequestParameter> ignoredParameters) {
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, Optional.empty(), false, ignoredParameters);
+    }
+
+    /** An attribution that does not say which model served the stream or what it used, and ignored no parameter. */
     public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
-        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, Optional.empty(), false);
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, Set.of());
     }
 
     /** The attribution of a stream replayed from a cache; {@code original} is what the call it was kept from used. */
@@ -39,7 +55,7 @@ public record StreamAttribution(String servedByProvider, int attemptCount, List<
     /** This attribution with the usage the provider has now reported. */
     public StreamAttribution withUsage(Usage reported) {
         return new StreamAttribution(servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel,
-                Optional.ofNullable(reported), cacheHit);
+                Optional.ofNullable(reported), cacheHit, ignoredParameters);
     }
 
     /** An attribution whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

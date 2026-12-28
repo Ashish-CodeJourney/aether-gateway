@@ -10,6 +10,7 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
@@ -18,6 +19,7 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
@@ -108,6 +110,7 @@ public final class MockLlm implements ProviderAdapter {
     private final AtomicInteger replies = new AtomicInteger();
     private volatile Streaming defaultStreaming = Streaming.byWord();
     private volatile EmbeddingScript embeddingScript = new EmbeddingScript.Unsupported();
+    private volatile Set<RequestParameter> ignored = Set.of();
     private volatile VirtualClock clock = new VirtualClock();
 
     private MockLlm(String providerName) {
@@ -149,6 +152,17 @@ public final class MockLlm implements ProviderAdapter {
     /** How replies are chunked when streamed, unless a reply says otherwise. One chunk per word by default. */
     public MockLlm streamsAs(Streaming streaming) {
         this.defaultStreaming = streaming;
+        return this;
+    }
+
+    /**
+     * Stands for a provider that has no equivalent for these parameters.
+     * A gateway reports them as ignored when a request sets them, and
+     * passes over this mock when the request is strict. A mock supports
+     * every parameter unless told otherwise.
+     */
+    public MockLlm ignores(RequestParameter... parameters) {
+        this.ignored = Set.of(parameters);
         return this;
     }
 
@@ -215,6 +229,7 @@ public final class MockLlm implements ProviderAdapter {
         replies.set(0);
         defaultStreaming = Streaming.byWord();
         embeddingScript = new EmbeddingScript.Unsupported();
+        ignored = Set.of();
         return this;
     }
 
@@ -230,6 +245,11 @@ public final class MockLlm implements ProviderAdapter {
     @Override
     public String providerName() {
         return providerName;
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return ignored.stream().filter(parameter -> parameter.isAskedForBy(request)).collect(Collectors.toUnmodifiableSet());
     }
 
     @Override

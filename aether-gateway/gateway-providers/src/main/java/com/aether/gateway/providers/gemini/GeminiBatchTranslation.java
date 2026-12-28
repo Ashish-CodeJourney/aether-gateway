@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.gemini;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.batch.BatchOutcome;
 import com.aether.gateway.core.domain.batch.BatchProviderException;
@@ -19,8 +20,12 @@ public final class GeminiBatchTranslation {
     }
 
     public static JsonNode request(ChatCompletionRequest request) {
+        return request(request, GeminiParameters.GEMINI_API);
+    }
+
+    public static JsonNode request(ChatCompletionRequest request, ParameterSupport parameters) {
         try {
-            return GeminiMessages.mapper().valueToTree(GeminiMessages.toWireRequest(request));
+            return GeminiMessages.mapper().valueToTree(GeminiMessages.toWireRequest(request, parameters));
         } catch (ProviderStreamException e) {
             throw new BatchProviderException(400, e.getMessage());
         }

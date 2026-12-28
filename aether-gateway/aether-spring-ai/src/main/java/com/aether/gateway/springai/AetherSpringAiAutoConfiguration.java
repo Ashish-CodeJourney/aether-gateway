@@ -53,6 +53,10 @@ public class AetherSpringAiAutoConfiguration {
                         .maxTokens(defaults.maxTokens())
                         .stopSequences(defaults.stopSequences())
                         .seed(defaults.seed())
+                        .frequencyPenalty(defaults.frequencyPenalty())
+                        .presencePenalty(defaults.presencePenalty())
+                        .parallelToolCalls(defaults.parallelToolCalls())
+                        .strictParameters(defaults.strictParameters())
                         .build())
                 .observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
                 .build();

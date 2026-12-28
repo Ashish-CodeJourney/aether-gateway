@@ -54,7 +54,7 @@ class CassetteFormatTest {
 
         assertThat(cassette.toJson()).isEqualTo("""
                 {
-                  "version": 1,
+                  "version": 2,
                   "format": "aether-cassette",
                   "interactions": [
                     {
@@ -90,7 +90,7 @@ class CassetteFormatTest {
     void anEmptyCassetteIsStillAValidFile() {
         assertThat(Cassette.of(List.of()).toJson()).isEqualTo("""
                 {
-                  "version": 1,
+                  "version": 2,
                   "format": "aether-cassette",
                   "interactions": []
                 }
@@ -273,9 +273,9 @@ class CassetteFormatTest {
 
     @Test
     void aCassetteWrittenInANewerFormatIsRefusedAndSaysWhatToDo() {
-        assertThatThrownBy(() -> Cassette.parse("{\"version\": 2, \"format\": \"aether-cassette\", \"interactions\": [], \"tapes\": {}}"))
+        assertThatThrownBy(() -> Cassette.parse("{\"version\": 3, \"format\": \"aether-cassette\", \"interactions\": [], \"tapes\": {}}"))
                 .isInstanceOf(CassetteFormatException.class)
-                .hasMessage("Cassette format version 2 is newer than this aether-testkit reads (version 1). "
+                .hasMessage("Cassette format version 3 is newer than this aether-testkit reads (version 2). "
                         + "Upgrade aether-testkit, or record the cassette again.");
     }
 

@@ -47,10 +47,23 @@ public final class ContentParts {
         return Optional.of(Attachment.fromUrl(kind, value));
     }
 
+    private static Attachment inline(Attachment.Kind kind, String data, JsonNode source) {
+        return Attachment.inline(kind, sourceText(kind, source, "media_type"), data);
+    }
+
+    private static String sourceText(Attachment.Kind kind, JsonNode source, String field) {
+        String value = source.path(field).asString("");
+        if (value.isBlank()) {
+            throw new IllegalArgumentException("an " + kind.name().toLowerCase(java.util.Locale.ROOT) + " part needs source." + field
+                    + ", or a source.url with source.type 'url'");
+        }
+        return value;
+    }
+
     private static Optional<Attachment> source(Attachment.Kind kind, JsonNode source) {
         if ("url".equals(source.path("type").asString(""))) {
             return url(kind, source.path("url"));
         }
-        return Optional.of(Attachment.inline(kind, source.path("media_type").asString(null), source.path("data").asString(null)));
+        return Optional.of(inline(kind, sourceText(kind, source, "data"), source));
     }
 }
