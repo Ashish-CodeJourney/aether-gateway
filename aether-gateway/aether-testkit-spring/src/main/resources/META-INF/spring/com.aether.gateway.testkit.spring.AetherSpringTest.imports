@@ -1,0 +1,2 @@
+optional:com.aether.gateway.starter.AetherAutoConfiguration
+optional:com.aether.gateway.springai.AetherSpringAiAutoConfiguration
