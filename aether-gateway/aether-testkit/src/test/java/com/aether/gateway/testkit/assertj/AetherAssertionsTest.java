@@ -224,6 +224,26 @@ class AetherAssertionsTest {
     }
 
     @Test
+    void aProviderThatAskedToBeLeftAloneIsAssertedWithTheWaitItAskedFor() {
+        AetherTestGateway gateway = AetherTestGateway.of(
+                MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7))),
+                MockLlm.named("fallback").alwaysReplies("hi"));
+        gateway.chat("gpt-4o", "hello");
+
+        assertThatAether(gateway).askedToWait("primary", Duration.ofSeconds(7)).usedProvider("fallback");
+        assertFailsWith(() -> assertThatAether(gateway).askedToWait("primary", Duration.ofSeconds(3)), """
+                Expected provider "primary" to ask call #1 (chat gpt-4o) to wait 3s, but it asked for 7s.
+                Attempts:
+                  1. primary/gpt-4o -> failed over (provider_error, retry after 7s)
+                  2. fallback/gpt-4o -> served""");
+        assertFailsWith(() -> assertThatAether(gateway).askedToWait("fallback", Duration.ofSeconds(7)), """
+                Expected provider "fallback" to ask call #1 (chat gpt-4o) to wait 7s, but it asked for no wait.
+                Attempts:
+                  1. primary/gpt-4o -> failed over (provider_error, retry after 7s)
+                  2. fallback/gpt-4o -> served""");
+    }
+
+    @Test
     void estimatedCostNeedsAPrice() {
         AetherTestGateway priced = AetherTestGateway.builder()
                 .provider(MockLlm.named("primary").alwaysReplies(Reply.text("hi").usage(1_000, 500)))
