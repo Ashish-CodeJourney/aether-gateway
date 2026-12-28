@@ -66,7 +66,7 @@ routes:
 
   The OpenAI-compatible presets and `azure-openai` are listed in [Providers](../guides/providers.md). Any other `type` is a configuration error: the file is rejected at startup and on reload.
 
-  Each type declares whether it needs a `baseUrl`, has a default one, or derives it, and which other settings it cannot load without: see [Required settings per provider type](../guides/providers.md#required-settings-per-provider-type). A provider missing one is rejected at startup and on reload with a message naming the provider, its type and the setting, as is a route with no `alias` or a chain member with no `provider` or `model`.
+  Each type declares whether it needs a `baseUrl`, has a default one, or derives it, and which other settings it cannot load without: see [Required settings per provider type](../guides/providers.md#required-settings-per-provider-type). A provider missing one is rejected at startup and on reload with a message naming the provider, its type and the setting, as is a route with no `alias`, a chain member with no `provider` or `model`, or one naming a provider that is not declared under `providers`.
 
   `apiKeyEnvVar` names the environment variable holding the credential,
   never the credential itself (F9.2), so this file stays safe to commit

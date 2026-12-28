@@ -117,4 +117,11 @@ class BuiltInProviderTypesTest {
                 .map(ProviderTypeSettings.Required::names)
                 .toList();
     }
+
+    @Test
+    void theTypesWithAConventionalKeyVariableAreTheHostedOnesAndAzure() {
+        assertThat(BuiltInProviderTypes.settings().stream().filter(row -> row.defaultApiKeyEnvVar().isPresent()).map(ProviderTypeSettings::type))
+                .containsExactly("anthropic", "azure-openai", "cohere", "deepseek", "gemini", "groq", "mistral", "openai",
+                        "openrouter", "together", "xai");
+    }
 }
