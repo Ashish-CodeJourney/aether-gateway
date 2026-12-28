@@ -355,4 +355,17 @@ class RoutingPlaceholdersTest {
         assertThat(new RoutingYamlParser().parse(provider("baseUrl: https://models.example.com/$${X}")).providers().get("local").baseUrl())
                 .isEqualTo("https://models.example.com/${X}");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY", "XAI_API_KEY", "TOGETHER_API_KEY", "GROQ_API_KEY",
+            "COHERE_API_KEY", "AZURE_OPENAI_API_KEY"})
+    void aValueCarryingTheKeyOfAnyDefaultKeyVariableIsRefused(String variable) {
+        Map<String, String> env = Map.of(variable, "sk-default-key-value", "MODEL_HOST", "https://x.example/sk-default-key-value");
+        RoutingPlaceholders placeholders = RoutingPlaceholders.resolvingWith(name -> Optional.ofNullable(env.get(name)), Set.of());
+
+        assertThatThrownBy(() -> new RoutingYamlParser().parse(provider("baseUrl: ${MODEL_HOST}"), placeholders))
+                .isInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("contains the value of a variable a provider uses as a credential");
+    }
 }

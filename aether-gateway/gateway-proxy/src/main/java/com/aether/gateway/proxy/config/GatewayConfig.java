@@ -266,7 +266,8 @@ public class GatewayConfig {
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
-                breakerHintGateway.getIfAvailable());
+                breakerHintGateway.getIfAvailable(),
+                metricsPort::recordProviderPassedOver);
     }
 
     private static RoutingSource watchingCredentials(RoutingSource routing, MetricsPort metricsPort) {
@@ -304,7 +305,8 @@ public class GatewayConfig {
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
-                breakerHintGateway.getIfAvailable());
+                breakerHintGateway.getIfAvailable(),
+                metricsPort::recordProviderPassedOver);
     }
 
     @Bean

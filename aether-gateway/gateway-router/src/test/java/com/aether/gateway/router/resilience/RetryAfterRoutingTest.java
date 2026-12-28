@@ -21,7 +21,6 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import reactor.adapter.JdkFlowAdapter;
@@ -42,9 +41,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * What the routers do with the wait a provider asks for: it takes the
- * place of the computed backoff before a second try, it never holds up a
- * move to another provider, other requests leave the provider alone until
- * it has passed, and a caller nobody could serve is told how long to wait.
+ * place of the computed backoff before a second try, but only when no
+ * other provider can be asked instead; other requests prefer another
+ * provider until it has passed, but call this one when there is no other;
+ * and a caller nobody could serve is told how long to wait.
  */
 class RetryAfterRoutingTest {
 
@@ -73,6 +73,8 @@ class RetryAfterRoutingTest {
         private final String name;
         private final Deque<UpstreamFailure> failures;
         private String callerWithAKeyOfItsOwn;
+        private int keyLookups;
+        private boolean keyLookupFails;
         private int calls;
 
         private Provider(String name, UpstreamFailure... failures) {
@@ -92,6 +94,10 @@ class RetryAfterRoutingTest {
 
         @Override
         public boolean usesKeyOfCaller(String apiKeyId) {
+            keyLookups++;
+            if (keyLookupFails) {
+                throw new IllegalStateException("the key mappings cannot be read");
+            }
             return apiKeyId != null && apiKeyId.equals(callerWithAKeyOfItsOwn);
         }
 
@@ -123,6 +129,8 @@ class RetryAfterRoutingTest {
     private static final class Gateway {
         private final Time time = new Time();
         private final List<String> outcomes = new ArrayList<>();
+        private final List<String> passedOver = new ArrayList<>();
+        private final CircuitBreakerRegistry breakers = CircuitBreakerRegistry.ofDefaults();
         private final ResilientRouter chat;
         private final ResilientEmbeddingRouter embeddings;
 
@@ -147,9 +155,13 @@ class RetryAfterRoutingTest {
                 }
             };
             RetryRules rules = new RetryRules(new RetryBackoff(0, 0), retries, maxWait);
-            this.chat = new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, budget, null, time);
+            this.chat = new ResilientRouter(routing, breakers, BulkheadRegistry.ofDefaults(), rules, budget, null, time, passedOver::add);
             this.embeddings = new ResilientEmbeddingRouter(
-                    routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, budget, null, time);
+                    routing, breakers, BulkheadRegistry.ofDefaults(), rules, budget, null, time, passedOver::add);
+        }
+
+        void openCircuitOf(String provider) {
+            breakers.circuitBreaker(provider + ":m").transitionToForcedOpenState();
         }
 
         static Gateway of(Provider... providers) {
@@ -195,7 +207,7 @@ class RetryAfterRoutingTest {
 
         private Result embed(String apiKeyId) {
             EmbeddingRequest request = new EmbeddingRequest("alias", List.of("hi"), null);
-            return switch (embeddings.embed(apiKeyId == null ? request : request.forApiKey(apiKeyId))) {
+            return switch (embeddings.embed(apiKeyId == null ? request : request.forApiKey(apiKeyId), this::observe)) {
                 case EmbeddingOutcome.Success success -> new Result(success.servedByProvider(), null);
                 case EmbeddingOutcome.Failure failure -> new Result(null, failure.error());
             };
@@ -217,24 +229,86 @@ class RetryAfterRoutingTest {
         return failure(status).withRetryAfter(Optional.of(Duration.ofSeconds(seconds)));
     }
 
+    private static Provider withoutCredentials(String name) {
+        UpstreamFailure missing = UpstreamFailure.credentialsMissing("no key for " + name);
+        return new Provider(name, missing, missing, missing);
+    }
+
     @ParameterizedTest
     @EnumSource
-    void theSameProviderIsAskedAgainAfterTheWaitItAskedFor(Call call) {
-        Provider primary = new Provider("primary", askingToWait(429, 3));
-        Provider fallback = new Provider("fallback");
-        Gateway gateway = Gateway.of(primary, fallback);
+    void theOnlyProviderIsAskedAgainAfterTheWaitItAskedFor(Call call) {
+        Provider only = new Provider("only", askingToWait(429, 3));
+        Gateway gateway = Gateway.of(only);
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("only");
+        assertThat(only.calls).isEqualTo(2);
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(3));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aProviderThatAsksForAWaitIsNotWaitedForWhileAnotherCanBeCalled(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 4));
+        Gateway gateway = Gateway.of(primary, new Provider("fallback"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        assertThat(gateway.time.elapsed()).isZero();
+        assertThat(primary.calls).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void itIsWaitedForWhenTheCircuitOfEveryLaterProviderIsOpen(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 4));
+        Provider broken = new Provider("broken");
+        Gateway gateway = Gateway.of(primary, broken);
+        gateway.openCircuitOf("broken");
 
         assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
-        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(3));
-        assertThat(fallback.calls).isZero();
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(4));
+        assertThat(broken.calls).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void itIsWaitedForWhenNoLaterProviderHasCredentials(Call call) {
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(429, 4)), withoutCredentials("keyless"));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(4));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void itIsWaitedForWhenEveryLaterProviderIsItselfToBeLeftAlone(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 9), askingToWait(429, 2));
+        Provider second = new Provider("second", askingToWait(429, 40));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 1, Duration.ofMinutes(5), primary, second);
+        assertThat(gateway.call(call).error()).isNotNull();
+        gateway.time.pass(Duration.ofSeconds(9));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(11));
+        assertThat(second.calls).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void itIsNotAskedAgainOnceALaterProviderHasBeenCalled(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 4));
+        Gateway gateway = Gateway.of(primary, new Provider("fallback", failure(500), failure(500)));
+
+        assertThat(gateway.call(call).error().errorCode()).isEqualTo("no_healthy_provider");
+        assertThat(primary.calls).isEqualTo(1);
+        assertThat(gateway.time.elapsed()).isZero();
     }
 
     @ParameterizedTest
     @EnumSource
     void aWaitOfExactlyTheLongestAllowedIsHonoured(Call call) {
-        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(503, 10)), new Provider("fallback"));
+        Gateway gateway = Gateway.of(new Provider("only", askingToWait(503, 10)));
 
-        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.call(call).servedBy()).isEqualTo("only");
         assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(10));
     }
 
@@ -258,6 +332,18 @@ class RetryAfterRoutingTest {
         assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
         assertThat(primary.calls).isEqualTo(1);
         assertThat(gateway.time.elapsed()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void theOnlyProviderIsNotWaitedForLongerThanTheLongestAllowedOrThanTheRequestHasLeft(Call call) {
+        Provider tooLong = new Provider("only", askingToWait(429, 11));
+        Provider noTimeLeft = new Provider("only", askingToWait(429, 5));
+
+        assertThat(Gateway.of(tooLong).call(call).error()).isNotNull();
+        assertThat(new Gateway(Duration.ofSeconds(10), 1, Duration.ofSeconds(5), noTimeLeft).call(call).error()).isNotNull();
+        assertThat(tooLong.calls).isEqualTo(1);
+        assertThat(noTimeLeft.calls).isEqualTo(1);
     }
 
     @ParameterizedTest
@@ -339,18 +425,84 @@ class RetryAfterRoutingTest {
 
     @ParameterizedTest
     @EnumSource
-    void whenTheOnlyProviderIsLeftAloneTheCallerIsToldHowMuchLonger(Call call) {
+    void theOnlyProviderIsCalledAlthoughItAskedAnEarlierRequestToWait(Call call) {
         Provider only = new Provider("only", askingToWait(429, 8));
         Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), only);
         gateway.call(call);
-        gateway.time.pass(Duration.ofSeconds(3));
 
-        ProviderResponse.ProviderError error = gateway.call(call).error();
+        assertThat(gateway.call(call).servedBy()).isEqualTo("only");
+        assertThat(gateway.time.elapsed()).isZero();
+        assertThat(gateway.passedOver).isEmpty();
+    }
 
-        assertThat(error.errorCode()).isEqualTo("no_healthy_provider");
-        assertThat(error.retryAfter()).contains(Duration.ofSeconds(5));
-        assertThat(error.upstreamAttempts()).isZero();
-        assertThat(only.calls).isEqualTo(1);
+    @ParameterizedTest
+    @EnumSource
+    void aProviderToBeLeftAloneIsCalledWhenNoOtherCanBe(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 8));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), primary, new Provider("fallback"));
+        gateway.call(call);
+        gateway.openCircuitOf("fallback");
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.passedOver).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aProviderToBeLeftAloneIsCalledBeforeTheRequestIsGivenUp(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 8));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), primary,
+                new Provider("fallback", failure(500), failure(500)));
+        assertThat(gateway.call(call).error()).isNotNull();
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void theCallerIsToldTheWaitTheProviderAskedForNotTheShorterOneItIsLeftAloneFor(Call call) {
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), new Provider("only", askingToWait(429, 3600)));
+        assertThat(gateway.call(call).error().retryAfter()).contains(Duration.ofSeconds(3600));
+        gateway.openCircuitOf("only");
+        gateway.time.pass(Duration.ofSeconds(4));
+
+        assertThat(gateway.call(call).error().retryAfter()).contains(Duration.ofSeconds(3596));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void eachRequestServedElsewhereBecauseOfAWaitIsCounted(Call call) {
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5),
+                new Provider("primary", askingToWait(429, 8)), new Provider("fallback"));
+        gateway.call(call);
+        assertThat(gateway.passedOver).isEmpty();
+
+        gateway.call(call);
+        gateway.call(call);
+
+        assertThat(gateway.passedOver).containsExactly("primary", "primary");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void whoseKeyACallUsesIsLookedUpOnceBeforeAnyProviderIsCalled(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 4), askingToWait(429, 4));
+        Provider fallback = new Provider("fallback", askingToWait(429, 4));
+        Gateway gateway = Gateway.of(primary, fallback);
+
+        gateway.callAs("key", call);
+
+        assertThat(primary.keyLookups).isEqualTo(1);
+        assertThat(fallback.keyLookups).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aFailureToLookItUpDoesNotStopTheRequestFromFailingOver(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 4));
+        primary.keyLookupFails = true;
+
+        assertThat(Gateway.of(primary, new Provider("fallback")).callAs("key", call).servedBy()).isEqualTo("fallback");
     }
 
     @ParameterizedTest
@@ -379,7 +531,7 @@ class RetryAfterRoutingTest {
     }
 
     @ParameterizedTest
-    @EnumSource(names = {"CHAT", "STREAM"})
+    @EnumSource
     void theAttemptObserverSeesTheWaitAndThePassingOver(Call call) {
         Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5),
                 new Provider("primary", askingToWait(429, 4)), new Provider("fallback"));
@@ -393,12 +545,14 @@ class RetryAfterRoutingTest {
                 "primary failed_over " + AttemptOutcome.WAITING_RETRY_AFTER + " PT3S", "fallback served");
     }
 
-    @Test
-    void theWaitIsTakenFromTheRequestsTime() {
-        Gateway gateway = new Gateway(Duration.ofSeconds(10), 3, Duration.ofSeconds(8),
-                new Provider("primary", askingToWait(429, 3), askingToWait(429, 3), askingToWait(429, 3)), new Provider("fallback"));
+    @ParameterizedTest
+    @EnumSource
+    void theWaitIsTakenFromTheRequestsTime(Call call) {
+        Provider only = new Provider("only", askingToWait(429, 3), askingToWait(429, 3), askingToWait(429, 3));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 3, Duration.ofSeconds(8), only);
 
-        assertThat(gateway.call(Call.CHAT).servedBy()).isEqualTo("fallback");
+        assertThat(gateway.call(call).error()).isNotNull();
+        assertThat(only.calls).isEqualTo(3);
         assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(6));
     }
 

@@ -40,7 +40,7 @@ public final class ReportedErrors {
         return contentFiltered(error).orElseGet(() -> {
             UpstreamFailure failure = UpstreamFailure.httpStatus(statusIn(error), messageIn(error));
             return failure.retryable()
-                    ? failure.withRetryAfter(RetryHints.in(HttpHeaders.EMPTY, "{\"error\":" + error + "}", Instant.now()))
+                    ? failure.withRetryAfter(RetryHints.in(failure.httpStatus(), HttpHeaders.EMPTY, "{\"error\":" + error + "}", Instant.now()))
                     : failure;
         });
     }

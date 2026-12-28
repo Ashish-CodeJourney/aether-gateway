@@ -166,6 +166,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
                 .increment();
     }
 
+    @Override
+    public void recordProviderPassedOver(String provider) {
+        Counter.builder("aether_gateway_provider_passed_over_total")
+                .tag("provider", nullToUnknown(provider))
+                .register(registry)
+                .increment();
+    }
+
     private void setProviderFlag(Map<String, AtomicReference<Double>> gauges, String metric, String provider, boolean raised) {
         String name = nullToUnknown(provider);
         gauges.computeIfAbsent(name, k -> {

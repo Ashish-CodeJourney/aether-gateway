@@ -13,9 +13,9 @@ import java.util.Objects;
  * @param backoff the wait before the next try when the provider did not say how long to wait
  * @param maxRetriesPerProvider how often one provider is asked again within one request
  * @param maxRetryAfterWait the longest wait a provider may ask for ({@code Retry-After}) and have
- *     it honoured. A provider that asks for more is not asked again by the same request, which
- *     moves on at once. It is also the longest that other requests leave the provider alone after
- *     it asked for a wait. Zero turns both off: no request waits, and no provider is left alone
+ *     it honoured. The wait is made only when no other provider can be called, and a provider that
+ *     asks for more is not asked again by the same request. It is also the longest that other
+ *     requests try the provider last after it asked for a wait. Zero turns both off: no request waits, and no provider is left alone
  */
 public record RetryRules(RetryBackoff backoff, int maxRetriesPerProvider, Duration maxRetryAfterWait) {
 

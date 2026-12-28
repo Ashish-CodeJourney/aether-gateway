@@ -116,7 +116,7 @@ A `Failure` produces the same outcome a real adapter produces for that failure, 
 
 This is the gateway's [one failover rule](routing.md#which-failures-fail-over), the same for every provider type. A failure after the first chunk cannot fail over, so the caller gets the error, and it counts against the provider's circuit breaker.
 
-Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)` for the wait a provider asks for with its `Retry-After` header; `rateLimited(duration)` is short for `rateLimited().retryAfter(duration)`. The gateway [honours it](routing.md#when-a-provider-says-how-long-to-wait) as it does in production: a retry waits that long on the [virtual clock](#time), later calls pass the provider over until then, and the error of a call nobody could serve carries it.
+Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)` for the wait a provider asks for with its `Retry-After` header; `rateLimited(duration)` is short for `rateLimited().retryAfter(duration)`. The gateway [honours it](routing.md#when-a-provider-says-how-long-to-wait) as it does in production: the call moves on to the next provider at once, or waits that long on the [virtual clock](#time) if there is none, later calls try the others first until then, and the error of a call nobody could serve carries it.
 
 ```java
 MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7)));
@@ -125,7 +125,7 @@ AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallbac
 gateway.chat("gpt-4o", "hello");
 assertThatAether(gateway).askedToWait("primary", Duration.ofSeconds(7)).usedProvider("fallback");
 
-gateway.chat("gpt-4o", "again");                 // passes "primary" over: waiting_retry_after
+gateway.chat("gpt-4o", "again");                 // tries "fallback" first: waiting_retry_after
 gateway.clock().advance(Duration.ofSeconds(7));  // now it may be called again
 ```
 

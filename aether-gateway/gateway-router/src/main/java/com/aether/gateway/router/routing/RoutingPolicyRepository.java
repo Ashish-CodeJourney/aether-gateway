@@ -3,6 +3,7 @@ package com.aether.gateway.router.routing;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.core.domain.provider.ProviderProblem;
+import com.aether.gateway.core.domain.provider.ProviderTypeSettings;
 import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderProblemsUseCase;
@@ -154,9 +155,25 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
             missingCredentials.forEach((provider, reason) -> options.warn("Provider '" + provider + "' has no credentials: " + reason
                     + ". Requests routed to it are passed to the next provider in the chain with provider_credentials_missing."
                     + " Set " + RoutingLoadOptions.FAIL_ON_MISSING_CREDENTIALS_PROPERTY + "=true to refuse to start instead."));
+            loaded.providers().values().forEach(this::warnIfCalledWithoutItsUsualKey);
         } catch (IOException e) {
             throw new IllegalStateException("Failed to load routing policy from " + configPath, e);
         }
+    }
+
+    // About an address the operator typed. At the default one, naming no
+    // variable takes an apiKeyEnvVar written with no value.
+    private void warnIfCalledWithoutItsUsualKey(ProviderConfig provider) {
+        if (provider.apiKeyEnvVar() != null || provider.credentialsRef() != null) {
+            return;
+        }
+        BuiltInProviderTypes.settingsOf(provider.type())
+                .filter(settings -> settings.defaultBaseUrl().isPresent() && !settings.isDefaultAddress(provider.baseUrl()))
+                .flatMap(ProviderTypeSettings::defaultApiKeyEnvVar)
+                .ifPresent(variable -> options.warn("Provider '" + provider.name() + "' of type '" + provider.type()
+                        + "' sets 'baseUrl' and names no apiKeyEnvVar or credentialsRef, so it is called without a key: "
+                        + variable + " is used only with the default base URL. Name it with apiKeyEnvVar to send it,"
+                        + " or ignore this for a server that needs no key."));
     }
 
     private ProviderAddressGuard guardFor(ProviderConfig provider, boolean startingUp, List<String> unresolved) {

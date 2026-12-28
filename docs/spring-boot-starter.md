@@ -108,7 +108,7 @@ aether:
 
 A call that reaches one of the `timeouts` is cut, recorded as `504 provider_timeout` and failed over to the next provider; a provider or a route can set its own in `routing.yaml`. See [Timeouts](/docs/guides/routing/#timeouts). Up to 1.6.0 the starter had no such limits and a provider that never answered held the calling thread.
 
-A provider that says [how long to wait](/docs/guides/routing/#when-a-provider-says-how-long-to-wait) is asked again after that wait, if it is at most `retry-after.max-wait`. The `ProviderError` of a call nobody could serve has the wait in `retryAfter()`.
+A provider that says [how long to wait](/docs/guides/routing/#when-a-provider-says-how-long-to-wait) does not hold a call up while the route has another provider. Without one, it is asked again after that wait, if it is at most `retry-after.max-wait`. The `ProviderError` of a call nobody could serve has the wait in `retryAfter()`.
 
 A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others). A host that does not resolve at all does not: the application starts, logs a `WARN`, and does not call that provider until its host resolves and its addresses pass the same check, so a test or a restart needs no DNS. See [when a provider host does not resolve](/docs/guides/providers/#when-a-provider-host-does-not-resolve).
 

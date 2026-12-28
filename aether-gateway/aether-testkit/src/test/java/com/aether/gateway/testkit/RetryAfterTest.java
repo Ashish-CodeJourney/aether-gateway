@@ -60,6 +60,29 @@ class RetryAfterTest {
     }
 
     @Test
+    void anEmbeddingsCallShowsTheProviderItPassedOverToo() {
+        MockLlm primary = MockLlm.named("primary").embeddingsFail(Failure.rateLimited(THREE_SECONDS));
+        AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").embeds(4));
+        gateway.embed("text-embedding-3-small", "first");
+
+        gateway.embed("text-embedding-3-small", "second");
+
+        assertThat(gateway.lastCall().attempts()).extracting(Attempt::provider).containsExactly("primary", "fallback");
+        assertThat(gateway.lastCall().attempts().get(0).errorType()).contains("waiting_retry_after");
+        assertThat(gateway.lastCall().attempts().get(0).retryAfter()).contains(THREE_SECONDS);
+        assertThat(gateway.lastCall().attempts().get(0).interaction()).isEmpty();
+    }
+
+    @Test
+    void aProviderThatAsksForAWaitDoesNotHoldUpACallAnotherCanServe() {
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .providers(busyOnce(THREE_SECONDS), MockLlm.named("fallback").alwaysReplies("from the fallback")).maxRetriesPerProvider(1).build();
+
+        assertThat(gateway.chat("gpt-4o", "hello").text()).isEqualTo("from the fallback");
+        assertThat(gateway.clock().elapsed()).isZero();
+    }
+
+    @Test
     void theErrorOfACallNobodyCouldServeCarriesTheShortestWait() {
         AetherTestGateway gateway = AetherTestGateway.of(
                 MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(9))),
