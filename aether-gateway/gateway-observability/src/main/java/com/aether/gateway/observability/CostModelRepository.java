@@ -43,12 +43,8 @@ public class CostModelRepository implements CostModelPort, CostModelReloadUseCas
         }
     }
 
-    static final String ANY_PROVIDER = "*";
-
     @Override
     public Optional<ModelPricing> pricingFor(String provider, String model) {
-        var prices = pricingByKey.get();
-        return Optional.ofNullable(prices.get(CostModelYamlParser.key(provider, model)))
-                .or(() -> Optional.ofNullable(prices.get(CostModelYamlParser.key(ANY_PROVIDER, model))));
+        return CostModelYamlParser.lookUp(pricingByKey.get(), provider, model);
     }
 }

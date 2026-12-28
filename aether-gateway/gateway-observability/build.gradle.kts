@@ -26,3 +26,13 @@ dependencies {
     integrationTestImplementation("org.flywaydb:flyway-database-postgresql")
     integrationTestRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+// The price list the gateway ships, inside the jar for applications that
+// embed the router (BuiltInPrices). Copied, not duplicated, so the two
+// cannot differ.
+tasks.processResources {
+    from(rootProject.layout.projectDirectory.file("cost-model.yaml")) {
+        into("com/aether/gateway/observability")
+        rename { "built-in-prices.yaml" }
+    }
+}

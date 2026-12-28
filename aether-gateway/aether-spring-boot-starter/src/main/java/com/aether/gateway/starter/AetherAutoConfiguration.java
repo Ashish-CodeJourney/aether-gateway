@@ -3,6 +3,7 @@ package com.aether.gateway.starter;
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.domain.cost.CostEstimator;
 import com.aether.gateway.core.domain.credentials.MasterKeyring;
 import com.aether.gateway.core.domain.credentials.ProviderCredentialVault;
 import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
@@ -15,6 +16,7 @@ import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
+import com.aether.gateway.observability.BuiltInPrices;
 import com.aether.gateway.observability.CostModelRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
@@ -34,7 +36,6 @@ import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
@@ -173,11 +174,20 @@ public class AetherAutoConfiguration {
         return new InMemoryRequestLog(10_000);
     }
 
+    /** The prices the gateway ships, with the application's own file, when it names one, taking precedence. */
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty("aether.cost-model.location")
     public CostModelPort aetherCostModel(AetherProperties properties, ResourceLoader resourceLoader) {
-        return new CostModelRepository(
-                ResourcePaths.resolve(resourceLoader, properties.costModel().location()), new CostModelYamlParser());
+        CostModelPort builtIn = new BuiltInPrices();
+        String location = properties.costModel().location();
+        return location == null || location.isBlank()
+                ? builtIn
+                : new CostModelRepository(ResourcePaths.resolve(resourceLoader, location), new CostModelYamlParser()).withFallback(builtIn);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public CostEstimator aetherCostEstimator(CostModelPort prices) {
+        return new CostEstimator(prices);
     }
 }

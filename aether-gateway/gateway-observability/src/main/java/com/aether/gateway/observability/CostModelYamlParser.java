@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Parses cost-model.yaml (a flat list of per-(provider, model)
@@ -14,6 +15,8 @@ import java.util.Map;
  * I/O, mirroring RoutingYamlParser's shape in gateway-router.
  */
 public class CostModelYamlParser {
+
+    private static final String ANY_PROVIDER = "*";
 
     @SuppressWarnings("unchecked")
     public Map<String, ModelPricing> parse(String yamlText) {
@@ -36,6 +39,12 @@ public class CostModelYamlParser {
             pricingByKey.put(key(provider, model), pricing);
         }
         return pricingByKey;
+    }
+
+    /** The price for this provider name, or the one listed for any provider. */
+    static Optional<ModelPricing> lookUp(Map<String, ModelPricing> pricingByKey, String provider, String model) {
+        return Optional.ofNullable(pricingByKey.get(key(provider, model)))
+                .or(() -> Optional.ofNullable(pricingByKey.get(key(ANY_PROVIDER, model))));
     }
 
     static String key(String provider, String model) {

@@ -30,7 +30,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.concurrent.Flow;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -74,7 +73,7 @@ class AnswerCostForEveryProviderTypeTest {
 
     @Test
     void everyBuiltInProviderTypeIsCovered() {
-        assertThat(PROVIDERS.keySet().stream().filter(BuiltInProviderTypes::contains).collect(Collectors.toCollection(TreeSet::new)))
+        assertThat(PROVIDERS.keySet().stream().filter(BuiltInProviderTypes::contains))
                 .containsExactlyElementsOf(BuiltInProviderTypes.sorted());
     }
 
