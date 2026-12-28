@@ -2,6 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
@@ -74,18 +75,34 @@ public final class ChatCompletionRequestBuilder {
         return message(ChatMessage.user(text).withAttachments(List.of(attachments)));
     }
 
-    /** Adds an earlier answer of the model. For one that called tools, pass the answer's own message to {@link #message}. */
+    /** Adds an earlier answer of the model. For one that called tools use {@link #toolResults}. */
     public ChatCompletionRequestBuilder assistant(String text) {
         return message(ChatMessage.assistant(text));
     }
 
     /**
-     * Adds the result of a tool the model asked for. It comes after the
-     * answer that asked: {@code message(answer.message())} first, then one
-     * result for each of its tool calls.
+     * Adds an answer that called tools and, after it, the result of each
+     * call, which is how the model gets them back.
      *
-     * @param result what the tool returned, usually JSON. A failure is a result too: say what went wrong
-     *     and the model can react to it
+     * @param answer the model's message, {@code completion.message()}
+     * @param runTool runs one call and returns its result, usually JSON. A failure is a result too: say
+     *     what went wrong and the model can react to it. It is called here, once for each call, in order
+     */
+    public ChatCompletionRequestBuilder toolResults(ChatMessage answer, Function<ToolCall, String> runTool) {
+        if (answer.toolCalls().isEmpty()) {
+            throw new IllegalArgumentException("The answer called no tool, so there are no results to add");
+        }
+        return messages(Stream.concat(Stream.of(answer),
+                answer.toolCalls().stream().map(call -> ChatMessage.toolResult(call, runTool.apply(call)))).toList());
+    }
+
+    /**
+     * Adds the result of one tool call, for results that are gathered in
+     * some other way than {@link #toolResults} does. The answer that asked
+     * comes first, with {@link #message}, then one result for every call
+     * it made: a provider refuses a call without a result.
+     *
+     * @param result what the tool returned, usually JSON
      */
     public ChatCompletionRequestBuilder toolResult(ToolCall call, String result) {
         return message(ChatMessage.toolResult(call, result));

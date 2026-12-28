@@ -79,8 +79,8 @@ public sealed interface ProviderResponse permits
 
         /**
          * What the model said: its text, and the tools it asks to have
-         * run. To answer those, add this message to the conversation as
-         * it is, followed by one {@link ChatMessage#toolResult} for each.
+         * run. {@link ChatCompletionRequestBuilder#toolResults} sends the
+         * results back.
          */
         public ChatMessage message() {
             return response.choices().getFirst().message();
