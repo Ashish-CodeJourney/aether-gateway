@@ -180,7 +180,7 @@ Set the mode with the property or the variable, not in `junit-platform.propertie
 
 | | Recorded and compared | Not recorded |
 |---|---|---|
-| Request | Model, messages, images and documents, tool definitions, temperature, max tokens, stop sequences, top-p, top-k, output schema | Options only one provider has, penalties, message metadata. Two requests that differ only in these are the same to a cassette |
+| Request | Model, messages, images and documents, tool definitions, temperature, max tokens, stop sequences, top-p, top-k, penalties, output schema | Options only one provider has, message metadata. Two requests that differ only in these are the same to a cassette |
 | Answer | Text, tool calls, finish reason, token usage, id, model name (not for a Spring AI stream) | HTTP headers. For Spring AI also: reasoning, media in an answer, provider metadata |
 | Failures | `@AetherSpringTest`: yes, and replayed | `@SpringAiCassettes`: no, because the provider's own exception could not be thrown again. A test in which a live call failed writes no cassette |
 | Other models | Embeddings through Aether's starter | Spring AI embedding, image and audio models: they are left as they are and would call their provider |

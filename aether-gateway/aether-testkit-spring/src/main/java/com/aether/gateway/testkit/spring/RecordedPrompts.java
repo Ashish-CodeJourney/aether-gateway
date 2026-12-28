@@ -22,6 +22,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /** A Spring AI prompt as the request a cassette keeps: what every provider has in common. */
@@ -45,7 +46,8 @@ final class RecordedPrompts {
                 options instanceof ToolCallingChatOptions tools ? toolDefinitions(tools.getToolCallbacks()) : List.of(),
                 null,
                 null,
-                new GenerationOptions(options.getMaxTokens(), options.getStopSequences(), options.getTopP(), options.getTopK(), null),
+                new GenerationOptions(options.getMaxTokens(), options.getStopSequences(), options.getTopP(), options.getTopK(), null,
+                        options.getFrequencyPenalty(), options.getPresencePenalty(), Map.of(), null, false),
                 options instanceof StructuredOutputChatOptions structured ? responseFormat(structured.getOutputSchema()) : ResponseFormat.TEXT);
     }
 
