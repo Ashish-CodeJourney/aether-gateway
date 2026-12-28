@@ -74,4 +74,10 @@ public class RequestParameterSteps {
         assertThat(body().path("title").asString()).isEqualTo(code);
         assertThat(body().path("detail").asString()).contains(name);
     }
+
+    @Then("the parameters error has the problem fields and no OpenAI \"error\" object")
+    public void theParametersErrorHasTheProblemFields() {
+        assertThat(body().propertyNames()).containsExactlyInAnyOrder("type", "title", "status", "detail", "instance");
+        assertThat(body().path("instance").asString()).isEqualTo("/v1/chat/completions");
+    }
 }

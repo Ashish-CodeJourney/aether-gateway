@@ -68,10 +68,14 @@ one that does not.
 
    A value that asks for the default (a penalty of 0, `n: 1`, `store:
    false`, `parallel_tool_calls: true`) asks for nothing. It is not
-   reported when it is left out. It is still sent where the provider and
-   the model take the parameter: a llama.cpp server makes parallel calls
-   only when told to, and an Ollama model can have a penalty of its own
-   that a 0 switches off.
+   reported when it is left out. A hosted model documented to take the
+   parameter is still sent it, because its own default may differ. A
+   server the operator chose (`openai-compatible`, `ollama`, `mock`) is
+   not: some SDKs write `parallel_tool_calls: true` on every request with
+   tools, and a server that rejects the field would fail requests that
+   worked before. A llama.cpp server makes parallel calls only when told
+   to, and an Ollama model can have a penalty of its own that a 0 would
+   switch off; that needs an option on the route.
 
 5. **Strict requests.** `X-Aether-Strict-Parameters: true`, or
    `GenerationOptions.withStrict(true)`, turns "left out and reported"
@@ -106,9 +110,15 @@ one that does not.
    The price is reach: an Azure deployment with a name of its own gets no
    penalties. Types that front a server the operator chose
    (`openai-compatible`, `ollama`, `mock`) have no model rules at all.
-   `ModelParameterRulesTest` holds each rule with its page, and
-   `NewlySentParametersTest` compares what is sent to a few hundred
-   generated names with the allow-list.
+   Gemini on Vertex AI gets no penalties: its reference gives a range
+   but names no model that takes them.
+
+   The allow-list is data, `DocumentedParameters`: type, parameters,
+   names and page. `DocumentedParametersTest` holds it written out a
+   second time, with the patterns, so it cannot be widened by accident,
+   and compares it with the table in the guide. `ModelParameterRulesTest`
+   holds each rule with its page, and `NewlySentParametersTest` compares
+   what is sent to a few hundred generated names with the list.
 
 7. **Cache keys.** The new parameters are part of the exact-match key and
    of the semantic fingerprint. A request without them keeps the key it

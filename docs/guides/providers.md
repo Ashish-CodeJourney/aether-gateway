@@ -32,7 +32,7 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 | `echo`, `mock` | [Stable](feature-status.md#stable) | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | `echo` answers in-process; `mock` calls the `mock-provider` test server |
 | `azure-openai` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no[^azure-batch] | no (gateway estimate) | reads `cached_tokens` | yes[^azure-pricing] | API key, Entra ID client secret or managed identity | stub server only |
 
-[^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
+[^aliases]: `openai` is the same adapter with the rules of OpenAI's own models for [sampling parameters](api.md#sampling-and-output-length). To call OpenAI itself, use `type: openai`; `openai-compatible` is for LiteLLM, vLLM, TGI and any other OpenAI-compatible host, and applies no model rules. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
 [^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Sampling parameters a provider does not document are left out and [reported](api.md#sampling-and-output-length). Everything else (for example documents and image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
 [^per-route-pricing]: OpenRouter, Together and Cohere publish no per-model price list the catalogue can cite (OpenRouter prices vary by upstream). Add your models to `cost-model.yaml`.
 [^vertex-default]: `anthropic` is the default publisher when `cloud.publisher` is not set.
@@ -194,7 +194,7 @@ Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistr
 
 ## Self-hosted models (Ollama, vLLM and others)
 
-Use `type: ollama` for Ollama's own API and `type: openai-compatible` for vLLM, TGI, LiteLLM or anything else that serves `/v1/chat/completions`.
+Use `type: ollama` for Ollama's own API and `type: openai-compatible` for vLLM, TGI, LiteLLM or anything else that serves `/v1/chat/completions`. To call OpenAI itself, use `type: openai`, which knows which [sampling parameters](api.md#sampling-and-output-length) its models take; `openai-compatible` applies no model rules.
 
 A self-hosted model usually sits on a private address: `localhost`, `host.docker.internal`, a Compose or Kubernetes service name. The gateway refuses those by default, at startup and on reload, so that a change to `routing.yaml` cannot point it at your internal network (SSRF). To use one, list its host in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` (property `aether.security.allowed-provider-hosts`), comma-separated:
 

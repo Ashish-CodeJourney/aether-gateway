@@ -34,3 +34,25 @@ Feature: A request parameter reaches the provider, or the caller is told it did 
     When a client asks which parameters the provider received, sending "n":2
     Then the parameters response status is 400
     And the parameters error is "unsupported_parameter" naming "'n'"
+
+  @m19 @request-parameters
+  Scenario Outline: A value the gateway cannot use is refused in the gateway's own error shape
+    When a client asks which parameters the provider received, sending <field>
+    Then the parameters response status is 400
+    And the parameters error is "<code>" naming "<name>"
+    And the parameters error has the problem fields and no OpenAI "error" object
+
+    Examples:
+      | field                       | code                  | name                |
+      | "n":"1"                     | unsupported_parameter | 'n'                 |
+      | "logit_bias":[]             | invalid_request       | logit_bias          |
+      | "frequency_penalty":3       | invalid_request       | frequency_penalty   |
+      | "parallel_tool_calls":"yes" | invalid_request       | parallel_tool_calls |
+      | "stop":{"a":"b"}            | invalid_request       | stop                |
+
+  @m19 @request-parameters
+  Scenario: A fraction of a token is cut off, not refused
+    When a client asks which parameters the provider received, sending "max_tokens":100.7,"seed":7.5
+    Then the parameters response status is 200
+    And the provider received "max_tokens=100"
+    And the provider received "seed=7"
