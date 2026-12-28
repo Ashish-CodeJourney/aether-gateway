@@ -225,18 +225,10 @@ public class EmbeddingsController {
         };
     }
 
-    /**
-     * Priced by the upstream model that actually served the call, falling
-     * back to the route alias (the key the chat path prices by), so either
-     * style of cost-model entry works. Unpriced models cost 0.
-     */
+    /** Priced by the upstream model that served the call, by the same rules as a chat completion. Unpriced models cost 0. */
     private BigDecimal costOf(EmbeddingOutcome.Success success, String alias) {
-        String provider = success.servedByProvider();
-        if (provider == null) {
-            return BigDecimal.ZERO;
-        }
-        return costModelPort.pricingFor(provider, success.servedModel() != null ? success.servedModel() : alias)
-                .or(() -> costModelPort.pricingFor(provider, alias))
+        return new ServingModel(success.servedByProvider(), success.servedModel())
+                .pricing(costModelPort, alias, routingSource == null ? Optional.empty() : routingSource.routeFor(alias))
                 .map(pricing -> CostCalculator.costUsd(pricing, success.response().promptTokens(), 0))
                 .orElse(BigDecimal.ZERO);
     }

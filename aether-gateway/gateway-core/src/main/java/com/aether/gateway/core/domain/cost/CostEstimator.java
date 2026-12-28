@@ -78,6 +78,13 @@ public final class CostEstimator {
         }
         return prices.pricingFor(provider, model)
                 .<CostEstimate>map(pricing -> new CostEstimate.Estimated(CostCalculator.costUsd(pricing, usage)))
-                .orElseGet(() -> new CostEstimate.Unknown("No price for provider '" + provider + "' model '" + model + "'"));
+                .orElseGet(() -> new CostEstimate.Unknown(whyUnpriced(provider, model)));
+    }
+
+    private String whyUnpriced(String provider, String model) {
+        String which = "provider '" + provider + "' model '" + model + "'";
+        return prices.hasUnusableEntryFor(provider, model)
+                ? "The price entry for " + which + " has a missing or negative price"
+                : "No price for " + which;
     }
 }

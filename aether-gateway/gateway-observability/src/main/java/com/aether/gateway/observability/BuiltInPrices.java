@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -20,15 +19,20 @@ public final class BuiltInPrices implements CostModelPort {
 
     private static final String RESOURCE = "built-in-prices.yaml";
 
-    private final Map<String, ModelPricing> prices;
+    private final PriceList prices;
 
     public BuiltInPrices() {
-        this.prices = new CostModelYamlParser().parse(shippedYaml());
+        this.prices = new CostModelYamlParser().read(shippedYaml());
     }
 
     @Override
     public Optional<ModelPricing> pricingFor(String provider, String model) {
-        return CostModelYamlParser.lookUp(prices, provider, model);
+        return prices.pricingFor(provider, model);
+    }
+
+    @Override
+    public boolean hasUnusableEntryFor(String provider, String model) {
+        return prices.hasUnusableEntryFor(provider, model);
     }
 
     private static String shippedYaml() {

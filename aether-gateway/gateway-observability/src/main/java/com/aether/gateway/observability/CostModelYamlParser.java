@@ -7,7 +7,8 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Parses cost-model.yaml (a flat list of per-(provider, model)
@@ -16,49 +17,53 @@ import java.util.Optional;
  */
 public class CostModelYamlParser {
 
-    private static final String ANY_PROVIDER = "*";
+    /** The prices that can be used. An entry with a missing or negative price is left out, so its model has no price. */
+    public Map<String, ModelPricing> parse(String yamlText) {
+        return read(yamlText).usablePrices();
+    }
 
     @SuppressWarnings("unchecked")
-    public Map<String, ModelPricing> parse(String yamlText) {
+    PriceList read(String yamlText) {
         Yaml yaml = new Yaml();
         Map<String, Object> root = yaml.load(yamlText);
-        Map<String, ModelPricing> pricingByKey = new LinkedHashMap<>();
         if (root == null) {
-            return pricingByKey;
+            return PriceList.EMPTY;
         }
-
-        List<Map<String, Object>> modelsRaw = (List<Map<String, Object>>) root.getOrDefault("models", List.of());
-        for (Map<String, Object> entry : modelsRaw) {
-            String provider = (String) entry.get("provider");
-            String model = (String) entry.get("model");
-            BigDecimal inputPrice = toBigDecimal(entry.get("inputPricePerMillion"));
-            BigDecimal outputPrice = toBigDecimal(entry.get("outputPricePerMillion"));
-            var pricing = new ModelPricing(provider, model, inputPrice, outputPrice,
-                    optionalBigDecimal(entry.get("cacheWritePricePerMillion")), optionalBigDecimal(entry.get("cacheReadPricePerMillion")),
-                    optionalBigDecimal(entry.get("batchDiscount")));
-            pricingByKey.put(key(provider, model), pricing);
+        Map<String, PriceList.Entry> entries = new LinkedHashMap<>();
+        for (Map<String, Object> raw : (List<Map<String, Object>>) root.getOrDefault("models", List.of())) {
+            PriceList.Entry entry = entry(raw);
+            entries.put(PriceList.key(entry.provider(), entry.model()), entry);
         }
-        return pricingByKey;
+        return new PriceList(entries);
     }
 
-    /** The price for this provider name, or the one listed for any provider. */
-    static Optional<ModelPricing> lookUp(Map<String, ModelPricing> pricingByKey, String provider, String model) {
-        return Optional.ofNullable(pricingByKey.get(key(provider, model)))
-                .or(() -> Optional.ofNullable(pricingByKey.get(key(ANY_PROVIDER, model))));
+    private static PriceList.Entry entry(Map<String, Object> raw) {
+        String provider = (String) raw.get("provider");
+        String model = (String) raw.get("model");
+        var pricing = new ModelPricing(provider, model,
+                decimal(raw, "inputPricePerMillion"), decimal(raw, "outputPricePerMillion"),
+                decimal(raw, "cacheWritePricePerMillion"), decimal(raw, "cacheReadPricePerMillion"),
+                decimal(raw, "batchDiscount"));
+        List<String> problems = Stream.of(
+                        missing(raw, "inputPricePerMillion"), missing(raw, "outputPricePerMillion"),
+                        negative(raw, "inputPricePerMillion"), negative(raw, "outputPricePerMillion"),
+                        negative(raw, "cacheWritePricePerMillion"), negative(raw, "cacheReadPricePerMillion"))
+                .filter(Objects::nonNull)
+                .toList();
+        return new PriceList.Entry(provider, model, pricing, problems);
     }
 
-    static String key(String provider, String model) {
-        return provider + ":" + model;
+    private static String missing(Map<String, Object> raw, String price) {
+        return raw.get(price) == null ? price + " is missing" : null;
     }
 
-    private BigDecimal toBigDecimal(Object value) {
-        if (value == null) {
-            return BigDecimal.ZERO;
-        }
-        return new BigDecimal(value.toString());
+    private static String negative(Map<String, Object> raw, String price) {
+        BigDecimal value = decimal(raw, price);
+        return value != null && value.signum() < 0 ? price + " is negative" : null;
     }
 
-    private BigDecimal optionalBigDecimal(Object value) {
+    private static BigDecimal decimal(Map<String, Object> raw, String field) {
+        Object value = raw.get(field);
         return value == null ? null : new BigDecimal(value.toString());
     }
 }

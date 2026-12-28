@@ -71,6 +71,22 @@ class BuiltInPricesTest {
     }
 
     @Test
+    void anIncompleteEntryInTheApplicationsFileMakesTheCostUnknownRatherThanZeroOrTheBuiltInPrice() throws IOException {
+        Path own = Files.writeString(dir.resolve("prices.yaml"), """
+                models:
+                  - { provider: "*", model: gpt-5-mini, inputPricePerMillion: 7.00 }
+                """);
+
+        runner.withPropertyValues("aether.cost-model.location=file:" + own).run(context -> {
+            var cost = context.getBean(com.aether.gateway.core.domain.cost.CostEstimator.class)
+                    .estimate("whatever", "gpt-5-mini", com.aether.gateway.core.domain.Usage.of(1_000, 500));
+
+            assertThat(cost).isInstanceOf(com.aether.gateway.core.domain.cost.CostEstimate.Unknown.class);
+            assertThat(cost.amountUsd()).isEmpty();
+        });
+    }
+
+    @Test
     void anApplicationsOwnCostModelBeanReplacesTheBuiltInPricesAltogether() {
         CostModelPort own = (provider, model) -> "only-this".equals(model)
                 ? Optional.of(new ModelPricing(provider, model, BigDecimal.ONE, BigDecimal.ONE))
