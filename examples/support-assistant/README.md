@@ -90,7 +90,7 @@ WARN  AttemptLog       : Attempt 2 on primary/unreachable-model failed_over: pro
 INFO  SupportAssistant : Answered by fallback/gpt-5-mini in 1 model call(s), tools []: ...
 ```
 
-The router tries a failing provider twice before moving on (once, if it timed out). After three failures the primary's circuit opens and it is skipped without a call (`circuit_open`) for five seconds.
+The router tries a failing provider twice before moving on (once, if it timed out). After three failures the primary's circuit opens and it is skipped without a call (`circuit_open`) for five seconds. All of these are [settings](../../docs/spring-boot-starter.md#resilience-and-timeouts) (`aether.routing.retries.*`, `aether.routing.circuit-breaker.*`).
 
 ## Real providers
 
@@ -146,7 +146,7 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 Three things in them are worth copying:
 
 - **`Assistants.assistantOn(gateway)`**: the assistant depends on the `ChatCompletionUseCase` and `ChatStreamUseCase` ports, and `AetherTestGateway` implements both, so a plain unit test hands it the test gateway and gets the real failover, retries, circuit breakers and timeout budget.
-- **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The starter's circuit breakers live as long as the context, so `SupportApiTest` starts a fresh one for every test (`@DirtiesContext`).
+- **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The mocks and the starter's circuit breakers live as long as the context, so `SupportApiTest` resets the mocks after each test and sets `aether.routing.circuit-breaker.minimum-calls` too high for a breaker to open.
 - **An `AetherTestGateway` bean**: declared in a `@TestConfiguration`, it replaces the starter's three use cases with no `@Primary`, because each of the starter's beans backs off for an application bean of its type. Use it when the routes can be built in the test; use `MockProviders` when the test should run on the application's own routing file.
 
 The timeout test scripts a four second timeout. A provider that times out is not tried again, so the virtual clock moves on four seconds before the fallback answers, and the test itself takes milliseconds. The gateway's own [limits](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts) (five minutes for one attempt, ten for the whole request) are far from being reached.
@@ -161,7 +161,6 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` took no `${...}` placeholders | fixed in the release after 1.6.0: `routing-providers.yaml` takes its base URLs and models from variables with defaults. A placeholder cannot expand a credential. The order of a chain is still not a placeholder, hence one route per starting provider |
 | [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable was silent at startup and ended the chain with a 401 | fixed in the release after 1.6.0: a warning at startup, and the provider is passed over (see above) |
 | [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that did not resolve stopped the application from starting | fixed in the release after 1.6.0: the application starts, warns and does not call that provider until its host resolves and passes the address check. `ProvidersProfileTest` no longer skips itself without DNS |
-| [#201](https://github.com/Ashish-CodeJourney/aether-gateway/issues/201) Retries, the timeout budget and the circuit breaker are fixed and undocumented | `@DirtiesContext`. The timeout limits are settings now (`aether.routing.timeouts.*` and `timeouts:` in `routing.yaml`); retries and the circuit breaker are still fixed |
 | [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
 

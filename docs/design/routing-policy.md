@@ -88,7 +88,10 @@ routes:
   [routing guide](../guides/routing.md#timeouts) (ADR-038).
 - A chain member's circuit breaker is keyed by `provider:model` (F3.1),
   not by provider alone, so a bad model on an otherwise-healthy provider
-  does not trip the breaker for that provider's other models.
+  does not trip the breaker for that provider's other models. Its
+  thresholds, the retries and the bulkhead size are properties for the
+  whole gateway
+  ([Retries, circuit breakers and bulkheads](../guides/routing.md#retries-circuit-breakers-and-bulkheads)).
 - **`routes[].cache`** (F4.7): per-route response caching. Without a
   `cache:` block, or with `enabled: false`, every request for the alias
   goes to a provider.

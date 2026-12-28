@@ -91,6 +91,18 @@ aether:
       stream-idle: 2m                  # silence between two chunks
       request: 10m                     # one request across retries and failovers
       batch-transfer: 30m              # a call of a batch, in place of response
+    retries:                           # these and the next two are the defaults; see "Resilience and timeouts"
+      per-provider: 1                  # times a failed provider is asked again
+      backoff-base: 30ms               # random wait of up to this, doubled for each retry
+      backoff-max: 2s
+    circuit-breaker:                   # one per provider and model
+      window: 5                        # latest calls the failure rate is taken over
+      minimum-calls: 3
+      failure-rate: 50                 # percent
+      open-time: 5s
+      half-open-calls: 2
+    bulkhead:                          # one per provider
+      max-concurrent-calls: 50
   cost-model:
     location: classpath:my-prices.yaml   # optional; your own prices, asked before the built-in list
   cache:
@@ -128,6 +140,46 @@ vault.create("team-a-openai", secretFromYourSecretManager);
 ```
 
 The starter keeps the ciphertext in memory by default; define your own `ProviderCredentialStorePort` bean to persist it. There is no admin HTTP API, per-key "bring your own key" mapping or file/KMS master-key source in the starter: those live in the gateway's HTTP and admin layers.
+
+### Resilience and timeouts
+
+The starter has the gateway's timeouts, retries, circuit breakers and bulkheads, under the same property names, with the same defaults and the same checks: a value that cannot be used stops the application from starting and the message names the property. What each one does is in the routing guide ([retries, circuit breakers and bulkheads](/docs/guides/routing/#retries-circuit-breakers-and-bulkheads), [timeouts](/docs/guides/routing/#timeouts)); the ranges are in the [configuration reference](/docs/configuration/#retries-circuit-breakers-and-bulkheads). Up to 1.6.0 all of them were fixed.
+
+The defaults suit many short calls. **An application whose answers take minutes** should change most of them. This one asks for reports that take up to twenty minutes, not streamed, ten a minute, from a chain of two providers:
+
+```yaml
+aether:
+  routing:
+    timeouts:
+      response: 20m                # the longest good answer; the default would cut it at 5m
+      request: 45m                 # both providers' turns: 20m + 20m, and some room
+    retries:
+      per-provider: 0              # a call may fail after many minutes; go to the next provider at once
+    circuit-breaker:
+      window: 10                   # judge a provider on more calls, as each one is expensive to lose
+      minimum-calls: 5
+      open-time: 1m                # a provider in trouble rarely recovers within 5s
+    bulkhead:
+      max-concurrent-calls: 200    # 10 calls a minute x 20 minutes each
+```
+
+- **Raise `request` with `response`.** `request` covers the whole chain. Left at ten minutes it would cut the first attempt at ten, and leave the fallback no time.
+- **Size the bulkhead for the time a call takes.** Calls beyond it are not queued: they go to the next provider, or fail when there is none.
+- **A blocking call holds its thread for as long as it runs.** Use virtual threads (`spring.threads.virtual.enabled=true`), and check the timeouts in front of your application: a load balancer often gives up after a minute.
+- **Streaming is the better fit** where a person is waiting. Then `first-chunk` and `stream-idle` are the limits that matter, not `response`, and `request` stops counting at the first chunk.
+- **Fast routes in the same application** can set shorter `timeouts` of their own in `routing.yaml`. Retries, breaker and bulkhead settings hold for all providers.
+
+An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBackoff` bean replaces the starter's, and the matching properties then have no effect on it.
+
+**In tests**, breakers live as long as the Spring context, so failures scripted in one test can open a breaker for the next. Keep them closed with settings no test reaches:
+
+```java
+@SpringBootTest(properties = {
+        "aether.routing.circuit-breaker.window=1000",
+        "aether.routing.circuit-breaker.minimum-calls=1000"})
+```
+
+A test that is about the breaker can close them all between scenarios through the bean, `registry.getAllCircuitBreakers().forEach(CircuitBreaker::reset)`. That takes `io.github.resilience4j:resilience4j-circuitbreaker` on the test's compile classpath; the starter brings it at run time only.
 
 ### Supported provider types
 
@@ -213,7 +265,8 @@ The built-in factory reads through the same context, so this also controls the v
 | `CostModelPort` | the gateway's built-in price list, behind the file `aether.cost-model.location` names, if any |
 | `CostEstimator` | prices an answer with that `CostModelPort` ([below](#what-an-answer-cost)) |
 | `ProviderCredentialStorePort`, `ProviderCredentialVault` | in-memory encrypted credential store and the vault `credentialsRef` providers read from, sealed with `aether.credentials.master-key` |
-| `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff`, `RoutingPolicyRepository`, `InstantSource` | the same defaults as the gateway |
+| `CircuitBreakerRegistry`, `BulkheadRegistry`, `RetryBackoff` | built from the [resilience settings](#resilience-and-timeouts) |
+| `RoutingPolicyRepository`, `InstantSource` | the same as the gateway |
 | `AetherRouter` | the starter's own router, for wrapping a use case instead of replacing it (below) |
 
 ### Replacing a bean
