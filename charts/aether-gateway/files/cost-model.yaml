@@ -39,12 +39,12 @@ models:
     outputPricePerMillion: 0.60
     # OpenAI caches long prompts automatically and bills cached input at half price.
     cacheReadPricePerMillion: 0.075
-  # Embedding models use the same entry shape: input price only, output
-  # always 0 (an embedding has no completion tokens). Prices are
+  # Embedding models use the same entry shape: input price only; the
+  # output price is 0 or left out (an embedding has no output). Prices are
   # OpenAI's published rates; the provider name must match a provider
   # in routing.yaml (here the commented-out "openai-main" example).
   # /v1/embeddings looks an entry up by the chain member's upstream
-  # model first, then by the route alias; unpriced models cost 0.
+  # model first, then by the route alias; a model with neither is unpriced.
   - provider: openai-main
     model: text-embedding-3-small
     inputPricePerMillion: 0.02

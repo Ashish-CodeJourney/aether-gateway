@@ -34,23 +34,36 @@ public sealed interface ProviderResponse permits
      * @param servedModel the model the provider that answered was called with: the {@code model} of
      *     its chain member in routing.yaml, which prices are listed by. {@code response().model()} is
      *     the name the provider reports, often a dated snapshot. Null when no router was involved
+     * @param cacheHit whether the answer came from a cache, so that no provider was called for it.
+     *     The router never sets it; code that keeps answers does, with {@link #fromCache}
      */
     record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
-                      int upstreamAttempts, String servedModel)
+                      int upstreamAttempts, String servedModel, boolean cacheHit)
             implements ProviderResponse {
         public Completion {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
         }
 
-        /** A completion that does not say which model it was served by. */
+        /** A completion that does not say which model it was served by, and was not cached. */
         public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
                           int upstreamAttempts) {
-            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null);
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, false);
         }
 
-        /** The provider that answered and the model it was called with; empty when no router was involved. */
+        /** A completion that was not cached. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, String servedModel) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, false);
+        }
+
+        /** The provider that answered and the model it was called with; empty when no provider was called or no router was involved. */
         public Optional<EndedBy> endedBy() {
             return Optional.ofNullable(servedByProvider).map(provider -> new EndedBy(provider, servedModel));
+        }
+
+        /** An answer taken from a cache: no provider, no attempts. Its usage is what the original call used. */
+        public static Completion fromCache(ChatCompletionResponse response) {
+            return new Completion(response, null, 0, List.of(), 0, null, true);
         }
 
         /** A completion whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

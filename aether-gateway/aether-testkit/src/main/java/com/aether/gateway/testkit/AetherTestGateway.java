@@ -366,7 +366,9 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
 
     private Optional<BigDecimal> costOf(Attempt served) {
         return costModel
-                .flatMap(prices -> prices.pricingFor(served.provider(), served.model()))
+                .flatMap(prices -> served.interaction().filter(ProviderInteraction.Embedding.class::isInstance).isPresent()
+                        ? prices.inputOnlyPricingFor(served.provider(), served.model())
+                        : prices.pricingFor(served.provider(), served.model()))
                 .flatMap(pricing -> usageOf(served).map(usage -> CostCalculator.costUsd(pricing, usage)));
     }
 
@@ -651,11 +653,10 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                 return Optional.empty();
             }
             List<ModelPricing> listed = List.copyOf(prices);
-            CostModelPort fallback = explicitCostModel;
-            return Optional.of((provider, model) -> listed.stream()
+            CostModelPort own = (provider, model) -> listed.stream()
                     .filter(pricing -> pricing.provider().equals(provider) && pricing.model().equals(model))
-                    .findFirst()
-                    .or(() -> fallback == null ? Optional.empty() : fallback.pricingFor(provider, model)));
+                    .findFirst();
+            return Optional.of(explicitCostModel == null ? own : own.withFallback(explicitCostModel));
         }
 
         private Optional<QuotaGate> quotaGate() {

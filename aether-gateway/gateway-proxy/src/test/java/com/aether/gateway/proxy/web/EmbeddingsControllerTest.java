@@ -50,7 +50,7 @@ class EmbeddingsControllerTest {
     private final IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
     private final MetricsPort metricsPort = mock(MetricsPort.class);
     private final RequestLogPort requestLogPort = mock(RequestLogPort.class);
-    private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final CostModelPort costModelPort = mock(CostModelPort.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final List<GenAiOperation> genAiOperations = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private WebTestClient client(boolean allowAnonymous) {

@@ -50,7 +50,7 @@ class EmbeddingsControllerPolicyTest {
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final MetricsPort metricsPort = mock(MetricsPort.class);
-    private final CostModelPort costModelPort = mock(CostModelPort.class);
+    private final CostModelPort costModelPort = mock(CostModelPort.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final RoutingSource routingSource = mock(RoutingSource.class);
 
     private WebTestClient client(List<String> keyTags, PolicySet policies) {

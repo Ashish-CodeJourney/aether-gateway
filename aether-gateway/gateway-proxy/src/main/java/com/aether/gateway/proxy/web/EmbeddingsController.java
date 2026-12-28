@@ -63,6 +63,7 @@ public class EmbeddingsController {
     private final RequestAdmission requestAdmission;
     private final PiiPolicyLookupPort piiPolicyLookupPort;
     private final MetricsPort metricsPort;
+    private final UnpricedModels unpricedModels;
     private final RequestLogPort requestLogPort;
     private final CostModelPort costModelPort;
     private final Scheduler virtualThreadScheduler;
@@ -98,6 +99,7 @@ public class EmbeddingsController {
         this.requestAdmission = requestAdmission;
         this.piiPolicyLookupPort = piiPolicyLookupPort;
         this.metricsPort = metricsPort;
+        this.unpricedModels = new UnpricedModels(metricsPort);
         this.requestLogPort = requestLogPort;
         this.costModelPort = costModelPort;
         this.virtualThreadScheduler = virtualThreadScheduler;
@@ -197,7 +199,12 @@ public class EmbeddingsController {
         return switch (outcome) {
             case EmbeddingOutcome.Success success -> {
                 requestAdmission.settle(admission, success.response().promptTokens());
-                BigDecimal cost = costOf(success, request.model());
+                Optional<BigDecimal> priced = costOf(success, request.model());
+                BigDecimal cost = priced.orElse(BigDecimal.ZERO);
+                boolean unpriced = priced.isEmpty() && success.servedByProvider() != null;
+                if (unpriced) {
+                    unpricedModels.served(success.servedByProvider(), success.servedModel() != null ? success.servedModel() : request.model());
+                }
                 record(request, attribution, admission, new Outcome(success.servedByProvider(), success.servedModel(),
                         success.response().promptTokens(), cost, success.upstreamAttempts(), success.failoverChain(), "OK", null), startNanos);
                 var builder = ResponseEntity.ok()
@@ -205,6 +212,9 @@ public class EmbeddingsController {
                         .header(COST_HEADER, cost.stripTrailingZeros().toPlainString());
                 if (success.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, success.servedByProvider());
+                }
+                if (unpriced) {
+                    builder.header(UnpricedModels.HEADER, "true");
                 }
                 if (policyDryRunRule != null) {
                     builder.header("X-Aether-Policy-Dry-Run", policyDryRunRule);
@@ -226,20 +236,11 @@ public class EmbeddingsController {
         };
     }
 
-    /**
-     * Priced by the upstream model that actually served the call, falling
-     * back to the route alias (the key the chat path prices by), so either
-     * style of cost-model entry works. Unpriced models cost 0.
-     */
-    private BigDecimal costOf(EmbeddingOutcome.Success success, String alias) {
-        String provider = success.servedByProvider();
-        if (provider == null) {
-            return BigDecimal.ZERO;
-        }
-        return costModelPort.pricingFor(provider, success.servedModel() != null ? success.servedModel() : alias)
-                .or(() -> costModelPort.pricingFor(provider, alias))
-                .map(pricing -> CostCalculator.costUsd(pricing, success.response().promptTokens(), 0))
-                .orElse(BigDecimal.ZERO);
+    /** Priced by the upstream model that served the call, by the same rules as a chat completion; only the input price counts. */
+    private Optional<BigDecimal> costOf(EmbeddingOutcome.Success success, String alias) {
+        return new ServingModel(success.servedByProvider(), success.servedModel())
+                .inputOnlyPricing(costModelPort, alias, routingSource == null ? Optional.empty() : routingSource.routeFor(alias))
+                .map(pricing -> CostCalculator.costUsd(pricing, success.response().promptTokens(), 0));
     }
 
     /** Same request_log status vocabulary the chat endpoint writes for its refusals. */

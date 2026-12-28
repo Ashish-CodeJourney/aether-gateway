@@ -1,9 +1,9 @@
 package com.example.support;
 
 import com.aether.gateway.core.domain.ModelPricing;
+import com.aether.gateway.core.domain.cost.CostEstimator;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
-import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.testkit.AetherTestGateway;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -16,9 +16,9 @@ final class Assistants {
     static final Duration STREAM_TIMEOUT = Duration.ofMillis(200);
 
     /** Only the primary running "support" has a price: 1 USD per million prompt tokens, 2 USD per million completion tokens. */
-    static final CostModelPort PRICES = (provider, model) -> "primary".equals(provider) && "support".equals(model)
+    static final CostEstimator COSTS = new CostEstimator((provider, model) -> "primary".equals(provider) && "support".equals(model)
             ? Optional.of(new ModelPricing(provider, model, new BigDecimal("1.00"), new BigDecimal("2.00")))
-            : Optional.empty();
+            : Optional.empty());
 
     private Assistants() {
     }
@@ -32,7 +32,7 @@ final class Assistants {
                 chat,
                 chatStream,
                 new OrderLookupTool(new OrderRepository(), JsonMapper.builder().build()),
-                PRICES,
+                COSTS,
                 new SupportProperties("support", MAX_TOOL_ROUNDS, STREAM_TIMEOUT));
     }
 }

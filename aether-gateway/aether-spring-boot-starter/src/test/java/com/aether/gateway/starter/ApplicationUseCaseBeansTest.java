@@ -251,4 +251,22 @@ class ApplicationUseCaseBeansTest {
     private static EmbeddingRequest embedding(String model) {
         return new EmbeddingRequest(model, List.of("hello"), null);
     }
+
+    /** A new lambda for each call is still one observer in the code, and is not logged as if it were a new one. */
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void anObserverThatAlwaysFailsDoesNotFillTheLog(org.springframework.boot.test.system.CapturedOutput output) {
+        runner.run(context -> {
+            ChatCompletionUseCase chat = context.getBean(ChatCompletionUseCase.class);
+            for (int call = 0; call < 20; call++) {
+                String told = "call " + call;
+                assertThat(servedBy(chat.complete(chat("echo"), attempt -> {
+                    throw new IllegalStateException("observer broke on " + told);
+                }))).isEqualTo("echo");
+            }
+        });
+
+        assertThat(output.getAll().split("observer broke on", -1)).hasSize(2);
+        assertThat(output).contains("observer broke on call 0", "\tat com.aether.gateway.starter.ApplicationUseCaseBeansTest");
+    }
 }

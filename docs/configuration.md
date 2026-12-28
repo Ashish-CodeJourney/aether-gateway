@@ -261,6 +261,14 @@ See [audit export to object storage or OTLP](/docs/guides/observability/#audit-e
 | `AETHER_AUDIT_BACKOFF` | `aether.audit.backoff` | `PT1S` | First retry delay; doubles each retry |
 | `AETHER_AUDIT_CAPTURE_BODIES_FOR_KEYS` | `aether.audit.capture-bodies-for-keys` | *(none)* | Comma-separated API key ids whose redacted bodies are exported |
 
+## Spring Boot starter
+
+Most settings of the [Spring Boot starter](/docs/spring-boot-starter/) are described on its page. This one differs from the gateway's:
+
+| Property | Default | Meaning |
+|---|---|---|
+| `aether.cost-model.location` | *(none)* | A file of your own prices, as any Spring resource location, in the format of [`cost-model.yaml`](/docs/design/cost-model/). It is asked first; the gateway's price list, built into the starter, prices every model the file leaves out. The gateway server's `aether.cost-model.config-path` names its whole list instead |
+
 ## Spring AI
 
 Read by the optional [`aether-spring-ai`](/docs/guides/spring-ai/) module inside an application that embeds the [Spring Boot starter](/docs/spring-boot-starter/), not by the gateway server. Each one is a default for calls that do not set the option themselves; an option with no default is not sent.

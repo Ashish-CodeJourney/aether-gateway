@@ -27,6 +27,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
@@ -623,6 +624,24 @@ class RetryAfterRoutingTest {
         assertThat(gateway.outcomes).containsExactly(
                 "primary failed_over provider_error PT4S", "fallback served",
                 "primary failed_over " + AttemptOutcome.WAITING_RETRY_AFTER + " PT3S", "fallback served");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anObserverThatFailsDoesNotFailTheEmbeddingsItWatches(boolean whenAnAttemptStarts) {
+        Gateway gateway = Gateway.of(new Provider("primary", failure(503), failure(503)), new Provider("fallback"));
+
+        EmbeddingOutcome outcome = gateway.embeddings.embed(new EmbeddingRequest("alias", List.of("hi"), null), attempt -> {
+            if (whenAnAttemptStarts) {
+                throw new IllegalStateException("observer broke");
+            }
+            return ended -> {
+                throw new IllegalStateException("observer broke");
+            };
+        });
+
+        assertThat(outcome).isInstanceOfSatisfying(EmbeddingOutcome.Success.class,
+                success -> assertThat(success.servedByProvider()).isEqualTo("fallback"));
     }
 
     @ParameterizedTest

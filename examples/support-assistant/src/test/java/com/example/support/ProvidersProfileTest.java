@@ -2,6 +2,9 @@ package com.example.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.cost.CostEstimator;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -24,6 +27,21 @@ class ProvidersProfileTest {
                 .properties("server.port=0", "SUPPORT_ROUTE=" + route)
                 .run()) {
             assertThat(context.getBean(SupportProperties.class).model()).isEqualTo(route);
+        }
+    }
+
+    /** Aether's built-in list prices the hosted models; a model on the reader's own machine has no list price. */
+    @Test
+    void theHostedModelsArePricedWithoutAPriceListOfOurOwn() {
+        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(SupportApplication.class)
+                .profiles("providers")
+                .properties("server.port=0", "SUPPORT_ROUTE=anthropic-first")
+                .run()) {
+            CostEstimator costs = context.getBean(CostEstimator.class);
+
+            assertThat(costs.estimate("anthropic", "claude-haiku-5-5", Usage.of(1_000, 500)).amountUsd()).isPresent();
+            assertThat(costs.estimate("openai-compatible", "gpt-4.1-mini", Usage.of(1_000, 500)).amountUsd()).isPresent();
+            assertThat(costs.estimate("ollama", "llama3.2", Usage.of(1_000, 500)).amountUsd()).isEmpty();
         }
     }
 }

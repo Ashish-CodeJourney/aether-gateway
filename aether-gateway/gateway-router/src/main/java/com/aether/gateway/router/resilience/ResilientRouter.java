@@ -299,7 +299,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     @Override
-    public ProviderResponse complete(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
+    public ProviderResponse complete(ChatCompletionRequest request, ProviderAttemptObserver observer) {
+        ProviderAttemptObserver attempts = ContainedAttemptObserver.around(observer);
         RouteConfig route = routingSource.routeFor(request.model()).orElse(null);
         if (route == null) {
             return unknownRoute(request.model());
@@ -548,7 +549,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         return switch (response) {
             case ProviderResponse.Completion completion ->
                     new ProviderResponse.Completion(completion.response(), endedBy.provider(), triesOnThisProvider, failoverChain, upstreamAttempts,
-                            endedBy.model());
+                            endedBy.model(), false);
             case ProviderResponse.ProviderError error ->
                     new ProviderResponse.ProviderError(error.errorCode(), error.message(), error.httpStatus(), error.retryable(),
                             triesOnThisProvider, failoverChain, upstreamAttempts).withEndedBy(Optional.of(EndedBy.of(endedBy)));
@@ -577,7 +578,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     @Override
-    public Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
+    public Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver observer) {
+        ProviderAttemptObserver attempts = ContainedAttemptObserver.around(observer);
         AtomicReference<StreamAttribution> attribution = new AtomicReference<>();
         if (Thread.currentThread().isInterrupted()) {
             return new RoutedStream(JdkFlowAdapter.publisherToFlowPublisher(cancelledBeforeAnyProvider(attribution)), attribution);
@@ -727,6 +729,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                             budget.spend(streamAttempt.elapsed());
                             streamAttempt.succeed();
                             settle(member, member.provider(), attemptNumber);
+                        }
+                        if (chunk.usage() != null) {
+                            attribution.updateAndGet(served -> served.withUsage(chunk.usage()));
                         }
                     })
                     .doOnComplete(() -> {
