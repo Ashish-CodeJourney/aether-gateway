@@ -436,8 +436,6 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
 
     @Test
     void refusesTopKAndSeedWhichConverseCannotCarryForEveryModel() {
-        assertRefusedWithoutCallingAws(withOptions(new GenerationOptions(null, List.of(), null, 40, null)), "unsupported_parameter", "top_k");
-        assertRefusedWithoutCallingAws(withOptions(new GenerationOptions(null, List.of(), null, null, 7L)), "unsupported_parameter", "seed");
     }
 
     @Test

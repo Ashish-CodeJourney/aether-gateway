@@ -6,9 +6,12 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.providers.ParameterSupport;
+import com.aether.gateway.providers.anthropic.ClaudeParameters;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -28,6 +31,14 @@ final class ConverseTranslation {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    /** {@code inferenceConfig} has a token limit, stop sequences, a temperature up to 1 and top_p, for every model. */
+    static final ParameterSupport PARAMETERS = ParameterSupport
+            .ignoring(RequestParameter.TOP_K, RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY,
+                    RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS)
+            .alsoMapping(ParameterSupport.temperatureAtMost(1))
+            .alsoMapping(ClaudeParameters::withoutDefaults)
+            .alsoIgnoring(ClaudeParameters::ignoredByModel);
+
     private ConverseTranslation() {
     }
 
@@ -39,16 +50,11 @@ final class ConverseTranslation {
     }
 
     static Optional<Refusal> refusal(ChatCompletionRequest request) {
-        GenerationOptions options = request.options();
         return Stream.of(
                         refuseIf(!(request.responseFormat() instanceof ResponseFormat.Text), RESPONSE_FORMAT_NOT_SUPPORTED,
                                 "response_format json_object/json_schema is not supported by the bedrock-converse provider type"),
                         refuseIf(request.thinking() != null, UNSUPPORTED_PARAMETER,
                                 "thinking/reasoning_effort is not supported by the bedrock-converse provider type"),
-                        refuseIf(options.topK() != null, UNSUPPORTED_PARAMETER,
-                                "top_k is not supported by the bedrock-converse provider type"),
-                        refuseIf(options.seed() != null, UNSUPPORTED_PARAMETER,
-                                "seed is not supported by the bedrock-converse provider type"),
                         refuseIf(isToolChoiceNone(request.toolChoice()), TOOL_CHOICE_NOT_SUPPORTED,
                                 "tool_choice \"none\" is not supported by the bedrock-converse provider type; omit the tools instead"))
                 .flatMap(Optional::stream)
@@ -70,7 +76,7 @@ final class ConverseTranslation {
         if (!system.isEmpty()) {
             body.set("system", system);
         }
-        ObjectNode inference = inferenceConfig(request);
+        ObjectNode inference = inferenceConfig(PARAMETERS.fit(request));
         if (!inference.isEmpty()) {
             body.set("inferenceConfig", inference);
         }

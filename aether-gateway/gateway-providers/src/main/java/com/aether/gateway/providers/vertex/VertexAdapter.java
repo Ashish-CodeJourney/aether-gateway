@@ -1,11 +1,14 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import java.net.URI;
 import java.util.Optional;
 import com.aether.gateway.providers.gemini.GeminiMessages;
+import com.aether.gateway.providers.gemini.GeminiParameters;
 import com.aether.gateway.providers.gemini.wire.WireGeminiRequest;
 import com.aether.gateway.providers.gemini.wire.WireGeminiResponse;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -31,6 +34,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Flow;
 
@@ -63,6 +67,13 @@ public class VertexAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return settings.providerName();
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        ParameterSupport parameters = settings.publisher() == VertexPublisher.GOOGLE
+                ? GeminiParameters.SUPPORT : AnthropicMessages.parameters();
+        return parameters.ignoredIn(request);
     }
 
     @Override

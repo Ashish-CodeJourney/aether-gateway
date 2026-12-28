@@ -45,6 +45,11 @@ public final class OpenAiWireMapping {
     private OpenAiWireMapping() {
     }
 
+    /**
+     * Every parameter the request carries, under OpenAI's name. An adapter
+     * first {@linkplain com.aether.gateway.providers.ParameterSupport#fit fits}
+     * the request to what its provider takes.
+     */
     public static WireChatCompletionRequest toWireRequest(ChatCompletionRequest request, boolean stream) {
         List<WireRequestMessage> messages = request.messages().stream()
                 .map(OpenAiWireMapping::toWireMessage)
@@ -61,7 +66,9 @@ public final class OpenAiWireMapping {
                 request.temperature(),
                 reasoning ? null : options.maxTokens(),
                 reasoning ? options.maxTokens() : null,
-                options.stop(), options.topP(), options.seed(), responseFormat(request.responseFormat()));
+                options.stop(), options.topP(), options.seed(), responseFormat(request.responseFormat()),
+                options.topK(), options.frequencyPenalty(), options.presencePenalty(), options.logitBias(),
+                request.tools().isEmpty() ? null : options.parallelToolCalls(), null);
     }
 
     private static WireRequestMessage toWireMessage(ChatMessage message) {

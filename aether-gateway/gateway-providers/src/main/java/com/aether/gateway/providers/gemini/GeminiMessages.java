@@ -65,7 +65,7 @@ public final class GeminiMessages {
                     systemInstruction(request.messages()),
                     GeminiRequestTranslation.tools(request.tools()),
                     GeminiRequestTranslation.toolConfig(request.toolChoice()),
-                    generationConfig(request));
+                    generationConfig(GeminiParameters.SUPPORT.fit(request)));
         } catch (GeminiRequestTranslation.UnknownToolCallIdException e) {
             throw new ProviderStreamException(400, INVALID_REQUEST, e.getMessage(), false);
         }
@@ -134,6 +134,7 @@ public final class GeminiMessages {
         }
         return new WireGeminiGenerationConfig(
                 request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed(),
+                options.frequencyPenalty(), options.presencePenalty(),
                 request.thinking() == null ? null : new WireGeminiThinkingConfig(request.thinking().budgetTokens(), true),
                 format instanceof ResponseFormat.Text ? null : "application/json",
                 format instanceof ResponseFormat.JsonSchema schema ? GeminiSchemaConversion.responseSchema(schema.schemaJson()) : null);

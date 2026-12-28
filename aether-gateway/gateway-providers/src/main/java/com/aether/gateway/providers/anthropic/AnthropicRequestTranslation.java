@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.CacheControl;
 import com.aether.gateway.core.domain.ChatMessage;
@@ -71,7 +73,21 @@ final class AnthropicRequestTranslation {
         return schema;
     }
 
-    static JsonNode toolChoice(String openAiToolChoice) {
+    /**
+     * {@code parallel_tool_calls: false} is a flag on Claude's
+     * {@code tool_choice}, so it needs one: {@code auto} is what no
+     * {@code tool_choice} means when there are tools.
+     */
+    static JsonNode toolChoice(ChatCompletionRequest request) {
+        JsonNode choice = toolChoice(request.toolChoice());
+        if (!RequestParameter.PARALLEL_TOOL_CALLS.isAskedForBy(request)) {
+            return choice;
+        }
+        ObjectNode oneAtATime = choice == null ? RAW_JSON.createObjectNode().put("type", "auto") : (ObjectNode) choice;
+        return "none".equals(oneAtATime.path("type").asString(null)) ? oneAtATime : oneAtATime.put("disable_parallel_tool_use", true);
+    }
+
+    private static JsonNode toolChoice(String openAiToolChoice) {
         if (openAiToolChoice == null) {
             return null;
         }

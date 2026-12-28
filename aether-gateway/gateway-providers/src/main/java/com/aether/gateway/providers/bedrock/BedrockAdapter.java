@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
@@ -25,6 +26,7 @@ import reactor.core.publisher.Flux;
 
 import java.time.Clock;
 import java.util.Base64;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 public class BedrockAdapter implements ProviderAdapter {
@@ -75,6 +77,11 @@ public class BedrockAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return settings.providerName();
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return AnthropicMessages.parameters().ignoredIn(request);
     }
 
     @Override
