@@ -17,6 +17,7 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -231,6 +232,12 @@ final class UpstreamCalls {
      * clock, only the time in which the reader was waiting for a chunk
      * counts, so a reader that is slow, or has stopped reading, is not
      * taken for a provider that has gone silent.
+     *
+     * <p>Whoever ends the stream first decides how it ended. The HTTP
+     * client under an adapter may answer a cancellation with a failure of
+     * its own, even before the cancel has returned; once the stream was
+     * cut, or its reader has gone away, that failure is dropped, so it can
+     * neither replace the timeout nor be held against the provider.
      */
     <T> Flux<T> bounded(Flow.Publisher<T> stream, long startedNanos, Duration firstChunk, Duration idle,
                         Supplier<? extends Throwable> firstChunkTimeout, Supplier<? extends Throwable> idleTimeout) {
@@ -252,17 +259,23 @@ final class UpstreamCalls {
                                           Supplier<? extends Throwable> firstChunkTimeout, Supplier<? extends Throwable> idleTimeout) {
         return Flux.defer(() -> {
             AtomicLong previousChunkAt = new AtomicLong(Long.MIN_VALUE);
-            return stream.handle((chunk, sink) -> {
-                long now = nanoClock.getAsLong();
-                long previous = previousChunkAt.getAndSet(now);
-                if (previous == Long.MIN_VALUE && now - startedNanos > firstChunk.toNanos()) {
-                    sink.error(firstChunkTimeout.get());
-                } else if (previous != Long.MIN_VALUE && now - previous > idle.toNanos()) {
-                    sink.error(idleTimeout.get());
-                } else {
-                    sink.next(chunk);
-                }
-            });
+            AtomicBoolean givenUp = new AtomicBoolean();
+            return stream
+                    .onErrorResume(failure -> givenUp.get(), answerToTheCancellation -> Flux.never())
+                    .<T>handle((chunk, sink) -> {
+                        long now = nanoClock.getAsLong();
+                        long previous = previousChunkAt.getAndSet(now);
+                        if (previous == Long.MIN_VALUE && now - startedNanos > firstChunk.toNanos()) {
+                            givenUp.set(true);
+                            sink.error(firstChunkTimeout.get());
+                        } else if (previous != Long.MIN_VALUE && now - previous > idle.toNanos()) {
+                            givenUp.set(true);
+                            sink.error(idleTimeout.get());
+                        } else {
+                            sink.next(chunk);
+                        }
+                    })
+                    .doOnCancel(() -> givenUp.set(true));
         });
     }
 }

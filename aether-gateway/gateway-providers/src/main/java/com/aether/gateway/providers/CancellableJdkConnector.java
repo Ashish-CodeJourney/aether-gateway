@@ -67,12 +67,29 @@ import java.util.stream.Collectors;
  * never just dropped: its body is cancelled, which closes the
  * connection.
  *
+ * <p>A reader that comes to such a body late, after its call was
+ * cancelled, is sent a {@link CancellationException} (which
+ * {@code WebClient} wraps in a {@code WebClientResponseException}): the
+ * connection is closed and there is nothing to read. An empty body would
+ * look like an answer, and saying nothing would leave a reader that is
+ * still there waiting for ever. The failure says only that the call was
+ * cancelled, never why, and it can arrive before the cancel has
+ * returned. Whoever cancels a call for a reason of its own, such as a
+ * limit that has passed, must therefore settle on that reason before it
+ * cancels and ignore what comes after. {@link SilenceLimit}, through which
+ * the router reads every stream, does; Reactor's {@code take(Duration)}
+ * and {@code takeUntilOther} do not: they cancel first and complete
+ * afterwards, so their subscriber can be sent this failure instead.
+ *
  * <p>Spring's own {@code JdkClientHttpConnector} is not used because it
  * keeps reading a cancelled body until the provider ends it, and leaves
  * a cancelled exchange waiting for its response. Response cookies are
  * not parsed; no provider adapter reads them.
  */
 final class CancellableJdkConnector implements ClientHttpConnector {
+
+    /** The message of the {@link CancellationException} a late reader is sent. */
+    static final String GIVEN_UP = "the call was cancelled before the body of its response was read";
 
     private static final Set<String> SET_BY_THE_CLIENT = Set.of("connection", "content-length", "expect", "host", "upgrade");
 
@@ -249,7 +266,7 @@ final class CancellableJdkConnector implements ClientHttpConnector {
          */
         private static Flux<DataBuffer> givenUp() {
             return Flux.generate(sink -> sink.error(
-                    new CancellationException("the call was cancelled before the body of its response was read")));
+                    new CancellationException(GIVEN_UP)));
         }
     }
 
