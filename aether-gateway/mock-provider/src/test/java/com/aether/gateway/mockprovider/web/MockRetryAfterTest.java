@@ -2,6 +2,7 @@ package com.aether.gateway.mockprovider.web;
 
 import com.aether.gateway.mockprovider.ActiveStreamTracker;
 import com.aether.gateway.mockprovider.DefaultControlsHolder;
+import com.aether.gateway.mockprovider.MockControls;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.MediaType;
@@ -12,8 +13,7 @@ class MockRetryAfterTest {
 
     private final DefaultControlsHolder defaults = new DefaultControlsHolder();
     private final WebTestClient client = WebTestClient.bindToController(
-            new MockChatController(defaults, new ActiveStreamTracker()), new MockEmbeddingsController(defaults),
-            new MockConfigController(defaults, new ActiveStreamTracker())).build();
+            new MockChatController(defaults, new ActiveStreamTracker()), new MockEmbeddingsController(defaults)).build();
 
     private static final String CHAT = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}]}";
     private static final String STREAM = "{\"model\": \"m\", \"stream\": true, \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}]}";
@@ -22,12 +22,12 @@ class MockRetryAfterTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"/v1/chat/completions|" + CHAT, "/v1/chat/completions|" + STREAM, "/v1/embeddings|" + EMBEDDING})
     void isSentWithAnInjectedFailureOnly(String path, String body) {
-        post("/_mock/config", "{\"fail_mode\": \"429\", \"retry_after\": \"7\"}", null).expectStatus().isOk();
+        defaults.set(new MockControls(null, "429", null, null, null, null, "7"));
         post(path, body, null).expectStatus().isEqualTo(429).expectHeader().valueEquals("Retry-After", "7");
         post(path, body, "Wed, 21 Oct 2037 07:28:00 GMT").expectStatus().isEqualTo(503)
                 .expectHeader().valueEquals("Retry-After", "Wed, 21 Oct 2037 07:28:00 GMT");
 
-        post("/_mock/config", "{\"retry_after\": \"7\"}", null).expectStatus().isOk();
+        defaults.set(new MockControls(null, null, null, null, null, null, "7"));
         post(path, body, null).expectStatus().isOk().expectHeader().doesNotExist("Retry-After");
     }
 

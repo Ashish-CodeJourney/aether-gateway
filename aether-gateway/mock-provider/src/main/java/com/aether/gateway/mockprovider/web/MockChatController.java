@@ -61,7 +61,7 @@ public class MockChatController {
 
         var failure = faultInjector.determineFailure(controls);
         if (failure.isPresent()) {
-            return failureResponse(failure.get(), controls.latencyMs());
+            return failureResponse(failure.get(), controls);
         }
 
         if (request.model() != null && request.model().contains(UNKNOWN_MODEL_MARKER)) {
@@ -155,7 +155,8 @@ public class MockChatController {
         return latencyMs != null ? Mono.delay(Duration.ofMillis(latencyMs)).then(response) : response;
     }
 
-    private Mono<ResponseEntity<Object>> failureResponse(MockFailure failure, Long latencyMs) {
+    private Mono<ResponseEntity<Object>> failureResponse(MockFailure failure, MockControls controls) {
+        Long latencyMs = controls.latencyMs();
         Mono<ResponseEntity<Object>> response;
         if (failure.malformedBody()) {
             response = Mono.just(ResponseEntity.status(failure.httpStatus())
@@ -168,7 +169,7 @@ public class MockChatController {
                     failure.httpStatus(),
                     "Injected failure via X-Mock-Fail: " + failure.errorCode(),
                     "/v1/chat/completions");
-            response = Mono.just(ResponseEntity.status(failure.httpStatus()).body((Object) error));
+            response = Mono.just(MockFailureResponse.of(failure, controls).body((Object) error));
         }
         long totalDelay = failure.artificialDelayMs() + (latencyMs != null ? latencyMs : 0);
         return totalDelay > 0 ? Mono.delay(Duration.ofMillis(totalDelay)).then(response) : response;
@@ -222,7 +223,7 @@ public class MockChatController {
         Integer streamDelay = parseInt(headers.getFirst("X-Mock-Stream-Delay"));
         Integer truncateAt = parseInt(headers.getFirst("X-Mock-Truncate-At"));
         Integer tokens = parseInt(headers.getFirst("X-Mock-Tokens"));
-        return new MockControls(latency, failMode, failRate, streamDelay, truncateAt, tokens);
+        return new MockControls(latency, failMode, failRate, streamDelay, truncateAt, tokens, headers.getFirst(MockFailureResponse.RETRY_AFTER_CONTROL));
     }
 
     private static Long parseLong(String value) {
