@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.azure;
 
 import com.aether.gateway.core.domain.FailureClassifier;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
@@ -14,6 +15,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.providers.openai.OpenAiCompatiblePreset;
+import com.aether.gateway.providers.openai.OpenAiParameters;
 import com.aether.gateway.providers.openai.OpenAiWireMapping;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionRequest;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionResponse;
@@ -39,6 +41,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Flow;
 
@@ -99,13 +102,18 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
     }
 
     @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return OpenAiParameters.AZURE_OPENAI.ignoredIn(request);
+    }
+
+    @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
         Optional<String> refused = OpenAiCompatiblePreset.GENERIC.refusal(request);
         if (refused.isPresent()) {
             return ContentNotSupported.asProviderError(providerName(), refused.get());
         }
         String deployment = settings.deploymentFor(request.model());
-        WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, false), deployment);
+        WireChatCompletionRequest wireRequest = wireRequest(request, false, deployment);
         try {
             HttpHeaders auth = authorization();
             WireChatCompletionResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
@@ -131,7 +139,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(ContentNotSupported.asStreamError(providerName(), refused.get())));
         }
         String deployment = settings.deploymentFor(request.model());
-        WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment);
+        WireChatCompletionRequest wireRequest = wireRequest(request, true, deployment);
         Flux<ServerSentEvent<String>> events = Mono.fromCallable(this::authorization)
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(auth -> webClient.post()
@@ -194,10 +202,8 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         return headers;
     }
 
-    private static WireChatCompletionRequest forDeployment(WireChatCompletionRequest wire, String deployment) {
-        return new WireChatCompletionRequest(deployment, wire.messages(), wire.stream(), wire.tools(), wire.toolChoice(),
-                wire.streamOptions(), wire.reasoningEffort(), wire.temperature(), wire.maxTokens(), wire.maxCompletionTokens(),
-                wire.stop(), wire.topP(), wire.seed(), wire.responseFormat());
+    private static WireChatCompletionRequest wireRequest(ChatCompletionRequest request, boolean stream, String deployment) {
+        return OpenAiWireMapping.toWireRequest(request, stream, OpenAiParameters.AZURE_OPENAI).withModel(deployment);
     }
 
     private static EmbeddingResponse toDomainEmbeddings(EmbeddingRequest request, WireEmbeddingResponse wire) {

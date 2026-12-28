@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.providers.GuardrailIntervention;
 import com.aether.gateway.providers.ReportedErrors;
+import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -98,12 +99,18 @@ public final class AnthropicMessages {
         return Optional.ofNullable(usage).filter(counts -> !counts.isEmpty()).map(WireAnthropicUsage::toUsage);
     }
 
+    /** What a Claude model takes of a request's optional parameters, wherever it is served through the Messages API. */
+    public static ParameterSupport parameters() {
+        return ClaudeParameters.MESSAGES_API;
+    }
+
     public static WireAnthropicRequest toWireRequest(ChatCompletionRequest request, int maxTokens, boolean stream) {
         return toWireRequest(request, maxTokens, 0, stream);
     }
 
     public static WireAnthropicRequest toWireRequest(
-            ChatCompletionRequest request, int maxTokens, int autoCacheSystemMinChars, boolean stream) {
+            ChatCompletionRequest asked, int maxTokens, int autoCacheSystemMinChars, boolean stream) {
+        ChatCompletionRequest request = parameters().fit(asked);
         ThinkingConfig thinking = request.thinking();
         GenerationOptions options = request.options();
         int outputTokens = options.maxTokens() != null ? options.maxTokens() : maxTokens;
@@ -117,12 +124,12 @@ public final class AnthropicMessages {
                 outputTool(request.responseFormat()).map(List::of).orElseGet(() -> AnthropicRequestTranslation.tools(request.tools())),
                 outputTool(request.responseFormat()).isPresent()
                         ? MAPPER.createObjectNode().put("type", "tool").put("name", JSON_OUTPUT_TOOL)
-                        : AnthropicRequestTranslation.toolChoice(request.toolChoice()),
+                        : AnthropicRequestTranslation.toolChoice(request),
                 thinking == null ? null : WireThinking.enabled(thinking.budgetTokens()),
-                thinking == null ? request.temperature() : null,
+                request.temperature(),
                 options.stop().isEmpty() ? null : options.stop(),
                 options.topP(),
-                thinking == null ? options.topK() : null);
+                options.topK());
     }
 
     public static Optional<String> unsupportedResponseFormat(ChatCompletionRequest request) {

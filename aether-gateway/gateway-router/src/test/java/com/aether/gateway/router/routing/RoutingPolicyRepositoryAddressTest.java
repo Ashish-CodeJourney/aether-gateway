@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.domain.provider.ProviderProblem;
 import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
@@ -33,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
@@ -87,6 +89,11 @@ class RoutingPolicyRepositoryAddressTest {
         public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
             calls.incrementAndGet();
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.just(new ProviderResponse.StreamChunk("s", 0, "reached upstream", true)));
+        }
+
+        @Override
+        public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+            return Set.of(RequestParameter.SEED);
         }
 
         @Override
@@ -186,6 +193,11 @@ class RoutingPolicyRepositoryAddressTest {
         assertThat(primary.countInputTokens(chat())).isEmpty();
         assertThat(primary.batches()).isEmpty();
         assertThat(upstream.calls.get()).isZero();
+    }
+
+    @Test
+    void whatAProviderIgnoresIsKnownWhetherOrNotItsAddressIs() throws IOException {
+        assertThat(load(ONE_PROVIDER).adapterFor("primary").orElseThrow().ignoredParameters(chat())).containsExactly(RequestParameter.SEED);
     }
 
     @Test

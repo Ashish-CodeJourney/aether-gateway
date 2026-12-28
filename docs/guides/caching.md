@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-The gateway caches whole responses (exact match, plus semantic match where a route enables it) and passes provider prompt-cache markers through. What can and cannot share an entry is explained in [Semantic cache correctness](../design/cache-correctness.md).
+The gateway caches whole responses (exact match, plus semantic match where a route enables it) and passes provider prompt-cache markers through. What can and cannot share an entry is explained in [Semantic cache correctness](../design/cache-correctness.md). A penalty of `0`, a `logit_bias` of zeroes or `parallel_tool_calls: true` shares an entry with a request that leaves the parameter out.
 
 Caching is configured per route in `routing.yaml` (`cache.semantic: false` makes a route exact-only, with no embeddings); see [Routing policy](../design/routing-policy.md).
 

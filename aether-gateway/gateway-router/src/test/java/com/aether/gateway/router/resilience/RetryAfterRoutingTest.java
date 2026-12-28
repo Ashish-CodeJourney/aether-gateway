@@ -11,8 +11,10 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.EndedBy;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.UpstreamFailure;
@@ -44,6 +46,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -105,6 +108,7 @@ class RetryAfterRoutingTest {
         private int keyLookups;
         private boolean keyLookupFails;
         private Runnable whenAsked = () -> { };
+        private Set<RequestParameter> lacks = Set.of();
         private int calls;
 
         private Provider(String name, UpstreamFailure... failures) {
@@ -130,6 +134,16 @@ class RetryAfterRoutingTest {
                 throw new IllegalStateException("the key mappings cannot be read");
             }
             return apiKeyId != null && apiKeyId.equals(callerWithAKeyOfItsOwn);
+        }
+
+        @Override
+        public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+            return RequestParameter.askedForBy(request).stream().filter(lacks::contains).collect(java.util.stream.Collectors.toSet());
+        }
+
+        Provider without(RequestParameter parameter) {
+            lacks = Set.of(parameter);
+            return this;
         }
 
         @Override
@@ -161,6 +175,8 @@ class RetryAfterRoutingTest {
         private final Time time = new Time();
         private final List<String> outcomes = new ArrayList<>();
         private final List<String> passedOver = new ArrayList<>();
+        private GenerationOptions options = GenerationOptions.NONE;
+        private Set<RequestParameter> ignored = Set.of();
         private final CircuitBreakerRegistry breakers;
         private final BulkheadRegistry bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(1).build());
         private final ResilientRouter chat;
@@ -218,13 +234,16 @@ class RetryAfterRoutingTest {
         }
 
         private ChatCompletionRequest request(String apiKeyId, boolean stream) {
-            ChatCompletionRequest request = new ChatCompletionRequest("alias", List.of(new ChatMessage("user", "hi")), stream);
+            ChatCompletionRequest request = new ChatCompletionRequest("alias", List.of(new ChatMessage("user", "hi")), stream).withOptions(options);
             return apiKeyId == null ? request : request.withAttribution(request.attribution().forApiKey(apiKeyId));
         }
 
         private Result chat(String apiKeyId) {
             return switch (chat.complete(request(apiKeyId, false), this::observe)) {
-                case ProviderResponse.Completion completion -> new Result(completion.servedByProvider(), null, completion.failoverChain(), completion.endedBy());
+                case ProviderResponse.Completion completion -> {
+                    ignored = completion.ignoredParameters();
+                    yield new Result(completion.servedByProvider(), null, completion.failoverChain(), completion.endedBy());
+                }
                 case ProviderResponse.ProviderError error -> new Result(null, error, error.failoverChain(), error.endedBy());
                 case ProviderResponse.StreamChunk chunk -> throw new AssertionError(chunk);
             };
@@ -235,6 +254,7 @@ class RetryAfterRoutingTest {
             try {
                 JdkFlowAdapter.flowPublisherToFlux(stream).blockLast(Duration.ofSeconds(5));
                 var route = stream.attribution().orElseThrow();
+                ignored = route.ignoredParameters();
                 return new Result(route.servedByProvider(), null, route.failoverChain(), route.endedBy());
             } catch (ProviderStreamException failure) {
                 var route = stream.attribution().orElseThrow();
@@ -953,5 +973,53 @@ class RetryAfterRoutingTest {
         gateway.call(call);
 
         assertThat(gateway.passedOver).containsExactly("primary", "primary");
+    }
+
+    private static final GenerationOptions SEEDED = GenerationOptions.NONE.withSeed(7L);
+
+    @ParameterizedTest
+    @EnumSource(names = {"CHAT", "STREAM"})
+    void aProviderAStrictRequestCannotUseIsNotCountedAsPassedOverForItsWait(Call call) {
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5),
+                new Provider("primary", askingToWait(429, 8)).without(RequestParameter.SEED), new Provider("fallback"));
+        gateway.call(call);
+        gateway.outcomes.clear();
+        gateway.options = SEEDED.withStrict(true);
+
+        Result served = gateway.call(call);
+
+        assertThat(served.tried()).containsExactly("fallback");
+        assertThat(served.endedBy()).contains(on("fallback"));
+        assertThat(gateway.outcomes).containsExactly("fallback served");
+        assertThat(gateway.passedOver).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"CHAT", "STREAM"})
+    void aProviderToBeLeftAloneIsCalledWhenAStrictRequestCanUseNoOther(Call call) {
+        Provider primary = new Provider("primary", askingToWait(429, 8));
+        Gateway gateway = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), primary,
+                new Provider("fallback").without(RequestParameter.SEED));
+        gateway.call(call);
+        gateway.options = SEEDED.withStrict(true);
+
+        Result served = gateway.call(call);
+
+        assertThat(served.tried()).containsExactly("primary");
+        assertThat(primary.calls).isEqualTo(2);
+        assertThat(gateway.passedOver).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"CHAT", "STREAM"})
+    void whatAProviderIgnoresIsStillReportedWhenTheRequestComesBackToIt(Call call) {
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(429, 4)).without(RequestParameter.SEED), new Provider("broken"));
+        gateway.openCircuitOf("broken");
+        gateway.options = SEEDED;
+
+        Result served = gateway.call(call);
+
+        assertThat(served.tried()).containsExactly("primary", "broken", "primary");
+        assertThat(gateway.ignored).containsExactly(RequestParameter.SEED);
     }
 }

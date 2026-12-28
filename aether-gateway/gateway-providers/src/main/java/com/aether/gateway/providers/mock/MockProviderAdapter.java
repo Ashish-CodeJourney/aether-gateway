@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.mock;
 
 import com.aether.gateway.providers.ReportedErrors;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -12,6 +13,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.mock.wire.WireEmbeddingRequest;
 import com.aether.gateway.providers.mock.wire.WireEmbeddingResponse;
+import com.aether.gateway.providers.openai.OpenAiParameters;
 import com.aether.gateway.providers.openai.OpenAiWireMapping;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionResponse;
 import org.springframework.core.ParameterizedTypeReference;
@@ -26,6 +28,7 @@ import reactor.core.publisher.Flux;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.providers.openai.OpenAiBatchClient;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 /**
@@ -74,8 +77,13 @@ public class MockProviderAdapter implements ProviderAdapter {
     }
 
     @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return OpenAiParameters.MOCK.ignoredIn(request);
+    }
+
+    @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        var wireRequest = OpenAiWireMapping.toWireRequest(request, false);
+        var wireRequest = OpenAiWireMapping.toWireRequest(request, false, OpenAiParameters.MOCK);
         try {
             WireChatCompletionResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri("/v1/chat/completions")
@@ -95,7 +103,7 @@ public class MockProviderAdapter implements ProviderAdapter {
         Flux<ServerSentEvent<String>> events = webClient.post()
                 .uri("/v1/chat/completions")
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(OpenAiWireMapping.toWireRequest(request, true))
+                .bodyValue(OpenAiWireMapping.toWireRequest(request, true, OpenAiParameters.MOCK))
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                 });

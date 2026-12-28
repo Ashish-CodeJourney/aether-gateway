@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.bedrock;
 
 import tools.jackson.databind.JsonNode;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
@@ -18,6 +19,7 @@ import reactor.core.publisher.Flux;
 
 import java.time.Clock;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 public class BedrockConverseAdapter implements ProviderAdapter {
@@ -67,6 +69,11 @@ public class BedrockConverseAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return settings.providerName();
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return ConverseTranslation.PARAMETERS.ignoredIn(request);
     }
 
     @Override

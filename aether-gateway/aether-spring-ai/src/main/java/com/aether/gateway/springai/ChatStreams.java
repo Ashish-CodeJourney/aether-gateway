@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
@@ -107,7 +108,8 @@ final class ChatStreams {
                     .keyValue(AetherMetadata.MODEL, served.servedModel())
                     .keyValue(AetherMetadata.CACHE_HIT, served.cacheHit())
                     .keyValue(AetherMetadata.ATTEMPTS, served.upstreamAttempts())
-                    .keyValue(AetherMetadata.FAILOVER_CHAIN, served.failoverChain()));
+                    .keyValue(AetherMetadata.FAILOVER_CHAIN, served.failoverChain())
+                    .keyValue(AetherMetadata.IGNORED_PARAMETERS, RequestParameter.wireNames(served.ignoredParameters())));
             if (usage != null) {
                 metadata.usage(ChatResponses.usage(usage));
             }

@@ -171,4 +171,13 @@ class ResilienceSettingsTest {
                 .hasMessageContaining("aether.routing.retries.backoff-base (3s)")
                 .hasMessageContaining("aether.routing.retries.backoff-max (2s)");
     }
+
+    @Test
+    void settingsMadeWithoutALongestWaitHaveTheDefaultOne() {
+        ResilienceSettings defaults = ResilienceSettings.DEFAULTS;
+
+        assertThat(new ResilienceSettings(defaults.retriesPerProvider(), defaults.backoffBase(), defaults.backoffMax(), defaults.breakerWindow(),
+                defaults.breakerMinimumCalls(), defaults.breakerFailureRate(), defaults.breakerOpenTime(), defaults.breakerHalfOpenCalls(),
+                defaults.maxConcurrentCalls())).isEqualTo(defaults);
+    }
 }

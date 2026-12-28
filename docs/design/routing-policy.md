@@ -321,9 +321,11 @@ routes:
 - Features Converse cannot express for every model are refused with a
   terminal `400` before AWS is called, not silently dropped: a JSON
   `response_format` (`response_format_not_supported`), `thinking` /
-  `reasoning_effort`, `top_k` and `seed` (`unsupported_parameter`), and
+  `reasoning_effort` (`unsupported_parameter`), and
   `tool_choice: "none"` (`tool_choice_not_supported`). Prompt-cache
-  markers are ignored.
+  markers are ignored. Sampling parameters `inferenceConfig` has no
+  field for, such as `top_k` and `seed`, are left out and
+  [reported](../guides/api.md#sampling-and-output-length).
 - Error handling and retryability are the same as `bedrock`'s. Like the
   other cloud adapters, it has been tested against stub HTTP servers
   only, not the live API.

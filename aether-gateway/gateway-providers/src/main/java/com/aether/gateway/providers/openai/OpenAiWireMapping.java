@@ -1,7 +1,9 @@
 package com.aether.gateway.providers.openai;
 
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ResponseFormat;
+import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.openai.wire.WireUsage;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -68,7 +70,25 @@ public final class OpenAiWireMapping {
         return SNAKE_CASE;
     }
 
+    /** Not sent for an adapter that has not declared what its provider takes. */
+    private static final ParameterSupport UNDECLARED = ParameterSupport.ignoring(RequestParameter.TOP_K, RequestParameter.FREQUENCY_PENALTY,
+            RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS);
+
+    /**
+     * The request without {@code top_k}, the penalties, {@code logit_bias}
+     * and {@code parallel_tool_calls}. All but {@code top_k}, which this
+     * method never sent, are what {@link com.aether.gateway.core.port.ProviderAdapter#ignoredParameters}
+     * reports unless an adapter overrides it. An adapter whose provider
+     * takes them passes a {@link ParameterSupport} instead, and reports
+     * {@link ParameterSupport#ignoredIn}.
+     */
     public static WireChatCompletionRequest toWireRequest(ChatCompletionRequest request, boolean stream) {
+        return toWireRequest(request, stream, UNDECLARED);
+    }
+
+    /** Every parameter of the request that {@code parameters} says the provider takes, under OpenAI's name. */
+    public static WireChatCompletionRequest toWireRequest(ChatCompletionRequest asked, boolean stream, ParameterSupport parameters) {
+        ChatCompletionRequest request = parameters.fit(asked);
         List<WireRequestMessage> messages = request.messages().stream()
                 .map(OpenAiWireMapping::toWireMessage)
                 .toList();
@@ -84,7 +104,9 @@ public final class OpenAiWireMapping {
                 request.temperature(),
                 reasoning ? null : options.maxTokens(),
                 reasoning ? options.maxTokens() : null,
-                options.stop(), options.topP(), options.seed(), responseFormat(request.responseFormat()));
+                options.stop(), options.topP(), options.seed(), responseFormat(request.responseFormat()),
+                options.topK(), options.frequencyPenalty(), options.presencePenalty(), options.logitBias(),
+                options.parallelToolCalls(), null);
     }
 
     private static WireRequestMessage toWireMessage(ChatMessage message) {

@@ -82,6 +82,12 @@ directly after the TestKit.
    `IllegalArgumentException` before any provider is called. This is the
    answer to ADR-007's objection: the mapping is lossy only where the
    guide says so, and never quietly for something the caller set.
+
+   *Update 2026-12-28:* the provider-neutral request now carries both
+   penalties, so they are mapped. An option the serving provider has no
+   equivalent for is named in the response metadata, or refused when the
+   call is strict
+   ([ADR-041](041-request-parameters-forwarded-or-reported.md)).
 7. **Options.** `AetherChatOptions` implements Spring AI's
    `ToolCallingChatOptions` and `StructuredOutputChatOptions` and adds
    what Aether carries beyond them (seed, tool choice, response format).

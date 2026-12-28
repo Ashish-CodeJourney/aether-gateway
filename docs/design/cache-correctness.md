@@ -265,6 +265,33 @@ receives a semantic hit stored without thinking, and a thinking reply is
 stored without an embedding, so plain requests never find it. Exact
 hits for identical thinking requests still work.
 
+## Penalties, biases and what the provider ignored
+
+`frequency_penalty`, `presence_penalty`, `logit_bias` and
+`parallel_tool_calls` change the answer, so they are part of the
+exact-match key. A request that sets none of them hashes exactly as it
+did before they existed; `ParameterCacheKeyTest` pins those hashes. So
+does one that sets them to the API's defaults (a penalty of 0, biases of
+0, `parallel_tool_calls: true`). They
+are also a `params:` token in the semantic fingerprint, so a paraphrase
+asked with another penalty is a miss.
+
+A parameter counts as asked, whether or not the provider applied it: the
+key is computed before a provider is chosen. The parameters the provider
+ignored are stored with the answer (`aether_ignored_parameters` in the
+cached JSON, never sent to a client), and a hit names those the new
+request sets too in `X-Aether-Ignored-Parameters`. Entries written
+before this was stored name none.
+
+A [strict](../guides/api.md#sampling-and-output-length) request that sets
+parameters has a key of its own, so it is never answered from an entry
+whose provider may have ignored one. Its `params:` token covers every
+parameter, `temperature`, `max_tokens`, `stop`, `top_p`, `top_k`, `seed`
+and the reasoning budget included, so a paraphrase is a semantic hit only
+if it is strict and asks for the same values. For other requests those
+older parameters are not in the fingerprint: a semantic hit may have been
+generated with other values, and the header does not say so.
+
 ## Namespace isolation (F4.4)
 
 Every cache entry (both the Redis exact-match hot cache and the

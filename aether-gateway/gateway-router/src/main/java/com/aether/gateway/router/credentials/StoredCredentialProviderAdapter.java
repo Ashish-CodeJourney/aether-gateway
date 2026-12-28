@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
 
@@ -12,6 +13,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -76,6 +78,11 @@ public final class StoredCredentialProviderAdapter implements ProviderAdapter {
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
         return delegate().invokeStreaming(request);
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return delegate().ignoredParameters(request);
     }
 
     @Override

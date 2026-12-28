@@ -1,5 +1,7 @@
 package com.aether.gateway.providers;
 
+import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
@@ -205,5 +207,15 @@ class BuiltInProviderAdaptersTest {
     void everyBuiltInTypeIsHeldToTheContextsLimitsOrIsListedWithTheReasonItCannotBe() {
         assertThat(Stream.concat(everyTypeThatCallsUpstream(), NOT_REACHABLE_THROUGH_THE_FACTORY.keySet().stream()).sorted().toList())
                 .containsExactlyElementsOf(BuiltInProviderTypes.sorted());
+    }
+
+    @Test
+    void onlyTheOpenAiTypeKnowsOpenAisModels() {
+        ChatCompletionRequest request = new ChatCompletionRequest("chat-latest", List.of(new ChatMessage("user", "hi")), false)
+                .withOptions(GenerationOptions.NONE.withFrequencyPenalty(0.5));
+
+        assertThat(builtIn.create(Provider.ofType("openai"), CONTEXT).orElseThrow().ignoredParameters(request))
+                .containsExactly(RequestParameter.FREQUENCY_PENALTY);
+        assertThat(builtIn.create(Provider.ofType("openai-compatible"), CONTEXT).orElseThrow().ignoredParameters(request)).isEmpty();
     }
 }

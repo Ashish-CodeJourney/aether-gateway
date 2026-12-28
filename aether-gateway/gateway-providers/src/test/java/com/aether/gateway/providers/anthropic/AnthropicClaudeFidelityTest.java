@@ -288,7 +288,7 @@ class AnthropicClaudeFidelityTest {
     }
 
     private static ChatCompletionRequest sampled(com.aether.gateway.core.domain.ThinkingConfig thinking) {
-        return new ChatCompletionRequest("claude-x", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null, thinking,
+        return new ChatCompletionRequest("claude-opus-4-1", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null, thinking,
                 new com.aether.gateway.core.domain.GenerationOptions(256, List.of("END"), 0.9, 40, 7L));
     }
 

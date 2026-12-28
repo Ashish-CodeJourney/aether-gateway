@@ -6,6 +6,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ModelPricing;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.BreakerState;
@@ -29,6 +30,8 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.observability.inmemory.InMemoryBatchStore;
 import com.aether.gateway.router.routing.RoutingSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -125,6 +128,16 @@ class BatchControllerTest {
         @Override
         public String providerName() {
             return name;
+        }
+
+        @Override
+        public java.util.Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+            var ignored = java.util.EnumSet.copyOf(java.util.Set.of(RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY));
+            ignored.retainAll(RequestParameter.askedForBy(request));
+            if (request.options().strict() && request.temperature() != null && request.temperature() > 1) {
+                ignored.add(RequestParameter.TEMPERATURE);
+            }
+            return ignored;
         }
 
         @Override
@@ -672,6 +685,86 @@ class BatchControllerTest {
               {"custom_id":"b","params":{"model":"gpt","max_tokens":50,"messages":[{"role":"user","content":"yo"}]}}
             ]}
             """;
+
+    private static String line(String alias, String fields) {
+        return "{\"custom_id\":\"a\",\"method\":\"POST\",\"url\":\"/v1/chat/completions\",\"body\":{\"model\":\"" + alias
+                + "\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]" + fields + "}}\n";
+    }
+
+    @Test
+    void aBatchForAProviderWithItsOwnFormatNamesTheParametersItsLinesLose() {
+        upload(fixture(), RAW_KEY, line("claude", ",\"seed\":7,\"user\":\"u-1\"") + line("claude", ",\"frequency_penalty\":0.5"))
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Ignored-Parameters", "frequency_penalty,seed,user");
+    }
+
+    @Test
+    void aBatchForAProviderWithItsOwnFormatIsRefusedWhenALineAsksForSeveralAnswers() {
+        upload(fixture(), RAW_KEY, line("claude", "") + line("claude", ",\"n\":2"))
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("unsupported_parameter")
+                .jsonPath("$.detail").value((String detail) -> assertThat(detail).contains("'n'").contains("anthropic"));
+    }
+
+    @Test
+    void aStrictBatchIsRefusedRatherThanLosingAParameter() {
+        var parts = new MultipartBodyBuilder();
+        parts.part("purpose", "batch");
+        parts.part("file", line("claude", ",\"seed\":7").getBytes(StandardCharsets.UTF_8)).filename("input.jsonl");
+        fixture().client().post().uri("/v1/files")
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .header("X-Aether-Strict-Parameters", "true")
+                .body(BodyInserters.fromMultipartData(parts.build()))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.title").isEqualTo("unsupported_parameter")
+                .jsonPath("$.detail").value((String detail) -> assertThat(detail).contains("seed"));
+    }
+
+    @Test
+    void aBatchFileAProviderReadsItselfIsPassedOnWholeSoNothingIsReported() {
+        Fixture fixture = fixture();
+
+        upload(fixture, RAW_KEY, line("gpt", ",\"n\":2,\"user\":\"u-1\""))
+                .expectStatus().isOk().expectHeader().doesNotExist("X-Aether-Ignored-Parameters");
+
+        assertThat(fixture.batches().uploads.values().iterator().next()).contains("\"n\":2").contains("\"user\":\"u-1\"");
+    }
+
+    @Test
+    void anAnthropicMessageBatchNamesTheParametersItLosesToo() {
+        createAnthropicBatch(fixture(), """
+                {"requests":[{"custom_id":"a","params":{"model":"claude","max_tokens":10,"metadata":{"user_id":"u"},
+                  "messages":[{"role":"user","content":"hi"}]}}]}""")
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Ignored-Parameters", "metadata");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"claude", "gpt"})
+    void anAnthropicMessageBatchIsRefusedWhenALineAsksForSomethingNoAnswerCouldShowIsMissing(String route) {
+        createAnthropicBatch(fixture(), """
+                {"requests":[{"custom_id":"a","params":{"model":"%s","max_tokens":10,"n":2,"functions":[{"name":"f"}],
+                  "messages":[{"role":"user","content":"hi"}]}}]}""".formatted(route))
+                .expectStatus().isBadRequest()
+                .expectBody(String.class).value(body -> assertThat(body).contains("'functions', 'n'"));
+    }
+
+    @Test
+    void aStrictBatchAsksTheProviderAboutAStrictRequestAndNamesIt() {
+        var parts = new MultipartBodyBuilder();
+        parts.part("purpose", "batch");
+        parts.part("file", line("claude", ",\"temperature\":1.7").getBytes(StandardCharsets.UTF_8)).filename("input.jsonl");
+
+        upload(fixture(), RAW_KEY, line("claude", ",\"temperature\":1.7")).expectStatus().isOk();
+        fixture().client().post().uri("/v1/files")
+                .header("Authorization", "Bearer " + RAW_KEY)
+                .header("X-Aether-Strict-Parameters", "true")
+                .body(BodyInserters.fromMultipartData(parts.build()))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.detail").value((String detail) -> assertThat(detail).contains("temperature").contains("anthropic"));
+    }
 
     private static WebTestClient.ResponseSpec createAnthropicBatch(Fixture fixture, String body) {
         return fixture.client().post().uri("/v1/messages/batches")

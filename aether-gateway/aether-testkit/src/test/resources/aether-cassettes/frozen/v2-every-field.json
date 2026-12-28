@@ -1,0 +1,323 @@
+{
+  "version": 2,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "openai",
+      "operation": "chat",
+      "request": {
+        "model": "smart",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Be brief.",
+            "cacheControl": { "type": "ephemeral", "ttl": "1h" }
+          },
+          {
+            "role": "user",
+            "content": "What is in this picture?",
+            "attachments": [
+              { "kind": "image", "mediaType": "image/png", "data": "aGVsbG8=" },
+              { "kind": "document", "url": "https://example.test/terms.pdf" }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              { "id": "call_1", "name": "describe", "arguments": "{ \"detail\" : \"high\" }" },
+              { "id": "call_2", "type": "custom", "name": "zoom", "arguments": "2x" }
+            ],
+            "thinking": [
+              { "type": "thinking", "thinking": "Look closely.", "signature": "sig-1" },
+              { "type": "redacted_thinking", "data": "opaque" }
+            ]
+          },
+          { "role": "tool", "content": "a cat 😀, \"quoted\"\n\ttabbed é", "toolCallId": "call_1" }
+        ],
+        "tools": [
+          {
+            "function": {
+              "name": "describe",
+              "parameters": { "type": "object" }
+            },
+            "type": "function"
+          }
+        ],
+        "toolChoice": {
+          "function": { "name": "describe" },
+          "type": "function"
+        },
+        "temperature": 0.7,
+        "maxTokens": 256,
+        "stop": ["END", "STOP"],
+        "topP": 0.9,
+        "topK": 40,
+        "seed": 7,
+        "thinking": { "budgetTokens": 2048 },
+        "responseFormat": {
+          "type": "json_schema",
+          "name": "answer",
+          "schema": {
+            "properties": {
+              "animal": { "type": "string" }
+            },
+            "type": "object"
+          },
+          "strict": true
+        }
+      },
+      "response": {
+        "id": "chatcmpl-9",
+        "object": "chat.completion",
+        "created": 1766700123,
+        "model": "gpt-4o-2024-08-06",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "",
+              "toolCalls": [
+                { "id": "call_9", "name": "lookup_order", "arguments": "{\"id\":42,\n \"note\":\"é\"}" }
+              ],
+              "thinking": [
+                { "type": "thinking", "thinking": "Order numbers are integers.", "signature": "sig" }
+              ]
+            },
+            "finishReason": "tool_calls"
+          },
+          {
+            "index": 1,
+            "message": { "role": "assistant", "content": "a cat" },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 1010, "completionTokens": 5, "totalTokens": 1015, "cacheWriteTokens": 100, "cacheReadTokens": 900 },
+        "servedBy": "openai",
+        "attempts": 2,
+        "failoverChain": ["fallback"]
+      },
+      "latencyMs": 812
+    },
+    {
+      "provider": "openai",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Answer in JSON" }
+        ],
+        "toolChoice": "required",
+        "responseFormat": { "type": "json_object" }
+      },
+      "error": {
+        "code": "provider_error",
+        "message": "Provider openai returned HTTP 429",
+        "status": 429,
+        "retryable": true,
+        "attempts": 3,
+        "failoverChain": ["anthropic", "local"]
+      }
+    },
+    {
+      "provider": "local",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Hello" }
+        ]
+      },
+      "response": {
+        "created": 0,
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "hi" }
+          }
+        ]
+      }
+    },
+    {
+      "provider": "anthropic",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Where is order 42?" }
+        ]
+      },
+      "chunks": [
+        {
+          "id": "c1",
+          "index": 0,
+          "content": "",
+          "thinking": { "type": "thinking", "thinking": "Let me look" }
+        },
+        { "id": "c1", "index": 1, "content": "Let me " },
+        {
+          "id": "c1",
+          "index": 2,
+          "toolCalls": [
+            { "index": 0, "id": "call_1", "name": "lookup_order", "arguments": "" }
+          ]
+        },
+        {
+          "id": "c1",
+          "index": 3,
+          "toolCalls": [
+            { "index": 0, "arguments": "{\"id\"" },
+            { "index": 1, "id": "call_2", "name": "zoom", "arguments": "2" }
+          ]
+        },
+        {
+          "id": "c1",
+          "index": 4,
+          "content": "",
+          "last": true,
+          "finishReason": "tool_calls",
+          "usage": { "promptTokens": 19, "completionTokens": 9, "totalTokens": 28, "cacheWriteTokens": 3, "cacheReadTokens": 4 }
+        }
+      ],
+      "end": "completed",
+      "delaysMs": [120, 30, 0, 45, 5]
+    },
+    {
+      "provider": "anthropic",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "a" }
+        ]
+      },
+      "chunks": [
+        { "id": "c2", "index": 0, "content": "one " },
+        { "id": "c2", "index": 1, "content": "two " }
+      ],
+      "end": "cancelled"
+    },
+    {
+      "provider": "anthropic",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "b" }
+        ]
+      },
+      "chunks": [
+        { "id": "c2", "index": 0, "content": "one " },
+        { "id": "c2", "index": 1, "content": "two " }
+      ],
+      "end": "failed",
+      "error": { "code": "provider_error", "message": "connection lost", "status": 200, "retryable": false }
+    },
+    {
+      "provider": "anthropic",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "c" }
+        ]
+      },
+      "end": "failed",
+      "error": { "exception": "java.io.IOException", "message": "Unexpected character" }
+    },
+    {
+      "provider": "openai",
+      "operation": "embedding",
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": ["refund policy", "shipping"],
+        "dimensions": 3
+      },
+      "response": {
+        "model": "text-embedding-3-small",
+        "data": [
+          {
+            "index": 0,
+            "vector": [0.25, -0.5, 1.0E-5]
+          },
+          {
+            "index": 1,
+            "vector": [0.1, 0.2, 0.3]
+          }
+        ],
+        "promptTokens": 5,
+        "servedBy": "openai",
+        "servedModel": "text-embedding-3-small-2024",
+        "attempts": 2,
+        "failoverChain": ["local"]
+      },
+      "latencyMs": 64
+    },
+    {
+      "provider": "local",
+      "operation": "embedding",
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": ["x"]
+      },
+      "error": { "code": "embeddings_not_supported", "message": "Provider local does not support embeddings", "status": 400, "retryable": false }
+    },
+    {
+      "provider": "gemini",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Hello" }
+        ],
+        "frequencyPenalty": 0.5,
+        "presencePenalty": -0.25,
+        "logitBias": { "42": 5, "50256": -100 },
+        "parallelToolCalls": false
+      },
+      "ignoredParameters": ["logit_bias", "parallel_tool_calls"],
+      "response": {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1766700000,
+        "model": "gpt-4o-2024-08-06",
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "hi" },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 9, "completionTokens": 3, "totalTokens": 12 }
+      }
+    },
+    {
+      "provider": "anthropic",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-4o",
+        "messages": [
+          { "role": "user", "content": "Hello" }
+        ],
+        "frequencyPenalty": 0.5,
+        "presencePenalty": -0.25,
+        "logitBias": { "42": 5, "50256": -100 },
+        "parallelToolCalls": false
+      },
+      "ignoredParameters": ["frequency_penalty"],
+      "chunks": [
+        { "id": "chatcmpl-2", "index": 0, "content": "hi" },
+        {
+          "id": "chatcmpl-2",
+          "index": 1,
+          "content": "",
+          "last": true,
+          "finishReason": "stop",
+          "usage": { "promptTokens": 9, "completionTokens": 1, "totalTokens": 10 }
+        }
+      ],
+      "end": "completed"
+    }
+  ]
+}

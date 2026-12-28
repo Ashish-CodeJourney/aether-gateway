@@ -2,12 +2,14 @@ package com.aether.gateway.testkit;
 
 import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.Usage;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
@@ -97,6 +99,11 @@ public record StreamResult(List<StreamChunk> chunks, Optional<Throwable> error, 
     /** The finish reason of the stream, if a chunk carried one. */
     public Optional<String> finishReason() {
         return chunks.stream().map(StreamChunk::finishReason).filter(Objects::nonNull).reduce((first, later) -> later);
+    }
+
+    /** The parameters the request set and the provider that answered has no equivalent for. */
+    public Set<RequestParameter> ignoredParameters() {
+        return attribution.map(StreamAttribution::ignoredParameters).orElse(Set.of());
     }
 
     /** The provider that served the stream, when it came through a gateway and one did. */

@@ -6,12 +6,14 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
 import reactor.adapter.JdkFlowAdapter;
 
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Flow;
@@ -65,6 +67,11 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
                 ? JdkFlowAdapter.publisherToFlowPublisher(JdkFlowAdapter.flowPublisherToFlux(chunks).onErrorMap(
                         ProviderStreamException.class, failure -> UpstreamFailure.from(failure).ofTheCallersKey().asStreamException()))
                 : chunks;
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return payerFor(request.attribution().apiKeyId()).adapter().ignoredParameters(request);
     }
 
     @Override

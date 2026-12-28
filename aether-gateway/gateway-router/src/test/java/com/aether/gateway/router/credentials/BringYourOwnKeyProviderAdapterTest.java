@@ -12,8 +12,10 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestAttribution;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.ProviderAdapter;
 import org.junit.jupiter.api.Test;
 
@@ -21,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,6 +47,11 @@ class BringYourOwnKeyProviderAdapterTest {
         public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
             keysUsed.add(apiKey);
             return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.empty());
+        }
+
+        @Override
+        public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+            return Set.of(apiKey.equals("sk-team-a") ? RequestParameter.SEED : RequestParameter.TOP_K);
         }
 
         @Override
@@ -80,6 +88,14 @@ class BringYourOwnKeyProviderAdapterTest {
 
         assertThat(adapter.providerName()).isEqualTo("openai-main");
         assertThat(keysUsed).containsExactly("sk-team-a", "sk-team-a", "sk-team-a");
+    }
+
+    @Test
+    void whatIsIgnoredIsAskedOfTheAdapterThatWouldMakeTheCall() {
+        assertThat(adapter().ignoredParameters(requestFrom("key-a"))).containsExactly(RequestParameter.SEED);
+        assertThat(adapter().ignoredParameters(requestFrom("key-b"))).containsExactly(RequestParameter.TOP_K);
+        assertThat(new CredentialsMissingProviderAdapter("p").ignoredParameters(requestFrom(null).withOptions(
+                GenerationOptions.NONE.withFrequencyPenalty(1.0)))).isEmpty();
     }
 
     @Test

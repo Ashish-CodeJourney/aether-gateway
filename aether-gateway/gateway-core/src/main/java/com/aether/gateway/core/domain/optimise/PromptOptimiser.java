@@ -71,8 +71,7 @@ public final class PromptOptimiser {
     }
 
     private static ChatCompletionRequest withMaxTokens(ChatCompletionRequest request, int maxTokens) {
-        GenerationOptions o = request.options();
-        return copy(request, request.messages(), request.tools(), new GenerationOptions(maxTokens, o.stop(), o.topP(), o.topK(), o.seed()));
+        return request.withOptions(request.options().withMaxTokens(maxTokens));
     }
 
     private static ChatCompletionRequest copy(

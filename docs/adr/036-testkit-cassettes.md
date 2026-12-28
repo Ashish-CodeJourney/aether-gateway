@@ -65,6 +65,11 @@ decisions that are expensive to change later.
    you do not know) was rejected: an older TestKit would silently drop a
    field a newer one recorded and replay a different exchange than was
    committed.
+
+   *Update 2026-12-28:* format version 2
+   ([ADR-041](041-request-parameters-forwarded-or-reported.md)) adds the
+   penalties, `logitBias` and `parallelToolCalls` to a request and
+   `ignoredParameters` to an interaction, with a frozen file of its own.
 5. **No JSON library.** The codec is a small strict JSON reader and a
    deterministic writer inside the cassette package. The published POM
    is unchanged (core, router, Resilience4j; `TestKitPublishedPomTest`).

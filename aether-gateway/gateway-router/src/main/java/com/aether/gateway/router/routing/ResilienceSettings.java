@@ -53,6 +53,14 @@ public record ResilienceSettings(int retriesPerProvider, Duration backoffBase, D
         }
     }
 
+    /** Settings with the default for the longest wait a provider may ask for. */
+    public ResilienceSettings(int retriesPerProvider, Duration backoffBase, Duration backoffMax,
+                              int breakerWindow, int breakerMinimumCalls, int breakerFailureRate, Duration breakerOpenTime,
+                              int breakerHalfOpenCalls, int maxConcurrentCalls) {
+        this(retriesPerProvider, backoffBase, backoffMax, breakerWindow, breakerMinimumCalls, breakerFailureRate, breakerOpenTime,
+                breakerHalfOpenCalls, maxConcurrentCalls, DEFAULTS.maxRetryAfterWait());
+    }
+
     /** The settings in force, from each property's value as it is written; null or blank where it is not set. */
     public static ResilienceSettings of(Function<ResilienceSetting, String> written) {
         return new ResilienceSettings(

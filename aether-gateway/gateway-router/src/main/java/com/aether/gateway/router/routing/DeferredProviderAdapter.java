@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.provider.ProviderProblem;
 import com.aether.gateway.core.port.BatchCapability;
@@ -15,6 +16,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.Flow;
 import java.util.function.Consumer;
@@ -117,6 +119,11 @@ final class DeferredProviderAdapter implements ProviderAdapter {
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
         return adapter().map(adapter -> adapter.invokeStreaming(request))
                 .orElseGet(() -> JdkFlowAdapter.publisherToFlowPublisher(Flux.error(() -> unreachable().asStreamException())));
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return adapter().map(adapter -> adapter.ignoredParameters(request)).orElseGet(Set::of);
     }
 
     @Override

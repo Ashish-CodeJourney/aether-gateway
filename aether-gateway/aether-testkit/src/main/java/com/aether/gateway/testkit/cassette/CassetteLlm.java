@@ -5,12 +5,14 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.SimulatedProvider;
 
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 /**
@@ -43,14 +45,23 @@ public final class CassetteLlm implements ProviderAdapter, SimulatedProvider {
         return !session.recording();
     }
 
+    /** In replay, what the recorded provider ignored: nothing for a request that was not recorded. */
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return recordingFrom()
+                .map(adapter -> adapter.ignoredParameters(request))
+                .orElseGet(() -> session.ignoredParameters(providerName, request));
+    }
+
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        return session.chat(providerName, request, () -> live.orElseThrow().invoke(request));
+        return session.chat(providerName, request, () -> live.orElseThrow().invoke(request), () -> live.orElseThrow().ignoredParameters(request));
     }
 
     @Override
     public Flow.Publisher<StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        return session.stream(providerName, request, () -> live.orElseThrow().invokeStreaming(request));
+        return session.stream(providerName, request, () -> live.orElseThrow().invokeStreaming(request),
+                () -> live.orElseThrow().ignoredParameters(request));
     }
 
     @Override

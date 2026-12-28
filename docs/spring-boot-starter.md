@@ -316,6 +316,15 @@ A `Completion` also says how the call was routed: `servedByProvider()`, `failove
 
 `servedModel()` is the model that provider was called with, as your `routing.yaml` names it; `response().model()` is what the provider calls it, often a dated snapshot.
 
+**Parameters a provider lacks.** `GenerationOptions` holds the optional parameters (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
+
+```java
+var options = GenerationOptions.NONE.withSeed(7L).withFrequencyPenalty(0.5).withStrict(true);
+var response = chat.complete(request.withOptions(options));
+```
+
+[What each provider type supports](guides/api.md#sampling-and-output-length) is in the API guide. A `ProviderAdapter` of your own overrides `ignoredParameters(request)` to say what it leaves out; by default it reports the penalties, `logitBias` and `parallelToolCalls`, which adapters written before those existed cannot know.
+
 The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
 
 ### What an answer cost

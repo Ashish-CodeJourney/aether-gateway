@@ -1,5 +1,6 @@
 package com.aether.gateway.core.domain;
 
+import java.util.List;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -157,5 +158,18 @@ class UpstreamFailureTest {
     void aProvidersNameForAnErrorIsKeptOnlyWhenItCanBeNothingButAName(String text) {
         assertThat(UpstreamFailure.credentialsRefused(401).withProviderCode(Optional.of(text)).providerCode()).isEmpty();
         assertThat(UpstreamFailure.credentialsRefused(401).withProviderCode(Optional.of("Invalid_Key-2.x")).providerCode()).contains("Invalid_Key-2.x");
+    }
+
+    @Test
+    void anErrorMadeWithoutUsageOrTheProvidersNameForItHasNeither() {
+        Optional<EndedBy> primary = Optional.of(new EndedBy("primary", "m"));
+
+        ProviderResponse.ProviderError error = new ProviderResponse.ProviderError(
+                "provider_error", "busy", 429, true, 1, List.of("primary"), 1, Optional.of(Duration.ofSeconds(3)), primary);
+
+        assertThat(error.retryAfter()).contains(Duration.ofSeconds(3));
+        assertThat(error.endedBy()).isEqualTo(primary);
+        assertThat(error.usage()).isEmpty();
+        assertThat(error.providerCode()).isEmpty();
     }
 }

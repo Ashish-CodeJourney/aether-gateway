@@ -1,6 +1,8 @@
 package com.aether.gateway.providers.ollama;
 
 import com.aether.gateway.providers.ReportedErrors;
+import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import tools.jackson.databind.DeserializationFeature;
@@ -41,6 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -67,6 +70,11 @@ import java.util.stream.IntStream;
 public class OllamaAdapter implements ProviderAdapter {
 
     private static final AttachmentSupport ATTACHMENTS = new AttachmentSupport(false, false, false);
+
+    private static final ParameterSupport PARAMETERS =
+            ParameterSupport.ignoring(RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS,
+                    RequestParameter.REASONING_EFFORT)
+                    .leavingOutDefaultsOf(RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY);
 
     private static final JsonMapper FORMAT_JSON = JsonMapper.builder().build();
 
@@ -108,6 +116,11 @@ public class OllamaAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return providerName;
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return PARAMETERS.ignoredIn(request);
     }
 
     @Override
@@ -224,7 +237,7 @@ public class OllamaAdapter implements ProviderAdapter {
                 OllamaToolTranslation.messages(request.messages()),
                 stream,
                 OllamaToolTranslation.tools(request.tools(), request.toolChoice()),
-                options(request),
+                options(PARAMETERS.fit(request)),
                 format(request.responseFormat()));
     }
 
@@ -241,7 +254,8 @@ public class OllamaAdapter implements ProviderAdapter {
         if (request.temperature() == null && options.isEmpty()) {
             return null;
         }
-        return new WireOllamaOptions(request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed());
+        return new WireOllamaOptions(request.temperature(), options.maxTokens(), options.stop(), options.topP(), options.topK(), options.seed(),
+                options.frequencyPenalty(), options.presencePenalty());
     }
 
     private static List<WireOllamaToolCall> toolCallsOf(WireOllamaMessage message) {

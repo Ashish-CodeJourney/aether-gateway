@@ -3,6 +3,7 @@ package com.aether.gateway.core.domain;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * What a provider call, or a routed call, came back with. A sealed
@@ -36,12 +37,27 @@ public sealed interface ProviderResponse permits
      *     the name the provider reports, often a dated snapshot. Null when no router was involved
      * @param cacheHit whether the answer came from a cache, so that no provider was called for it.
      *     The router never sets it; code that keeps answers does, with {@link #fromCache}
+     * @param ignoredParameters the parameters the request asked for that the provider that answered
+     *     has no equivalent for; the answer was generated without them
      */
     record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
-                      int upstreamAttempts, String servedModel, boolean cacheHit)
+                      int upstreamAttempts, String servedModel, boolean cacheHit, Set<RequestParameter> ignoredParameters)
             implements ProviderResponse {
         public Completion {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+            ignoredParameters = RequestParameter.copyOf(ignoredParameters);
+        }
+
+        /** A completion that ignored no parameter. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, String servedModel, boolean cacheHit) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, cacheHit, Set.of());
+        }
+
+        /** A completion that does not say which model it was served by, and was not cached. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, Set<RequestParameter> ignoredParameters) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, false, ignoredParameters);
         }
 
         /** A completion that does not say which model it was served by, and was not cached. */
@@ -164,8 +180,14 @@ public sealed interface ProviderResponse permits
         /** An error of a provider that reported no usage and gave no name of its own for it. */
         public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
                              int upstreamAttempts, Optional<Duration> retryAfter) {
+            this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter, Optional.empty());
+        }
+
+        /** An error that ended on a provider which reported no usage and gave no name of its own for it. */
+        public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
+                             int upstreamAttempts, Optional<Duration> retryAfter, Optional<EndedBy> endedBy) {
             this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter, Optional.empty(), Optional.empty(),
-                    Optional.empty());
+                    endedBy);
         }
 
         /** An error with no word on when to come back. */
