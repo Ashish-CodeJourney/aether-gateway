@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.providers.UpstreamFailureFixtures.Fixture;
 import com.aether.gateway.providers.echo.EchoProviderAdapter;
@@ -28,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * One table of request parameters against every built-in provider type.
  * Each cell sends one parameter through the type's real adapter to a stub
  * server and says where the provider received it, or {@code ignored} when
- * nothing was sent and the adapter reports the parameter. A parameter that
+ * it was left out and the adapter reports the parameter. A parameter that
  * is neither sent nor reported shows up as {@code LOST}.
  *
  * <p>A provider type added to {@link BuiltInProviderTypes}, or a parameter
@@ -38,28 +39,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ParameterContractTest {
 
     private static final String IGNORED = "ignored";
+    /** Nothing was sent and the caller was told why: only for what an earlier decision made an error. */
+    private static final String REFUSED = "refused";
 
     private static final String EXPECTED = """
-            type                       | temperature | top_p | top_k | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls
-            openai                     | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls
-            openai-compatible          | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls
-            azure-openai               | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls
-            openrouter                 | temperature | top_p | top_k | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls
-            mistral                    | temperature | top_p | top_k | max_tokens | stop | random_seed | frequency_penalty | presence_penalty | ignored | parallel_tool_calls
-            deepseek                   | temperature | top_p | ignored | max_tokens | stop | ignored | ignored | ignored | ignored | ignored
-            xai                        | temperature | top_p | ignored | max_tokens | stop | seed | ignored | ignored | ignored | parallel_tool_calls
-            together                   | temperature | top_p | top_k | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | ignored
-            groq                       | temperature | top_p | ignored | max_tokens | stop | seed | ignored | ignored | ignored | parallel_tool_calls
-            cohere                     | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | ignored | ignored
-            ollama                     | options.temperature | options.top_p | options.top_k | options.num_predict | options.stop | options.seed | options.frequency_penalty | options.presence_penalty | ignored | ignored
-            gemini                     | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored
-            vertex (publisher: google) | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored
-            anthropic                  | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type
-            vertex                     | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type
-            bedrock                    | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type
-            bedrock-converse           | inferenceConfig.temperature | inferenceConfig.topP | ignored | inferenceConfig.maxTokens | inferenceConfig.stopSequences | ignored | ignored | ignored | ignored | ignored
-            mock                       | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls
-            echo                       | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored
+            type                       | temperature | top_p | top_k | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
+            openai                     | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
+            openai-compatible          | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
+            azure-openai               | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
+            openrouter                 | temperature | top_p | top_k | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
+            mistral                    | temperature | top_p | top_k | max_tokens | stop | random_seed | frequency_penalty | presence_penalty | ignored | parallel_tool_calls | reasoning_effort
+            deepseek                   | temperature | top_p | ignored | max_tokens | stop | ignored | ignored | ignored | ignored | ignored | reasoning_effort
+            xai                        | temperature | top_p | ignored | max_tokens | stop | seed | ignored | ignored | ignored | parallel_tool_calls | reasoning_effort
+            together                   | temperature | top_p | top_k | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | ignored | reasoning_effort
+            groq                       | temperature | top_p | ignored | max_tokens | stop | seed | ignored | ignored | ignored | parallel_tool_calls | reasoning_effort
+            cohere                     | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | ignored | ignored | reasoning_effort
+            ollama                     | options.temperature | options.top_p | options.top_k | options.num_predict | options.stop | options.seed | options.frequency_penalty | options.presence_penalty | ignored | ignored | ignored
+            gemini                     | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
+            vertex (publisher: google) | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
+            anthropic                  | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
+            vertex                     | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
+            bedrock                    | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
+            bedrock-converse           | inferenceConfig.temperature | inferenceConfig.topP | ignored | inferenceConfig.maxTokens | inferenceConfig.stopSequences | ignored | ignored | ignored | ignored | ignored | refused
+            mock                       | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | logit_bias | parallel_tool_calls | reasoning_effort
+            echo                       | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored
             """;
 
     private static final ChatCompletionRequest BASE = new ChatCompletionRequest(UpstreamFailureFixtures.MODEL,
@@ -79,14 +82,23 @@ class ParameterContractTest {
             case PRESENCE_PENALTY -> BASE.withOptions(none.withPresencePenalty(0.25));
             case LOGIT_BIAS -> BASE.withOptions(none.withLogitBias(Map.of("42", -50)));
             case PARALLEL_TOOL_CALLS -> BASE.withOptions(none.withParallelToolCalls(false));
+            case REASONING_EFFORT -> BASE.withThinking(new ThinkingConfig(16_384));
         };
     }
 
-    private static final Map<RequestParameter, String> VALUE_ON_THE_WIRE = Map.of(
-            RequestParameter.TEMPERATURE, "0.4", RequestParameter.TOP_P, "0.8", RequestParameter.TOP_K, "40",
-            RequestParameter.MAX_TOKENS, "64", RequestParameter.STOP, "[\"END\"]", RequestParameter.SEED, "7",
-            RequestParameter.FREQUENCY_PENALTY, "0.5", RequestParameter.PRESENCE_PENALTY, "0.25",
-            RequestParameter.LOGIT_BIAS, "{\"42\":-50}", RequestParameter.PARALLEL_TOOL_CALLS, "false");
+    /** The value as the providers write it; two of them have a form of their own. */
+    private static final Map<RequestParameter, List<String>> VALUES_ON_THE_WIRE = Map.ofEntries(
+            Map.entry(RequestParameter.TEMPERATURE, List.of("0.4")),
+            Map.entry(RequestParameter.TOP_P, List.of("0.8")),
+            Map.entry(RequestParameter.TOP_K, List.of("40")),
+            Map.entry(RequestParameter.MAX_TOKENS, List.of("64")),
+            Map.entry(RequestParameter.STOP, List.of("[\"END\"]")),
+            Map.entry(RequestParameter.SEED, List.of("7")),
+            Map.entry(RequestParameter.FREQUENCY_PENALTY, List.of("0.5")),
+            Map.entry(RequestParameter.PRESENCE_PENALTY, List.of("0.25")),
+            Map.entry(RequestParameter.LOGIT_BIAS, List.of("{\"42\":-50}")),
+            Map.entry(RequestParameter.PARALLEL_TOOL_CALLS, List.of("false", "true")),
+            Map.entry(RequestParameter.REASONING_EFFORT, List.of("\"high\"", "16384")));
 
     @TestFactory
     Stream<DynamicTest> everyProviderTypeSendsOrReportsEveryParameter() {
@@ -121,7 +133,11 @@ class ParameterContractTest {
 
     private static String cell(Fixture fixture, RequestParameter parameter, Map<String, String> without,
                                BiFunction<Fixture, ChatCompletionRequest, JsonNode> send) {
-        TreeMap<String, String> sent = WireCapture.leaves(send.apply(fixture, with(parameter)));
+        JsonNode body = send.apply(fixture, with(parameter));
+        if (body == null) {
+            return REFUSED;
+        }
+        TreeMap<String, String> sent = WireCapture.leaves(body);
         sent.entrySet().removeIf(field -> field.getValue().equals(without.get(field.getKey())));
         Set<RequestParameter> reported = WireCapture.adapter(fixture, "http://unused.test").ignoredParameters(with(parameter));
         if (sent.isEmpty()) {
@@ -131,8 +147,7 @@ class ParameterContractTest {
             return "sent as " + sent + " but reported as ignored";
         }
         String fields = String.join(" ", sent.keySet());
-        boolean inverted = fields.contains("disable_parallel_tool_use");
-        assertThat(sent.values()).contains(inverted ? "true" : VALUE_ON_THE_WIRE.get(parameter));
+        assertThat(sent.values()).containsAnyElementsOf(VALUES_ON_THE_WIRE.get(parameter));
         return fields;
     }
 

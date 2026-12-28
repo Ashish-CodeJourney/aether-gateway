@@ -20,7 +20,8 @@ class RequestParameterTest {
 
     private static ChatCompletionRequest withEverything() {
         return request(0.5, List.of(TOOL), new GenerationOptions(10, List.of("END"), 0.9, 40, 7L)
-                .withFrequencyPenalty(0.5).withPresencePenalty(-0.5).withLogitBias(Map.of("50256", -100)).withParallelToolCalls(false));
+                .withFrequencyPenalty(0.5).withPresencePenalty(-0.5).withLogitBias(Map.of("50256", -100)).withParallelToolCalls(false))
+                .withThinking(new ThinkingConfig(2048));
     }
 
     @ParameterizedTest
@@ -59,6 +60,6 @@ class RequestParameterTest {
     void namesAreTheOnesTheChatCompletionsApiUses() {
         assertThat(Stream.of(RequestParameter.values()).map(RequestParameter::wireName)).containsExactly(
                 "temperature", "top_p", "top_k", "max_tokens", "stop", "seed",
-                "frequency_penalty", "presence_penalty", "logit_bias", "parallel_tool_calls");
+                "frequency_penalty", "presence_penalty", "logit_bias", "parallel_tool_calls", "reasoning_effort");
     }
 }

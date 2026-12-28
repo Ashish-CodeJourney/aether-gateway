@@ -18,7 +18,7 @@ import java.time.Duration;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
-/** What a provider type's adapter puts on the wire for a request, seen by a stub server in the provider's place. */
+/** What a provider type's adapter puts on the wire for a request, seen by a stub server in the provider's place; null for nothing. */
 final class WireCapture {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -65,9 +65,9 @@ final class WireCapture {
             server.start();
             String url = server.url("/").toString();
             caller.call(adapter(fixture, url.substring(0, url.length() - 1)));
-            RecordedRequest received = server.takeRequest(10, TimeUnit.SECONDS);
+            RecordedRequest received = server.takeRequest(1, TimeUnit.SECONDS);
             if (received == null) {
-                throw new AssertionError(fixture + " sent nothing upstream");
+                return null;
             }
             return JSON.readTree(received.getBody().readUtf8());
         } catch (IOException e) {
