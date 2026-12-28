@@ -15,6 +15,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -226,6 +227,44 @@ class SpringAiCassettesTest {
                 .hasMessageContaining("When do you open?").hasMessageContaining("When do you close?")
                 .hasCauseInstanceOf(CassetteMismatchError.class);
         assertThat(LIVE.calls).hasValue(asked);
+    }
+
+    @Fixture
+    @SpringBootTest(classes = {OrderAssistantApplication.class, OwnModel.class})
+    @SpringAiCassettes
+    abstract static class AsksWithAPenalty {
+
+        void ask(ChatModel model, double penalty) {
+            model.call(new Prompt("Tell me more", ChatOptions.builder().model("some-model").temperature(0.2).topP(0.9).topK(5).maxTokens(100)
+                    .stopSequences(List.of("END")).frequencyPenalty(penalty).presencePenalty(0.25).build()));
+        }
+    }
+
+    static class AsksWithAPenaltyOfAHalf extends AsksWithAPenalty {
+        @Test
+        @AetherCassette("penalties")
+        void asks(@Autowired ChatModel model) {
+            ask(model, 0.5);
+        }
+    }
+
+    static class AsksWithAPenaltyOfOne extends AsksWithAPenalty {
+        @Test
+        @AetherCassette("penalties")
+        void asks(@Autowired ChatModel model) {
+            ask(model, 1);
+        }
+    }
+
+    @Test
+    void everyPortableOptionIsRecordedAndCompared() throws IOException {
+        assertThat(failures(run(Map.of("aether.testkit.mode", "record"), AsksWithAPenaltyOfAHalf.class))).isEmpty();
+        assertThat(Files.readString(cassettes.resolve("penalties.json"))).contains("some-model", "\"temperature\": 0.2", "\"topP\": 0.9",
+                "\"topK\": 5", "\"maxTokens\": 100", "\"END\"", "\"frequencyPenalty\": 0.5", "\"presencePenalty\": 0.25");
+        assertThat(failures(run(Map.of(), AsksWithAPenaltyOfAHalf.class))).isEmpty();
+
+        assertThat(onlyFailure(run(Map.of(), AsksWithAPenaltyOfOne.class))).isInstanceOf(CassetteMismatchError.class)
+                .hasMessageContaining("frequencyPenalty");
     }
 
     @Fixture
