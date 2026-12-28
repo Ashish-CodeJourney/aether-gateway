@@ -90,7 +90,7 @@ Some providers answer a bad key with `400`. The gateway recognises these and rep
 | Bedrock, Bedrock Converse | `403` with `UnrecognizedClientException` and similar; `400` with `IncompleteSignature` or `NotAuthorized` |
 | Every other provider | `401` |
 
-A `400` that carries another provider's name for a refused key, such as `invalid_api_key`, is read the same way. Any other `400` is the request's fault and is returned.
+A `400` that carries another provider's name for a refused key, such as `invalid_api_key`, is read the same way, and so is an error a provider wraps in an array. Any other `400` is the request's fault and is returned.
 
 So that a fallback does not hide an expired key:
 
@@ -113,12 +113,12 @@ A request or answer that a provider's safety filter blocks ends with `400 conten
 | OpenAI-compatible, presets, Azure OpenAI | `finish_reason: "content_filter"`, or an error with the code `content_filter`; for OpenRouter also its `403` for flagged input and its `content_policy_violation` and `refusal` errors |
 | Gemini, Vertex AI (Google) | `promptFeedback.blockReason`, or a `finishReason` such as `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT` or `SPII` |
 | Anthropic, Vertex AI (Anthropic), Bedrock | `stop_reason: "refusal"`; on Bedrock also a guardrail [whose trace shows a block](#bedrock-guardrails) |
-| Bedrock Converse | `stopReason` `content_filtered`, or `guardrail_intervened` when the trace shows a block |
+| Bedrock Converse | `stopReason` `content_filtered`, or `guardrail_intervened` when the trace shows a block or there is no answer |
 | Ollama | Has no such signal |
 
 An answer cut off by the filter is an error even if part of it was produced, and a non-streamed call does not return the part.
 
-What a blocked answer costs depends on what the provider reports:
+A blocked answer is recorded for, and charged at the price of, the provider and model that blocked it. What it costs depends on what the provider reports:
 
 | | The provider reports usage | It reports none |
 |---|---|---|
@@ -133,6 +133,7 @@ The gateway sends no guardrail settings of its own, but AWS applies the guardrai
 |---|---|
 | Shows something with the action `BLOCKED` | `400 content_filtered` |
 | Present, nothing blocked | The answer, with the masked text, as any other |
+| Absent, and the response has no message at all | `400 content_filtered` |
 | Absent | The text Bedrock returned, which may be the guardrail's own message, with `finish_reason: "content_filter"` |
 
 It is the same for Bedrock and Bedrock Converse, streamed or not. In a stream the trace comes last, so text sent before it has already reached the client. The trace quotes the original text; the gateway does not log it or pass it on.
@@ -183,7 +184,7 @@ It is used in three ways:
 - **Only when no other provider can be called is the wait made:** the chain has no other provider, or the others have an open circuit breaker, a full bulkhead, no credentials, or asked for a wait themselves. The provider is then asked again after the wait it asked for, plus up to a tenth more (at most a second) so that requests turned away together do not all come back at once. The wait is part of the request's [time budget](#timeouts). If it is longer than `aether.routing.retry-after.max-wait` (`10s` unless set) or than what is left of the budget, the provider is not asked again. Nor is a wait made for a provider that would turn the request away after it: one with a full bulkhead, or one whose circuit breaker is open, which its own answer may have caused. A wait shorter than the breaker's open time (`5s`) is therefore not made once the circuit is open.
 - **Other requests prefer another provider** until the wait is over, or for `max-wait` if that is shorter. The provider goes to the end of their chain. It is still called, without waiting, when no other provider served the request, because what it said to one request may not hold for the next. The last wait a provider asked for counts, also when it is shorter than the one before. This is kept per provider and model, in each gateway replica, and does not touch the circuit breaker. A caller that brings [its own provider key](security.md#bring-your-own-provider-key) has its own limits: it neither causes nor observes such a pause.
 
-When no provider could serve the request, the client's `502 no_healthy_provider` carries a `Retry-After` header if at least one provider asked for a wait and none failed in a passing way without asking for one: the shortest wait any provider of the chain still asks for, in whole seconds, rounded up. The order they were tried in does not matter. After a plain `500`, a timeout or a lost connection there is no header, because that provider may work again at any moment. A provider that was not called (open circuit, full bulkhead, no credentials) does not count either way. The header is the wait the provider asked for, even when that is longer than `max-wait`. No other response carries a provider's wait: not a success, not a `504 provider_timeout`, and not an error that ended the chain because the request itself was at fault.
+When no provider could serve the request, the client's `502 no_healthy_provider` carries a `Retry-After` header if at least one provider asked for a wait and none failed in a passing way without asking for one: the shortest wait any provider of the chain still asks for, in whole seconds, rounded up. The order they were tried in does not matter. After a plain `500`, a timeout or a lost connection there is no header, because that provider may work again at any moment. A provider that was not called (open circuit, full bulkhead, no credentials) or that refused the gateway's key does not count either way. The header is the wait the provider asked for, even when that is longer than `max-wait`. No other response carries a provider's wait: not a success, not a `504 provider_timeout`, and not an error that ended the chain because the request itself was at fault.
 
 A wait that cannot be read, is negative, or is longer than 24 hours is ignored. A date is measured from the `Date` of the same response, so it does not matter if the provider's clock and the gateway's differ.
 
