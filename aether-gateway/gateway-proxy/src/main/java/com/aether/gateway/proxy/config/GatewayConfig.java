@@ -31,10 +31,12 @@ import com.aether.gateway.router.RouterBreakerStatus;
 import com.aether.gateway.router.RouterModelCatalog;
 import com.aether.gateway.router.resilience.BreakerHintGateway;
 import com.aether.gateway.router.resilience.ChainTokenCounter;
+import com.aether.gateway.router.resilience.CredentialWatch;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.resilience.RetryRules;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
+import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -256,14 +258,22 @@ public class GatewayConfig {
             RetryBackoff retryBackoff,
             UpstreamTimeouts upstreamTimeouts,
             @Value("${aether.routing.retry-after.max-wait:}") String maxRetryAfterWait,
-            ObjectProvider<BreakerHintGateway> breakerHintGateway) {
+            ObjectProvider<BreakerHintGateway> breakerHintGateway,
+            MetricsPort metricsPort) {
         return new ResilientRouter(
-                routingPolicyRepository,
+                watchingCredentials(routingPolicyRepository, metricsPort),
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
+    }
+
+    private static RoutingSource watchingCredentials(RoutingSource routing, MetricsPort metricsPort) {
+        return new CredentialWatch(routing, refusal -> {
+            org.slf4j.LoggerFactory.getLogger(CredentialWatch.class).error(refusal.message());
+            metricsPort.recordProviderAuthFailed(refusal.provider());
+        });
     }
 
     @Bean
@@ -286,9 +296,10 @@ public class GatewayConfig {
             RetryBackoff retryBackoff,
             UpstreamTimeouts upstreamTimeouts,
             @Value("${aether.routing.retry-after.max-wait:}") String maxRetryAfterWait,
-            ObjectProvider<BreakerHintGateway> breakerHintGateway) {
+            ObjectProvider<BreakerHintGateway> breakerHintGateway,
+            MetricsPort metricsPort) {
         return new ResilientEmbeddingRouter(
-                routingPolicyRepository,
+                watchingCredentials(routingPolicyRepository, metricsPort),
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),

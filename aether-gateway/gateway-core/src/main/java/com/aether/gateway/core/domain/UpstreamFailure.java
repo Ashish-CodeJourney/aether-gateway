@@ -115,6 +115,11 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
                 failure.retryAfter());
     }
 
+    /** A failure an adapter has already reported, unchanged. */
+    public static UpstreamFailure from(ProviderResponse.ProviderError error) {
+        return new UpstreamFailure(error.httpStatus(), error.errorCode(), error.message(), error.retryable(), error.retryAfter());
+    }
+
     /**
      * This failure when the credentials belonged to the caller. A refused
      * key of its own is the caller's to fix, so the request ends there

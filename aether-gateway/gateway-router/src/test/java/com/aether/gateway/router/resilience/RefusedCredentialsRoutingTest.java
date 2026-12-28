@@ -18,7 +18,6 @@ import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter;
-import com.aether.gateway.router.credentials.CredentialWatch;
 import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;

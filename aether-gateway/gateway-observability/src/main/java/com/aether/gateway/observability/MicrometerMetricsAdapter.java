@@ -158,6 +158,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
         setProviderFlag(addressUnverifiedGauges, "aether_gateway_provider_address_unverified", provider, unverified);
     }
 
+    @Override
+    public void recordProviderAuthFailed(String provider) {
+        Counter.builder("aether_gateway_provider_auth_failures_total")
+                .tag("provider", nullToUnknown(provider))
+                .register(registry)
+                .increment();
+    }
+
     private void setProviderFlag(Map<String, AtomicReference<Double>> gauges, String metric, String provider, boolean raised) {
         String name = nullToUnknown(provider);
         gauges.computeIfAbsent(name, k -> {

@@ -35,7 +35,7 @@ class BringYourOwnKeyProviderAdapterTest {
         @Override
         public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
             keysUsed.add(apiKey);
-            return null;
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.empty());
         }
 
         @Override

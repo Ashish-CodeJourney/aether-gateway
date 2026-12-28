@@ -19,6 +19,7 @@ import com.aether.gateway.observability.CostModelRepository;
 import com.aether.gateway.observability.CostModelYamlParser;
 import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
+import com.aether.gateway.router.resilience.CredentialWatch;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.resilience.RetryRules;
@@ -26,6 +27,7 @@ import com.aether.gateway.router.routing.AllowedProviderHosts;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingLoadOptions;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
+import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -134,9 +136,11 @@ public class AetherAutoConfiguration {
             BulkheadRegistry bulkheads, RetryBackoff backoff) {
         UpstreamTimeouts limits = properties.routing().timeouts().limits();
         RetryRules rules = new RetryRules(backoff, MAX_RETRIES_PER_PROVIDER, properties.routing().retryAfter().longestWait());
+        Log log = LogFactory.getLog(CredentialWatch.class);
+        RoutingSource watched = new CredentialWatch(routing, refusal -> log.error(refusal.message()));
         return new AetherRouter(
-                new ResilientRouter(routing, breakers, bulkheads, rules, limits, null),
-                new ResilientEmbeddingRouter(routing, breakers, bulkheads, rules, limits, null));
+                new ResilientRouter(watched, breakers, bulkheads, rules, limits, null),
+                new ResilientEmbeddingRouter(watched, breakers, bulkheads, rules, limits, null));
     }
 
     @Bean

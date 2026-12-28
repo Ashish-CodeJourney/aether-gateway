@@ -33,6 +33,13 @@ public interface MetricsPort {
     default void recordProviderAddressUnverified(String provider, boolean unverified) {
     }
 
+    /**
+     * A provider refused the gateway's own credentials, for the
+     * {@code aether_gateway_provider_auth_failures_total} counter.
+     */
+    default void recordProviderAuthFailed(String provider) {
+    }
+
     void streamStarted();
 
     void streamEnded();

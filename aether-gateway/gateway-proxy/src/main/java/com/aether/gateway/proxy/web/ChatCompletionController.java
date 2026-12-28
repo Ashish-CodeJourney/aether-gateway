@@ -1754,7 +1754,6 @@ public class ChatCompletionController {
                 yield builder.body((Object) PiiResponseRestorer.restore(mapper.toDto(completion.response()), vault));
             }
             case ProviderResponse.ProviderError error -> {
-                var status = HttpStatus.valueOf(error.httpStatus());
                 var body = new ErrorEnvelopeDto(
                         "https://aether.dev/problems/" + error.errorCode(),
                         error.errorCode(),
@@ -1763,7 +1762,7 @@ public class ChatCompletionController {
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
                         Usage.of(0, 0), totalMs, totalMs, ReportedAttempts.of(error), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
-                var builder = ResponseEntity.status(status)
+                var builder = ResponseEntity.status(error.httpStatus())
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(error)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(error.failoverChain()));
