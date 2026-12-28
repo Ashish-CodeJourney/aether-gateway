@@ -14,6 +14,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -21,6 +22,9 @@ public final class AnthropicRequestTranslation {
 
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
     private static final Map<String, String> TOOL_CHOICE_MODES = Map.of("auto", "auto", "any", "required", "none", "none");
+
+    private static final Set<String> TRANSLATED = Set.of("model", "system", "messages", "stream", "temperature", "tools", "tool_choice",
+            "thinking", "max_tokens", "stop_sequences", "top_p", "top_k");
 
     private AnthropicRequestTranslation() {
     }
@@ -46,7 +50,15 @@ public final class AnthropicRequestTranslation {
                 request.hasNonNull("stop_sequences") ? request.get("stop_sequences") : null,
                 request.path("top_p").isNumber() ? request.path("top_p").asDouble() : null,
                 request.path("top_k").isInt() ? request.path("top_k").asInt() : null,
-                null);
+                null)
+                .withParallelToolCalls(parallelToolCalls(request.path("tool_choice").path("disable_parallel_tool_use")))
+                .withOtherFields(request.propertyStream()
+                        .filter(field -> !TRANSLATED.contains(field.getKey()))
+                        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+    }
+
+    private static Boolean parallelToolCalls(JsonNode disabled) {
+        return disabled.isBoolean() ? !disabled.asBoolean() : null;
     }
 
     private static Stream<ChatMessageDto> systemMessage(JsonNode system) {

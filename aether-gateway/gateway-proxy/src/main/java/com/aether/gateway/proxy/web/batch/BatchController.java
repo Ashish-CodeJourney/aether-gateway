@@ -6,6 +6,8 @@ import com.aether.gateway.core.domain.CostCalculator;
 import com.aether.gateway.core.domain.InvalidAttributionException;
 import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.CustomerBudgetGate;
 import com.aether.gateway.core.domain.batch.BatchFile;
 import com.aether.gateway.core.domain.batch.BatchFilePurpose;
@@ -20,6 +22,7 @@ import com.aether.gateway.core.port.CostModelPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.proxy.web.ErrorEnvelopeDto;
+import com.aether.gateway.proxy.web.RequestFields;
 import com.aether.gateway.router.routing.RoutingSource;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
@@ -51,6 +54,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 
@@ -85,7 +90,11 @@ public class BatchController {
         }
     }
 
-    private record Upload(String alias, ChainMember member, BatchCapability batches, byte[] jsonl, long estimatedTokens) {
+    /** A stored input file, and the parameters its lines set that the provider will not be sent. */
+    private record Uploaded(BatchFile file, Set<String> ignored) {
+    }
+
+    private record Upload(String alias, ChainMember member, BatchCapability batches, byte[] jsonl, long estimatedTokens, Set<String> ignored) {
     }
 
     private static final JsonMapper DTO_JSON = JsonMapper.builder()
@@ -132,7 +141,7 @@ public class BatchController {
     public Mono<ResponseEntity<Object>> uploadFile(ServerWebExchange exchange) {
         return authenticated(exchange.getRequest(), key -> exchange.getMultipartData()
                 .flatMap(BatchController::fileContent)
-                .flatMap(bytes -> blocking(() -> upload(key, bytes))));
+                .flatMap(bytes -> blocking(() -> upload(key, bytes, strict(exchange)))));
     }
 
     @PostMapping("/v1/batches")
@@ -164,13 +173,27 @@ public class BatchController {
         return authenticated(exchange.getRequest(), key -> blocking(() -> download(key, id)));
     }
 
-    private ResponseEntity<Object> upload(ApiKeyContext key, byte[] content) {
-        BatchFile file = uploadInput(key, content);
-        return ResponseEntity.ok(fileObject(file, content.length));
+    private static boolean strict(ServerWebExchange exchange) {
+        try {
+            return RequestFields.strict(exchange.getRequest().getHeaders().getFirst(RequestFields.STRICT_HEADER));
+        } catch (IllegalArgumentException e) {
+            throw badRequest(e.getMessage());
+        }
     }
 
-    private BatchFile uploadInput(ApiKeyContext key, byte[] content) {
-        Upload upload = prepare(content, key.keyId());
+    private ResponseEntity<Object> upload(ApiKeyContext key, byte[] content, boolean strict) {
+        Uploaded uploaded = uploadInput(key, content, strict);
+        return okReporting(uploaded.ignored(), fileObject(uploaded.file(), content.length));
+    }
+
+    private static ResponseEntity<Object> okReporting(Set<String> ignored, Object body) {
+        var response = ResponseEntity.ok();
+        String header = RequestFields.header(List.of(), ignored);
+        return header == null ? response.body(body) : response.header(RequestFields.IGNORED_HEADER, header).body(body);
+    }
+
+    private Uploaded uploadInput(ApiKeyContext key, byte[] content, boolean strict) {
+        Upload upload = prepare(content, key.keyId(), strict);
         boolean providerStores = upload.batches().storesInput();
         String providerFileId = providerStores ? upload.batches().uploadInput(upload.jsonl()) : "";
         var file = new BatchFile(newId("file-"), key.keyId(), upload.member().provider(), providerFileId, BatchFilePurpose.INPUT,
@@ -179,7 +202,7 @@ public class BatchController {
         if (!providerStores) {
             store.saveInputContent(file.id(), upload.jsonl());
         }
-        return file;
+        return new Uploaded(file, upload.ignored());
     }
 
     /**
@@ -280,7 +303,7 @@ public class BatchController {
                                                            ServerWebExchange exchange) {
         Map<String, Object> request = body == null ? Map.of() : body;
         return authenticated(exchange.getRequest(),
-                key -> blocking(() -> createMessageBatch(key, request, attributionOf(exchange.getRequest()))));
+                key -> blocking(() -> createMessageBatch(key, request, attributionOf(exchange.getRequest()), strict(exchange))));
     }
 
     @GetMapping("/v1/messages/batches")
@@ -326,12 +349,14 @@ public class BatchController {
      * completion line, so the batch is routed, reserved, settled and
      * billed exactly like one uploaded through {@code /v1/files}.
      */
-    private ResponseEntity<Object> createMessageBatch(ApiKeyContext key, Map<String, Object> request, RequestAttribution attribution) {
+    private ResponseEntity<Object> createMessageBatch(
+            ApiKeyContext key, Map<String, Object> request, RequestAttribution attribution, boolean strict) {
         JsonNode requests = JSON.valueToTree(request).path("requests");
         if (!requests.isArray() || requests.isEmpty()) {
             throw badRequest("A message batch needs a non-empty 'requests' array");
         }
         StringBuilder jsonl = new StringBuilder();
+        Set<String> ignored = new TreeSet<>();
         for (JsonNode entry : requests) {
             JsonNode params = entry.path("params");
             if (!params.isObject()) {
@@ -341,11 +366,16 @@ public class BatchController {
             line.put("custom_id", entry.path("custom_id").asString(""));
             line.put("method", "POST");
             line.put("url", DEFAULT_ENDPOINT);
-            line.set("body", DTO_WRITER.valueToTree(anthropicParams(params)));
+            var translated = anthropicParams(params);
+            ignored.addAll(RequestFields.ignored(translated));
+            line.set("body", DTO_WRITER.valueToTree(translated.withOtherFields(Map.of())));
             jsonl.append(JSON.writeValueAsString(line)).append('\n');
         }
-        BatchFile input = uploadInput(key, jsonl.toString().getBytes(StandardCharsets.UTF_8));
-        return ResponseEntity.ok(messageBatchObject(createJob(key, input.id(), DEFAULT_ENDPOINT, DEFAULT_COMPLETION_WINDOW, attribution)));
+        refuseWhenStrict(strict, ignored);
+        Uploaded input = uploadInput(key, jsonl.toString().getBytes(StandardCharsets.UTF_8), strict);
+        ignored.addAll(input.ignored());
+        return okReporting(ignored, messageBatchObject(
+                createJob(key, input.file().id(), DEFAULT_ENDPOINT, DEFAULT_COMPLETION_WINDOW, attribution)));
     }
 
     private static com.aether.gateway.proxy.web.ChatCompletionRequestDto anthropicParams(JsonNode params) {
@@ -467,10 +497,14 @@ public class BatchController {
 
     private com.aether.gateway.core.domain.ChatCompletionRequest toDomain(JsonNode line) {
         try {
-            return dtoMapper.toDomain(DTO_JSON.treeToValue(line.get("body"), com.aether.gateway.proxy.web.ChatCompletionRequestDto.class));
+            return dtoMapper.toDomain(body(line));
         } catch (RuntimeException e) {
             throw badRequest("A batch line's body is not a valid chat completion request: " + e.getMessage());
         }
+    }
+
+    private static ChatCompletionRequestDto body(JsonNode line) {
+        return DTO_JSON.treeToValue(line.get("body"), ChatCompletionRequestDto.class);
     }
 
     private interface ProviderCall {
@@ -609,7 +643,39 @@ public class BatchController {
         this.spendAnomalyMonitor = spendAnomalyMonitor;
     }
 
-    private Upload prepare(byte[] content, String keyId) {
+    private static void refuseWhenStrict(boolean strict, Set<String> ignored) {
+        if (strict && !ignored.isEmpty()) {
+            throw new Refusal(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED, RequestFields.strictRefusal(ignored));
+        }
+    }
+
+    /**
+     * What the lines of a batch lose on their way into a provider's own
+     * format. A provider that reads the file itself gets every field as
+     * it was sent, and answers for it line by line, so there is nothing
+     * to report for one.
+     */
+    private Set<String> ignoredBy(ChainMember member, BatchCapability batches, List<JsonNode> lines) {
+        if (batches.storesInput()) {
+            return Set.of();
+        }
+        Set<String> ignored = new TreeSet<>();
+        for (JsonNode line : lines) {
+            ChatCompletionRequestDto body = body(line);
+            List<String> refused = RequestFields.refused(body);
+            if (!refused.isEmpty()) {
+                throw new Refusal(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED,
+                        RequestFields.refusal(refused, member.model(), List.of(member.provider())));
+            }
+            ignored.addAll(RequestFields.ignored(body));
+            routing.adapterFor(member.provider())
+                    .map(adapter -> RequestParameter.wireNames(adapter.ignoredParameters(toDomain(line))))
+                    .ifPresent(ignored::addAll);
+        }
+        return ignored;
+    }
+
+    private Upload prepare(byte[] content, String keyId, boolean strict) {
         List<JsonNode> lines = new String(content, StandardCharsets.UTF_8).lines()
                 .filter(line -> !line.isBlank())
                 .map(BatchController::parseLine)
@@ -635,7 +701,10 @@ public class BatchController {
                 .reduce(new StringBuilder(), (text, line) -> text.append(line).append('\n'), StringBuilder::append)
                 .toString();
         long estimate = lines.stream().mapToLong(line -> tokenEstimator.estimatePessimisticTotal(toDomain(line))).sum();
-        return new Upload(alias, member, capability(member.provider(), keyId), rewritten.getBytes(StandardCharsets.UTF_8), estimate);
+        BatchCapability batches = capability(member.provider(), keyId);
+        Set<String> ignored = ignoredBy(member, batches, lines);
+        refuseWhenStrict(strict, ignored);
+        return new Upload(alias, member, batches, rewritten.getBytes(StandardCharsets.UTF_8), estimate, ignored);
     }
 
     private boolean breakerOpen(ChainMember member) {

@@ -6,6 +6,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ResponseFormat;
@@ -18,9 +19,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * The only place HTTP-facing DTOs and gateway-core domain types cross,
@@ -29,6 +35,8 @@ import java.util.List;
  */
 @Component
 public class ChatCompletionDtoMapper {
+
+    private static final String CACHED_IGNORED_PARAMETERS = "aether_ignored_parameters";
 
     // Only needed for SSE data payloads, which the controller must hand
     // Spring a pre-serialised String for; every other response uses
@@ -67,7 +75,21 @@ public class ChatCompletionDtoMapper {
 
     private static GenerationOptions options(ChatCompletionRequestDto dto) {
         Integer maxTokens = dto.maxCompletionTokens() != null ? dto.maxCompletionTokens() : dto.maxTokens();
-        return new GenerationOptions(maxTokens, stopSequences(dto.stop()), dto.topP(), dto.topK(), dto.seed());
+        return new GenerationOptions(maxTokens, stopSequences(dto.stop()), dto.topP(), dto.topK(), dto.seed())
+                .withFrequencyPenalty(dto.frequencyPenalty())
+                .withPresencePenalty(dto.presencePenalty())
+                .withLogitBias(logitBias(dto.logitBias()))
+                .withParallelToolCalls(dto.parallelToolCalls());
+    }
+
+    private static Map<String, Integer> logitBias(JsonNode bias) {
+        if (bias == null || bias.isNull()) {
+            return Map.of();
+        }
+        if (!bias.isObject() || !bias.valueStream().allMatch(JsonNode::isInt)) {
+            throw new IllegalArgumentException("logit_bias must be an object of token ids and integers between -100 and 100");
+        }
+        return bias.propertyStream().collect(Collectors.toMap(Map.Entry::getKey, token -> token.getValue().asInt()));
     }
 
     private static List<String> stopSequences(JsonNode stop) {
@@ -187,6 +209,25 @@ public class ChatCompletionDtoMapper {
     /** Issue #108: reads back a stream chunk this mapper wrote, to add the receipt to the final {@code aether} chunk. */
     public StreamChunkResponseDto streamChunkFromJson(String json) {
         return sseJsonMapper.readValue(json, StreamChunkResponseDto.class);
+    }
+
+    /** The body kept in the cache: the response, and what its provider ignored, so that a later hit can still say so. */
+    public String toCachedJson(ChatCompletionResponseDto response, Collection<RequestParameter> ignored) {
+        if (ignored.isEmpty()) {
+            return toJson(response);
+        }
+        ObjectNode body = sseJsonMapper.valueToTree(response);
+        RequestParameter.wireNames(Set.copyOf(ignored)).forEach(body.putArray(CACHED_IGNORED_PARAMETERS)::add);
+        return body.toString();
+    }
+
+    public Set<RequestParameter> ignoredParametersFromJson(String cachedJson) {
+        if (!cachedJson.contains(CACHED_IGNORED_PARAMETERS)) {
+            return Set.of();
+        }
+        return sseJsonMapper.readTree(cachedJson).path(CACHED_IGNORED_PARAMETERS).valueStream()
+                .flatMap(name -> RequestParameter.named(name.asString("")).stream())
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /** F4.1/F4.2: reconstructs a stored cache hit's body back into the response DTO, for a hit to look identical to a fresh response. */

@@ -10,12 +10,17 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public final class ResponsesRequestTranslation {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private static final Set<String> TRANSLATED = Set.of("model", "instructions", "input", "stream", "temperature", "tools", "tool_choice",
+            "reasoning", "max_output_tokens", "top_p", "text", "parallel_tool_calls", "store", "previous_response_id");
 
     private ResponsesRequestTranslation() {
     }
@@ -42,7 +47,25 @@ public final class ResponsesRequestTranslation {
                 number(request.path("top_p")),
                 null,
                 null,
-                responseFormat(request.path("text").path("format")));
+                responseFormat(request.path("text").path("format")))
+                .withParallelToolCalls(request.path("parallel_tool_calls").isBoolean() ? request.path("parallel_tool_calls").asBoolean() : null)
+                .withOtherFields(otherFields(request));
+    }
+
+    /** Fields the translation has no use for, those inside {@code reasoning} and {@code text} under their full path. */
+    private static Map<String, JsonNode> otherFields(JsonNode request) {
+        return Stream.of(
+                        request.propertyStream().filter(field -> !TRANSLATED.contains(field.getKey())),
+                        nested(request, "reasoning", "effort"),
+                        nested(request, "text", "format"))
+                .flatMap(fields -> fields)
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    private static Stream<Map.Entry<String, JsonNode>> nested(JsonNode request, String parent, String translated) {
+        return request.path(parent).propertyStream()
+                .filter(field -> !translated.equals(field.getKey()))
+                .map(field -> Map.entry(parent + "." + field.getKey(), field.getValue()));
     }
 
     private static JsonNode responseFormat(JsonNode format) {
