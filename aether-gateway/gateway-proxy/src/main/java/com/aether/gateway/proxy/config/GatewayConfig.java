@@ -20,6 +20,7 @@ import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.providers.BuiltInProviderAdapters;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.router.routing.GlobalTimeouts;
+import com.aether.gateway.router.routing.LongestRetryAfterWait;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.ProviderConfig;
 import com.aether.gateway.observability.CostModelRepository;
@@ -32,6 +33,7 @@ import com.aether.gateway.router.resilience.BreakerHintGateway;
 import com.aether.gateway.router.resilience.ChainTokenCounter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.resilience.RetryRules;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
@@ -253,13 +255,13 @@ public class GatewayConfig {
             BulkheadRegistry bulkheadRegistry,
             RetryBackoff retryBackoff,
             UpstreamTimeouts upstreamTimeouts,
+            @Value("${aether.routing.retry-after.max-wait:}") String maxRetryAfterWait,
             ObjectProvider<BreakerHintGateway> breakerHintGateway) {
         return new ResilientRouter(
                 routingPolicyRepository,
                 circuitBreakerRegistry,
                 bulkheadRegistry,
-                retryBackoff,
-                1,
+                new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
     }
@@ -283,13 +285,13 @@ public class GatewayConfig {
             BulkheadRegistry bulkheadRegistry,
             RetryBackoff retryBackoff,
             UpstreamTimeouts upstreamTimeouts,
+            @Value("${aether.routing.retry-after.max-wait:}") String maxRetryAfterWait,
             ObjectProvider<BreakerHintGateway> breakerHintGateway) {
         return new ResilientEmbeddingRouter(
                 routingPolicyRepository,
                 circuitBreakerRegistry,
                 bulkheadRegistry,
-                retryBackoff,
-                1,
+                new RetryRules(retryBackoff, 1, LongestRetryAfterWait.of(maxRetryAfterWait)),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
     }

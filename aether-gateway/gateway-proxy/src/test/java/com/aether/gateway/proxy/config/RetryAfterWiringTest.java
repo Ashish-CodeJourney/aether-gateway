@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "aether.cost-model.config-path=../cost-model.yaml",
                 "aether.security.allow-anonymous=true",
                 "aether.routing.retry-after.max-wait=200ms",
+                "aether.security.anonymous-ip-rps-limit=1000",
         })
 @ActiveProfiles("lite")
 class RetryAfterWiringTest {

@@ -18,15 +18,22 @@ public record AetherProperties(
      * (a key variable that is unset or blank, a stored credential that
      * does not resolve); by default it starts, warns once per provider
      * and passes such a provider over at request time. {@code timeouts}
-     * are the limits on calls to providers.
+     * are the limits on calls to providers, and {@code retryAfter} says
+     * how long a wait a provider asks for is honoured.
      */
     public record Routing(@DefaultValue("classpath:routing.yaml") String location,
                           @DefaultValue("false") boolean failOnMissingCredentials,
-                          @DefaultValue Timeouts timeouts) {
+                          @DefaultValue Timeouts timeouts,
+                          @DefaultValue RetryAfter retryAfter) {
 
         @org.springframework.boot.context.properties.bind.ConstructorBinding
         public Routing {
             timeouts = timeouts == null ? Timeouts.DEFAULTS : timeouts;
+            retryAfter = retryAfter == null ? RetryAfter.DEFAULTS : retryAfter;
+        }
+
+        public Routing(String location, boolean failOnMissingCredentials, Timeouts timeouts) {
+            this(location, failOnMissingCredentials, timeouts, RetryAfter.DEFAULTS);
         }
 
         public Routing(String location, boolean failOnMissingCredentials) {
@@ -62,6 +69,22 @@ public record AetherProperties(
          */
         public com.aether.gateway.core.domain.timeout.UpstreamTimeouts limits() {
             return com.aether.gateway.router.routing.GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request, batchTransfer);
+        }
+    }
+
+    /**
+     * {@code maxWait} is the longest wait a provider may ask for
+     * ({@code Retry-After}) and have it honoured: 10s unless set, zero
+     * to turn waiting off, at most an hour. It is written as the
+     * {@link Timeouts} are.
+     */
+    public record RetryAfter(String maxWait) {
+
+        static final RetryAfter DEFAULTS = new RetryAfter(null);
+
+        /** The wait in force; throws naming the property when it is not a duration with a unit or is out of range. */
+        public java.time.Duration longestWait() {
+            return com.aether.gateway.router.routing.LongestRetryAfterWait.of(maxWait);
         }
     }
 

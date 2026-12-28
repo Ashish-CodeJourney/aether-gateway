@@ -1,6 +1,7 @@
 package com.aether.gateway.router.resilience;
 
 import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.router.routing.LongestRetryAfterWait;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -19,7 +20,7 @@ import java.util.Objects;
 public record RetryRules(RetryBackoff backoff, int maxRetriesPerProvider, Duration maxRetryAfterWait) {
 
     /** The longest wait honoured when nothing else is configured. */
-    public static final Duration DEFAULT_MAX_RETRY_AFTER_WAIT = Duration.ofSeconds(10);
+    public static final Duration DEFAULT_MAX_RETRY_AFTER_WAIT = LongestRetryAfterWait.DEFAULT;
 
     public RetryRules {
         Objects.requireNonNull(backoff, "backoff");

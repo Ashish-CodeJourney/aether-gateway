@@ -219,6 +219,7 @@ public class EmbeddingsController {
                         error.failoverChain(), "FAILED", error.errorCode()), startNanos);
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(ATTEMPTS_HEADER, String.valueOf(error.upstreamAttempts()));
+                RetryAfterHeader.add(builder, error.retryAfter());
                 quotaHeader(builder, admission);
                 yield builder.body((Object) EmbeddingsErrorDto.of(error.httpStatus(), error.errorCode(), error.message(), null));
             }

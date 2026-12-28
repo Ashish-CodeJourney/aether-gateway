@@ -133,6 +133,13 @@ aether:
       stream-idle: ${AETHER_ROUTING_TIMEOUTS_STREAM_IDLE:2m}
       request: ${AETHER_ROUTING_TIMEOUTS_REQUEST:10m}
       batch-transfer: ${AETHER_ROUTING_TIMEOUTS_BATCH_TRANSFER:30m}
+    # The longest wait a provider may ask for (Retry-After) and have it
+    # honoured: a retry on the same provider waits that long, and other
+    # requests leave the provider alone meanwhile. A provider that asks for
+    # more is not retried, and the request moves on at once. From 0s, which
+    # turns waiting off, to 1h, written as the timeouts are.
+    retry-after:
+      max-wait: ${AETHER_ROUTING_RETRY_AFTER_MAX_WAIT:10s}
   quota:
     assumed-max-output-tokens: ${AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS:500}
   cache:
