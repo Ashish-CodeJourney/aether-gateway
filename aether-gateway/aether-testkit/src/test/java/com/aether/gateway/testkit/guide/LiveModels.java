@@ -1,15 +1,15 @@
-package com.aether.gateway.testkit.junit;
+package com.aether.gateway.testkit.guide;
 
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.anthropic.AnthropicAdapter;
 import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
+import com.aether.gateway.testkit.junit.LiveProviders;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.util.List;
 import java.util.Objects;
 
-/** The LiveProviders example of docs/guides/testkit.md, kept compiling here. A replay run never instantiates it. */
 public class LiveModels implements LiveProviders {
 
     private final String openAiKey = Objects.requireNonNull(System.getenv("OPENAI_API_KEY"), "OPENAI_API_KEY is not set");

@@ -1,12 +1,17 @@
-package com.aether.gateway.testkit;
+package com.aether.gateway.testkit.guide;
 
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
-import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.CircuitSettings;
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.Reply;
+import com.aether.gateway.testkit.Streaming;
+import com.aether.gateway.testkit.UnmatchedRequestError;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.List;
 
 import static com.aether.gateway.testkit.RequestMatchers.anyRequest;
 import static com.aether.gateway.testkit.RequestMatchers.request;
@@ -31,8 +36,10 @@ class GuideExamplesTest {
         AetherTestGateway gateway = AetherTestGateway.builder().provider(llm).maxRetriesPerProvider(1).build();
 
         assertThat(gateway.chat("gpt-4o", "I want a refund").text()).isEqualTo("Refund approved");
-        assertThat(gateway.chat(new ChatCompletionRequest("gpt-4o-mini", List.of(new ChatMessage("user", "Where is order 42?")), false, null,
-                List.of(Requests.toolDefinition("lookup_order")))).toolCalls())
+        assertThat(gateway.chat(ChatCompletionRequest.builder("gpt-4o-mini")
+                .user("Where is order 42?")
+                .tool("lookup_order", "Look up an order", "{\"type\":\"object\"}")
+                .build()).toolCalls())
                 .singleElement()
                 .satisfies(call -> assertThat(call.functionName()).isEqualTo("lookup_order"));
         assertThat(gateway.chat("gpt-4o", "Hello").text()).isEqualTo("Second time lucky");
@@ -44,7 +51,7 @@ class GuideExamplesTest {
         MockLlm llm = MockLlm.named("primary");
         llm.when(request().lastUserMessageContains("refund")).thenReply("Refund approved");
 
-        assertThatThrownBy(() -> llm.invoke(Requests.user("gpt-4o", "What is the weather?")))
+        assertThatThrownBy(() -> llm.invoke(ChatCompletionRequest.builder("gpt-4o").user("What is the weather?").build()))
                 .isInstanceOf(UnmatchedRequestError.class)
                 .hasMessage("""
                         MockLlm "primary" received a chat request that no scripted rule matches.
@@ -62,9 +69,10 @@ class GuideExamplesTest {
 
     @Test
     void streams() {
-        MockLlm slow = MockLlm.named("slow").alwaysReplies(Reply.text("one two three four").streamedAs(
-                Streaming.byWord().delayBetweenChunks(Duration.ofSeconds(2))));
-        MockLlm dropping = MockLlm.named("dropping").alwaysReplies("one two three four").streamsAs(Streaming.chunks(3).dropAfter(2));
+        MockLlm slow = MockLlm.named("slow").alwaysReplies(Reply.text("one two three four")
+                .streamedAs(Streaming.byWord().delayBetweenChunks(Duration.ofSeconds(2))));
+        MockLlm dropping = MockLlm.named("dropping").alwaysReplies("one two three four")
+                .streamsAs(Streaming.chunks(3).dropAfter(2));
         MockLlm garbling = MockLlm.named("garbling").alwaysReplies("one two three four")
                 .streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 
