@@ -3,6 +3,9 @@ package com.aether.gateway.core.domain;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -10,11 +13,55 @@ class UpstreamFailureTest {
 
     @ParameterizedTest
     @CsvSource({"408,true", "429,true", "500,true", "502,true", "503,true", "504,true", "529,true",
-            "400,false", "401,false", "404,false", "422,false"})
+            "400,false", "404,false", "422,false", "499,false"})
     void anHttpStatusFromTheProviderKeepsItsStatusAndIsRetryableByTheSharedRule(int status, boolean retryable) {
         UpstreamFailure failure = UpstreamFailure.httpStatus(status, "upstream said " + status);
 
         assertThat(failure).isEqualTo(new UpstreamFailure(status, "provider_error", "upstream said " + status, retryable));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403})
+    void refusedCredentialsMoveOnToAnotherProviderUnderACodeOfTheirOwnAndWithoutTheProvidersWords(int status) {
+        UpstreamFailure failure = UpstreamFailure.httpStatus(status, "Incorrect API key provided: sk-abc123");
+
+        assertThat(failure.httpStatus()).isEqualTo(status);
+        assertThat(failure.errorCode()).isEqualTo("provider_auth_failed");
+        assertThat(failure.message()).contains(String.valueOf(status)).doesNotContain("sk-abc123");
+        assertThat(FailureClassifier.failsOver(failure.asProviderError())).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(failure.asProviderError())).isFalse();
+        assertThat(FailureClassifier.failsOver(failure.asStreamException())).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(failure.asStreamException())).isFalse();
+    }
+
+    @Test
+    void refusedCredentialsThatBelongToTheCallerEndTheRequest() {
+        UpstreamFailure failure = UpstreamFailure.httpStatus(401, "no").ofTheCallersKey();
+
+        assertThat(failure.errorCode()).isEqualTo("provider_auth_failed");
+        assertThat(FailureClassifier.failsOver(failure.asProviderError())).isFalse();
+    }
+
+    @Test
+    void onlyARefusedKeyIsBlamedOnTheCallersKey() {
+        UpstreamFailure busy = UpstreamFailure.httpStatus(429, "busy");
+
+        assertThat(busy.ofTheCallersKey()).isEqualTo(busy);
+    }
+
+    @Test
+    void contentTheProviderFilteredEndsTheRequestAndNamesTheCategory() {
+        UpstreamFailure failure = UpstreamFailure.contentFiltered(Optional.of("violence"));
+
+        assertThat(failure.httpStatus()).isEqualTo(400);
+        assertThat(failure.errorCode()).isEqualTo("content_filtered");
+        assertThat(failure.message()).contains("violence");
+        assertThat(FailureClassifier.failsOver(failure.asProviderError())).isFalse();
+    }
+
+    @Test
+    void contentFilteredWithoutACategorySaysSoPlainly() {
+        assertThat(UpstreamFailure.contentFiltered(Optional.empty()).message()).isEqualTo("The provider's content filter blocked this request or its answer");
     }
 
     @Test

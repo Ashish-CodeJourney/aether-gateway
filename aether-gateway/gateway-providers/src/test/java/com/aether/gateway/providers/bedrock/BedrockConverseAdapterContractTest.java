@@ -284,15 +284,10 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
         server.enqueue(jsonResponse(200, """
                 {"output":{"message":{"role":"assistant","content":[{"text":"cut"}]}},"stopReason":"max_tokens","usage":{"inputTokens":1,"outputTokens":1}}
                 """));
-        server.enqueue(jsonResponse(200, """
-                {"output":{"message":{"role":"assistant","content":[{"text":"blocked"}]}},"stopReason":"content_filtered","usage":{"inputTokens":1,"outputTokens":1}}
-                """));
 
         var length = (ProviderResponse.Completion) adapter.invoke(request(false));
-        var filtered = (ProviderResponse.Completion) adapter.invoke(request(false));
 
         assertThat(length.response().choices().getFirst().finishReason()).isEqualTo("length");
-        assertThat(filtered.response().choices().getFirst().finishReason()).isEqualTo("content_filter");
     }
 
     @Test

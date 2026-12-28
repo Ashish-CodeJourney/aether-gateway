@@ -19,7 +19,7 @@ class BedrockStreamExceptionsTest {
                 "throttlingException", Map.entry(429, true),
                 "validationException", Map.entry(400, false),
                 "modelTimeoutException", Map.entry(408, true),
-                "modelStreamErrorException", Map.entry(424, false),
+                "modelStreamErrorException", Map.entry(424, true),
                 "serviceUnavailableException", Map.entry(503, true),
                 "internalServerException", Map.entry(500, true));
 

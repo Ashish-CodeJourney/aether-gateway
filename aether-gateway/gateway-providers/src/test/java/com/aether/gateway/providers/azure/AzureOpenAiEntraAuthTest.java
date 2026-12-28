@@ -240,4 +240,34 @@ class AzureOpenAiEntraAuthTest {
         assertThat(error.retryable()).isTrue();
         assertThat(error.message()).contains("AZURE_CLIENT_SECRET");
     }
+
+    @Test
+    void aTokenEndpointThatRefusesTheClientIsRefusedCredentialsAndItsWordsStayInside() throws IOException {
+        var error = answeredByTheTokenEndpointWith(new MockResponse().setResponseCode(401).setBody("{\"error_description\":\"client secret-1 is wrong\"}"));
+
+        assertThat(error.errorCode()).isEqualTo("provider_auth_failed");
+        assertThat(error.httpStatus()).isEqualTo(401);
+        assertThat(error.retryable()).isTrue();
+        assertThat(error.message()).doesNotContain("secret-1");
+    }
+
+    @Test
+    void aTokenEndpointThatIsDownIsAnUnavailableCredentialSourceAndNotRefusedCredentials() throws IOException {
+        var error = answeredByTheTokenEndpointWith(new MockResponse().setResponseCode(503));
+
+        assertThat(error.errorCode()).isEqualTo("provider_auth_unavailable");
+        assertThat(error.httpStatus()).isEqualTo(502);
+        assertThat(error.retryable()).isTrue();
+    }
+
+    private static ProviderResponse.ProviderError answeredByTheTokenEndpointWith(MockResponse response) throws IOException {
+        try (var server = new MockWebServer()) {
+            server.enqueue(response);
+            Supplier<String> tokens = EntraTokens.clientCredentials(
+                    server.url("/t/oauth2/v2.0/token").toString(), "c", "secret-1", new MutableClock(), RestClient.builder());
+            var adapter = new AzureOpenAiAdapter(new AzureOpenAiSettings("azure-entra", server.url("/").toString(), null, Map.of()),
+                    AzureCredential.entra(tokens), RestClient.builder(), WebClient.builder());
+            return (ProviderResponse.ProviderError) adapter.invoke(chat(false));
+        }
+    }
 }
