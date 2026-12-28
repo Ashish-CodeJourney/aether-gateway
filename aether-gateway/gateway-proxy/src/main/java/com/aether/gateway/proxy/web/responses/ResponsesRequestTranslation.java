@@ -59,11 +59,15 @@ public final class ResponsesRequestTranslation {
                         nested(request, "reasoning", "effort"),
                         nested(request, "text", "format"))
                 .flatMap(fields -> fields)
-                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (first, second) -> first.isNull() || first.isEmpty() ? second : first));
     }
 
     private static Stream<Map.Entry<String, JsonNode>> nested(JsonNode request, String parent, String translated) {
-        return request.path(parent).propertyStream()
+        JsonNode value = request.path(parent);
+        if (!value.isMissingNode() && !value.isObject()) {
+            return Stream.of(Map.entry(parent, value));
+        }
+        return value.propertyStream()
                 .filter(field -> !translated.equals(field.getKey()))
                 .map(field -> Map.entry(parent + "." + field.getKey(), field.getValue()));
     }

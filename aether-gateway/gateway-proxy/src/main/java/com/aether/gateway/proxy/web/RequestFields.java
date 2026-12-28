@@ -25,21 +25,21 @@ public final class RequestFields {
 
     public static final String IGNORED_HEADER = "X-Aether-Ignored-Parameters";
     public static final String STRICT_HEADER = "X-Aether-Strict-Parameters";
+    public static final String WRONG_TYPE = "A field of the request has a value of the wrong type, such as an object in place of a string.";
     public static final String UNSUPPORTED = "unsupported_parameter";
 
     private static final Set<String> REFUSED = Set.of("n", "logprobs", "top_logprobs", "functions", "function_call", "audio", "modalities");
     private static final Set<String> HONOURED_BY_THE_GATEWAY = Set.of("stream_options");
     /** The value of each field that asks for nothing beyond what a request without it gets. */
     private static final Map<String, Set<String>> DEFAULTS = Map.of(
-            "n", Set.of("1"),
             "logprobs", Set.of("false"),
-            "top_logprobs", Set.of("0"),
             "function_call", Set.of("\"none\"", "\"auto\""),
             "modalities", Set.of("[\"text\"]"),
             "store", Set.of("false"),
             "background", Set.of("false"),
             "service_tier", Set.of("\"auto\""),
             "truncation", Set.of("\"disabled\""));
+    private static final Map<String, Double> NUMERIC_DEFAULTS = Map.of("n", 1.0, "top_logprobs", 0.0);
     private static final Pattern PRINTABLE_NAME = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
     private static final int MOST_NAMES = 20;
 
@@ -97,6 +97,10 @@ public final class RequestFields {
         return "Strict parameters: the gateway does not send " + quoted(fields) + " to any provider";
     }
 
+    public static String strictRefusal(Collection<String> parameters, String provider) {
+        return "Strict parameters: provider " + provider + " does not support " + quoted(parameters) + " as asked";
+    }
+
     private static String among(Collection<String> providers) {
         return providers.isEmpty() ? "" : " (" + String.join(", ", providers) + ")";
     }
@@ -114,6 +118,9 @@ public final class RequestFields {
     private static boolean asksForSomething(String name, JsonNode value) {
         if (value == null || value.isNull() || value.isContainer() && value.isEmpty()) {
             return false;
+        }
+        if (value.isNumber() && NUMERIC_DEFAULTS.containsKey(name)) {
+            return value.asDouble(Double.NaN) != NUMERIC_DEFAULTS.get(name);
         }
         return !DEFAULTS.getOrDefault(name, Set.of()).contains(value.toString());
     }

@@ -41,6 +41,10 @@ public interface ProviderAdapter {
      * this provider when the request is
      * {@linkplain com.aether.gateway.core.domain.GenerationOptions#strict() strict}.
      *
+     * <p>A strict request asks for its values as they are. For one, a
+     * parameter whose value the adapter would change to fit the
+     * provider's range belongs in the answer too.
+     *
      * <p>Override it to say what the adapter really does. The default is
      * for an adapter written before the penalties, {@code logit_bias}
      * and {@code parallel_tool_calls} existed: it cannot be sending

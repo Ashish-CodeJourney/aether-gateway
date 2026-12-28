@@ -2,6 +2,7 @@ package com.aether.gateway.proxy.web;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import tools.jackson.databind.JsonNode;
 
 import java.util.Collections;
@@ -37,10 +38,33 @@ public record ChatCompletionRequestDto(
         Double presencePenalty,
         JsonNode logitBias,
         Boolean parallelToolCalls,
-        @JsonAnySetter @JsonAnyGetter Map<String, JsonNode> otherFields) {
+        Map<String, JsonNode> otherFields) {
 
     public ChatCompletionRequestDto {
-        otherFields = otherFields == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(otherFields));
+        otherFields = otherFields == null ? new LinkedHashMap<>() : new LinkedHashMap<>(otherFields);
+    }
+
+    /** What JSON is read with. It has no {@code otherFields}, so that a client's field of that name is one of them. */
+    @JsonCreator
+    ChatCompletionRequestDto(
+            String model, List<ChatMessageDto> messages, Boolean stream, Double temperature, List<JsonNode> tools, Map<String, String> variables,
+            JsonNode toolChoice, JsonNode thinking, String reasoningEffort, Integer maxTokens, Integer maxCompletionTokens, JsonNode stop,
+            Double topP, Integer topK, Long seed, JsonNode responseFormat, Double frequencyPenalty, Double presencePenalty, JsonNode logitBias,
+            Boolean parallelToolCalls) {
+        this(model, messages, stream, temperature, tools, variables, toolChoice, thinking, reasoningEffort, maxTokens, maxCompletionTokens,
+                stop, topP, topK, seed, responseFormat, frequencyPenalty, presencePenalty, logitBias, parallelToolCalls, null);
+    }
+
+    /** Only for Jackson, while it reads a request. */
+    @JsonAnySetter
+    private void addOtherField(String name, JsonNode value) {
+        otherFields.put(name, value);
+    }
+
+    @Override
+    @JsonAnyGetter
+    public Map<String, JsonNode> otherFields() {
+        return Collections.unmodifiableMap(otherFields);
     }
 
     public ChatCompletionRequestDto(

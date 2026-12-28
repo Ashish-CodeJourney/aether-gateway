@@ -10,6 +10,7 @@ import com.aether.gateway.router.routing.RoutingSource;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** Which parameters of one request the members of a chain would ignore. */
@@ -33,14 +34,29 @@ final class ParameterSupport {
             return Set.of();
         }
         try {
-            Set<RequestParameter> ignored = adapter.ignoredParameters(request.withModel(member.model()));
-            if (!ignored.isEmpty()) {
-                LOG.log(System.Logger.Level.DEBUG, () -> "Provider " + member.provider() + " has no equivalent for "
-                        + String.join(", ", RequestParameter.wireNames(ignored)) + " with model " + member.model());
+            ChatCompletionRequest sent = request.withModel(member.model());
+            Set<RequestParameter> ignored = adapter.ignoredParameters(sent);
+            if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
+                log(member, sent.options().strict() ? "cannot apply as asked" : "has no equivalent for", ignored);
+                log(member, "is sent a changed value for", changedBy(adapter, sent, ignored));
             }
             return ignored;
         } catch (RuntimeException e) {
             return Set.of();
+        }
+    }
+
+    /** What a strict request would be refused for on top of {@code ignored}: values outside the provider's range. */
+    private static Set<RequestParameter> changedBy(ProviderAdapter adapter, ChatCompletionRequest request, Set<RequestParameter> ignored) {
+        return request.options().strict() ? Set.of()
+                : adapter.ignoredParameters(request.withOptions(request.options().withStrict(true))).stream()
+                        .filter(Predicate.not(ignored::contains)).collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static void log(ChainMember member, String what, Set<RequestParameter> parameters) {
+        if (!parameters.isEmpty()) {
+            LOG.log(System.Logger.Level.DEBUG, "Provider " + member.provider() + " " + what + " "
+                    + String.join(", ", RequestParameter.wireNames(parameters)) + " with model " + member.model());
         }
     }
 
@@ -57,7 +73,7 @@ final class ParameterSupport {
                 .distinct()
                 .collect(Collectors.joining("; "));
         return new ProviderResponse.ProviderError("unsupported_parameter",
-                "Strict parameters: no provider for model " + request.model() + " supports every parameter of the request ("
+                "Strict parameters: no provider for model " + request.model() + " supports every parameter of the request as asked ("
                         + ignored + ")", 400, false, 0, List.of(), 0);
     }
 

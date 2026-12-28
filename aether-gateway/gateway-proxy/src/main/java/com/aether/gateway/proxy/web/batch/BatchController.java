@@ -367,6 +367,11 @@ public class BatchController {
             line.put("method", "POST");
             line.put("url", DEFAULT_ENDPOINT);
             var translated = anthropicParams(params);
+            List<String> refused = RequestFields.refused(translated);
+            if (!refused.isEmpty()) {
+                throw new Refusal(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED,
+                        RequestFields.refusal(refused, translated.model(), List.of()));
+            }
             ignored.addAll(RequestFields.ignored(translated));
             line.set("body", DTO_WRITER.valueToTree(translated.withOtherFields(Map.of())));
             jsonl.append(JSON.writeValueAsString(line)).append('\n');
@@ -655,11 +660,12 @@ public class BatchController {
      * it was sent, and answers for it line by line, so there is nothing
      * to report for one.
      */
-    private Set<String> ignoredBy(ChainMember member, BatchCapability batches, List<JsonNode> lines) {
+    private Set<String> ignoredBy(ChainMember member, BatchCapability batches, List<JsonNode> lines, boolean strict) {
         if (batches.storesInput()) {
             return Set.of();
         }
-        Set<String> ignored = new TreeSet<>();
+        Set<String> fields = new TreeSet<>();
+        Set<String> parameters = new TreeSet<>();
         for (JsonNode line : lines) {
             ChatCompletionRequestDto body = body(line);
             List<String> refused = RequestFields.refused(body);
@@ -667,12 +673,19 @@ public class BatchController {
                 throw new Refusal(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED,
                         RequestFields.refusal(refused, member.model(), List.of(member.provider())));
             }
-            ignored.addAll(RequestFields.ignored(body));
+            fields.addAll(RequestFields.ignored(body));
+            var request = toDomain(line);
             routing.adapterFor(member.provider())
-                    .map(adapter -> RequestParameter.wireNames(adapter.ignoredParameters(toDomain(line))))
-                    .ifPresent(ignored::addAll);
+                    .map(adapter -> adapter.ignoredParameters(request.withOptions(request.options().withStrict(strict))))
+                    .map(RequestParameter::wireNames)
+                    .ifPresent(parameters::addAll);
         }
-        return ignored;
+        refuseWhenStrict(strict, fields);
+        if (strict && !parameters.isEmpty()) {
+            throw new Refusal(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED, RequestFields.strictRefusal(parameters, member.provider()));
+        }
+        fields.addAll(parameters);
+        return fields;
     }
 
     private Upload prepare(byte[] content, String keyId, boolean strict) {
@@ -702,8 +715,7 @@ public class BatchController {
                 .toString();
         long estimate = lines.stream().mapToLong(line -> tokenEstimator.estimatePessimisticTotal(toDomain(line))).sum();
         BatchCapability batches = capability(member.provider(), keyId);
-        Set<String> ignored = ignoredBy(member, batches, lines);
-        refuseWhenStrict(strict, ignored);
+        Set<String> ignored = ignoredBy(member, batches, lines, strict);
         return new Upload(alias, member, batches, rewritten.getBytes(StandardCharsets.UTF_8), estimate, ignored);
     }
 

@@ -86,10 +86,16 @@ public class ChatCompletionDtoMapper {
         if (bias == null || bias.isNull()) {
             return Map.of();
         }
-        if (!bias.isObject() || !bias.valueStream().allMatch(JsonNode::isInt)) {
+        if (!bias.isObject() || !bias.valueStream().allMatch(ChatCompletionDtoMapper::isWholeNumber)) {
             throw new IllegalArgumentException("logit_bias must be an object of token ids and integers between -100 and 100");
         }
-        return bias.propertyStream().collect(Collectors.toMap(Map.Entry::getKey, token -> token.getValue().asInt()));
+        return bias.propertyStream().collect(Collectors.toMap(Map.Entry::getKey, token -> (int) token.getValue().asDouble()));
+    }
+
+    /** {@code -100.0} is the number {@code -100}. */
+    private static boolean isWholeNumber(JsonNode value) {
+        double number = value.isNumber() ? value.asDouble(Double.NaN) : Double.NaN;
+        return number == Math.rint(number) && Math.abs(number) <= Integer.MAX_VALUE;
     }
 
     private static List<String> stopSequences(JsonNode stop) {
@@ -98,6 +104,9 @@ public class ChatCompletionDtoMapper {
         }
         if (stop.isString()) {
             return List.of(stop.asString());
+        }
+        if (!stop.isArray() || stop.valueStream().anyMatch(JsonNode::isContainer)) {
+            throw new IllegalArgumentException("stop must be a string or an array of strings");
         }
         return stop.valueStream().map(JsonNode::asString).toList();
     }

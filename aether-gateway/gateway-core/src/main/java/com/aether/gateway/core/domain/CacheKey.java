@@ -90,7 +90,8 @@ public final class CacheKey {
      * settings is not answered from the cache.
      */
     public static Optional<String> parametersToken(ChatCompletionRequest request) {
-        String parameters = parametersPart(request);
+        String parameters = parametersPart(request) + (isStrict(request) ? ";temperature=" + request.temperature()
+                + optionsPart(request.options()) + part("thinking", request.thinking()) : "");
         return parameters.isEmpty() ? Optional.empty() : Optional.of("params:" + sha256Hex(parameters));
     }
 
@@ -143,12 +144,15 @@ public final class CacheKey {
     /** Empty unless one of these is set, so that a request without them keeps the key it always had. */
     private static String parametersPart(ChatCompletionRequest request) {
         GenerationOptions options = request.options();
-        boolean strict = options.strict() && !RequestParameter.askedForBy(request).isEmpty();
         return part("frequencyPenalty", options.frequencyPenalty())
                 + part("presencePenalty", options.presencePenalty())
                 + part("logitBias", options.logitBias().isEmpty() ? null : canonicalBiases(options.logitBias()))
                 + part("parallelToolCalls", options.parallelToolCalls())
-                + part("strict", strict ? true : null);
+                + part("strict", isStrict(request) ? true : null);
+    }
+
+    private static boolean isStrict(ChatCompletionRequest request) {
+        return request.options().strict() && !RequestParameter.askedForBy(request).isEmpty();
     }
 
     private static String part(String name, Object value) {
