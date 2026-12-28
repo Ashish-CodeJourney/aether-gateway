@@ -53,6 +53,17 @@ class SemanticParameterMatchingTest {
                 .allMatch(CacheDecision.Miss.class::isInstance);
     }
 
+    @Test
+    void aStrictParaphraseIsNotServedAnAnswerGeneratedWithOtherParameters() {
+        GenerationOptions strict = GenerationOptions.NONE.withStrict(true);
+        cache.store("ns", asking("what is the capital of france?").withOptions(strict).withTemperature(0.1), "{}", Duration.ofMinutes(1), SEMANTIC);
+        ChatCompletionRequest paraphrase = asking("tell me the capital of france").withOptions(strict);
+
+        assertThat(cache.lookup("ns", paraphrase.withTemperature(0.1), SEMANTIC, false)).isInstanceOf(CacheDecision.SemanticHit.class);
+        assertThat(cache.lookup("ns", paraphrase.withOptions(strict.withSeed(7L).withTopK(3)), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.Miss.class);
+    }
+
     private static ChatCompletionRequest asking(String question) {
         return new ChatCompletionRequest("mock", List.of(new ChatMessage("user", question)), false);
     }

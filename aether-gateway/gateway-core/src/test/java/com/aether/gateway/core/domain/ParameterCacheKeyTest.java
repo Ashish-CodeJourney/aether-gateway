@@ -72,6 +72,21 @@ class ParameterCacheKeyTest {
         assertThat(CacheKey.parametersToken(tuned)).isEmpty();
     }
 
+    /** A caller that wants its parameters applied as asked must not get an answer generated with others. */
+    @Test
+    void aStrictRequestSharesASemanticEntryOnlyWithOneThatAsksForTheSame() {
+        ChatCompletionRequest warm = request(NONE.withStrict(true)).withTemperature(0.1);
+        List<ChatCompletionRequest> others = List.of(
+                warm.withTemperature(0.2), warm.withOptions(NONE), warm.withOptions(warm.options().withSeed(7L)),
+                warm.withOptions(warm.options().withTopK(3)), warm.withOptions(warm.options().withTopP(0.5)),
+                request(NONE.withStrict(true).withSeed(7L).withTopK(3)),
+                warm.withOptions(new GenerationOptions(10, List.of(), null, null, null).withStrict(true)),
+                warm.withOptions(new GenerationOptions(null, List.of("END"), null, null, null).withStrict(true)));
+
+        assertThat(others).extracting(CacheKey::parametersToken).doesNotContain(CacheKey.parametersToken(warm)).doesNotHaveDuplicates();
+        assertThat(CacheKey.parametersToken(request(NONE.withStrict(true)).withTemperature(0.1))).isEqualTo(CacheKey.parametersToken(warm));
+    }
+
     @Test
     void strictModeWithNothingToBeStrictAboutSharesThePlainEntry() {
         assertThat(CacheKey.exactHash(request(NONE.withStrict(true)))).isEqualTo(CacheKey.exactHash(request(NONE)));

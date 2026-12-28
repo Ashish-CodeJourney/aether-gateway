@@ -32,6 +32,10 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -51,14 +55,18 @@ class IgnoredParametersRoutingTest {
     private static final GenerationOptions TUNED = GenerationOptions.NONE.withFrequencyPenalty(0.5).withSeed(7L);
 
     /** Supports everything but {@code unsupported}; fails every call when {@code down}. */
-    private record Provider(String name, Set<RequestParameter> unsupported, boolean down, List<String> modelsCalled) implements ProviderAdapter {
+    private record Provider(String name, Set<RequestParameter> unsupported, Set<RequestParameter> lowered, boolean down, List<String> modelsCalled) implements ProviderAdapter {
 
         static Provider without(String name, RequestParameter... unsupported) {
-            return new Provider(name, Set.of(unsupported), false, new CopyOnWriteArrayList<>());
+            return new Provider(name, Set.of(unsupported), Set.of(), false, new CopyOnWriteArrayList<>());
         }
 
         Provider thatIsDown() {
-            return new Provider(name, unsupported, true, modelsCalled);
+            return new Provider(name, unsupported, lowered, true, modelsCalled);
+        }
+
+        Provider lowering(RequestParameter... parameters) {
+            return new Provider(name, unsupported, Set.of(parameters), down, modelsCalled);
         }
 
         @Override
@@ -69,7 +77,8 @@ class IgnoredParametersRoutingTest {
         @Override
         public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
             assertThat(request.model()).isEqualTo("m");
-            return RequestParameter.askedForBy(request).stream().filter(unsupported::contains).collect(Collectors.toSet());
+            return RequestParameter.askedForBy(request).stream()
+                    .filter(asked -> unsupported.contains(asked) || request.options().strict() && lowered.contains(asked)).collect(Collectors.toSet());
         }
 
         @Override
@@ -184,6 +193,38 @@ class IgnoredParametersRoutingTest {
     }
 
     @Test
+    void theDebugLogNamesAParameterTheProviderIsOnlySentAChangedValueFor() {
+        List<String> lines = new CopyOnWriteArrayList<>();
+        Logger logger = Logger.getLogger(ParameterSupport.class.getName());
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                lines.add(record.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        handler.setLevel(Level.ALL);
+        logger.addHandler(handler);
+        logger.setLevel(Level.ALL);
+        try {
+            routerOver(Provider.without("a", FREQUENCY_PENALTY).lowering(SEED)).complete(request(TUNED));
+
+            assertThat(lines).anySatisfy(line -> assertThat(line).contains("a has no equivalent for frequency_penalty"))
+                    .anySatisfy(line -> assertThat(line).contains("a is sent a changed value for seed"));
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(null);
+        }
+    }
+
+    @Test
     void withStrictParametersAndNoProviderThatSupportsThemAllTheRequestIsRefusedNamingBoth() {
         Provider a = Provider.without("a", FREQUENCY_PENALTY, SEED);
         Provider b = Provider.without("b", SEED);
@@ -195,7 +236,7 @@ class IgnoredParametersRoutingTest {
         assertThat(error.httpStatus()).isEqualTo(400);
         assertThat(error.retryable()).isFalse();
         assertThat(error.upstreamAttempts()).isZero();
-        assertThat(error.message()).contains("a: seed, frequency_penalty").contains("b: seed");
+        assertThat(error.message()).contains("supports every parameter of the request as asked").contains("a: seed, frequency_penalty").contains("b: seed");
         assertThat(read.failure()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
             assertThat(failure.errorCode()).isEqualTo("unsupported_parameter");
             assertThat(failure.httpStatus()).isEqualTo(400);

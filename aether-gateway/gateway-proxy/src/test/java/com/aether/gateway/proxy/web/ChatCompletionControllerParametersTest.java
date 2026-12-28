@@ -186,7 +186,8 @@ class ChatCompletionControllerParametersTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"\"user\":null", "\"n\":1", "\"logprobs\":false", "\"top_logprobs\":0", "\"store\":false", "\"metadata\":{}",
-            "\"stream_options\":{\"include_usage\":true}", "\"thinking\":{\"type\":\"disabled\"}", "\"service_tier\":\"auto\"", "\"modalities\":[\"text\"]", "\"functions\":[]"})
+            "\"stream_options\":{\"include_usage\":true}", "\"thinking\":{\"type\":\"disabled\"}", "\"service_tier\":\"auto\"", "\"modalities\":[\"text\"]", "\"functions\":[]",
+            "\"n\":1.0", "\"n\":1e0", "\"top_logprobs\":0.0", "\"top_logprobs\":-0.0"})
     void aFieldThatAsksForNothingIsNotReported(String field) {
         post("," + field).expectStatus().isOk().expectHeader().doesNotExist(IGNORED);
     }
@@ -195,6 +196,50 @@ class ChatCompletionControllerParametersTest {
     void anUnknownFieldIsReportedByNameUnlessItsNameCannotGoInAHeader() {
         post(",\"repetition_penalty\":1.1,\"bad name\\r\\nX-Evil: 1\":true")
                 .expectStatus().isOk().expectHeader().valueEquals(IGNORED, "repetition_penalty,unnamed_field").expectHeader().doesNotExist("X-Evil");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"x\"", "7", "[1]", "{\"user\":\"u-1\"}"})
+    void aFieldNamedLikeTheGatewaysOwnBookkeepingIsReportedLikeAnyOther(String value) {
+        post(",\"other_fields\":" + value).expectStatus().isOk().expectHeader().valueEquals(IGNORED, "other_fields");
+    }
+
+    @Test
+    void aFieldNamedLikeTheGatewaysOwnBookkeepingDoesNotHideAnother() {
+        post(",\"user\":\"u-1\",\"other_fields\":{\"n\":2},\"prediction\":{\"a\":1}")
+                .expectStatus().isOk().expectHeader().valueEquals(IGNORED, "other_fields,prediction,user");
+    }
+
+    @Test
+    void aBiasWrittenAsAWholeDecimalNumberIsThatNumber() {
+        post(",\"logit_bias\":{\"1\":-100.0}").expectStatus().isOk();
+
+        assertThat(routed().options().logitBias()).isEqualTo(Map.of("1", -100));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/v1/chat/completions|\"stop\":[{\"a\":1}]", "/v1/chat/completions|\"stop\":{\"a\":[1]}", "/v1/chat/completions|\"stop\":[null]",
+            "/v1/chat/completions|\"logit_bias\":{\"1\":1e999}", "/v1/chat/completions|\"logit_bias\":{\"1\":99999999999}",
+            "/v1/chat/completions|\"thinking\":\"on\"", "/v1/chat/completions|\"thinking\":{\"type\":{}}",
+            "/v1/chat/completions|\"metadata\":{},\"metadata\":{\"a\":1}", "/v1/chat/completions|\"response_format\":{\"type\":{}}",
+            "/v1/messages|\"stop_sequences\":[{\"a\":1}]", "/v1/messages|\"thinking\":{\"type\":{}}", "/v1/messages|\"thinking\":\"on\"",
+            "/v1/messages|\"tool_choice\":{\"type\":{}}", "/v1/messages|\"other_fields\":{\"a\":1}", "/v1/messages|\"tools\":[{\"name\":{}}]",
+            "/v1/responses|\"reasoning\":{\"summary\":\"auto\"},\"reasoning.summary\":\"auto\"", "/v1/responses|\"reasoning\":{\"effort\":{}}",
+            "/v1/responses|\"text\":{\"verbosity\":\"low\"},\"text.verbosity\":\"low\"", "/v1/responses|\"text\":{\"format\":{\"type\":{}}}",
+            "/v1/responses|\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"description\":{}}]", "/v1/responses|\"tool_choice\":{\"name\":{}}"})
+    void noFieldACallerSendsIsAnInternalError(String uriAndField) {
+        String[] parts = uriAndField.split("\\|");
+        String prompt = parts[0].endsWith("responses") ? "\"input\":\"hi\"" : "\"max_tokens\":9,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]";
+
+        send(parts[0], "{\"model\":\"chat\"," + prompt + "," + parts[1] + "}")
+                .expectStatus().value(status -> assertThat(status).isIn(200, 400));
+    }
+
+    @Test
+    void theResponsesApiReportsANestedFieldOnceHoweverItIsWritten() {
+        send("/v1/responses", "{\"model\":\"chat\",\"input\":\"hi\",\"reasoning\":{\"summary\":\"auto\"},\"reasoning.summary\":null,\"text\":\"low\"}")
+                .expectStatus().isOk().expectHeader().valueEquals(IGNORED, "reasoning.summary,text");
     }
 
     @Test
@@ -210,7 +255,7 @@ class ChatCompletionControllerParametersTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"\"n\":2", "\"logprobs\":true", "\"top_logprobs\":3", "\"functions\":[{\"name\":\"f\"}]"})
+    @ValueSource(strings = {"\"n\":2", "\"logprobs\":true", "\"top_logprobs\":3", "\"n\":1.5", "\"n\":\"1\"", "\"n\":1e999", "\"functions\":[{\"name\":\"f\"}]"})
     void aParameterWhoseAbsenceTheCallerCouldNotNoticeIsRefusedNamingItAndTheProviders(String field) {
         String name = field.substring(1, field.indexOf('"', 1));
 
