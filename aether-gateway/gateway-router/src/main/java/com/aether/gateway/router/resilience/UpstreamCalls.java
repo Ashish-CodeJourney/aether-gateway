@@ -111,10 +111,10 @@ final class UpstreamCalls {
      * Calls the provider and returns its answer. {@code blamedOnProvider}
      * names the failure an answer stands for when it is one the breaker
      * should count, since adapters return failures as values. An answer
-     * that {@code neverCalledUpstream} accepts says nothing about the
-     * provider's health (it had no credentials to be called with): the
-     * breaker gets its permission back and records neither a success nor
-     * a failure.
+     * that {@code notTheProvidersHealth} accepts (the provider had no
+     * credentials to be called with, or forbade this one call) gives the
+     * breaker its permission back and records neither a success nor a
+     * failure.
      *
      * @throws io.github.resilience4j.bulkhead.BulkheadFullException when the provider has no free slot
      * @throws CallNotPermittedException when the provider's circuit is open
@@ -122,7 +122,7 @@ final class UpstreamCalls {
      * @throws Cancelled when the caller was interrupted, before the call or while waiting for it
      */
     <T> T call(Supplier<T> upstream, Bulkhead bulkhead, CircuitBreaker breaker, Duration limit,
-               Function<T, Optional<Throwable>> blamedOnProvider, Predicate<T> neverCalledUpstream) {
+               Function<T, Optional<Throwable>> blamedOnProvider, Predicate<T> notTheProvidersHealth) {
         if (Thread.currentThread().isInterrupted()) {
             throw new Cancelled(false);
         }
@@ -148,7 +148,7 @@ final class UpstreamCalls {
             breaker.onError(breaker.getCurrentTimestamp() - started, breaker.getTimestampUnit(), failure);
             throw failure;
         }
-        if (neverCalledUpstream.test(answer)) {
+        if (notTheProvidersHealth.test(answer)) {
             breaker.releasePermission();
             return answer;
         }

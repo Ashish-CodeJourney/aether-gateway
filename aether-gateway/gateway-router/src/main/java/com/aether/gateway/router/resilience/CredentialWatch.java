@@ -28,13 +28,18 @@ import java.util.function.Consumer;
  */
 public final class CredentialWatch implements RoutingSource {
 
-    /** One refused call. {@code httpStatus} is the 401 or 403 the provider answered with. */
-    public record Refusal(String provider, int httpStatus) {
+    /**
+     * One refused call. {@code httpStatus} is 401 or 403, and
+     * {@code providerCode} the provider's own name for the error when it
+     * gave one, which tells a key that is not valid from one that may not
+     * use this model.
+     */
+    public record Refusal(String provider, int httpStatus, Optional<String> providerCode) {
 
-        /** What to log. It names no key and quotes nothing the provider said, which may contain part of one. */
+        /** What to log. It names no key and quotes no message of the provider's, which may contain part of one. */
         public String message() {
             return "Provider '" + provider + "' refused the gateway's credentials (status " + httpStatus
-                    + "). Only the other providers of a route can answer until its credentials are replaced.";
+                    + providerCode.map(code -> ", " + code).orElse("") + "). Only the other providers of a route can answer until its credentials are replaced.";
         }
     }
 
@@ -75,9 +80,9 @@ public final class CredentialWatch implements RoutingSource {
         }
 
         /** The caller's own refused key is the one that is not retryable. */
-        private void look(String errorCode, int httpStatus, boolean retryable) {
-            if (retryable && UpstreamFailure.AUTH_FAILED.equals(errorCode)) {
-                onRefusal.accept(new Refusal(providerName(), httpStatus));
+        private void look(UpstreamFailure failure) {
+            if (failure.retryable() && UpstreamFailure.AUTH_FAILED.equals(failure.errorCode())) {
+                onRefusal.accept(new Refusal(providerName(), failure.httpStatus(), failure.providerCode()));
             }
         }
 
@@ -90,7 +95,7 @@ public final class CredentialWatch implements RoutingSource {
         public ProviderResponse invoke(ChatCompletionRequest request) {
             ProviderResponse response = adapter.invoke(request);
             if (response instanceof ProviderResponse.ProviderError error) {
-                look(error.errorCode(), error.httpStatus(), error.retryable());
+                look(UpstreamFailure.from(error));
             }
             return response;
         }
@@ -99,14 +104,14 @@ public final class CredentialWatch implements RoutingSource {
         public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
             return JdkFlowAdapter.publisherToFlowPublisher(JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(request))
                     .doOnError(ProviderStreamException.class,
-                            failure -> look(failure.errorCode(), failure.httpStatus(), failure.retryable())));
+                            failure -> look(UpstreamFailure.from(failure))));
         }
 
         @Override
         public EmbeddingOutcome embed(EmbeddingRequest request) {
             EmbeddingOutcome outcome = adapter.embed(request);
             if (outcome instanceof EmbeddingOutcome.Failure failure) {
-                look(failure.error().errorCode(), failure.error().httpStatus(), failure.error().retryable());
+                look(UpstreamFailure.from(failure.error()));
             }
             return outcome;
         }

@@ -15,6 +15,7 @@ package com.aether.gateway.core.domain;
  */
 public final class FailureClassifier {
 
+    private static final int FORBIDDEN = 403;
     private static final int REQUEST_TIMEOUT = 408;
     private static final int TOO_MANY_REQUESTS = 429;
     private static final String TIMED_OUT = "provider_timeout";
@@ -76,5 +77,25 @@ public final class FailureClassifier {
     /** The streaming counterpart of {@link #isMissingCredentials(ProviderResponse.ProviderError)}. */
     public static boolean isMissingCredentials(ProviderStreamException failure) {
         return UpstreamFailure.CREDENTIALS_MISSING.equals(failure.errorCode());
+    }
+
+    /**
+     * Whether this failure is left out of the provider's circuit breaker
+     * although it fails over. A 403 may be about one caller's request (a
+     * firewall rule, a region, a model that is not enabled), so counting
+     * it would let one caller take the provider away from all of them. A
+     * 401 is about the key every caller shares, and counts.
+     */
+    public static boolean saysNothingAboutTheProvidersHealth(ProviderResponse.ProviderError error) {
+        return isMissingCredentials(error) || isForbidden(error.errorCode(), error.httpStatus());
+    }
+
+    /** The streaming counterpart of {@link #saysNothingAboutTheProvidersHealth(ProviderResponse.ProviderError)}. */
+    public static boolean saysNothingAboutTheProvidersHealth(ProviderStreamException failure) {
+        return isMissingCredentials(failure) || isForbidden(failure.errorCode(), failure.httpStatus());
+    }
+
+    private static boolean isForbidden(String errorCode, int httpStatus) {
+        return httpStatus == FORBIDDEN && UpstreamFailure.AUTH_FAILED.equals(errorCode);
     }
 }

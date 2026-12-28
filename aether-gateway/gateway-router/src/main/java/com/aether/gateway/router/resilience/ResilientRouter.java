@@ -390,7 +390,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 // as breaker successes.
                 ChatCompletionRequest downstreamRequest = request.withModel(member.model());
                 response = calls.call(() -> adapter.invoke(downstreamRequest), bulkhead, breaker, limit.duration(),
-                        ResilientRouter::blamedOnTheProvider, ResilientRouter::hasNoCredentials);
+                        ResilientRouter::blamedOnTheProvider, ResilientRouter::saysNothingAboutTheProvidersHealth);
                 // a provider with no credentials answers without calling anything
                 if (!hasNoCredentials(response)) {
                     context.callsUpstream();
@@ -464,6 +464,10 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         return null;
     }
 
+    private static boolean saysNothingAboutTheProvidersHealth(ProviderResponse response) {
+        return response instanceof ProviderResponse.ProviderError error && FailureClassifier.saysNothingAboutTheProvidersHealth(error);
+    }
+
     private static Optional<Throwable> blamedOnTheProvider(ProviderResponse response) {
         return response instanceof ProviderResponse.ProviderError error && FailureClassifier.failsOver(error)
                 ? Optional.of(new ProviderCallFailedException(error))
@@ -474,7 +478,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     private static ProviderStreamException withoutAWait(ProviderStreamException terminal) {
         return terminal.retryAfter().isEmpty()
                 ? terminal
-                : new ProviderStreamException(terminal.httpStatus(), terminal.errorCode(), terminal.getMessage(), terminal.retryable());
+                : UpstreamFailure.from(terminal).withRetryAfter(Optional.empty()).asStreamException();
     }
 
     private static final String CANCELLED = "cancelled";
@@ -547,7 +551,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     new ProviderResponse.Completion(completion.response(), servedByProvider, triesOnThisProvider, failoverChain, upstreamAttempts);
             case ProviderResponse.ProviderError error ->
                     new ProviderResponse.ProviderError(error.errorCode(), error.message(), error.httpStatus(), error.retryable(),
-                            triesOnThisProvider, failoverChain, upstreamAttempts);
+                            triesOnThisProvider, failoverChain, upstreamAttempts).withUsage(error.usage());
             case ProviderResponse.StreamChunk chunk -> chunk;
         };
     }
@@ -740,7 +744,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     .doOnError(failure -> {
                         if (streamAttempt.sawChunk()) {
                             streamAttempt.ended(AttemptOutcome.failed(errorTypeOf(failure)));
-                            if (failure instanceof ProviderStreamException providerFailure && FailureClassifier.failsOver(providerFailure)) {
+                            if (failure instanceof ProviderStreamException providerFailure && FailureClassifier.failsOver(providerFailure)
+                                    && !FailureClassifier.saysNothingAboutTheProvidersHealth(providerFailure)) {
                                 streamAttempt.failedAfterFirstChunk(providerFailure);
                             }
                         }
@@ -783,11 +788,19 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 // Not the provider's fault: counts as a breaker success,
                 // as a terminal ProviderError does in complete().
                 streamAttempt.ended(AttemptOutcome.failed(providerFailure.errorCode()));
-                streamAttempt.succeed();
+                if (FailureClassifier.saysNothingAboutTheProvidersHealth(providerFailure)) {
+                    streamAttempt.leaveTheBreakerAsItWas();
+                } else {
+                    streamAttempt.succeed();
+                }
                 settle(null, attemptNumber);
                 return Flux.error(withoutAWait(providerFailure));
             }
-            streamAttempt.fail(providerFailure);
+            if (FailureClassifier.saysNothingAboutTheProvidersHealth(providerFailure)) {
+                streamAttempt.leaveTheBreakerAsItWas();
+            } else {
+                streamAttempt.fail(providerFailure);
+            }
             lastCallTimedOut.set(AttemptLimit.ERROR_CODE.equals(providerFailure.errorCode())
                     ? new ProviderResponse.ProviderError(providerFailure.errorCode(), providerFailure.getMessage(), providerFailure.httpStatus(), true)
                     : null);
@@ -911,10 +924,14 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             breaker.onError(elapsed().toNanos(), TimeUnit.NANOSECONDS, failure);
         }
 
-        void abandon() {
+        void leaveTheBreakerAsItWas() {
             if (breakerSettled.compareAndSet(false, true)) {
                 breaker.releasePermission();
             }
+        }
+
+        void abandon() {
+            leaveTheBreakerAsItWas();
             releaseBulkhead();
         }
 

@@ -50,18 +50,18 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        String apiKeyId = request.attribution().apiKeyId();
-        ProviderResponse response = delegateFor(apiKeyId).invoke(request);
-        return usesKeyOfCaller(apiKeyId) && response instanceof ProviderResponse.ProviderError error
+        Payer payer = payerFor(request.attribution().apiKeyId());
+        ProviderResponse response = payer.adapter().invoke(request);
+        return payer.isTheCaller() && response instanceof ProviderResponse.ProviderError error
                 ? endingTheRequestWhenTheKeyWasRefused(error)
                 : response;
     }
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        String apiKeyId = request.attribution().apiKeyId();
-        Flow.Publisher<ProviderResponse.StreamChunk> chunks = delegateFor(apiKeyId).invokeStreaming(request);
-        return usesKeyOfCaller(apiKeyId)
+        Payer payer = payerFor(request.attribution().apiKeyId());
+        Flow.Publisher<ProviderResponse.StreamChunk> chunks = payer.adapter().invokeStreaming(request);
+        return payer.isTheCaller()
                 ? JdkFlowAdapter.publisherToFlowPublisher(JdkFlowAdapter.flowPublisherToFlux(chunks).onErrorMap(
                         ProviderStreamException.class, failure -> UpstreamFailure.from(failure).ofTheCallersKey().asStreamException()))
                 : chunks;
@@ -69,8 +69,9 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
 
     @Override
     public EmbeddingOutcome embed(EmbeddingRequest request) {
-        EmbeddingOutcome outcome = delegateFor(request.apiKeyId()).embed(request);
-        return usesKeyOfCaller(request.apiKeyId()) && outcome instanceof EmbeddingOutcome.Failure failure
+        Payer payer = payerFor(request.apiKeyId());
+        EmbeddingOutcome outcome = payer.adapter().embed(request);
+        return payer.isTheCaller() && outcome instanceof EmbeddingOutcome.Failure failure
                 ? new EmbeddingOutcome.Failure(endingTheRequestWhenTheKeyWasRefused(failure.error()))
                 : outcome;
     }
@@ -81,7 +82,7 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
 
     @Override
     public OptionalInt countInputTokens(ChatCompletionRequest request) {
-        return delegateFor(request.attribution().apiKeyId()).countInputTokens(request);
+        return payerFor(request.attribution().apiKeyId()).adapter().countInputTokens(request);
     }
 
     @Override
@@ -91,7 +92,7 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
 
     @Override
     public Optional<BatchCapability> batches(String apiKeyId) {
-        return delegateFor(apiKeyId).batches();
+        return payerFor(apiKeyId).adapter().batches();
     }
 
     @Override
@@ -99,13 +100,21 @@ public final class BringYourOwnKeyProviderAdapter implements ProviderAdapter {
         return apiKeyId != null && credentialFor.apply(apiKeyId, providerName()).isPresent();
     }
 
-    private ProviderAdapter delegateFor(String apiKeyId) {
+    /**
+     * Whose key a call goes upstream with. It is looked up once for each
+     * call, because the mapping can change while the provider is
+     * answering and a refusal is about the key that was sent.
+     */
+    private record Payer(ProviderAdapter adapter, boolean isTheCaller) {
+    }
+
+    private Payer payerFor(String apiKeyId) {
         if (apiKeyId == null) {
-            return providerDefault;
+            return new Payer(providerDefault, false);
         }
         return credentialFor.apply(apiKeyId, providerName())
-                .<ProviderAdapter>map(credential -> byCredential.computeIfAbsent(credential,
-                        name -> new StoredCredentialProviderAdapter(providerName(), name, secrets, build)))
-                .orElse(providerDefault);
+                .map(credential -> new Payer(byCredential.computeIfAbsent(credential,
+                        name -> new StoredCredentialProviderAdapter(providerName(), name, secrets, build)), true))
+                .orElseGet(() -> new Payer(providerDefault, false));
     }
 }

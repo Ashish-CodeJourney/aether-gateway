@@ -15,12 +15,22 @@ import java.util.Optional;
  * get a usable answer at all: an unreachable host, a timeout, a
  * connection lost part-way, an empty or unreadable body.
  *
- * @param retryAfter how long the provider asked to be left alone, empty when it did not say
+ * @param retryAfter how long the provider asked to be left alone, empty when it did not say and always for a refused key
+ * @param usage what the provider reported it had used although it gave no answer, empty when it reported none
+ * @param providerCode the provider's own name for a refusal of the credentials, for the operator's log only
  */
-public record UpstreamFailure(int httpStatus, String errorCode, String message, boolean retryable, Optional<Duration> retryAfter) {
+public record UpstreamFailure(int httpStatus, String errorCode, String message, boolean retryable, Optional<Duration> retryAfter,
+                              Optional<Usage> usage, Optional<String> providerCode) {
 
     public UpstreamFailure {
-        retryAfter = RetryAfter.usable(retryAfter);
+        retryAfter = RetryAfter.usable(errorCode, retryAfter);
+        usage = usage == null ? Optional.empty() : usage;
+        providerCode = ProviderErrorCode.usable(providerCode);
+    }
+
+    /** A failure whose provider reported no usage and gave no name of its own for it. */
+    public UpstreamFailure(int httpStatus, String errorCode, String message, boolean retryable, Optional<Duration> retryAfter) {
+        this(httpStatus, errorCode, message, retryable, retryAfter, Optional.empty(), Optional.empty());
     }
 
     /** A failure whose provider did not say when to come back. */
@@ -112,12 +122,13 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
     /** A stream failure an adapter has already classified, unchanged. */
     public static UpstreamFailure from(ProviderStreamException failure) {
         return new UpstreamFailure(failure.httpStatus(), failure.errorCode(), failure.getMessage(), failure.retryable(),
-                failure.retryAfter());
+                failure.retryAfter(), failure.usage(), failure.providerCode());
     }
 
     /** A failure an adapter has already reported, unchanged. */
     public static UpstreamFailure from(ProviderResponse.ProviderError error) {
-        return new UpstreamFailure(error.httpStatus(), error.errorCode(), error.message(), error.retryable(), error.retryAfter());
+        return new UpstreamFailure(error.httpStatus(), error.errorCode(), error.message(), error.retryable(), error.retryAfter(),
+                error.usage(), error.providerCode());
     }
 
     /**
@@ -126,20 +137,30 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
      * and is not billed to another provider's key.
      */
     public UpstreamFailure ofTheCallersKey() {
-        return AUTH_FAILED.equals(errorCode) ? new UpstreamFailure(httpStatus, errorCode, message, false) : this;
+        return AUTH_FAILED.equals(errorCode) ? new UpstreamFailure(httpStatus, errorCode, message, false, retryAfter, usage, providerCode) : this;
     }
 
     /** This failure with the wait its provider asked for. */
     public UpstreamFailure withRetryAfter(Optional<Duration> hint) {
-        return new UpstreamFailure(httpStatus, errorCode, message, retryable, hint);
+        return new UpstreamFailure(httpStatus, errorCode, message, retryable, hint, usage, providerCode);
+    }
+
+    /** This failure with what its provider reported it had used. */
+    public UpstreamFailure withUsage(Optional<Usage> reported) {
+        return new UpstreamFailure(httpStatus, errorCode, message, retryable, retryAfter, reported, providerCode);
+    }
+
+    /** This failure with its provider's own name for it, kept only when it can be nothing but a name. */
+    public UpstreamFailure withProviderCode(Optional<String> name) {
+        return new UpstreamFailure(httpStatus, errorCode, message, retryable, retryAfter, usage, name);
     }
 
     public ProviderResponse.ProviderError asProviderError() {
-        return new ProviderResponse.ProviderError(errorCode, message, httpStatus, retryable).withRetryAfter(retryAfter);
+        return new ProviderResponse.ProviderError(errorCode, message, httpStatus, retryable).withRetryAfter(retryAfter).withUsage(usage).withProviderCode(providerCode);
     }
 
     public ProviderStreamException asStreamException() {
-        return new ProviderStreamException(httpStatus, errorCode, message, retryable, retryAfter);
+        return new ProviderStreamException(httpStatus, errorCode, message, retryable, retryAfter, usage, providerCode);
     }
 
     public EmbeddingOutcome.Failure asEmbeddingFailure() {

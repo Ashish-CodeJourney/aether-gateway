@@ -15,6 +15,8 @@ public final class ProviderStreamException extends RuntimeException {
     private final String errorCode;
     private final boolean retryable;
     private final transient Optional<Duration> retryAfter;
+    private final transient Optional<Usage> usage;
+    private final transient Optional<String> providerCode;
 
     public ProviderStreamException(int httpStatus, String errorCode, String message, boolean retryable) {
         this(httpStatus, errorCode, message, retryable, Optional.empty());
@@ -22,11 +24,19 @@ public final class ProviderStreamException extends RuntimeException {
 
     /** {@code retryAfter} is how long the provider asked to be left alone, empty when it did not say. */
     public ProviderStreamException(int httpStatus, String errorCode, String message, boolean retryable, Optional<Duration> retryAfter) {
+        this(httpStatus, errorCode, message, retryable, retryAfter, Optional.empty(), Optional.empty());
+    }
+
+    /** {@code usage} and {@code providerCode} as in {@link ProviderResponse.ProviderError}. */
+    public ProviderStreamException(int httpStatus, String errorCode, String message, boolean retryable, Optional<Duration> retryAfter,
+                                   Optional<Usage> usage, Optional<String> providerCode) {
         super(message);
         this.httpStatus = httpStatus;
         this.errorCode = errorCode;
         this.retryable = retryable;
-        this.retryAfter = RetryAfter.usable(retryAfter);
+        this.retryAfter = RetryAfter.usable(errorCode, retryAfter);
+        this.usage = usage == null ? Optional.empty() : usage;
+        this.providerCode = ProviderErrorCode.usable(providerCode);
     }
 
     public int httpStatus() {
@@ -48,5 +58,15 @@ public final class ProviderStreamException extends RuntimeException {
      */
     public Optional<Duration> retryAfter() {
         return retryAfter == null ? Optional.empty() : retryAfter;
+    }
+
+    /** What the provider reported it had used although it gave no answer, as it may for blocked content. */
+    public Optional<Usage> usage() {
+        return usage == null ? Optional.empty() : usage;
+    }
+
+    /** The provider's own name for the error when it refused the credentials, for the operator's log only. */
+    public Optional<String> providerCode() {
+        return providerCode == null ? Optional.empty() : providerCode;
     }
 }

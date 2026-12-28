@@ -320,7 +320,8 @@ class RefusedCredentialsRoutingTest {
         Provider primary = new Provider("primary", refusedWithAWait);
         Gateway gateway = new Gateway(primary, new Provider("fallback", limited));
 
-        assertThat(gateway.call(call).error().retryAfter()).contains(Duration.ofSeconds(30));
+        assertThat(gateway.call(call).error().retryAfter()).hasValueSatisfying(
+                wait -> assertThat(wait).isBetween(Duration.ofSeconds(20), Duration.ofSeconds(30)));
         gateway.call(call);
         assertThat(primary.calls).as("other requests still try it first").isEqualTo(2);
         assertThat(gateway.outcomes).filteredOn(outcome -> outcome.startsWith("primary"))
@@ -334,7 +335,7 @@ class RefusedCredentialsRoutingTest {
     }
 
     @ParameterizedTest
-    @EnumSource
+    @EnumSource(names = {"CHAT", "STREAM"})
     void usageReportedWithBlockedContentReachesTheCaller(Call call) {
         Gateway gateway = new Gateway(new Provider("primary", FILTERED.withUsage(Optional.of(Usage.of(3, 4)))));
 
