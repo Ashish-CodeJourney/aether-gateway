@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.testkit.StreamResult;
 import org.junit.jupiter.api.Test;
@@ -170,6 +171,51 @@ class CassetteRecordingTest {
         assertThat(written(store).interactions()).containsExactly(lost, garbled,
                 new RecordedInteraction.Stream("primary", Recorded.askStreaming("cancelled"),
                         List.of(new StreamChunk("chatcmpl-2", 0, "one ", false)), new StreamEnd.Cancelled(), List.of()));
+    }
+
+    /** A live stream that answers its cancellation with a failure before the cancel has returned, as an HTTP client can. */
+    private static Flow.Publisher<StreamChunk> failingWhenCancelled() {
+        return subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+            @Override
+            public void request(long count) {
+            }
+
+            @Override
+            public void cancel() {
+                subscriber.onError(new ProviderStreamException(502, "provider_invalid_response", "the call was cancelled", true));
+            }
+        });
+    }
+
+    @Test
+    void aStreamTheReaderCancelledIsRecordedAsCancelledWhateverTheLiveStreamAnswersItWith() {
+        CassetteStore store = CassetteStore.inMemory();
+        try (CassetteSession session = session(store, CassetteMode.RECORD).open()) {
+            session.stream("primary", Recorded.askStreaming("cancelled"), CassetteRecordingTest::failingWhenCancelled)
+                    .subscribe(new CancellingAtOnce());
+        }
+
+        assertThat(written(store).interactions()).containsExactly(
+                new RecordedInteraction.Stream("primary", Recorded.askStreaming("cancelled"), List.of(), new StreamEnd.Cancelled(), List.of()));
+    }
+
+    private static final class CancellingAtOnce implements Flow.Subscriber<StreamChunk> {
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            subscription.cancel();
+        }
+
+        @Override
+        public void onNext(StreamChunk chunk) {
+        }
+
+        @Override
+        public void onError(Throwable failure) {
+        }
+
+        @Override
+        public void onComplete() {
+        }
     }
 
     @Test

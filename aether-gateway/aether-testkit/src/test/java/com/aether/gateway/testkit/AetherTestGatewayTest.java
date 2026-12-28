@@ -6,12 +6,14 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.echo.EchoProviderAdapter;
 import org.junit.jupiter.api.Test;
+import reactor.adapter.JdkFlowAdapter;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Flow;
 import java.util.concurrent.Future;
 import java.util.stream.IntStream;
 
@@ -546,5 +549,44 @@ class AetherTestGatewayTest {
             assertThat(call.attempts()).allSatisfy(attempt -> assertThat(attempt.interaction()).isPresent());
         });
         assertThat(gateway.providerInteractions()).hasSize(300);
+    }
+
+    /** A provider whose stream answers its cancellation with a failure before the cancel has returned, as an HTTP client can. */
+    private static final class FailingWhenCancelled implements ProviderAdapter {
+        @Override
+        public String providerName() {
+            return "primary";
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            throw new UnsupportedOperationException("streaming-only fake");
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            return subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                @Override
+                public void request(long count) {
+                }
+
+                @Override
+                public void cancel() {
+                    subscriber.onError(new ProviderStreamException(502, "provider_invalid_response", "the call was cancelled", true));
+                }
+            });
+        }
+    }
+
+    @Test
+    void aStreamTheCallerCancelledIsShownAsCancelledWhateverTheProviderAnswersItWith() {
+        AetherTestGateway gateway = AetherTestGateway.of(new FailingWhenCancelled());
+
+        JdkFlowAdapter.flowPublisherToFlux(gateway.stream(Requests.user("Hello"))).subscribe().dispose();
+
+        assertThat(gateway.providerInteractions()).singleElement().isInstanceOfSatisfying(ProviderInteraction.Stream.class, stream -> {
+            assertThat(stream.cancelled()).isTrue();
+            assertThat(stream.error()).isEmpty();
+        });
     }
 }
