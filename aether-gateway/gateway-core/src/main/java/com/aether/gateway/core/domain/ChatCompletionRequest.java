@@ -80,6 +80,27 @@ public record ChatCompletionRequest(
                 toolResultFlags, cacheTemplate);
     }
 
+    /** The same request with other messages, as a step that rewrites the prompt leaves it. */
+    public ChatCompletionRequest withMessages(List<ChatMessage> rewritten) {
+        return new ChatCompletionRequest(model, rewritten, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    public ChatCompletionRequest withTemperature(Double newTemperature) {
+        return new ChatCompletionRequest(model, messages, stream, newTemperature, tools, toolChoice, thinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    public ChatCompletionRequest withThinking(ThinkingConfig newThinking) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, newThinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    public ChatCompletionRequest withOptions(GenerationOptions newOptions) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, newOptions, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
     /** The same request, attributed to an end customer and product feature for cost reporting. */
     public ChatCompletionRequest withAttribution(RequestAttribution requestAttribution) {
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, requestAttribution,
@@ -96,9 +117,8 @@ public record ChatCompletionRequest(
         if (forced.isEmpty()) {
             return this;
         }
-        var forcedOptions = new GenerationOptions(
-                forced.maxTokens() != null ? forced.maxTokens() : options.maxTokens(), options.stop(),
-                forced.topP() != null ? forced.topP() : options.topP(), options.topK(), options.seed());
+        GenerationOptions capped = forced.maxTokens() != null ? options.withMaxTokens(forced.maxTokens()) : options;
+        GenerationOptions forcedOptions = forced.topP() != null ? capped.withTopP(forced.topP()) : capped;
         return new ChatCompletionRequest(model, messages, stream, forced.temperature() != null ? forced.temperature() : temperature,
                 tools, toolChoice, thinking, forcedOptions, responseFormat, attribution, toolResultFlags, cacheTemplate);
     }

@@ -60,7 +60,8 @@ final class LiveProviders {
 
     private static final List<LiveProvider> ALL = List.of(
             keyed("openai", "https://api.openai.com/v1", "gpt-4.1-mini", true, "text-embedding-3-small", true,
-                    (name, baseUrl, apiKey, http) -> new OpenAiCompatibleAdapter(name, baseUrl, apiKey, http.rest(), http.web())),
+                    (name, baseUrl, apiKey, http) -> new OpenAiCompatibleAdapter(
+                            name, baseUrl, apiKey, OpenAiCompatiblePreset.OPENAI, http.rest(), http.web())),
             keyed("anthropic", "https://api.anthropic.com/v1", "claude-haiku-5-5", false, null, false,
                     (name, baseUrl, apiKey, http) -> new AnthropicAdapter(
                             name, baseUrl, apiKey, LiveChecks.MAX_OUTPUT_TOKENS, http.rest(), http.web())),

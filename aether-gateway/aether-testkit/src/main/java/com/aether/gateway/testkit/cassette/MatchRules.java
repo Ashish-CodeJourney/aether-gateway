@@ -24,8 +24,8 @@ import java.util.stream.Stream;
 public final class MatchRules {
 
     static final List<String> REQUEST_FIELDS = List.of(
-            "model", "messages", "tools", "toolChoice", "temperature", "maxTokens", "stop", "topP", "topK", "seed", "thinking",
-            "responseFormat", "inputs", "dimensions");
+            "model", "messages", "tools", "toolChoice", "temperature", "maxTokens", "stop", "topP", "topK", "seed",
+            "frequencyPenalty", "presencePenalty", "logitBias", "parallelToolCalls", "thinking", "responseFormat", "inputs", "dimensions");
 
     private static final String IGNORED = "(ignored)";
 

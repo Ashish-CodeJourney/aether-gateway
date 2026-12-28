@@ -150,7 +150,7 @@ class CassetteJsonConformanceTest {
     @Test
     void aHugeVersionNumberIsRefusedWithoutBeingExpanded() {
         assertRefused("{\"version\": 1e9999, \"format\": \"aether-cassette\", \"interactions\": []}",
-                "Cassette format version 1e9999 is newer than this aether-testkit reads (version 1). "
+                "Cassette format version 1e9999 is newer than this aether-testkit reads (version 2). "
                         + "Upgrade aether-testkit, or record the cassette again.");
         assertRefused("{\"version\": 1.5, \"format\": \"aether-cassette\", \"interactions\": []}",
                 "Not an Aether cassette: \"version\" must be a whole number, but is 1.5.");

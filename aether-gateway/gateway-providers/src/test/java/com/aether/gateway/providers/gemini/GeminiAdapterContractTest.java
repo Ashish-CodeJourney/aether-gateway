@@ -319,7 +319,7 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
     void forwardsTemperatureAndSamplingOptionsInGenerationConfig() throws InterruptedException {
         server.enqueue(successResponse());
 
-        adapter.invoke(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null,
+        adapter.invoke(new ChatCompletionRequest("gemini-2.5-flash-lite", List.of(new ChatMessage("user", "hi")), false, 0.3, List.of(), null,
                 new com.aether.gateway.core.domain.ThinkingConfig(2048),
                 new com.aether.gateway.core.domain.GenerationOptions(256, List.of("END"), 0.9, 40, 7L)));
 

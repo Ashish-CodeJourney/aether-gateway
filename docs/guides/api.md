@@ -28,6 +28,8 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 - A stream is billed at the usage the provider reports when it finishes (the gateway requests it from OpenAI-compatible providers with `stream_options.include_usage`). That usage feeds the request log, cost metrics and the key's monthly budget. A stream cancelled or failed before usage arrives, or from a provider that reports none, is recorded at the pre-request estimate.
 - Headers go out before usage exists, so a streamed response has no `X-Aether-Cost-USD`; the cost arrives in a [final chunk](#cost-and-cache-usage-of-a-streamed-response).
 
+**Errors** are [problem details](../design/api-contract.md#error-envelope): `type`, `title` (a short code such as `invalid_request`), `status`, `detail` and `instance`. There is no OpenAI-style `error` object next to them on this endpoint; [embeddings](#embeddings) have both, and the [Responses](#openai-responses-api) and [Messages](#anthropic-messages-api) APIs use the shape of the API they serve.
+
 ## Tool calling
 
 [Stable](feature-status.md#stable) · Translation for a provider is as mature as that [provider type](feature-status.md#provider-types).
@@ -84,18 +86,106 @@ What each provider accepts:
 
 [Beta](feature-status.md#beta) · Per-provider translation is tested against stub servers only.
 
-Chat requests can set `temperature`, `max_tokens` (or `max_completion_tokens`, which wins), `stop`, `top_p`, `top_k` and `seed`. Each provider gets them in its own form, so settings survive failover; omitted settings are not sent.
+Every parameter of a request is sent to the provider, named in a response header as ignored, or refused. None is dropped without a word.
 
-| Setting | OpenAI-compatible | Gemini, Vertex `publisher: google` | Anthropic, Bedrock, Vertex | Ollama (`options`) |
-|---|---|---|---|---|
-| `temperature` | `temperature` | `temperature` | `temperature` (omitted when thinking is on) | `temperature` |
-| `max_tokens` | `max_tokens`, or `max_completion_tokens` with reasoning | `maxOutputTokens` | `max_tokens` + thinking budget | `num_predict` |
-| `stop` | `stop` | `stopSequences` | `stop_sequences` | `stop` |
-| `top_p` | `top_p` | `topP` | `top_p` | `top_p` |
-| `top_k` | not sent | `topK` | `top_k` (omitted when thinking is on) | `top_k` |
-| `seed` | `seed` | `seed` | not sent | `seed` |
+```bash
+curl -i http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $AETHER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"claude","temperature":0.2,"seed":7,"user":"u-1","messages":[{"role":"user","content":"Hello"}]}'
+```
 
-`max_tokens` (plus any reasoning budget) is also what the gateway reserves against the key's monthly budget; without it, a fixed worst case is reserved. Requests that differ in any of these settings don't share an exact-match cache entry.
+```
+X-Aether-Provider: anthropic-main
+X-Aether-Ignored-Parameters: seed,user
+```
+
+The header is about the provider that answered, so it can differ after a failover. A value that is the API's default, such as a penalty of `0` or `parallel_tool_calls: true`, is sent to a hosted provider's model that is documented to take the parameter. Everywhere else, including `openai-compatible`, `ollama` and `mock`, it is left out without a report[^param-any-server]. What no header means depends on [`X-Aether-Cache`](../design/api-contract.md#response-headers):
+
+- **A provider's answer, streamed or not:** every parameter you set was sent to it. A value outside the provider's range may have been changed to fit, as the footnotes below say; a strict request rules that out.
+- **`EXACT_HIT`:** the same, for the provider that generated the cached answer, which was asked with the same parameters.
+- **`SEMANTIC_HIT`:** only that none of the parameters you set was ignored for the *cached* request. That request had the same penalties, `logit_bias` and `parallel_tool_calls` as yours, but it may have had another `temperature`, `top_p`, `top_k`, `max_tokens`, `stop` or `seed`, or none, and the header does not say so. A strict request is only served an answer to a strict request with the same values for all of them.
+
+Fields that are not carried are reported on every answer, cached or not.
+
+| Class | Parameters | What happens |
+|---|---|---|
+| Carried | `temperature`, `top_p`, `top_k`, `max_tokens` (or `max_completion_tokens`, which wins), `stop`, `seed`, `frequency_penalty`, `presence_penalty`, `logit_bias`, `parallel_tool_calls`, `reasoning_effort` / `thinking` | Sent under the provider's own name where it has an equivalent, otherwise left out and reported. The table below says which |
+| Not carried | `user`, `metadata`, `store`, `service_tier`, `prediction`, `verbosity`, `prompt_cache_key`, `safety_identifier`, `web_search_options` and every field the gateway does not know | Sent to no provider and always reported |
+| Refused | `n` above 1, `logprobs`, `top_logprobs`, `functions`, `function_call`, `audio`, `modalities` other than text | `400 unsupported_parameter`, naming the parameter and the route's providers. An answer without them would not be the one asked for |
+
+**Strict requests.** Send `X-Aether-Strict-Parameters: true` to have a parameter applied or the request refused. Providers in the chain that would ignore one of its parameters, or change its value to fit their range, are passed over; if none supports them all, or the request has a field that is not carried, the answer is `400 unsupported_parameter` with the names. A header value other than `true` or `false` is `400 invalid_request`.
+
+What each provider type is sent for a carried parameter:
+
+<!-- request-parameters -->
+| Provider type | `temperature` | `top_p` | `top_k` | `max_tokens` | `stop` | `seed` | `frequency_penalty` | `presence_penalty` | `logit_bias` | `parallel_tool_calls` | `reasoning_effort` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `openai` | `temperature`[^param-openai-models] | `top_p` | ignored | `max_tokens`[^param-openai-max-tokens] | `stop` | `seed` | `frequency_penalty`[^param-openai-penalties] | `presence_penalty`[^param-openai-penalties] | `logit_bias`[^param-openai-penalties] | `parallel_tool_calls`[^param-openai-parallel] | `reasoning_effort` |
+| `openai-compatible` | `temperature`[^param-any-server] | `top_p` | ignored | `max_tokens`[^param-openai-max-tokens] | `stop` | `seed` | `frequency_penalty` | `presence_penalty` | `logit_bias` | `parallel_tool_calls` | `reasoning_effort` |
+| `azure-openai` | `temperature`[^param-openai-models] | `top_p` | ignored | `max_tokens`[^param-openai-max-tokens] | `stop` | `seed` | `frequency_penalty`[^param-openai-penalties] | `presence_penalty`[^param-openai-penalties] | `logit_bias`[^param-openai-penalties] | `parallel_tool_calls`[^param-openai-parallel] | `reasoning_effort` |
+| `openrouter` | `temperature`[^param-openrouter] | `top_p` | `top_k` | `max_tokens` | `stop` | `seed` | `frequency_penalty` | `presence_penalty` | `logit_bias` | `parallel_tool_calls` | `reasoning_effort` |
+| `mistral` | `temperature` | `top_p` | `top_k` | `max_tokens` | `stop` | `random_seed` | `frequency_penalty` | `presence_penalty` | ignored | `parallel_tool_calls` | `reasoning_effort` |
+| `deepseek` | `temperature` | `top_p` | ignored | `max_tokens` | `stop` | ignored | ignored | ignored | ignored | ignored | `reasoning_effort` |
+| `xai` | `temperature` | `top_p` | ignored | `max_tokens` | `stop`[^param-grok] | `seed` | ignored | ignored | ignored | `parallel_tool_calls`[^param-grok] | `reasoning_effort` |
+| `together` | `temperature`[^param-cap1] | `top_p` | `top_k` | `max_tokens` | `stop` | `seed` | `frequency_penalty` | `presence_penalty` | `logit_bias` | ignored | `reasoning_effort` |
+| `groq` | `temperature` | `top_p` | ignored | `max_tokens` | `stop` | `seed` | ignored | ignored | ignored | `parallel_tool_calls`[^param-groq] | `reasoning_effort` |
+| `cohere` | `temperature` | `top_p`[^param-cohere] | ignored | `max_tokens` | `stop` | `seed` | `frequency_penalty`[^param-cohere] | `presence_penalty`[^param-cohere] | ignored | ignored | `reasoning_effort`[^param-cohere-effort] |
+| `ollama` | `options.temperature` | `options.top_p` | `options.top_k` | `options.num_predict` | `options.stop` | `options.seed` | `options.frequency_penalty` | `options.presence_penalty` | ignored | ignored | ignored |
+| `gemini` | `generationConfig.temperature`[^param-gemini-models] | `generationConfig.topP` | `generationConfig.topK` | `generationConfig.maxOutputTokens` | `generationConfig.stopSequences` | `generationConfig.seed` | ignored | ignored | ignored | ignored | `generationConfig.thinkingConfig.thinkingBudget` |
+| `vertex` (publisher `google`) | `generationConfig.temperature`[^param-gemini-models] | `generationConfig.topP` | `generationConfig.topK`[^param-vertex-top-k] | `generationConfig.maxOutputTokens` | `generationConfig.stopSequences` | `generationConfig.seed` | ignored[^param-vertex-penalties] | ignored[^param-vertex-penalties] | ignored | ignored | `generationConfig.thinkingConfig.thinkingBudget` |
+| `anthropic` | `temperature`[^param-claude] | `top_p` | `top_k` | `max_tokens` | `stop_sequences` | ignored | ignored | ignored | ignored | `tool_choice.disable_parallel_tool_use`[^param-claude-parallel] | `thinking.budget_tokens` |
+| `vertex` (publisher `anthropic`) | `temperature`[^param-claude] | `top_p` | `top_k` | `max_tokens` | `stop_sequences` | ignored | ignored | ignored | ignored | `tool_choice.disable_parallel_tool_use`[^param-claude-parallel] | `thinking.budget_tokens` |
+| `bedrock` | `temperature`[^param-claude] | `top_p` | `top_k` | `max_tokens` | `stop_sequences` | ignored | ignored | ignored | ignored | `tool_choice.disable_parallel_tool_use`[^param-claude-parallel] | `thinking.budget_tokens` |
+| `bedrock-converse` | `inferenceConfig.temperature`[^param-claude] | `inferenceConfig.topP` | ignored | `inferenceConfig.maxTokens` | `inferenceConfig.stopSequences` | ignored | ignored | ignored | ignored | ignored | refused |
+| `mock` | `temperature` | `top_p` | ignored | `max_tokens` | `stop` | `seed` | `frequency_penalty` | `presence_penalty` | `logit_bias` | `parallel_tool_calls` | `reasoning_effort` |
+| `echo` | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored | ignored |
+
+[^param-any-server]: You chose the server, so it is sent every parameter whatever the model is called. A model behind it that rejects one, such as an OpenAI reasoning model behind a proxy, answers with an error: leave the parameter out. To call OpenAI itself, use `type: openai`, which knows its models; `openai-compatible` applies no model rules. The API's defaults for the penalties, `logit_bias` and `parallel_tool_calls` are not sent to `openai-compatible`, `ollama` or `mock`, because some SDKs write `parallel_tool_calls: true` on every request with tools and a strict server would refuse it. So a server whose own default is another one, such as llama.cpp for parallel calls or an Ollama model with a penalty in its Modelfile, keeps that default even if you send the API's; there is no option to change this yet.
+[^param-openai-models]: OpenAI's reasoning models reject sampling parameters. `temperature` and `top_p` are ignored for `o1`, `o3`, `o4-mini`, `codex-mini` and `gpt-5` with their variants, and from `gpt-5.1` on only when the request asks for reasoning. Not for the `chat` models or `gpt-6-astra`. On Azure the name is the deployment's.
+[^param-openai-penalties]: Only sent to `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` (also `-mini` and `-nano`), `gpt-4`, `gpt-4-turbo` and `gpt-3.5-turbo`, their dated versions and, on `openai`, models fine-tuned from them. Reasoning models reject the penalties and `logit_bias`.
+[^param-openai-parallel]: Only sent to `gpt-4o`, `gpt-4o-mini`, `gpt-5` (also `-mini` and `-nano`), `gpt-5.1`, `gpt-5.2`, `gpt-5.4`, `gpt-5.4-nano`, `gpt-5.5` and `gpt-5.6`, and on `openai` to `gpt-4.1`, with their dated versions.
+[^param-openai-max-tokens]: Sent as `max_completion_tokens` when the request asks for reasoning, and as `max_tokens` otherwise, whatever the model. Azure's documentation says reasoning models reject `max_tokens`, so a request to one that sets a limit without `reasoning_effort` may be answered with a `400` from the provider. Set `reasoning_effort` too to avoid it.
+[^param-openrouter]: OpenRouter passes each parameter on to the provider it picks, lists them on its [parameters](https://openrouter.ai/docs/api/reference/parameters) page, and [documents](https://openrouter.ai/docs/guides/routing/provider-selection) that one without support for a parameter may ignore it. The gateway cannot see that, so it is not reported and strict does not rule it out.
+[^param-groq]: Only sent to the models Groq [lists](https://console.groq.com/docs/tool-use/overview) with parallel tool use: `qwen/qwen3.8-27b`, `minimaxai/minimax-m2.7`, `meta-models/muse-spark-open`, `llama-3.3-70b-versatile` and `llama-3.1-8b-instant`.
+[^param-vertex-top-k]: Vertex AI documents `topK` as fixed for Gemini 2.5 Flash, 3.1 and 3.5, so it is ignored there.
+[^param-vertex-penalties]: Vertex AI [documents](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference) a range for the penalties and that Gemini 3.6 Flash and later answer one with an error, but names no model that takes them.
+[^param-grok]: `stop` is ignored for `grok-4.3`, `4.5`, `4.6`, `4.7` and `grok-4.20-0309-reasoning`, which reject it. `parallel_tool_calls` is only sent to those and `grok-4.20-0309-non-reasoning`. The names are from xAI's [model list](https://docs.grok.com/docs/models).
+[^param-cap1]: Together documents 0 to 1; a higher value is sent as `1`.
+[^param-cohere]: Cohere documents penalties from 0 to 1 and `top_p` from 0.01 to 0.99. A higher penalty is sent as `1`, a negative one is ignored, and `top_p` is moved to the nearest allowed value.
+[^param-cohere-effort]: Only `high` is accepted; anything else is refused with `400`.
+[^param-gemini-models]: `temperature`, `top_p` and `top_k` have no effect on `gemini-3.5-flash-lite`, `gemini-3.6-flash` and later Flash models, Gemini 4 and the speech models, so they are ignored. The Gemini API answers some names with another model ([deprecations](https://aistudio.google.com/docs/deprecations)), whose rule applies: `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-3.5-flash` and `gemini-3.7-flash` ignore them too. Vertex AI does not redirect.
+[^param-claude]: Claude's range ends at 1; a higher `temperature` is sent as `1`. Claude 4.7 and later reject `temperature`, `top_p` and `top_k`, so they are ignored. For Claude 4.5 and 4.6, `top_p` is ignored when `temperature` is set too. With thinking on, `temperature` and `top_k` are ignored, and for 4.5 and 4.6 so is a `top_p` below 0.95.
+[^param-claude-parallel]: Only sent to the models Anthropic [lists](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use): Claude 5 and later releases of it, Opus 4.5 to 4.8, Sonnet 4.6 and Haiku 4.5.
+
+**What is only sent to models documented to take it.** This is the whole list the gateway goes by:
+
+<!-- documented-parameters -->
+| Provider type | Parameters | Models | Source |
+|---|---|---|---|
+| `openai` | `frequency_penalty`, `presence_penalty`, `logit_bias` | `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4-turbo`; with or without a date, and models fine-tuned from them | [create](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) |
+| `openai` | `frequency_penalty`, `presence_penalty`, `logit_bias` | `gpt-4`, `gpt-3.5-turbo`; with or without a snapshot number, and models fine-tuned from them | [create](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) |
+| `openai` | `parallel_tool_calls` | `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`; with or without a date, and models fine-tuned from them | [function calling](https://developers.openai.com/api/docs/guides/function-calling), [GPT-4.1](https://developers.openai.com/cookbook/examples/gpt4-1_prompting_guide) |
+| `openai` | `parallel_tool_calls` | `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5.1`, `gpt-5.2`, `gpt-5.4`, `gpt-5.4-nano`, `gpt-5.5`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`; with or without a date | [function calling](https://developers.openai.com/api/docs/guides/function-calling), [reasoning](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) |
+| `azure-openai` | `frequency_penalty`, `presence_penalty`, `logit_bias` | `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4-turbo`; with or without a date | [chat](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/chat), [reasoning](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) |
+| `azure-openai` | `frequency_penalty`, `presence_penalty`, `logit_bias` | `gpt-4`, `gpt-35-turbo`; with or without a snapshot number | [chat](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/chat), [reasoning](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) |
+| `azure-openai` | `parallel_tool_calls` | `gpt-4o`, `gpt-4o-mini`; with or without a date | [models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) |
+| `azure-openai` | `parallel_tool_calls` | `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5.1`, `gpt-5.2`, `gpt-5.4`, `gpt-5.4-nano`, `gpt-5.5`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`; with or without a date | [reasoning](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) |
+| `anthropic`, `bedrock`, `vertex` | `parallel_tool_calls` | `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`, `claude-mythos-preview`, `claude-opus-4-5`, `claude-opus-4-6`, `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `claude-opus-5-6`, `claude-sonnet-4-6`, `claude-sonnet-5`, `claude-sonnet-5-5`, `claude-sonnet-5-6`, `claude-haiku-4-5`, `claude-haiku-5-5`; as each platform spells them | [parallel tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use) |
+| `xai` | `parallel_tool_calls` | `grok-4.3`, `grok-4.5`, `grok-4.6`, `grok-4.7`; also with the suffix -latest | [function calling](https://docs.grok.com/docs/guides/function-calling), [models](https://docs.grok.com/docs/models) |
+| `xai` | `parallel_tool_calls` | `grok-4.20-0309-reasoning`, `grok-4.20-0309-non-reasoning` | [function calling](https://docs.grok.com/docs/guides/function-calling), [models](https://docs.grok.com/docs/models) |
+| `groq` | `parallel_tool_calls` | `qwen/qwen3.8-27b`, `minimaxai/minimax-m2.7`, `meta-models/muse-spark-open`, `llama-3.3-70b-versatile`, `llama-3.1-8b-instant` | [tool use](https://console.groq.com/docs/tool-use/overview) |
+| `openrouter` | `top_k`, `frequency_penalty`, `presence_penalty`, `logit_bias`, `parallel_tool_calls` | every model; one that does not support a parameter ignores it | [parameters](https://openrouter.ai/docs/api/reference/parameters), [overview](https://openrouter.ai/docs/api/reference/overview) |
+| `mistral` | `top_k`, `frequency_penalty`, `presence_penalty`, `parallel_tool_calls` | every model; documented for the endpoint | [chat](https://docs.mistral.ai/api/endpoint/chat) |
+| `together` | `top_k`, `frequency_penalty`, `presence_penalty`, `logit_bias` | every model; documented for the endpoint | [chat completions](https://docs.together.ai/reference/chat-completions-1) |
+| `cohere` | `frequency_penalty`, `presence_penalty` | every model; documented for the endpoint | [chat](https://docs.cohere.com/reference/chat) |
+
+**Models the gateway does not know.** On a hosted provider the rules above go by the full model name. An alias such as `chat-latest`, a model newer than this release or an Azure deployment called `prod-chat` is sent `temperature`, `top_p`, `max_tokens`, `stop`, `seed` and reasoning as the table says; `top_k` on Gemini and Claude too. The penalties, `logit_bias` and `parallel_tool_calls` are ignored and reported, because a model that rejects one fails the whole request. `openrouter`, `mistral`, `together` and `cohere` document them for every model, so there they are always sent as the table says.
+
+`max_tokens` is raised by the thinking budget on Anthropic-family providers, and sent as `max_completion_tokens` to OpenAI-compatible ones when the request asks for reasoning. `parallel_tool_calls` is only sent with `tools`. Values outside the API's own range (a penalty beyond -2 to 2, a bias beyond -100 to 100) are `400 invalid_request` for every provider. So is a value of the wrong type, such as `"logit_bias": []`, with the name of the field. On this endpoint a fraction in `max_tokens`, `max_completion_tokens`, `top_k` or `seed` is cut off (`100.7` is `100`); the Messages and Responses APIs answer it with `400`, and read `5.0` as `5`. `refused` in the table is a `400` from the gateway, before the provider is called.
+
+`max_tokens` (plus any reasoning budget) is also what the gateway reserves against the key's monthly budget; without it, a fixed worst case is reserved. Requests that differ in any carried parameter don't share an exact-match cache entry; those that differ in a penalty, `logit_bias` or `parallel_tool_calls` don't share a semantic one either (an explicit default counts as leaving it out), and a strict request shares one only with a strict request that sets the same parameters.
+
+The [Messages](#anthropic-messages-api) and [Responses](#openai-responses-api) APIs follow the same rules and use the same names: `stop_sequences` is reported as `stop`, and `tool_choice.disable_parallel_tool_use` as `parallel_tool_calls`. The reasons are in [ADR-041](../adr/041-request-parameters-forwarded-or-reported.md).
 
 ## Structured output
 
@@ -134,7 +224,7 @@ Ask for reasoning either way, on any provider:
 | `openai`, OpenAI-compatible | `reasoning_effort` (budget ≤2048 → `low`, ≤8192 → `medium`, else `high`) | No | Inside `completion_tokens` |
 | `gemini`, `vertex` with `publisher: google` | `thinkingConfig` with the budget, `includeThoughts: true` | Yes | `thoughtsTokenCount`, added to `completion_tokens` |
 | `anthropic`, `bedrock`, `vertex` | `thinking`; `max_tokens` is raised by the budget | Yes, with signatures | Inside `output_tokens` |
-| `ollama` | Nothing yet | No | No |
+| `ollama` | Nothing yet; [reported as ignored](#sampling-and-output-length) | No | No |
 | `bedrock-converse` | Refused: `400 unsupported_parameter` | No | No |
 
 Reasoning text comes back as `message.reasoning_content` and `message.thinking_blocks` (each `thinking` block with its `signature`, each `redacted_thinking` with its `data`); streamed, as `delta.reasoning_content` and `delta.thinking_blocks`. For multi-turn tool use with thinking, send the assistant turn back with its `thinking_blocks` unchanged; blocks without a signature (e.g. Gemini's) are not replayed to Anthropic-family providers. Thinking tokens count toward `completion_tokens`, cost and the key's budget.
@@ -154,7 +244,7 @@ curl http://localhost:8080/v1/responses \
 ```
 
 - **Same pipeline as chat:** routing, failover, quotas, caching, PII redaction, sessions and every `X-Aether-*` header behave as for `/v1/chat/completions`. `model` is a route alias.
-- **Request:** `input` (string, or messages plus `function_call` / `function_call_output` items), `instructions`, function `tools`, `tool_choice`, `temperature`, `top_p`, `max_output_tokens`, `reasoning.effort`, `text.format` (see [Structured output](#structured-output)).
+- **Request:** `input` (string, or messages plus `function_call` / `function_call_output` items), `instructions`, function `tools`, `tool_choice`, `temperature`, `top_p`, `max_output_tokens`, `parallel_tool_calls`, `reasoning.effort`, `text.format` (see [Structured output](#structured-output)). Any other field, such as `truncation` or `reasoning.summary`, is [reported as ignored](#sampling-and-output-length).
 - **Response:** `output` with `message` and `function_call` items, `output_text`, `status` (`incomplete` when cut off by the token limit), `usage` with cached input tokens.
 - **Streaming:** `response.created`, `response.in_progress`, `response.output_item.added`, `response.content_part.added`, `response.output_text.delta`, `response.function_call_arguments.delta`, matching `.done` events, then `response.completed` or `response.incomplete`. Each event has a `sequence_number`.
 - **Not supported** (`400 invalid_request_error`): `store: true`, `previous_response_id`, hosted tools (web search, file search, code interpreter). Send the whole conversation in `input`.
@@ -181,7 +271,7 @@ curl -X POST http://localhost:8080/v1/messages \
 
 - **Auth:** the key goes in `x-api-key` or `Authorization: Bearer`; `x-api-key` wins if both are sent.
 - **Same pipeline as chat**, including failover to non-Anthropic providers. `model` is a route alias.
-- **Translation:** `system` becomes a leading system message; `tool_use` / `tool_result` blocks become tool calls / results; `tools[].input_schema` becomes function parameters; `tool_choice` `auto`/`any`/`none`/`tool` → `auto`/`required`/`none`/named. `thinking` passes through; `cache_control` on a system block, user text block, `tool_result` or tool definition marks it for [provider prompt caching](caching.md). `max_tokens`, `stop_sequences`, `temperature`, `top_p`, `top_k` work as in [Sampling](#sampling-and-output-length). `metadata`, images and documents are accepted but not yet forwarded.
+- **Translation:** `system` becomes a leading system message; `tool_use` / `tool_result` blocks become tool calls / results; `tools[].input_schema` becomes function parameters; `tool_choice` `auto`/`any`/`none`/`tool` → `auto`/`required`/`none`/named. `thinking` passes through; `cache_control` on a system block, user text block, `tool_result` or tool definition marks it for [provider prompt caching](caching.md). `max_tokens`, `stop_sequences`, `temperature`, `top_p`, `top_k` work as in [Sampling](#sampling-and-output-length). `metadata` and other fields the gateway does not carry are [reported as ignored](#sampling-and-output-length).
 - **Responses:** `message` objects with `text` and `tool_use` blocks, `stop_reason` (`end_turn`, `max_tokens`, `tool_use`) and `usage`.
 - **Streaming:** `message_start`, `ping`, `content_block_start`, `content_block_delta` (`text_delta` / `input_json_delta`), `content_block_stop`, `message_delta`, `message_stop`. Token usage arrives on `message_delta` (`message_start` shows `0`). A mid-stream provider failure ends with an `error` event.
 - **Errors** use `{"type": "error", "error": {"type", "message"}}`: `invalid_request_error` (400, other 4xx), `authentication_error` (401), `permission_error` (403), `not_found_error` (404), `request_too_large` (413), `rate_limit_error` (429), `overloaded_error` (503, 529), `api_error` (other 5xx).
@@ -245,6 +335,7 @@ providers:
 
 - **One provider per batch:** the first provider in the chain with a batch API and a closed circuit; no failover mid-batch. `metadata.aether_route` / `aether_provider` say which. No qualifying provider → `400`. See the [support matrix](providers.md#provider-support-matrix).
 - **Provider limits apply:** Anthropic `custom_id` is 1-64 of letters, digits, `_`, `-`; Bedrock needs a minimum record count (100 for most models). Vertex and Bedrock objects are not deleted, so set a bucket lifecycle rule.
+- **Parameters:** a provider that reads the file itself (`openai`, `openai-compatible`, `groq`) gets every field of a line as you wrote it. For the others the upload, or the creation of a message batch, follows the rules of [chat requests](#sampling-and-output-length): `X-Aether-Ignored-Parameters` names what any line loses, `X-Aether-Strict-Parameters: true` refuses the batch instead, and a line with `n` above 1 or `logprobs` is `400 unsupported_parameter`.
 - **Ownership:** file and batch ids are the gateway's; other keys get `404`.
 - **Budget:** the estimated tokens are reserved at creation; a batch that doesn't fit gets `429 budget_exceeded` before anything is sent. Customer budgets apply too.
 - **Billing:** when a batch ends it is settled once against real usage at the model's price less `batchDiscount` (default `0.5`), as one request-log entry whose `trace_id` is the batch id. A batch with no results returns its reservation. Downloading results never charges again.
@@ -264,6 +355,7 @@ providers:
 | `X-Aether-Provider` | Provider that served the request |
 | `X-Aether-Attempts` | Tries on that provider, retries included; tries on a provider the gateway failed over from are not counted. When no provider answered: the number of providers tried. On `/v1/embeddings`: every provider call made for the request |
 | `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, e.g. `mock-primary,anthropic-main` |
+| `X-Aether-Ignored-Parameters` | Request parameters that did not reach the provider that answered, comma-separated: [which and why](#sampling-and-output-length). Absent when there are none |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget of the key |
 | `Retry-After` | Only on `502 no_healthy_provider`: seconds to [wait](routing.md#when-a-provider-says-how-long-to-wait) before trying again, when the providers of the route said so |
 | `X-Aether-Provider-Cache-Read-Tokens` | Input tokens served from the provider's prompt cache; `0` when none. Non-streamed only |

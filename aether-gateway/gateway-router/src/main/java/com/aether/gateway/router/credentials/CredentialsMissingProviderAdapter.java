@@ -4,11 +4,13 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.port.ProviderAdapter;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 /**
@@ -42,6 +44,11 @@ public final class CredentialsMissingProviderAdapter implements ProviderAdapter 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
         return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(failure::asStreamException));
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return Set.of();
     }
 
     @Override

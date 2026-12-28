@@ -31,6 +31,7 @@ public final class CacheKey {
                 + ";toolChoice=" + request.toolChoice()
                 + thinkingPart(request.thinking())
                 + optionsPart(request.options())
+                + parametersPart(request)
                 + formatPart(request.responseFormat())
                 + messagesPart(request);
     }
@@ -83,6 +84,17 @@ public final class CacheKey {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * A comma-free token for the penalties, token biases, tool-call setting and strictness of a request,
+     * empty when it sets none or only the API's defaults. Added to the semantic fingerprint so a similar prompt sent with other
+     * settings is not answered from the cache.
+     */
+    public static Optional<String> parametersToken(ChatCompletionRequest request) {
+        String parameters = parametersPart(request) + (isStrict(request) ? ";temperature=" + request.temperature()
+                + optionsPart(request.options()) + part("thinking", request.thinking()) : "");
+        return parameters.isEmpty() ? Optional.empty() : Optional.of("params:" + sha256Hex(parameters));
+    }
+
     private static String registeredIdentity(CacheTemplate.Registered registered) {
         return "prompt:" + lengthPrefixed(registered.promptName()) + "@" + registered.version();
     }
@@ -123,8 +135,42 @@ public final class CacheKey {
     }
 
     private static String optionsPart(GenerationOptions options) {
-        return options.isEmpty() ? "" : ";maxTokens=" + options.maxTokens() + ";stop=" + String.join("\u0000", options.stop())
+        boolean noneSet = options.maxTokens() == null && options.stop().isEmpty() && options.topP() == null && options.topK() == null
+                && options.seed() == null;
+        return noneSet ? "" : ";maxTokens=" + options.maxTokens() + ";stop=" + String.join("\u0000", options.stop())
                 + ";topP=" + options.topP() + ";topK=" + options.topK() + ";seed=" + options.seed();
+    }
+
+    /**
+     * Empty unless one of these asks for something other than the API's
+     * default, so that every other request keeps the key it always had.
+     */
+    private static String parametersPart(ChatCompletionRequest request) {
+        GenerationOptions options = request.options();
+        return part("frequencyPenalty", ifAsked(request, RequestParameter.FREQUENCY_PENALTY, options.frequencyPenalty()))
+                + part("presencePenalty", ifAsked(request, RequestParameter.PRESENCE_PENALTY, options.presencePenalty()))
+                + part("logitBias", ifAsked(request, RequestParameter.LOGIT_BIAS, canonicalBiases(options.logitBias())))
+                + part("parallelToolCalls", ifAsked(request, RequestParameter.PARALLEL_TOOL_CALLS, options.parallelToolCalls()))
+                + part("strict", isStrict(request) ? true : null);
+    }
+
+    private static Object ifAsked(ChatCompletionRequest request, RequestParameter parameter, Object value) {
+        return parameter.isAskedForBy(request) ? value : null;
+    }
+
+    private static boolean isStrict(ChatCompletionRequest request) {
+        return request.options().strict() && !RequestParameter.askedForBy(request).isEmpty();
+    }
+
+    private static String part(String name, Object value) {
+        return value == null ? "" : ";" + name + "=" + value;
+    }
+
+    private static String canonicalBiases(Map<String, Integer> biases) {
+        return new TreeMap<>(biases).entrySet().stream()
+                .filter(e -> e.getValue() != 0)
+                .map(e -> lengthPrefixed(e.getKey()) + "=" + e.getValue())
+                .collect(Collectors.joining(","));
     }
 
     private static String thinkingPart(ThinkingConfig thinking) {

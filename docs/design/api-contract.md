@@ -136,6 +136,7 @@ Anthropic requests and results over the same pipeline. See the
 | `X-Aether-No-Cache` | Skip the cache for this request: no lookup and no write-back. Presence is what counts, whatever the value |
 | `X-Aether-Cache-Threshold` | Per-request stricter similarity threshold (between the route's threshold and 1.0, else `400 invalid_request`) |
 | `X-Aether-Prompt` | `name@alias` or `name@version` from the prompt registry |
+| `X-Aether-Strict-Parameters` | `true`: refuse the request (`400 unsupported_parameter`) rather than have a provider ignore one of its parameters or change its value. Default `false` |
 
 ## Response headers
 
@@ -146,6 +147,7 @@ Anthropic requests and results over the same pipeline. See the
 | `X-Aether-Provider` | Provider that actually served the request |
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included, tries on a provider failed over from not counted); the number of providers tried when none answered. On `/v1/embeddings`: every provider call made for the request |
 | `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, comma-separated (absent when there is nothing to report). A provider the request came back to is listed twice; one skipped because it had asked an earlier request to wait, and never called for this one, is not listed; one skipped for an open circuit, a full bulkhead or missing credentials is |
+| `X-Aether-Ignored-Parameters` | Request parameters that did not reach the provider that answered, comma-separated (absent when there are none). See [the rule](../guides/api.md#sampling-and-output-length) |
 | `X-Aether-Cost-USD` | Cost of this request; `0` for a cache hit, absent on a streamed miss (whose final chunk carries `aether.cost_usd`) |
 | `X-Aether-Quota-Remaining` | Tokens remaining this budget period |
 | `X-Aether-Prompt-Version` | Prompt version that served the request, when one was referenced |

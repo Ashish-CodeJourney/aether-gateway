@@ -80,6 +80,7 @@ llm.when(anyRequest())
 - **Computed replies**: `thenAnswer(request -> Reply.text(...))`.
 - **Shortcuts**: `alwaysReplies(...)` and `alwaysFails(...)` are `when(anyRequest())` rules.
 - **Embeddings**: `embeds(dimensions)` returns deterministic vectors, `embedsWith(function)` your own, `embeddingsFail(failure)` an error.
+- **Missing parameters**: `ignores(RequestParameter.SEED)` stands for a provider that has no `seed`. `ignoredParameters()` on `ChatResult` and `StreamResult` then names it when a request sets one, and a [strict](../spring-boot-starter.md#calling-a-use-case) request passes the mock over. A mock supports everything unless told otherwise.
 
 A request that no rule matches is never answered with a default. It throws `UnmatchedRequestError`, an `AssertionError` that prints the request and every scripted rule:
 
@@ -314,7 +315,7 @@ Any `ProviderAdapter` can be recorded, whichever provider type it speaks to. The
 
 ### How a request finds its recording
 
-A request is answered by the first recording, not yet used, of the same operation (chat, stream or embedding) whose request is equal to it: model, messages, tool definitions, tool choice, temperature, max tokens, stop sequences, top-p, top-k, seed, thinking budget and response format. Tool definitions and schemas are compared as JSON, so key order and whitespace do not matter.
+A request is answered by the first recording, not yet used, of the same operation (chat, stream or embedding) whose request is equal to it: model, messages, tool definitions, tool choice, temperature, max tokens, stop sequences, top-p, top-k, seed, penalties, logit bias, parallel tool calls, thinking budget and response format. Tool definitions and schemas are compared as JSON, so key order and whitespace do not matter.
 
 - **The provider's name is not compared.** A cassette recorded through one provider type replays in a gateway configured with another, and survives renaming a provider. `matchProvider = true` compares it.
 - **The model is the name the adapter was sent**, which is the name your application asked for unless a route maps it to another upstream model.
@@ -426,13 +427,13 @@ A system property wins over the environment variable. For the mode, both win ove
 | `aether.testkit.record-in-ci` | `AETHER_TESTKIT_RECORD_IN_CI` | `false` | `true` allows recording when `CI` is set |
 | `aether.testkit.cassettes.dir` | `AETHER_TESTKIT_CASSETTES_DIR` | `src/test/resources/aether-cassettes` | The directory cassettes are kept in; `dir` on the annotation wins over it |
 
-### Cassette format, version 1
+### Cassette format, version 2
 
 The cassette of the first example, complete:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "format": "aether-cassette",
   "interactions": [
     {
@@ -478,13 +479,14 @@ The file is meant to be read in a code review. Fields are always written in the 
 
 | Field | Content |
 |---|---|
-| `version` | The format version, `1`. Always the first field |
+| `version` | The format version, `2`. Always the first field |
 | `format` | Always `aether-cassette` |
 | `interactions` | The exchanges, in the order the requests were made |
 | `interactions[].provider` | The name of the provider adapter that was called |
 | `interactions[].operation` | `chat`, `stream` or `embedding` |
-| `interactions[].request` | `model`, `messages`, then when set: `tools`, `toolChoice`, `temperature`, `maxTokens`, `stop`, `topP`, `topK`, `seed`, `thinking`, `responseFormat`. For an embedding: `model`, `inputs`, `dimensions` |
+| `interactions[].request` | `model`, `messages`, then when set: `tools`, `toolChoice`, `temperature`, `maxTokens`, `stop`, `topP`, `topK`, `seed`, `frequencyPenalty`, `presencePenalty`, `logitBias`, `parallelToolCalls`, `thinking`, `responseFormat`. For an embedding: `model`, `inputs`, `dimensions` |
 | `request.messages[]` | `role`, `content`, then when set: `toolCalls` (`id`, `type` unless it is `function`, `name`, `arguments`), `toolCallId`, `cacheControl`, `thinking`, `attachments` |
+| `interactions[].ignoredParameters` | When there are any: the parameters the request set and the provider has no equivalent for, by their API names |
 | `interactions[].response` | A completion: `id`, `object`, `created`, `model`, `choices` (`index`, `message`, `finishReason`), `usage`, then when set: `servedBy`, `attempts`, `failoverChain`. An embedding result: `model`, `data` (`index`, `vector`), `promptTokens`, then when set: `servedBy`, `servedModel`, `attempts`, `failoverChain` |
 | `interactions[].error` | A failed chat or embedding, in place of `response`: `code`, `message`, `status`, `retryable`, then when set: `attempts`, `failoverChain` |
 | `interactions[].chunks` | A stream's chunks in order: `id`, `index`, `content`, then when set: `last`, `toolCalls` (`index`, `id`, `name`, `arguments`), `finishReason`, `usage`, `thinking` |
@@ -494,8 +496,8 @@ The file is meant to be read in a code review. Fields are always written in the 
 - **Provider-neutral.** These are the gateway's own domain types, not any provider's wire format. Nothing in a cassette says which API produced it.
 - **Tool definitions, tool choice and response schemas** are written as JSON with sorted keys. A tool call's `arguments` stay a string, exactly as the provider produced them, because that is what the application receives.
 - **Strict JSON.** The file is read as RFC 8259 JSON and nothing looser: no comments, trailing commas, unescaped control characters or repeated field names, nesting at most 200 deep. Every refusal names the line and column, for example `Field "status" at interactions[0].error (line 15, column 63) must be a number.` A character that cannot stand alone in UTF-8, such as half of an emoji a provider split across two chunks, is written as a `\uXXXX` escape.
-- **Not stored:** HTTP headers, the wait a provider asked for (`Retry-After`), the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
-- **Versions.** A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
+- **Not stored:** HTTP headers, the wait a provider asked for (`Retry-After`), whether the request was strict, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
+- **Versions.** Version 2 added the penalties, `logitBias`, `parallelToolCalls` and `ignoredParameters`; version 1 cassettes replay unchanged. A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
 
 ## What it does not do yet
 

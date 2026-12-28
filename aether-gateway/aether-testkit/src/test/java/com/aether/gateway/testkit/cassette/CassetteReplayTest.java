@@ -248,7 +248,7 @@ class CassetteReplayTest {
         assertThatThrownBy(() -> MatchRules.defaults().ignoring("temprature"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Unknown request field \"temprature\" in ignoring(\"temprature\"). Request fields: model, messages, tools, toolChoice, "
-                        + "temperature, maxTokens, stop, topP, topK, seed, thinking, responseFormat, inputs, dimensions.");
+                        + "temperature, maxTokens, stop, topP, topK, seed, frequencyPenalty, presencePenalty, logitBias, parallelToolCalls, thinking, responseFormat, inputs, dimensions.");
         assertThatThrownBy(() -> MatchRules.defaults().ignoring("messages[first].content"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Invalid field path \"messages[first].content\": write a field name, then .field, [3] or [*] for each step, "
@@ -477,7 +477,7 @@ class CassetteReplayTest {
         assertThatThrownBy(() -> CassetteSession.builder().store(store).name("broken").open())
                 .isInstanceOf(CassetteFormatException.class)
                 .hasMessage("Cassette \"broken\" at broken (in memory) cannot be read. Cassette format version 7 is newer than this "
-                        + "aether-testkit reads (version 1). Upgrade aether-testkit, or record the cassette again.");
+                        + "aether-testkit reads (version 2). Upgrade aether-testkit, or record the cassette again.");
     }
 
     @Test
