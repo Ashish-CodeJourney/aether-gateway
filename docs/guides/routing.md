@@ -90,6 +90,16 @@ A dashboard or alert keyed on `provider_unreachable` now counts only providers t
 - An error object sent inside a `200` stream is recognised for Anthropic and Bedrock only; a stream that ends cleanly without its final chunk counts as success; a response blocked by a provider's content filter is reported as `provider_invalid_response` and fails over; a non-standard terminal `4xx` is not passed through cleanly ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
 - A provider's `Retry-After` is not carried or honoured: retries use the gateway's own backoff ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)).
 
+## Retries, circuit breakers and bulkheads
+
+Three settings decide how much a provider in trouble is asked for. They are [properties](../configuration.md#retries-circuit-breakers-and-bulkheads) that hold for every provider and route; `routing.yaml` cannot override them.
+
+- **Retries.** A failure that is retried is tried again on the same provider `retries.per-provider` times (1), after a short random wait, before the next provider is tried. A timeout is never retried on the same provider.
+- **Circuit breaker**, one per provider and model. When `failure-rate` percent (50) of its last `window` calls (5) failed, and there were at least `minimum-calls` (3), it opens: the provider's model is skipped without a call for `open-time` (5 seconds). Then `half-open-calls` (2) are let through, and it closes or opens again on their outcome. Every retry counts as a call. State is kept in each process.
+- **Bulkhead**, one per provider. A provider with `max-concurrent-calls` (50) in flight is skipped, without waiting, and the request goes to the next one. A stream holds its place until it ends.
+
+The defaults suit many short calls. Calls that take minutes hold a bulkhead place for minutes, so size it as calls per minute times minutes per call; the [starter guide](../spring-boot-starter.md#resilience-and-timeouts) works through an example that applies to the gateway too.
+
 ## Timeouts
 
 No call to a provider is unbounded. A provider that accepts a request and then says nothing is cut off, recorded as `504 provider_timeout`, counted against its circuit breaker, and the request moves on to the next provider in the chain. The same limits apply to every provider type and to chat completions, streams and embeddings.
