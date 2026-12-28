@@ -101,9 +101,9 @@ The [Spring Boot starter](/docs/spring-boot-starter/#resilience-and-timeouts) re
 
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
-| `AETHER_ROUTING_RETRY_AFTER_MAX_WAIT` | `aether.routing.retry-after.max-wait` | `10s` | The longest wait a provider may ask for (`Retry-After` and its equivalents) and have it honoured. A request waits only when no other provider of its chain can be called; other requests prefer another provider meanwhile, for this long at most. A provider that asks for more is not asked again by the same request. From `0s`, which turns waiting off, to `1h`, written as the timeouts are |
+| `AETHER_ROUTING_RETRY_AFTER_MAX_WAIT` | `aether.routing.retry-after.max-wait` | `10s` | The longest wait a provider may ask for (`Retry-After` and its equivalents) and have it honoured. A request waits only when no other provider of its chain can be called; other requests prefer another provider meanwhile, for this long at most. A provider that asks for more is not asked again by the same request. From `0s`, which turns waiting off, to `1h`; the shortest wait other than `0s` is `1ms`. Written as the timeouts are |
 
-See [When a provider says how long to wait](/docs/guides/routing/#when-a-provider-says-how-long-to-wait). The Spring Boot starter reads the same property.
+A wait counts as a retry, so none is made with `aether.routing.retries.per-provider=0`, and none for a provider whose circuit breaker will still be open. See [When a provider says how long to wait](/docs/guides/routing/#when-a-provider-says-how-long-to-wait). The Spring Boot starter reads the same property.
 
 ### Outbound proxy
 

@@ -31,7 +31,7 @@ A successful non-streamed `/v1/chat/completions`, `/v1/responses` or `/v1/messag
 | `requested_model` / `route_alias` / `served_model` | The client's `model`, the route that handled it, the model in the response |
 | `tier` / `ab_arm` | Serving tier or A/B arm, or `null` |
 | `cache` | `exact`, `semantic` or `miss` (bypass counts as `miss`) |
-| `fallback_used` | `true` when more than one provider was tried |
+| `fallback_used` | `true` when more than one provider was tried. It is `false` when the first provider was skipped because it had asked an earlier request [to wait](routing.md#when-a-provider-says-how-long-to-wait) and the second one served |
 | `optimizations_applied` | Sorted: `cache`, `tier` (cheap tier served), `payload_trim`, `pii_redaction`, and each [cost optimisation](#cost-optimisations-output-caps-and-prompt-cleanup) step applied |
 | `receipt_id` | `rcpt_<uuid>` |
 | `signature` / `signing_key_id` | Ed25519 signature (base64url, no padding) and the signing key's id |

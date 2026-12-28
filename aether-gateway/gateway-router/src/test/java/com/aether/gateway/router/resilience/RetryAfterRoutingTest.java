@@ -30,7 +30,11 @@ import org.junit.jupiter.params.provider.EnumSource;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -70,6 +74,26 @@ class RetryAfterRoutingTest {
         Duration elapsed() {
             return Duration.ofNanos(nanos);
         }
+
+        /** The same time for a circuit breaker to read. */
+        Clock clock() {
+            return new Clock() {
+                @Override
+                public ZoneId getZone() {
+                    return ZoneOffset.UTC;
+                }
+
+                @Override
+                public Clock withZone(ZoneId zone) {
+                    return this;
+                }
+
+                @Override
+                public Instant instant() {
+                    return Instant.EPOCH.plusNanos(nanos);
+                }
+            };
+        }
     }
 
     /** Fails with each of the given failures in turn, then answers. */
@@ -79,6 +103,7 @@ class RetryAfterRoutingTest {
         private String callerWithAKeyOfItsOwn;
         private int keyLookups;
         private boolean keyLookupFails;
+        private Runnable whenAsked = () -> { };
         private int calls;
 
         private Provider(String name, UpstreamFailure... failures) {
@@ -88,6 +113,7 @@ class RetryAfterRoutingTest {
 
         private Optional<UpstreamFailure> next() {
             calls++;
+            whenAsked.run();
             return Optional.ofNullable(failures.poll());
         }
 
@@ -144,7 +170,7 @@ class RetryAfterRoutingTest {
         }
 
         private Gateway(CircuitBreakerConfig circuit, Duration maxWait, int retries, Duration budget, Provider... providers) {
-            this.breakers = CircuitBreakerRegistry.of(circuit);
+            this.breakers = CircuitBreakerRegistry.of(CircuitBreakerConfig.from(circuit).clock(time.clock()).build());
             Map<String, ProviderAdapter> adapters = new LinkedHashMap<>();
             Arrays.stream(providers).forEach(provider -> adapters.put(provider.name, provider));
             RouteConfig route = new RouteConfig("alias", adapters.keySet().stream().map(name -> new ChainMember(name, modelOf(name), null)).toList());
@@ -776,6 +802,86 @@ class RetryAfterRoutingTest {
         gateway.call(call);
 
         assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofMillis(60));
+    }
+
+    /** The circuit is open for 5s and lets a call through after that, not at that. */
+    @ParameterizedTest
+    @EnumSource
+    void aWaitExactlyAsLongAsTheCircuitIsOpenIsNotLongEnough(Call call) {
+        Provider exactly = new Provider("only", askingToWait(429, 5));
+        Provider longer = new Provider("only", failure(429).withRetryAfter(Optional.of(Duration.ofMillis(5001))));
+
+        Gateway tooEarly = opensAtTheFirstFailure(exactly);
+        Gateway inTime = opensAtTheFirstFailure(longer);
+
+        assertThat(tooEarly.call(call).error()).isNotNull();
+        assertThat(tooEarly.time.elapsed()).isZero();
+        assertThat(inTime.call(call).servedBy()).isEqualTo("only");
+        assertThat(inTime.time.elapsed()).isEqualTo(Duration.ofMillis(5001));
+    }
+
+    /** The circuit has been open for as long as the others took, so what is left of the wait is compared with what is left of that. */
+    @ParameterizedTest
+    @EnumSource
+    void theTimeTheOtherProvidersTookCountsForTheWaitAndForTheOpenCircuitAlike(Call call) {
+        Provider keyless = withoutCredentials("keyless");
+        Gateway gateway = opensAtTheFirstFailure(new Provider("primary", askingToWait(429, 6)), keyless);
+        keyless.whenAsked = () -> gateway.time.pass(Duration.ofSeconds(2));
+
+        assertThat(gateway.call(call).servedBy()).isEqualTo("primary");
+        assertThat(gateway.time.elapsed()).isEqualTo(Duration.ofSeconds(6));
+    }
+
+    /** Another request's failure opens the circuit while this one asks the other providers. */
+    @ParameterizedTest
+    @EnumSource
+    void aRequestDoesNotComeBackToAProviderWhoseCircuitWasOpenedMeanwhile(Call call) {
+        assertThat(comingBackAfterItsCircuitOpenedWith(Duration.ofSeconds(9), call).elapsed()).isZero();
+        assertThat(comingBackAfterItsCircuitOpenedWith(Duration.ofSeconds(5), call).elapsed()).isZero();
+        assertThat(comingBackAfterItsCircuitOpenedWith(Duration.ofMillis(4999), call).elapsed()).isEqualTo(Duration.ofSeconds(5));
+    }
+
+    /** The provider asked for 5s. */
+    private static Time comingBackAfterItsCircuitOpenedWith(Duration openTime, Call call) {
+        Provider keyless = withoutCredentials("keyless");
+        CircuitBreakerConfig circuit = CircuitBreakerConfig.custom().waitDurationInOpenState(openTime).build();
+        Gateway gateway = new Gateway(circuit, Duration.ofSeconds(10), 1, Duration.ofMinutes(5), new Provider("primary", askingToWait(429, 5)), keyless);
+        keyless.whenAsked = () -> gateway.breakers.circuitBreaker("primary:" + modelOf("primary")).transitionToOpenState();
+        gateway.call(call);
+        return gateway.time;
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aRequestDoesNotComeBackToAProviderWhoseSlotsWereTakenMeanwhile(Call call) {
+        Provider keyless = withoutCredentials("keyless");
+        Gateway gateway = Gateway.of(new Provider("primary", askingToWait(429, 5)), keyless);
+        keyless.whenAsked = () -> gateway.bulkheads.bulkhead("primary").tryAcquirePermission();
+
+        assertThat(gateway.call(call).error()).isNotNull();
+        assertThat(gateway.time.elapsed()).isZero();
+    }
+
+    /** To wait and ask again is a retry, whether or not other providers were tried in between. */
+    @ParameterizedTest
+    @EnumSource
+    void withoutRetriesNoProviderIsWaitedForNorComeBackTo(Call call) {
+        Provider only = new Provider("only", askingToWait(429, 3));
+        Provider primary = new Provider("primary", askingToWait(429, 3));
+        Gateway alone = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), only);
+        Gateway chain = new Gateway(Duration.ofSeconds(10), 0, Duration.ofMinutes(5), primary, withoutCredentials("keyless"));
+
+        assertThat(alone.call(call).error().retryAfter()).contains(Duration.ofSeconds(3));
+        assertThat(chain.call(call).error()).isNotNull();
+
+        assertThat(only.calls).isEqualTo(1);
+        assertThat(primary.calls).isEqualTo(1);
+        assertThat(alone.time.elapsed()).isZero();
+        assertThat(chain.time.elapsed()).isZero();
+    }
+
+    private static Gateway opensAtTheFirstFailure(Provider... providers) {
+        return new Gateway(opensAtTheFirstFailureFor(Duration.ofSeconds(5)), Duration.ofSeconds(10), 1, Duration.ofMinutes(5), providers);
     }
 
     @ParameterizedTest

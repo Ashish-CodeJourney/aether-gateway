@@ -63,6 +63,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     private final UpstreamCalls calls;
     private final LongSupplier nanoClock;
     private final LeftAlone leftAlone;
+    private final OpenCircuits openCircuits;
     private final Consumer<String> onPassedOver;
     private final RouteResolver routeResolver = new RouteResolver();
     private final Random random = new Random();
@@ -259,6 +260,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         this.calls = calls;
         this.nanoClock = calls.nanoClock();
         this.leftAlone = new LeftAlone(nanoClock, rules.maxRetryAfterWait());
+        this.openCircuits = new OpenCircuits(breakerRegistry);
         this.onPassedOver = onPassedOver;
     }
 
@@ -452,7 +454,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 failures++;
                 Optional<Duration> wait = attempts.walk.waitBeforeAnotherTry(retries, member, failures,
                         FailureClassifier.retriesOnTheSameProvider(failure.error()), failure.error().retryAfter(), budget,
-                        new Door(breaker, bulkhead));
+                        new Door(breaker, openCircuits, bulkhead));
                 inFlight.ended((wait.isEmpty()
                         ? attempts.movedOn(failure.error().errorCode(), budget)
                         : AttemptOutcome.failedOver(failure.error().errorCode())).withRetryAfter(failure.error().retryAfter()));
@@ -529,7 +531,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     private Optional<Duration> waitFor(ChainWalk.Step step, TimeoutBudget budget) {
         ChainMember member = step.member();
         return Optional.of(step.waitFrom(nanoClock.getAsLong()))
-                .filter(new Door(breakerFor(member), bulkheadRegistry.bulkhead(member.provider()))::isOpenAfter)
+                .filter(new Door(breakerFor(member), openCircuits, bulkheadRegistry.bulkhead(member.provider()))::isOpenAfter)
                 .flatMap(wait -> Retries.spend(wait, budget));
     }
 

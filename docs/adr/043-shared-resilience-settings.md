@@ -25,6 +25,7 @@ so.
 1. **The settings are properties in the gateway and in the starter**, next to
    `aether.routing.timeouts.*`: `aether.routing.retries.*`,
    `aether.routing.circuit-breaker.*` and `aether.routing.bulkhead.*`.
+   `aether.routing.retry-after.max-wait` (#188) is one of them.
 
 2. **One class owns them.** `ResilienceSetting` in `aether-gateway-router`
    has each property's name, default and range, and `ResilienceSettings`
