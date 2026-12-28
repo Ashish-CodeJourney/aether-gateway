@@ -38,4 +38,15 @@ class MicrometerProviderCredentialsMetricsTest {
 
         assertThat(registry.get("aether_gateway_provider_address_unverified").tags("provider", "openai").gauge().value()).isEqualTo(0.0);
     }
+
+    @Test
+    void theCounterRisesEachTimeAProviderRefusesTheGatewaysCredentials() {
+        var registry = new SimpleMeterRegistry();
+        var metrics = new MicrometerMetricsAdapter(registry);
+
+        metrics.recordProviderAuthFailed("openai");
+        metrics.recordProviderAuthFailed("openai");
+
+        assertThat(registry.get("aether_gateway_provider_auth_failures_total").tag("provider", "openai").counter().count()).isEqualTo(2.0);
+    }
 }

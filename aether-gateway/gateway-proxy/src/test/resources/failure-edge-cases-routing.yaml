@@ -1,0 +1,17 @@
+providers:
+  failing:
+    type: failing-test
+
+routes:
+  - alias: unnamed-status
+    chain:
+      - {provider: failing, model: "499"}
+  - alias: filtered
+    chain:
+      - {provider: failing, model: filtered}
+  - alias: filtered-late
+    chain:
+      - {provider: failing, model: filtered-late}
+  - alias: refused-key
+    chain:
+      - {provider: failing, model: "403"}
