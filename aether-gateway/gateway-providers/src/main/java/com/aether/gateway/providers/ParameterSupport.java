@@ -4,12 +4,12 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.RequestParameter;
 
-import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -19,7 +19,10 @@ import java.util.stream.Stream;
  * for, has no equivalent for, and where its range is narrower than that
  * of the chat completions API. {@link #fit} is what the adapter sends and
  * {@link #ignoredIn} what it reports; both follow from the same
- * declaration, so they cannot disagree.
+ * declaration, so they cannot disagree. A value the caller wrote down is
+ * sent even if it is the chat completions API's default, because the
+ * server or the model may have another; where it is not supported it is
+ * left out without a report, since it asks for nothing there.
  *
  * <p>Every rule sees the values the caller sent. They are only mapped
  * into the provider's range once it is settled what is sent at all.
@@ -51,7 +54,7 @@ public final class ParameterSupport {
     /** Everything is sent as it is, except {@code parameters}. */
     public static ParameterSupport ignoring(RequestParameter... parameters) {
         Set<RequestParameter> ignored = Set.of(parameters);
-        return new ParameterSupport(ParameterSupport::onlyWhatIsAskedFor, request -> ignored, List.of());
+        return new ParameterSupport(ParameterSupport::withoutParallelismOfNoTools, request -> ignored, List.of());
     }
 
     /** Also ignores what {@code rule} names for a request. */
@@ -62,6 +65,27 @@ public final class ParameterSupport {
             all.addAll(rule.apply(request));
             return all;
         }, ranges);
+    }
+
+    /**
+     * Sends {@code parameters} only to {@code models}, whose provider
+     * documents that they take them. For parameters the gateway did not
+     * always send: any other name, known or not, goes on getting what it
+     * got, because one the model rejects fails the whole request.
+     */
+    public ParameterSupport sendingOnlyTo(Pattern models, RequestParameter... parameters) {
+        Set<RequestParameter> limited = Set.of(parameters);
+        return alsoIgnoring(request -> models.matcher(request.model()).matches() ? Set.of() : limited);
+    }
+
+    /**
+     * Never sends {@code parameters} to {@code models}, whose provider
+     * documents that they reject or disregard them. A name that only
+     * resembles one of them has to be left alone.
+     */
+    public ParameterSupport neverSendingTo(Pattern models, RequestParameter... parameters) {
+        Set<RequestParameter> rejected = Set.of(parameters);
+        return alsoIgnoring(request -> models.matcher(request.model()).matches() ? rejected : Set.of());
     }
 
     /** Also leaves out, without a report, a value that says what the model does anyway. */
@@ -112,10 +136,9 @@ public final class ParameterSupport {
         return Stream.concat(leftOut, changed).collect(Collectors.toUnmodifiableSet());
     }
 
-    /** The API's own defaults, such as a penalty of zero, ask for nothing and could only be rejected. */
-    private static ChatCompletionRequest onlyWhatIsAskedFor(ChatCompletionRequest request) {
-        return without(Arrays.stream(RequestParameter.values()).filter(parameter -> !parameter.isAskedForBy(request))
-                .collect(Collectors.toSet()), request);
+    /** OpenAI rejects {@code parallel_tool_calls} on a request that offers no tools. */
+    private static ChatCompletionRequest withoutParallelismOfNoTools(ChatCompletionRequest request) {
+        return request.tools().isEmpty() ? RequestParameter.PARALLEL_TOOL_CALLS.removeFrom(request) : request;
     }
 
     private static ChatCompletionRequest without(Set<RequestParameter> parameters, ChatCompletionRequest request) {

@@ -68,7 +68,10 @@ one that does not.
 
    A value that asks for the default (a penalty of 0, `n: 1`, `store:
    false`, `parallel_tool_calls: true`) asks for nothing. It is not
-   reported, and not sent either, because a provider can only reject it.
+   reported when it is left out. It is still sent where the provider and
+   the model take the parameter: a llama.cpp server makes parallel calls
+   only when told to, and an Ollama model can have a penalty of its own
+   that a 0 switches off.
 
 5. **Strict requests.** `X-Aether-Strict-Parameters: true`, or
    `GenerationOptions.withStrict(true)`, turns "left out and reported"
@@ -87,19 +90,30 @@ one that does not.
    cap is in the guide and in the debug log, and for a strict request it
    counts as ignoring the parameter.
 
-   **Rules for a model go by its name.** A parameter the gateway did not
-   send to a model before is only sent if the provider documents support
-   for it in that model. Within a family the gateway recognises, a name
-   without a version and a version newer than any it knows get the
-   newest known rule: a parameter left out is reported, while one sent
-   by mistake fails the request. Fine-tuned models follow their base.
-   Names outside every family, such as a local server's, get the
-   provider's general mapping. `ModelParameterRulesTest` holds each rule
-   with the page it comes from.
+   **Rules for a model go by its full name.** On a hosted provider type
+   whose models differ, a parameter the gateway did not send before this
+   decision is sent only to models on an allow-list, each with the page
+   on which the provider documents it. Every other name (an alias
+   without a version, a model newer than the release, an Azure
+   deployment) is sent exactly what it was sent before, and the rest is
+   reported. No request that worked may start to fail because a provider
+   now receives something new. Likewise a parameter that was always sent
+   is only left out for a model documented as rejecting or disregarding
+   it, never for a name that resembles one. Where a provider answers a
+   name with another model, as the Gemini API does, the rule of the
+   model that answers applies.
+
+   The price is reach: an Azure deployment with a name of its own gets no
+   penalties. Types that front a server the operator chose
+   (`openai-compatible`, `ollama`, `mock`) have no model rules at all.
+   `ModelParameterRulesTest` holds each rule with its page, and
+   `NewlySentParametersTest` compares what is sent to a few hundred
+   generated names with the allow-list.
 
 7. **Cache keys.** The new parameters are part of the exact-match key and
    of the semantic fingerprint. A request without them keeps the key it
-   had. The list of ignored parameters is stored with the cached answer,
+   had, and so does one that sets them to the API's defaults: it could
+   have been sent before, when they were dropped. The list of ignored parameters is stored with the cached answer,
    so a hit reports what the answer was generated without. For a strict
    request every parameter is part of the semantic fingerprint, because
    an answer generated with another temperature was not generated as
@@ -133,9 +147,11 @@ one that does not.
   tested against stub servers, not against the live APIs, and a provider
   that starts accepting a parameter is reported as ignoring it until its
   mapping is updated.
-- Which models reject sampling parameters is recognised by model name.
-  A deployment or alias whose name does not say which model it is gets
-  the provider's general mapping.
+- An alias, a new model or a deployment whose name does not say which
+  model it is works as before, but is not sent the newer parameters. A
+  new model has to be added to the list.
+- An explicit default and an absent value share a cache entry, although
+  a server with another default may answer them differently.
 - Raw uploads to a provider that reads the file itself are not checked:
   its errors appear in the batch's results.
 

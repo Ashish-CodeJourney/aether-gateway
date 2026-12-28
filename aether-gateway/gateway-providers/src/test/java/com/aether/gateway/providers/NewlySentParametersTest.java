@@ -64,9 +64,11 @@ class NewlySentParametersTest {
         return new Allowed(type, Pattern.compile(models), Set.of(parameters), source);
     }
 
+    private static final String ANY = "(?s).*";
     private static final String DATE = "(-20\\d\\d-\\d\\d-\\d\\d)?";
-    private static final String CLAUDE_WITH_PARALLEL_TOOLS = "claude-((fable|mythos)-5(-[12])?|mythos-preview|opus-(5(-[56])?|4-[5678])"
-            + "|sonnet-(5(-[56])?|4-6)|haiku-(5-5|4-5))";
+    /** Spelled as any of the platforms does; a spelling of another platform still names the same model. */
+    private static final String CLAUDE_WITH_PARALLEL_TOOLS = "(([a-z]+\\.)?anthropic\\.)?claude-((fable|mythos)-5(-[12])?|mythos-preview"
+            + "|opus-(5(-[56])?|4-[5678])|sonnet-(5(-[56])?|4-6)|haiku-(5-5|4-5))([-@]\\d{8})?(-v\\d+(:\\d+)?)?";
     private static final String CLAUDE_PARALLEL = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use";
 
     private static final List<Allowed> ALLOWED = List.of(
@@ -84,21 +86,20 @@ class NewlySentParametersTest {
                     "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning", PARALLEL_TOOL_CALLS),
             allow("vertex (publisher: google)", "gemini-3\\.1-(pro-preview|flash-lite)",
                     "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference", FREQUENCY_PENALTY, PRESENCE_PENALTY),
-            allow("anthropic", CLAUDE_WITH_PARALLEL_TOOLS + "(-\\d{8})?", CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
-            allow("vertex", CLAUDE_WITH_PARALLEL_TOOLS + "(@\\d{8})?", CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
-            allow("bedrock", "(([a-z]+\\.)?anthropic\\.)?" + CLAUDE_WITH_PARALLEL_TOOLS + "(-\\d{8})?(-v\\d(:\\d)?)?", CLAUDE_PARALLEL,
-                    PARALLEL_TOOL_CALLS),
+            allow("anthropic", CLAUDE_WITH_PARALLEL_TOOLS, CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
+            allow("vertex", CLAUDE_WITH_PARALLEL_TOOLS, CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
+            allow("bedrock", CLAUDE_WITH_PARALLEL_TOOLS, CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
             allow("xai", "grok-4\\.([3567](-latest)?|20-0309-(non-)?reasoning)", "https://docs.grok.com/docs/guides/function-calling",
                     PARALLEL_TOOL_CALLS),
             allow("groq", "qwen/qwen3\\.8-27b|minimaxai/minimax-m2\\.7|meta-models/muse-spark-open|llama-3\\.3-70b-versatile|llama-3\\.1-8b-instant",
                     "https://console.groq.com/docs/tool-use/overview", PARALLEL_TOOL_CALLS),
-            allow("openrouter", ".*", "https://openrouter.ai/docs/api/reference/overview: a parameter the model does not support is ignored",
+            allow("openrouter", ANY, "https://openrouter.ai/docs/api/reference/overview: a parameter the model does not support is ignored",
                     TOP_K, FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS, PARALLEL_TOOL_CALLS),
-            allow("mistral", ".*", "https://docs.mistral.ai/api/endpoint/chat: listed for the endpoint, without a limit to some models",
+            allow("mistral", ANY, "https://docs.mistral.ai/api/endpoint/chat: listed for the endpoint, without a limit to some models",
                     TOP_K, FREQUENCY_PENALTY, PRESENCE_PENALTY, PARALLEL_TOOL_CALLS),
-            allow("together", ".*", "https://docs.together.ai/reference/chat-completions-1: listed for the endpoint, without a limit to some models",
+            allow("together", ANY, "https://docs.together.ai/reference/chat-completions-1: listed for the endpoint, without a limit to some models",
                     TOP_K, FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS),
-            allow("cohere", ".*", "https://docs.cohere.com/reference/chat: listed for the endpoint, without a limit to some models",
+            allow("cohere", ANY, "https://docs.cohere.com/reference/chat: listed for the endpoint, without a limit to some models",
                     FREQUENCY_PENALTY, PRESENCE_PENALTY));
 
     static Stream<String> hostedTypes() {
@@ -133,7 +134,7 @@ class NewlySentParametersTest {
 
     private static final List<String> UNDOCUMENTED = List.of("prod-chat", "o3x-local", "lmsys/o1-style", "o1ympics", "gpt-oss-20b", "gpt-5x",
             "my-gpt-5", "openai/o3", "models/gemini-3.8-flash", "gemini-flash-latest", "gemini-9-pro", "my-gemini-3.8-flash", "claude-sonnet-latest",
-            "claude-opus-9", "my-claude-opus-5", "grok-latest", "grok-9", "chat-latest", "gpt-chat-latest", "x", "\u00fcber-modell", "a b/c:d@e");
+            "claude-opus-9", "my-claude-opus-5", "grok-latest", "grok-9", "chat-latest", "gpt-chat-latest", "x", "\u00fcber-modell", "a/b:c@d");
 
     private static final List<String> FAMILIES = List.of("gpt-3.5-turbo", "gpt-35-turbo", "gpt-4", "gpt-4-turbo", "gpt-4o", "gpt-4o-mini", "gpt-4.1",
             "gpt-4.1-nano", "gpt-4.5", "gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.3", "gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol", "gpt-6-sol",
@@ -182,7 +183,8 @@ class NewlySentParametersTest {
         }
 
         boolean sends(RequestParameter parameter) {
-            return !wire(fixture, ParameterContractTest.with(base, parameter)).equals(plain);
+            Map<String, String> with = wire(fixture, ParameterContractTest.with(base, parameter));
+            return !with.isEmpty() && !with.equals(plain);
         }
 
         private static Map<String, String> wire(Fixture fixture, ChatCompletionRequest request) {

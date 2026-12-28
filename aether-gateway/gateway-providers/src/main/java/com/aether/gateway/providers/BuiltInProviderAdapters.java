@@ -84,12 +84,14 @@ public final class BuiltInProviderAdapters implements ProviderAdapterFactory {
                             settings.defaultMaxTokens(), VertexPublisher.fromName(provider.cloud().publisher()),
                             provider.cloud().batchBucket(), null),
                     vertexTokens(provider.cloud(), context, http), http.rest(), http.web());
-            // "openai" is spelled out alongside the generic type so a
-            // routing.yaml can name it directly; OpenAI itself speaks
-            // exactly this wire format, as do LiteLLM, vLLM and anything
-            // else fronting an OpenAI-compatible endpoint. Named presets
+            // OpenAI's own wire format, which LiteLLM, vLLM and anything
+            // else fronting an OpenAI-compatible endpoint speak too. Only
+            // "openai" applies what is known of OpenAI's models: another
+            // server's may have similar names. Named presets
             // (issue #117) add each provider's documented limits.
-            case "openai", "openai-compatible" -> new OpenAiCompatibleAdapter(
+            case "openai" -> new OpenAiCompatibleAdapter(
+                    provider.name(), provider.baseUrl(), apiKey, OpenAiCompatiblePreset.OPENAI, http.rest(), http.web());
+            case "openai-compatible" -> new OpenAiCompatibleAdapter(
                     provider.name(), provider.baseUrl(), apiKey, http.rest(), http.web());
             case "azure-openai" -> azureOpenAi(provider, context, http);
             case "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere" -> new OpenAiCompatibleAdapter(

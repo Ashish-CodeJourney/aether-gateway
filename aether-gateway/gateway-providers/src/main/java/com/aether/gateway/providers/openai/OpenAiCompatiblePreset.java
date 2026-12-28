@@ -27,8 +27,9 @@ public record OpenAiCompatiblePreset(
 
     public static final OpenAiCompatiblePreset GENERIC = new OpenAiCompatiblePreset(NO_DOCUMENT_URLS, true, ANY_EFFORT, true, true);
 
-    /** OpenAI itself. */
-    public static final OpenAiCompatiblePreset OPENAI = GENERIC;
+    /** OpenAI itself, whose models do not all take the same parameters. */
+    public static final OpenAiCompatiblePreset OPENAI =
+            new OpenAiCompatiblePreset(NO_DOCUMENT_URLS, true, ANY_EFFORT, true, true, OpenAiParameters.OPENAI, false);
 
     private static final Map<String, OpenAiCompatiblePreset> PRESETS = Map.of(
             "openrouter", preset(true, ANY_EFFORT, true, false, OpenAiParameters.OPENROUTER),
@@ -39,10 +40,10 @@ public record OpenAiCompatiblePreset(
             "groq", preset(true, ANY_EFFORT, false, true, OpenAiParameters.GROQ),
             "cohere", preset(true, Set.of("high"), true, false, OpenAiParameters.COHERE));
 
-    /** A provider that takes the parameters OpenAI takes. */
+    /** A provider that takes every parameter of OpenAI's API, whatever the model. */
     public OpenAiCompatiblePreset(
             AttachmentSupport attachments, boolean jsonSchema, Set<String> reasoningEfforts, boolean embeddings, boolean batches) {
-        this(attachments, jsonSchema, reasoningEfforts, embeddings, batches, OpenAiParameters.OPENAI, false);
+        this(attachments, jsonSchema, reasoningEfforts, embeddings, batches, OpenAiParameters.ANY_SERVER, false);
     }
 
     private static OpenAiCompatiblePreset preset(

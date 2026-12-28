@@ -270,7 +270,9 @@ hits for identical thinking requests still work.
 `frequency_penalty`, `presence_penalty`, `logit_bias` and
 `parallel_tool_calls` change the answer, so they are part of the
 exact-match key. A request that sets none of them hashes exactly as it
-did before they existed; `ParameterCacheKeyTest` pins those hashes. They
+did before they existed; `ParameterCacheKeyTest` pins those hashes. So
+does one that sets them to the API's defaults (a penalty of 0, biases of
+0, `parallel_tool_calls: true`). They
 are also a `params:` token in the semantic fingerprint, so a paraphrase
 asked with another penalty is a miss.
 

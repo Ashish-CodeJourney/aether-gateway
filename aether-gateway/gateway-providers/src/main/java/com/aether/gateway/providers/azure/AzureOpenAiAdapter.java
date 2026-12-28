@@ -103,7 +103,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
 
     @Override
     public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
-        return OpenAiParameters.OPENAI.ignoredIn(request);
+        return OpenAiParameters.AZURE_OPENAI.ignoredIn(request);
     }
 
     @Override
@@ -204,7 +204,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
     }
 
     private static WireChatCompletionRequest wireRequest(ChatCompletionRequest request, boolean stream, String deployment) {
-        return OpenAiWireMapping.toWireRequest(request, stream, OpenAiParameters.OPENAI).withModel(deployment);
+        return OpenAiWireMapping.toWireRequest(request, stream, OpenAiParameters.AZURE_OPENAI).withModel(deployment);
     }
 
     private static EmbeddingResponse toDomainEmbeddings(EmbeddingRequest request, WireEmbeddingResponse wire) {

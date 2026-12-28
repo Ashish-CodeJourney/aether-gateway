@@ -94,7 +94,8 @@ final class WireCapture {
             // left over from an earlier call
         }
         caller.call(upstream.adapter());
-        RecordedRequest received = upstream.next(1000);
+        // The server queues a request before it answers it, and the call has returned.
+        RecordedRequest received = upstream.next(0);
         return received == null ? null : JSON.readTree(received.getBody().readUtf8());
     }
 }
