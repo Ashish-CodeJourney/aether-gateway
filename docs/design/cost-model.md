@@ -61,6 +61,11 @@ model with no entry.
 
 ## Built-in catalogue and unpriced models
 
+The same catalogue is packaged in the libraries, so an application on
+the [Spring Boot starter](/docs/spring-boot-starter/#what-an-answer-cost)
+has it without a file of its own. The build copies this file; there is
+no second list.
+
 An entry's `provider` is normally a provider name from `routing.yaml`
 (`openai-main`). An entry with `provider: "*"` prices that model ID for
 any provider name, so the shipped file can price vendor models whatever
