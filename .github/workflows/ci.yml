@@ -52,20 +52,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - uses: ./.github/actions/model-cache
-        with:
-          name: acceptance
-          path: /tmp/aether-onnx-cache
-          warm-dir: /tmp/aether-onnx-cache
-
-      # `test` is every module's test task, the full-mode acceptance
-      # suite among them.
-      #
       # ArchUnit's hexagonal-boundary tests (ADR-009) live as plain
       # JUnit tests under gateway-core/src/test, so they run here too,
       # not as a separate stage.
+      #
+      # `test` includes the full-mode acceptance suite, which has its own
+      # job below, so it is left out here: each suite runs in one job.
       - name: Unit tests (incl. ArchUnit boundary checks)
-        run: ./gradlew test
+        run: ./gradlew test -x :gateway-acceptance-tests:test
 
       # ADR-033: every class in the jars published to Maven Central must
       # be Java 21 bytecode (major version 65), and the starter must
