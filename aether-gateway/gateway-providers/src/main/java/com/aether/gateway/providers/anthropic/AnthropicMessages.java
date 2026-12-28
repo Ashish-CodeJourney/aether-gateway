@@ -13,6 +13,7 @@ import com.aether.gateway.providers.anthropic.wire.WireAnthropicTool;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicContentBlock;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
@@ -20,6 +21,7 @@ import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
 import com.aether.gateway.providers.anthropic.wire.WireThinking;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -31,6 +33,7 @@ public final class AnthropicMessages {
 
     public static final String JSON_OUTPUT_TOOL = "aether_json_output";
     public static final String RESPONSE_FORMAT_NOT_SUPPORTED = "response_format_not_supported";
+    private static final String REFUSAL = "refusal";
     private static final String OUTPUT_TOOL_DESCRIPTION = "Return the answer by calling this tool with JSON that matches its input schema.";
 
     private static final JsonMapper MAPPER = JsonMapper.builder()
@@ -60,7 +63,19 @@ public final class AnthropicMessages {
         if (UpstreamFailures.requireBody(wire).content() == null) {
             throw UpstreamFailures.unusable("The provider's response has no content");
         }
+        requireNotBlocked(wire.stopReason(), wire.stopDetails(), wire.guardrailAction());
         return UpstreamFailures.completion(toDomainResponse(wire));
+    }
+
+    /** Claude's own refusal, or a Bedrock guardrail that stepped in. */
+    static void requireNotBlocked(String stopReason, JsonNode stopDetails, String guardrailAction) {
+        if (REFUSAL.equals(stopReason)) {
+            throw UpstreamFailure.contentFiltered(Optional.ofNullable(stopDetails)
+                    .map(details -> details.path("category").asString(null))).asStreamException();
+        }
+        if ("INTERVENED".equals(guardrailAction)) {
+            throw UpstreamFailure.contentFiltered(Optional.of("guardrail_intervened")).asStreamException();
+        }
     }
 
     public static WireAnthropicRequest toWireRequest(ChatCompletionRequest request, int maxTokens, boolean stream) {
@@ -156,6 +171,7 @@ public final class AnthropicMessages {
         return switch (stopReason) {
             case "max_tokens" -> "length";
             case "tool_use" -> "tool_calls";
+            case REFUSAL -> "content_filter";
             default -> "stop";
         };
     }

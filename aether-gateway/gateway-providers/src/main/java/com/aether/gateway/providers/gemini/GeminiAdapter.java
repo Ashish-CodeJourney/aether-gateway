@@ -108,7 +108,7 @@ public class GeminiAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireGeminiResponse.class));
-            return UpstreamFailures.completion(GeminiMessages.toDomainResponse(providerName, request.model(), wireResponse));
+            return GeminiMessages.completion(providerName, request.model(), wireResponse);
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asProviderError();
         }

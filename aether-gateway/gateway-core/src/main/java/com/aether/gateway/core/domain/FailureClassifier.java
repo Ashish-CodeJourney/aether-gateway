@@ -9,7 +9,9 @@ package com.aether.gateway.core.domain;
  * (5xx, including 529 "overloaded" and the 52x statuses a CDN in front
  * of a provider answers with) are the provider's trouble, not the
  * request's, so another provider may well answer. Any other 4xx is the
- * request's own fault and would fail everywhere.
+ * request's own fault and would fail everywhere, except a 401 or 403:
+ * those are about the gateway's credentials for that one provider, and
+ * {@link UpstreamFailure#credentialsRefused} flags them retryable.
  */
 public final class FailureClassifier {
 
@@ -37,17 +39,22 @@ public final class FailureClassifier {
 
     /**
      * Whether the router asks the same provider again before it moves on.
-     * It does for every failure that fails over, except a timeout: a
+     * It does for every failure that fails over, with two exceptions. A
      * provider that did not answer in time has already cost the request a
-     * whole limit, and asking it again would cost another.
+     * whole limit, and asking it again would cost another. One that
+     * refused the gateway's credentials would refuse them again.
      */
     public static boolean retriesOnTheSameProvider(ProviderResponse.ProviderError error) {
-        return failsOver(error) && !TIMED_OUT.equals(error.errorCode());
+        return failsOver(error) && worthAskingAgain(error.errorCode());
     }
 
     /** The streaming counterpart of {@link #retriesOnTheSameProvider(ProviderResponse.ProviderError)}: the same rule. */
     public static boolean retriesOnTheSameProvider(ProviderStreamException failure) {
-        return failsOver(failure) && !TIMED_OUT.equals(failure.errorCode());
+        return failsOver(failure) && worthAskingAgain(failure.errorCode());
+    }
+
+    private static boolean worthAskingAgain(String errorCode) {
+        return !TIMED_OUT.equals(errorCode) && !UpstreamFailure.AUTH_FAILED.equals(errorCode);
     }
 
     /** The streaming counterpart of {@link #failsOver(ProviderResponse.ProviderError)}: the same rule. */

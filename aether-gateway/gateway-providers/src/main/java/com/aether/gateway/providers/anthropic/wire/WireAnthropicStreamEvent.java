@@ -1,5 +1,7 @@
 package com.aether.gateway.providers.anthropic.wire;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 /**
  * One SSE event from the Messages API stream. {@code type} discriminates
  * message_start / content_block_start / ping / content_block_delta /
@@ -10,6 +12,8 @@ package com.aether.gateway.providers.anthropic.wire;
  * the input count on message_start's {@code message}, the cumulative
  * output count on message_delta's top-level {@code usage}. An
  * {@code error} event carries a failure that happened after the 200.
+ * {@code guardrailAction} is Amazon Bedrock's, when a guardrail looked at
+ * the call.
  */
 public record WireAnthropicStreamEvent(
         String type,
@@ -18,7 +22,19 @@ public record WireAnthropicStreamEvent(
         WireAnthropicContentBlock contentBlock,
         WireAnthropicResponse message,
         WireAnthropicUsage usage,
-        WireAnthropicError error) {
+        WireAnthropicError error,
+        @JsonProperty("amazon-bedrock-guardrailAction") String guardrailAction) {
+
+    public WireAnthropicStreamEvent(
+            String type,
+            Integer index,
+            WireAnthropicStreamDelta delta,
+            WireAnthropicContentBlock contentBlock,
+            WireAnthropicResponse message,
+            WireAnthropicUsage usage,
+            WireAnthropicError error) {
+        this(type, index, delta, contentBlock, message, usage, error, null);
+    }
 
     public WireAnthropicStreamEvent(
             String type,
@@ -27,6 +43,6 @@ public record WireAnthropicStreamEvent(
             WireAnthropicContentBlock contentBlock,
             WireAnthropicResponse message,
             WireAnthropicUsage usage) {
-        this(type, index, delta, contentBlock, message, usage, null);
+        this(type, index, delta, contentBlock, message, usage, null, null);
     }
 }

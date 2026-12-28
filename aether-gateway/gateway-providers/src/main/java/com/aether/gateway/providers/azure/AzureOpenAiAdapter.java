@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.azure;
 
+import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -17,21 +18,21 @@ import com.aether.gateway.providers.openai.wire.WireChatCompletionRequest;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionResponse;
 import com.aether.gateway.providers.openai.wire.WireEmbeddingRequest;
 import com.aether.gateway.providers.openai.wire.WireEmbeddingResponse;
-import com.aether.gateway.providers.openai.wire.WireStreamChunkResponse;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriComponentsBuilder;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
@@ -51,9 +52,7 @@ import java.util.concurrent.Flow;
  */
 public class AzureOpenAiAdapter implements ProviderAdapter {
 
-    private static final JsonMapper SNAKE_CASE = JsonMapper.builder()
-            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-            .build();
+    private static final JsonMapper SNAKE_CASE = OpenAiWireMapping.mapper();
 
     private final AzureOpenAiSettings settings;
     private final AzureCredential credential;
@@ -114,7 +113,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireChatCompletionResponse.class));
-            return UpstreamFailures.completion(OpenAiWireMapping.toDomainResponse(wireResponse));
+            return OpenAiWireMapping.completion(wireResponse);
         } catch (CancellationException givenUpOn) {
             throw givenUpOn;
         } catch (AuthorizationFailure e) {
@@ -132,7 +131,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         }
         String deployment = settings.deploymentFor(request.model());
         WireChatCompletionRequest wireRequest = forDeployment(OpenAiWireMapping.toWireRequest(request, true), deployment);
-        Flux<WireStreamChunkResponse> wireChunks = Mono.fromCallable(this::authorization)
+        Flux<ServerSentEvent<String>> events = Mono.fromCallable(this::authorization)
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(auth -> webClient.post()
                         .uri(uri(deployment, "chat/completions"))
@@ -141,11 +140,9 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                         .bodyValue(wireRequest)
                         .retrieve()
                         .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
-                        }))
-                .takeWhile(sse -> !"[DONE]".equals(sse.data()))
-                .map(sse -> SNAKE_CASE.readValue(sse.data(), WireStreamChunkResponse.class));
+                        }));
         String responseId = providerName() + "-" + System.nanoTime();
-        Flux<ProviderResponse.StreamChunk> chunks = OpenAiWireMapping.toStreamChunks(wireChunks, responseId);
+        Flux<ProviderResponse.StreamChunk> chunks = OpenAiWireMapping.streamChunks(events, responseId);
         return StreamFailures.publish(chunks.onErrorMap(AuthorizationFailure.class, auth -> auth.asUpstreamFailure().asStreamException()));
     }
 
@@ -212,14 +209,18 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
 
     private static final class AuthorizationFailure extends RuntimeException {
 
-        static final String ERROR_CODE = "provider_auth_failed";
-
         AuthorizationFailure(String providerName, RuntimeException cause) {
             super("Could not authorise the request to '" + providerName + "': " + cause.getMessage(), cause);
         }
 
+        /** An identity provider that refused the client is one thing, and one that could not be asked another. */
         UpstreamFailure asUpstreamFailure() {
-            return UpstreamFailure.of(502, ERROR_CODE, getMessage());
+            return switch (getCause()) {
+                case HttpStatusCodeException answered when !FailureClassifier.isRetryable(answered.getStatusCode().value()) ->
+                        UpstreamFailure.credentialsRefused(401);
+                case RestClientException unavailable -> UpstreamFailure.of(502, "provider_auth_unavailable", getMessage());
+                default -> UpstreamFailure.of(502, UpstreamFailure.AUTH_FAILED, getMessage());
+            };
         }
     }
 }

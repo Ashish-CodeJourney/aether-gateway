@@ -23,14 +23,22 @@ import com.aether.gateway.providers.openai.wire.WireStreamChoice;
 import com.aether.gateway.providers.openai.wire.WireStreamChunkResponse;
 import com.aether.gateway.providers.openai.wire.WireStreamOptions;
 import com.aether.gateway.providers.openai.wire.WireToolCall;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ReportedErrors;
+import com.aether.gateway.providers.UpstreamFailures;
+import org.springframework.http.codec.ServerSentEvent;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Domain to OpenAI chat-completions wire shape and back, shared by every
@@ -41,8 +49,20 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class OpenAiWireMapping {
 
     private static final JsonMapper RAW_JSON = JsonMapper.builder().build();
+    private static final JsonMapper SNAKE_CASE = JsonMapper.builder()
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+            .build();
+    private static final String DONE = "[DONE]";
+    private static final String CONTENT_FILTER = "content_filter";
+    private static final String ERROR = "error";
 
     private OpenAiWireMapping() {
+    }
+
+    /** An error object need not come with the fields of an answer, so a number that is missing is not a parse error. */
+    public static JsonMapper mapper() {
+        return SNAKE_CASE;
     }
 
     public static WireChatCompletionRequest toWireRequest(ChatCompletionRequest request, boolean stream) {
@@ -87,6 +107,26 @@ public final class OpenAiWireMapping {
         return Map.of("type", "file", "file", Map.of("filename", "document.pdf", "file_data", attachment.toDataUrl()));
     }
 
+    /** The completion in a 200's body, unless the body says that the provider failed or its filter blocked the answer. */
+    public static ProviderResponse.Completion completion(WireChatCompletionResponse wire) {
+        if (ReportedErrors.isPresent(UpstreamFailures.requireBody(wire).error())) {
+            throw ReportedErrors.under200(wire.error()).asStreamException();
+        }
+        if (wire.choices() != null) {
+            wire.choices().forEach(choice -> requireAnAnswer(choice.finishReason(), choice.contentFilterResults()));
+        }
+        return UpstreamFailures.completion(toDomainResponse(wire));
+    }
+
+    private static void requireAnAnswer(String finishReason, JsonNode contentFilterResults) {
+        if (CONTENT_FILTER.equals(finishReason)) {
+            throw UpstreamFailure.contentFiltered(ReportedErrors.filteredCategories(contentFilterResults)).asStreamException();
+        }
+        if (ERROR.equals(finishReason)) {
+            throw UpstreamFailure.httpStatus(500, "The provider finished the answer with an error").asStreamException();
+        }
+    }
+
     public static ChatCompletionResponse toDomainResponse(WireChatCompletionResponse wire) {
         List<ChatCompletionChoice> choices = wire.choices().stream()
                 .map(c -> new ChatCompletionChoice(c.index(), toDomainMessage(c.message()), c.finishReason()))
@@ -103,6 +143,25 @@ public final class OpenAiWireMapping {
     }
 
     /**
+     * The chunks of a stream of server-sent events. It is complete once
+     * a choice has a finish reason or the server sends {@code [DONE]};
+     * some compatible servers leave out one or the other.
+     */
+    public static Flux<ProviderResponse.StreamChunk> streamChunks(Flux<ServerSentEvent<String>> events, String responseId) {
+        return Flux.defer(() -> {
+            AtomicBoolean done = new AtomicBoolean();
+            Flux<WireStreamChunkResponse> wireChunks = events
+                    .filter(event -> event.data() != null)
+                    .takeWhile(event -> {
+                        done.set(DONE.equals(event.data()));
+                        return !done.get();
+                    })
+                    .map(event -> SNAKE_CASE.readValue(event.data(), WireStreamChunkResponse.class));
+            return toStreamChunks(wireChunks, responseId, done::get);
+        });
+    }
+
+    /**
      * With {@code stream_options.include_usage}, the server follows the
      * finish chunk with one more chunk carrying {@code usage} and empty
      * {@code choices}. The finish chunk is therefore held back until the
@@ -110,25 +169,39 @@ public final class OpenAiWireMapping {
      * the usage-only chunk itself is never relayed.
      */
     public static Flux<ProviderResponse.StreamChunk> toStreamChunks(Flux<WireStreamChunkResponse> wireChunks, String responseId) {
+        return toStreamChunks(wireChunks, responseId, () -> false);
+    }
+
+    private static Flux<ProviderResponse.StreamChunk> toStreamChunks(
+            Flux<WireStreamChunkResponse> wireChunks, String responseId, BooleanSupplier saidDone) {
         AtomicInteger index = new AtomicInteger(0);
         AtomicReference<ProviderResponse.StreamChunk> heldFinish = new AtomicReference<>();
         AtomicReference<Usage> usage = new AtomicReference<>();
 
         Flux<ProviderResponse.StreamChunk> relayed = wireChunks.handle((wire, sink) -> {
+            if (ReportedErrors.isPresent(wire.error())) {
+                throw ReportedErrors.under200(wire.error()).asStreamException();
+            }
             if (wire.usage() != null) {
                 usage.set(toUsage(wire.usage()));
             }
             if (wire.choices() == null || wire.choices().isEmpty()) {
                 return;
             }
-            var chunk = toStreamChunk(wire.choices().get(0), responseId, index.getAndIncrement());
+            var choice = wire.choices().get(0);
+            requireAnAnswer(choice.finishReason(), choice.contentFilterResults());
+            var chunk = toStreamChunk(choice, responseId, index.getAndIncrement());
             if (chunk.last()) {
                 heldFinish.set(chunk);
             } else {
                 sink.next(chunk);
             }
         });
-        return relayed.concatWith(Mono.fromSupplier(() -> withUsage(heldFinish.get(), usage.get())));
+        return relayed.concatWith(Mono.fromSupplier(() -> withUsage(
+                heldFinish.get() == null && saidDone.getAsBoolean() && index.get() > 0
+                        ? new ProviderResponse.StreamChunk(responseId, index.get(), "", true)
+                        : heldFinish.get(),
+                usage.get())));
     }
 
     private static ProviderResponse.StreamChunk withUsage(ProviderResponse.StreamChunk chunk, Usage usage) {

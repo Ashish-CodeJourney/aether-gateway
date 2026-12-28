@@ -391,7 +391,7 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void treatsAnAccessDeniedResponseAsTerminal() {
+    void treatsAnAccessDeniedResponseAsRefusedCredentialsSoTheChainMovesOn() {
         server.enqueue(jsonResponse(403, """
                 {"message": "You don't have access to the model with the specified model ID."}
                 """));
@@ -399,7 +399,7 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(false));
 
         assertThat(result.httpStatus()).isEqualTo(403);
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
     }
 
     private void assertRefusedWithoutCallingAws(ChatCompletionRequest request, String errorCode, String mentioning) {
@@ -408,7 +408,7 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(result).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
             assertThat(error.httpStatus()).isEqualTo(400);
-            assertThat(error.retryable()).isFalse();
+            assertThat(error.retryable()).isTrue();
             assertThat(error.errorCode()).isEqualTo(errorCode);
             assertThat(error.message()).contains(mentioning);
         });

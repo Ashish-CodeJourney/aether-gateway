@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -231,6 +232,12 @@ final class ConverseTranslation {
         var choice = new ChatCompletionChoice(0, new ChatMessage("assistant", text, toolCalls, null),
                 finishReason(response.path("stopReason").asString(null)));
         return new ChatCompletionResponse(id, "chat.completion", created, model, List.of(choice), usage(response.path("usage")));
+    }
+
+    static void requireNotBlocked(String stopReason) {
+        if ("content_filter".equals(finishReason(stopReason))) {
+            throw UpstreamFailure.contentFiltered(Optional.of(stopReason)).asStreamException();
+        }
     }
 
     static String finishReason(String stopReason) {

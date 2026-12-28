@@ -251,13 +251,13 @@ class VertexGeminiAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void reportsARejectedServiceAccountAsATerminalErrorWithoutCallingVertex() {
+    void reportsARejectedServiceAccountAsRefusedCredentialsSoTheChainMovesOnWithoutCallingVertex() {
         tokenStatus.set(400);
 
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(false));
 
         assertThat(result.httpStatus()).isEqualTo(401);
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
         assertThat(server.getRequestCount()).isZero();
     }
 

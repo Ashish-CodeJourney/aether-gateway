@@ -15,6 +15,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -33,6 +34,8 @@ import java.util.stream.Stream;
  *   <li>the provider answered with an error status: that status, retryable
  *       by {@link com.aether.gateway.core.domain.FailureClassifier}, with the
  *       wait the provider asked for when it is retryable;</li>
+ *   <li>its content filter blocked the request: {@code 400 content_filtered}, never retried elsewhere;</li>
+ *   <li>it refused the credentials (401, 403): {@code provider_auth_failed}, retryable with another provider;</li>
  *   <li>no answer in time: {@code 504 provider_timeout};</li>
  *   <li>no connection (refused, or not made within the connect limit), or it closed before any answer:
  *       {@code 502 provider_unreachable};</li>
@@ -41,6 +44,8 @@ import java.util.stream.Stream;
  * </ul>
  */
 public final class UpstreamFailures {
+
+    private static final Set<Integer> MAY_BE_A_CONTENT_FILTER = Set.of(400, 403);
 
     private UpstreamFailures() {
     }
@@ -75,6 +80,12 @@ public final class UpstreamFailures {
 
     /** A wait the provider asks for belongs to a failure that may pass; on any other it means nothing. */
     private static UpstreamFailure answeredWith(int status, String message, HttpHeaders headers, Supplier<String> body) {
+        Optional<UpstreamFailure> filtered = MAY_BE_A_CONTENT_FILTER.contains(status)
+                ? ReportedErrors.contentFilteredIn(body.get())
+                : Optional.empty();
+        if (filtered.isPresent()) {
+            return filtered.get();
+        }
         UpstreamFailure failure = UpstreamFailure.httpStatus(status, message);
         return failure.retryable()
                 ? failure.withRetryAfter(RetryHints.in(headers == null ? HttpHeaders.EMPTY : headers, body.get(), Instant.now()))

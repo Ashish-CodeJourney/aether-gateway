@@ -46,12 +46,42 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
      */
     public static final String CREDENTIALS_MISSING = "provider_credentials_missing";
 
+    /**
+     * The provider refused the credentials it was called with. That says
+     * nothing about the request, so the router tries the next provider,
+     * unless the key was the caller's own ({@link #ofTheCallersKey}).
+     */
+    public static final String AUTH_FAILED = "provider_auth_failed";
+
+    /**
+     * The provider's content filter blocked the request or the answer.
+     * It ends the request: another provider is not asked to say what this
+     * one would not, and nothing is held against the provider.
+     */
+    public static final String CONTENT_FILTERED = "content_filtered";
+
+    private static final int BAD_REQUEST = 400;
     private static final int UNAUTHORIZED = 401;
+    private static final int FORBIDDEN = 403;
     private static final int BAD_GATEWAY = 502;
     private static final int GATEWAY_TIMEOUT = 504;
 
+    /** The provider answered with an error status. A 401 or 403 is about the credentials: see {@link #credentialsRefused}. */
     public static UpstreamFailure httpStatus(int status, String message) {
-        return of(status, PROVIDER_ERROR, message);
+        return status == UNAUTHORIZED || status == FORBIDDEN
+                ? credentialsRefused(status)
+                : of(status, PROVIDER_ERROR, message);
+    }
+
+    /** Without the provider's own words, which may quote part of the key. */
+    public static UpstreamFailure credentialsRefused(int status) {
+        return new UpstreamFailure(status, AUTH_FAILED, "The provider refused the credentials it was called with (status " + status + ")", true);
+    }
+
+    /** {@code reason} is what the provider says it found, such as {@code violence}, when it says so. */
+    public static UpstreamFailure contentFiltered(Optional<String> reason) {
+        return new UpstreamFailure(BAD_REQUEST, CONTENT_FILTERED,
+                "The provider's content filter blocked this request or its answer" + reason.map(found -> ": " + found).orElse(""), false);
     }
 
     /** A failure with a provider-specific code, retryable by its status. */
@@ -83,6 +113,15 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
     public static UpstreamFailure from(ProviderStreamException failure) {
         return new UpstreamFailure(failure.httpStatus(), failure.errorCode(), failure.getMessage(), failure.retryable(),
                 failure.retryAfter());
+    }
+
+    /**
+     * This failure when the credentials belonged to the caller. A refused
+     * key of its own is the caller's to fix, so the request ends there
+     * and is not billed to another provider's key.
+     */
+    public UpstreamFailure ofTheCallersKey() {
+        return AUTH_FAILED.equals(errorCode) ? new UpstreamFailure(httpStatus, errorCode, message, false) : this;
     }
 
     /** This failure with the wait its provider asked for. */

@@ -97,6 +97,7 @@ public class BedrockConverseAdapter implements ProviderAdapter {
             if (response.at("/output/message").isMissingNode()) {
                 throw UpstreamFailures.unusable("The provider's response has no output message");
             }
+            ConverseTranslation.requireNotBlocked(response.path("stopReason").asString(null));
             return UpstreamFailures.completion(ConverseTranslation.toDomainResponse(
                     response, responseId(), request.model(), clock.instant().getEpochSecond()));
         } catch (RuntimeException e) {

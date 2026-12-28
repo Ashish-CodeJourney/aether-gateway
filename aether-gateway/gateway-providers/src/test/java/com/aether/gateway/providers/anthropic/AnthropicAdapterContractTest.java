@@ -217,7 +217,7 @@ class AnthropicAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void treatsAnInvalidApiKeyAsTerminalRatherThanRetryable() {
+    void treatsAnInvalidApiKeyAsRefusedCredentialsSoTheChainMovesOn() {
         // Retrying a 401 just burns the request budget across every
         // member of the chain and delays the real error reaching the
         // client.
@@ -227,7 +227,7 @@ class AnthropicAdapterContractTest extends ProviderAdapterContractTest {
 
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(new ChatMessage("user", "hi")));
 
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
         assertThat(result.httpStatus()).isEqualTo(401);
     }
 

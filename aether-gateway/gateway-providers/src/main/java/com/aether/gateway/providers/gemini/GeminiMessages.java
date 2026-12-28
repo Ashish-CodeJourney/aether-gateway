@@ -12,21 +12,27 @@ import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ReportedErrors;
+import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.gemini.wire.WireGeminiCandidate;
 import com.aether.gateway.providers.gemini.wire.WireGeminiFunctionCall;
 import com.aether.gateway.providers.gemini.wire.WireGeminiGenerationConfig;
 import com.aether.gateway.providers.gemini.wire.WireGeminiPart;
+import com.aether.gateway.providers.gemini.wire.WireGeminiPromptFeedback;
 import com.aether.gateway.providers.gemini.wire.WireGeminiRequest;
 import com.aether.gateway.providers.gemini.wire.WireGeminiResponse;
 import com.aether.gateway.providers.gemini.wire.WireGeminiSystemInstruction;
 import com.aether.gateway.providers.gemini.wire.WireGeminiThinkingConfig;
 import com.aether.gateway.providers.gemini.wire.WireGeminiUsageMetadata;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -36,7 +42,12 @@ public final class GeminiMessages {
 
     public static final String INVALID_REQUEST = "invalid_request";
 
-    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final Set<String> BLOCKED = Set.of("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+            "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "MODEL_ARMOR");
+
+    private static final JsonMapper MAPPER = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+            .build();
 
     private GeminiMessages() {
     }
@@ -71,6 +82,35 @@ public final class GeminiMessages {
         }
     }
 
+    /** The completion in a 200's body, unless the body says that Gemini failed or blocked the prompt or the answer. */
+    public static ProviderResponse.Completion completion(String providerName, String model, WireGeminiResponse wire) {
+        requireAnAnswer(UpstreamFailures.requireBody(wire));
+        if (!hasCandidates(wire)) {
+            throw UpstreamFailures.unusable("The provider's response has no candidates");
+        }
+        return UpstreamFailures.completion(toDomainResponse(providerName, model, wire));
+    }
+
+    private static boolean hasCandidates(WireGeminiResponse wire) {
+        return wire.candidates() != null && !wire.candidates().isEmpty();
+    }
+
+    private static void requireAnAnswer(WireGeminiResponse wire) {
+        if (ReportedErrors.isPresent(wire.error())) {
+            throw ReportedErrors.under200(wire.error()).asStreamException();
+        }
+        blockReason(wire).ifPresent(reason -> {
+            throw UpstreamFailure.contentFiltered(Optional.of(reason)).asStreamException();
+        });
+    }
+
+    private static Optional<String> blockReason(WireGeminiResponse wire) {
+        Optional<String> prompt = Optional.ofNullable(wire.promptFeedback()).map(WireGeminiPromptFeedback::blockReason);
+        return prompt.or(() -> hasCandidates(wire)
+                ? Optional.ofNullable(wire.candidates().get(0).finishReason()).filter(BLOCKED::contains)
+                : Optional.empty());
+    }
+
     public static ChatCompletionResponse toDomainResponse(String providerName, String model, WireGeminiResponse wire) {
         var candidate = wire.candidates().get(0);
         List<WireGeminiPart> parts = partsOf(candidate);
@@ -98,7 +138,14 @@ public final class GeminiMessages {
             AtomicInteger index = new AtomicInteger(0);
             AtomicInteger toolCallOrdinal = new AtomicInteger(0);
             AtomicReference<WireGeminiUsageMetadata> latestUsage = new AtomicReference<>();
-            return responses.map(chunk -> {
+            return responses.mapNotNull(chunk -> {
+                requireAnAnswer(chunk);
+                if (chunk.usageMetadata() != null) {
+                    latestUsage.set(chunk.usageMetadata());
+                }
+                if (!hasCandidates(chunk)) {
+                    return null;
+                }
                 var candidate = chunk.candidates().get(0);
                 boolean last = candidate.finishReason() != null;
                 List<WireGeminiPart> parts = partsOf(candidate);
@@ -106,9 +153,6 @@ public final class GeminiMessages {
                         .filter(part -> part.functionCall() != null)
                         .map(part -> toToolCallDelta(toolCallOrdinal.getAndIncrement(), part.functionCall()))
                         .toList();
-                if (chunk.usageMetadata() != null) {
-                    latestUsage.set(chunk.usageMetadata());
-                }
                 Usage usage = last && latestUsage.get() != null ? toUsage(latestUsage.get()) : null;
                 String finishReason = last && toolCallOrdinal.get() > 0 ? "tool_calls" : null;
                 return new ProviderResponse.StreamChunk(
@@ -180,6 +224,9 @@ public final class GeminiMessages {
     private static String mapFinishReason(String geminiFinishReason) {
         if (geminiFinishReason == null) {
             return null;
+        }
+        if (BLOCKED.contains(geminiFinishReason)) {
+            return "content_filter";
         }
         return switch (geminiFinishReason) {
             case "MAX_TOKENS" -> "length";

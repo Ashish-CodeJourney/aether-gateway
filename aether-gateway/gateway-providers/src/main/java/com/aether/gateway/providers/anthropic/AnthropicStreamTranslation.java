@@ -9,7 +9,9 @@ import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicError;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
+import com.aether.gateway.providers.ReportedErrors;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.HashMap;
 import java.util.List;
@@ -17,11 +19,15 @@ import java.util.Map;
 
 public final class AnthropicStreamTranslation {
 
+    /** Not one of Anthropic's: it marks where the events ran out. */
+    private static final WireAnthropicStreamEvent END_OF_STREAM = new WireAnthropicStreamEvent("end_of_stream", null, null, null, null, null);
+
     private AnthropicStreamTranslation() {
     }
 
     public static Flux<StreamChunk> chunks(Flux<WireAnthropicStreamEvent> events, String responseId) {
         return events
+                .concatWith(Mono.just(END_OF_STREAM))
                 .scan(State.initial(responseId), State::next)
                 .mapNotNull(State::emitted);
     }
@@ -36,18 +42,7 @@ public final class AnthropicStreamTranslation {
     static ProviderStreamException failureOf(WireAnthropicError error) {
         String type = error == null || error.type() == null ? "error" : error.type();
         String message = error == null || error.message() == null ? "" : error.message();
-        int status = switch (type) {
-            case "invalid_request_error" -> 400;
-            case "authentication_error" -> 401;
-            case "permission_error" -> 403;
-            case "not_found_error" -> 404;
-            case "request_too_large" -> 413;
-            case "rate_limit_error" -> 429;
-            case "timeout_error" -> 504;
-            case "overloaded_error" -> 529;
-            default -> 500;
-        };
-        return UpstreamFailure.httpStatus(status, type + ": " + message).asStreamException();
+        return UpstreamFailure.httpStatus(ReportedErrors.statusNamed(type), type + ": " + message).asStreamException();
     }
 
     private record State(
@@ -64,6 +59,7 @@ public final class AnthropicStreamTranslation {
         }
 
         State next(WireAnthropicStreamEvent event) {
+            AnthropicMessages.requireNotBlocked(null, null, event.guardrailAction());
             return switch (event.type()) {
                 case "message_start" -> event.message() != null && event.message().usage() != null
                         ? withUsage(event.message().usage()).silent()
@@ -71,12 +67,18 @@ public final class AnthropicStreamTranslation {
                 case "content_block_start" -> contentBlockStart(event);
                 case "content_block_delta" -> emit(contentDelta(event));
                 case "message_delta" -> messageDelta(event);
-                case "message_stop" -> emit(new StreamChunk(
-                        responseId, nextIndex, "", true, List.of(),
-                        jsonOutputIndex != null ? "stop" : AnthropicMessages.mapStopReason(stopReason), streamedUsage()));
+                case "message_stop" -> finished();
+                case "end_of_stream" -> stopReason == null ? silent() : finished();
                 case "error" -> throw failureOf(event.error());
                 default -> silent();
             };
+        }
+
+        /** The stop reason is spent with the last chunk, so the end of the events does not produce a second one. */
+        private State finished() {
+            return new State(responseId, nextIndex + 1, toolOrdinals, null, usage, new StreamChunk(
+                    responseId, nextIndex, "", true, List.of(),
+                    jsonOutputIndex != null ? "stop" : AnthropicMessages.mapStopReason(stopReason), streamedUsage()), jsonOutputIndex);
         }
 
         private State silent() {
@@ -92,6 +94,9 @@ public final class AnthropicStreamTranslation {
         }
 
         private State messageDelta(WireAnthropicStreamEvent event) {
+            if (event.delta() != null) {
+                AnthropicMessages.requireNotBlocked(event.delta().stopReason(), event.delta().stopDetails(), null);
+            }
             String reason = event.delta() != null && event.delta().stopReason() != null ? event.delta().stopReason() : stopReason;
             State withReason = new State(responseId, nextIndex, toolOrdinals, reason, usage, null, jsonOutputIndex);
             return event.usage() != null ? withReason.withUsage(event.usage()) : withReason;

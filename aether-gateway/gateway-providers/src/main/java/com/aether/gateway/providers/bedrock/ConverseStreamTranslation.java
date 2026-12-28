@@ -2,20 +2,28 @@ package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ToolCallDelta;
+import com.aether.gateway.core.domain.Usage;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 final class ConverseStreamTranslation {
 
+    /** Not one of Bedrock's: it marks where the events ran out. */
+    private static final EventStreamDecoder.Message END_OF_STREAM =
+            new EventStreamDecoder.Message(Map.of(":event-type", "endOfStream"), "{}".getBytes(StandardCharsets.UTF_8));
+
     private ConverseStreamTranslation() {
     }
 
     static Flux<StreamChunk> chunks(Flux<EventStreamDecoder.Message> messages, String responseId) {
         return messages
+                .concatWith(Mono.just(END_OF_STREAM))
                 .scan(State.initial(responseId), State::next)
                 .mapNotNull(State::emitted);
     }
@@ -31,11 +39,22 @@ final class ConverseStreamTranslation {
             return switch (message.headers().getOrDefault(":event-type", "")) {
                 case "contentBlockStart" -> contentBlockStart(event);
                 case "contentBlockDelta" -> contentBlockDelta(event);
-                case "messageStop" -> new State(responseId, nextIndex, toolOrdinals, event.path("stopReason").asString(null), null);
-                case "metadata" -> emit(new StreamChunk(responseId, nextIndex, "", true, List.of(),
-                        ConverseTranslation.finishReason(stopReason), ConverseTranslation.usage(event.path("usage"))));
+                case "messageStop" -> messageStop(event.path("stopReason").asString(null));
+                case "metadata" -> finished(ConverseTranslation.usage(event.path("usage")));
+                case "endOfStream" -> stopReason == null ? silent() : finished(null);
                 default -> silent();
             };
+        }
+
+        private State messageStop(String reason) {
+            ConverseTranslation.requireNotBlocked(reason);
+            return new State(responseId, nextIndex, toolOrdinals, reason, null);
+        }
+
+        /** The stop reason is spent with the last chunk, so the end of the events does not produce a second one. */
+        private State finished(Usage usage) {
+            return new State(responseId, nextIndex + 1, toolOrdinals, null, new StreamChunk(
+                    responseId, nextIndex, "", true, List.of(), ConverseTranslation.finishReason(stopReason), usage));
         }
 
         private State silent() {

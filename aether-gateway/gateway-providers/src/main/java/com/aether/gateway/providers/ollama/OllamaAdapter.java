@@ -1,7 +1,9 @@
 package com.aether.gateway.providers.ollama;
 
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.providers.StreamFailures;
@@ -77,6 +79,7 @@ public class OllamaAdapter implements ProviderAdapter {
         this.providerName = providerName;
         var snakeCaseMapper = JsonMapper.builder()
                 .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+                .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
                 .build();
         var restBuilderWithAuth = restBuilder
                 .baseUrl(baseUrl)
@@ -124,6 +127,7 @@ public class OllamaAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireOllamaChatResponse.class));
+            requireNoError(wireResponse);
             return UpstreamFailures.completion(toDomainResponse(request.model(), wireResponse));
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asProviderError();
@@ -153,6 +157,7 @@ public class OllamaAdapter implements ProviderAdapter {
                 .retrieve()
                 .bodyToFlux(WireOllamaChatResponse.class)
                 .map(chunk -> {
+                    requireNoError(chunk);
                     List<ToolCallDelta> toolCallDeltas = toolCallsOf(chunk.message()).stream()
                             .map(call -> OllamaToolTranslation.deltaFromWire(toolCallOrdinal.getAndIncrement(), call))
                             .toList();
@@ -171,6 +176,12 @@ public class OllamaAdapter implements ProviderAdapter {
                 });
 
         return StreamFailures.publish(flux);
+    }
+
+    private static void requireNoError(WireOllamaChatResponse wire) {
+        if (ReportedErrors.isPresent(wire.error())) {
+            throw ReportedErrors.under200(wire.error()).asStreamException();
+        }
     }
 
     /** Ollama reports prompt_eval_count/eval_count on the final ({@code done}) line only. */
