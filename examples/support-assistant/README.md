@@ -11,8 +11,8 @@ It is a separate Gradle build that takes both libraries by their Maven coordinat
 | A primary and a fallback provider behind one route alias | `src/main/resources/routing.yaml` |
 | Asking the model through the starter's `ChatCompletionUseCase` | `SupportAssistant.answer` |
 | A tool the model can call (order lookup), with the tool loop in the application | `OrderLookupTool`, `SupportAssistant.converse` |
-| Streaming, tool calls included, over server-sent events | `SupportAssistant.stream`, `StreamedReply`, `SupportController` |
-| Which provider and model served each answer, its token usage and estimated cost | `SupportAssistant.complete`, `StreamedReply.read`, `SupportAnswer` |
+| Streaming, tool calls included, over server-sent events | `SupportAssistant.stream`, `SupportController` |
+| Which provider and model served each answer, its token usage and estimated cost | `SupportAssistant.summarise`, `SupportAnswer` |
 | Logging every attempt that failed, with an observer | `AttemptLog` |
 | Tests on scripted providers: failover, rate limits, timeouts, tool calls, streams | `src/test/java` |
 
@@ -131,12 +131,12 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 ./gradlew test
 ```
 
-40 tests, no network and no key.
+38 tests, no network and no key.
 
 | Test class | How it is wired | What it covers |
 |---|---|---|
 | `SupportAssistantTest` | `@AetherTest`: the production router in-process on two `MockLlm` providers, no Spring | a scripted answer; failover on 503 and on 500; a rate limit retried on the same provider; the tool-call round trip and what goes back to the model; an unknown order; unusable tool arguments; the tool-loop limit; a timeout on the virtual clock; every provider down; cost with and without a price, priced by the routed model and not by the name the provider reports |
-| `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream, also when its arguments arrive in fragments; failover before the first piece; a stream that breaks part way; a listener that fails (the provider call is cancelled); a stream that goes silent |
+| `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream; failover before the first piece; a stream that breaks part way; a listener that fails; a stream that goes silent (the provider call is cancelled) |
 | `UnscriptedQuestionTest` | a gateway built by hand | a request no rule matches fails with the request and the scripted rules in the message |
 | `SupportApiTest` | `@SpringBootTest` and MockMvc, the starter's own router, a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
 | `SupportApiOnTestGatewayTest` | `@SpringBootTest` and MockMvc, an `AetherTestGateway` bean in place of the starter's router | failover and streaming over HTTP on routes built in the test; `routing.yaml` is not read |
@@ -161,7 +161,6 @@ This sample was written from the public guides alone, to find what a new user tr
 | [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` took no `${...}` placeholders | fixed in the release after 1.6.0: `routing-providers.yaml` takes its base URLs and models from variables with defaults. A placeholder cannot expand a credential. The order of a chain is still not a placeholder, hence one route per starting provider |
 | [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable was silent at startup and ended the chain with a 401 | fixed in the release after 1.6.0: a warning at startup, and the provider is passed over (see above) |
 | [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that did not resolve stopped the application from starting | fixed in the release after 1.6.0: the application starts, warns and does not call that provider until its host resolves and passes the address check. `ProvidersProfileTest` no longer skips itself without DNS |
-| [#202](https://github.com/Ashish-CodeJourney/aether-gateway/issues/202) No request builder, no stream collector, no guide for tools and streaming | `SupportAssistant.request`, `StreamedReply` |
 | [#203](https://github.com/Ashish-CodeJourney/aether-gateway/issues/203) TestKit gaps: timeout budget default, `@AetherTest` options, expected unmatched requests | `UnscriptedQuestionTest` builds its gateway by hand |
 
 The gateway bounds every provider call itself ([timeouts](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts): five minutes for an answer or a stream's first piece, two minutes of silence in a stream, ten minutes for a request, all configurable). `support.assistant.stream-timeout` is the application's own limit on a whole streamed reply, which the gateway does not have.

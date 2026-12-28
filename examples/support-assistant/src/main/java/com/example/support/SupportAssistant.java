@@ -1,8 +1,10 @@
 package com.example.support;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
-import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.ChatCompletionRequestBuilder;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderResponse.Completion;
+import com.aether.gateway.core.domain.StreamCollector;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.cost.CostEstimate;
 import com.aether.gateway.core.domain.cost.CostEstimator;
@@ -53,67 +55,60 @@ public class SupportAssistant {
     }
 
     public SupportAnswer answer(String question) {
-        return converse(openingMessages(question), List.of(), this::complete);
+        return converse(opening(question).build(), List.of(), request -> chat.complete(request, attemptLog));
     }
 
     /**
      * The same conversation, streamed: {@code onText} receives each piece of
      * the answer as it arrives, on the calling thread, and the summary is
-     * returned once the answer is complete.
+     * returned once the answer is complete. When {@code onText} throws, the
+     * provider call is cancelled and the exception is passed on.
      */
     public SupportAnswer stream(String question, Consumer<String> onText) {
-        return converse(openingMessages(question), List.of(), messages -> streamed(messages, onText));
+        StreamCollector collector = StreamCollector.onText(onText).within(properties.streamTimeout());
+        return converse(opening(question).streamed().build(), List.of(),
+                request -> collector.collect(chatStream.stream(request, attemptLog)));
+    }
+
+    private ChatCompletionRequestBuilder opening(String question) {
+        return ChatCompletionRequest.builder(properties.model())
+                .system(INSTRUCTIONS)
+                .user(question)
+                .tool(OrderLookupTool.NAME, OrderLookupTool.DESCRIPTION, OrderLookupTool.PARAMETERS);
     }
 
     /** The tool loop: run the tools the model asks for and ask again, until it answers in text. */
-    private SupportAnswer converse(List<ChatMessage> messages, List<Turn> earlierTurns, Function<List<ChatMessage>, Turn> ask) {
-        Turn turn = ask.apply(messages);
-        List<Turn> turns = Stream.concat(earlierTurns.stream(), Stream.of(turn)).toList();
-        if (turn.toolCalls().isEmpty()) {
-            return summarise(turns);
+    private SupportAnswer converse(
+            ChatCompletionRequest request, List<Completion> earlierReplies, Function<ChatCompletionRequest, ProviderResponse> model) {
+        Completion reply = completionOf(model.apply(request));
+        List<Completion> replies = Stream.concat(earlierReplies.stream(), Stream.of(reply)).toList();
+        if (reply.message().toolCalls().isEmpty()) {
+            return summarise(replies);
         }
-        if (turns.size() > properties.maxToolRounds()) {
+        if (replies.size() > properties.maxToolRounds()) {
             throw AssistantUnavailableException.toolLoop(properties.maxToolRounds());
         }
-        return converse(withToolResults(messages, turn), turns, ask);
+        return converse(request.toBuilder().toolResults(reply.message(), orderLookup::run).build(), replies, model);
     }
 
-    private Turn complete(List<ChatMessage> messages) {
-        return switch (chat.complete(request(messages, false), attemptLog)) {
-            case ProviderResponse.Completion completion -> Turn.of(completion, costs.estimate(completion));
+    private static Completion completionOf(ProviderResponse response) {
+        return switch (response) {
+            case Completion completion -> completion;
             case ProviderResponse.ProviderError error -> throw new AssistantUnavailableException(error.errorCode(), error.message());
-            case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("A call that was not streamed returned a stream chunk");
+            case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("Only a stream has chunks");
         };
     }
 
-    private Turn streamed(List<ChatMessage> messages, Consumer<String> onText) {
-        return StreamedReply.read(chatStream.stream(request(messages, true), attemptLog), costs, properties.streamTimeout(), onText);
-    }
-
-    private ChatCompletionRequest request(List<ChatMessage> messages, boolean stream) {
-        return new ChatCompletionRequest(properties.model(), messages, stream, null, List.of(orderLookup.definition()));
-    }
-
-    private static List<ChatMessage> openingMessages(String question) {
-        return List.of(new ChatMessage("system", INSTRUCTIONS), new ChatMessage("user", question));
-    }
-
-    private List<ChatMessage> withToolResults(List<ChatMessage> messages, Turn turn) {
-        Stream<ChatMessage> results = turn.toolCalls().stream()
-                .map(call -> new ChatMessage("tool", orderLookup.run(call), null, call.id()));
-        return Stream.of(messages.stream(), Stream.of(turn.asAssistantMessage()), results).flatMap(Function.identity()).toList();
-    }
-
-    private SupportAnswer summarise(List<Turn> turns) {
-        Turn last = turns.getLast();
+    private SupportAnswer summarise(List<Completion> replies) {
+        Completion last = replies.getLast();
         SupportAnswer answer = new SupportAnswer(
-                last.text(),
-                last.provider(),
-                last.model(),
-                turns.size(),
-                turns.stream().flatMap(turn -> turn.toolCalls().stream()).map(ToolCall::functionName).toList(),
-                turns.stream().map(turn -> TokenUsage.of(turn.usage())).reduce(TokenUsage.NONE, TokenUsage::plus),
-                CostEstimate.total(turns.stream().map(Turn::cost).toList()).amountUsd());
+                last.message().content(),
+                last.servedByProvider(),
+                last.servedModel(),
+                replies.size(),
+                replies.stream().flatMap(reply -> reply.message().toolCalls().stream()).map(ToolCall::functionName).toList(),
+                replies.stream().map(reply -> TokenUsage.of(reply.response().usage())).reduce(TokenUsage.NONE, TokenUsage::plus),
+                CostEstimate.total(replies.stream().map(costs::estimate).toList()).amountUsd());
         log.info("Answered by {}/{} in {} model call(s), tools {}: {} prompt + {} completion tokens, estimated cost {}",
                 answer.provider(), answer.model(), answer.llmCalls(), answer.toolsUsed(),
                 answer.usage().promptTokens(), answer.usage().completionTokens(),

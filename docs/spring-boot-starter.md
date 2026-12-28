@@ -345,7 +345,7 @@ The starter puts a few hundred types on your compile classpath. These are the on
 | `com.aether.gateway.core.domain.cost` | `CostEstimator`, `CostEstimate` |
 | `com.aether.gateway.starter` | `AetherRouter`, to [wrap a use case](#replacing-a-bean) |
 
-Every example on this page is compiled and run by the build. They leave out only the `package` line.
+Every example on this page is compiled and run by the build; only the `package` line is left out. The builder, `ChatMessage`'s factory methods, `ToolChoice`, `StreamCollector` and `Completion.message()` are new after 1.6.0 and [Experimental](guides/feature-status.md#experimental).
 
 ### Calling a use case
 
