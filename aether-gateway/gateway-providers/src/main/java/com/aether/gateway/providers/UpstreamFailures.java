@@ -6,13 +6,16 @@ import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -28,7 +31,8 @@ import java.util.stream.Stream;
  *
  * <ul>
  *   <li>the provider answered with an error status: that status, retryable
- *       by {@link com.aether.gateway.core.domain.FailureClassifier};</li>
+ *       by {@link com.aether.gateway.core.domain.FailureClassifier}, with the
+ *       wait the provider asked for when it is retryable;</li>
  *   <li>no answer in time: {@code 504 provider_timeout};</li>
  *   <li>no connection (refused, or not made within the connect limit), or it closed before any answer:
  *       {@code 502 provider_unreachable};</li>
@@ -46,10 +50,10 @@ public final class UpstreamFailures {
             return UpstreamFailure.from(alreadyClassified);
         }
         if (failure instanceof RestClientResponseException response) {
-            return UpstreamFailure.httpStatus(response.getStatusCode().value(), response.getMessage());
+            return answeredWith(response.getStatusCode().value(), response.getMessage(), response.getResponseHeaders(), response::getResponseBodyAsString);
         }
         if (failure instanceof WebClientResponseException response && response.getStatusCode().isError()) {
-            return UpstreamFailure.httpStatus(response.getStatusCode().value(), response.getMessage());
+            return answeredWith(response.getStatusCode().value(), response.getMessage(), response.getHeaders(), response::getResponseBodyAsString);
         }
         if (causes(failure).anyMatch(UpstreamFailures::isConnectTimeout)) {
             return UpstreamFailure.unreachable("Could not connect to the provider in time: " + detail(failure));
@@ -67,6 +71,14 @@ public final class UpstreamFailures {
             return UpstreamFailure.connectionLost("The connection to the provider was lost while reading its response: " + detail(failure));
         }
         return UpstreamFailure.invalidResponse("The provider's response could not be read: " + detail(failure));
+    }
+
+    /** A wait the provider asks for belongs to a failure that may pass; on any other it means nothing. */
+    private static UpstreamFailure answeredWith(int status, String message, HttpHeaders headers, Supplier<String> body) {
+        UpstreamFailure failure = UpstreamFailure.httpStatus(status, message);
+        return failure.retryable()
+                ? failure.withRetryAfter(RetryHints.in(headers == null ? HttpHeaders.EMPTY : headers, body.get(), Instant.now()))
+                : failure;
     }
 
     /** The body of a successful response, which a provider must not leave empty. */
