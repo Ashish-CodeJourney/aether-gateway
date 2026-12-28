@@ -106,6 +106,9 @@ A `Failure` produces the same outcome a real adapter produces for that failure, 
 | Failure | Not streamed, or streamed before the first chunk | After a stream's first chunk |
 |---|---|---|
 | `rateLimited()` (429), `serverError()` (500), `serviceUnavailable()` (503), `status(408)`, `status(502)`, `status(504)`, `status(529)` and any other 5xx | `provider_error` with that status, fails over | cannot happen: a status arrives before the stream |
+| `credentialsRefused()`, `status(401)`, `status(403)` | `provider_auth_failed` with that status, fails over without a second try | cannot happen |
+| `errorInStream(status)` | as `status(...)` | as `status(...)`, ends the stream |
+| `contentFiltered()`, `contentFiltered("violence")` | `content_filtered` (400), returned to the caller | `content_filtered` (400), ends the stream |
 | `status(400)` and other 4xx | `provider_error` with that status, returned to the caller | cannot happen |
 | `timeout(duration)` | `provider_timeout` (504), fails over | `provider_timeout` (504), ends the stream |
 | `connectionReset()` | `provider_unreachable` (502), fails over | `provider_connection_lost` (502), ends the stream |
@@ -137,7 +140,7 @@ llm.streamsAs(Streaming.chunks(3).dropAfter(2));
 llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 ```
 
-`Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `failAfter(n, failure)` takes a timeout, reset or malformed chunk. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
+`Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `truncateAfter(n)` ends it without a finish reason, and `failAfter(n, failure)` takes any failure in the last column above. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
 
 ### Time
 

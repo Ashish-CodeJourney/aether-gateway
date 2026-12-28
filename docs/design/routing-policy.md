@@ -312,7 +312,7 @@ routes:
   `delta.tool_calls` fragments.
 - `stopReason` maps to `finish_reason`: `max_tokens` → `length`,
   `tool_use` → `tool_calls`, `guardrail_intervened` / `content_filtered`
-  → `content_filter`, anything else → `stop`. Usage, including
+  end the request as `400 content_filtered`, anything else → `stop`. Usage, including
   `cacheReadInputTokens` and `cacheWriteInputTokens`, is read from the
   response or the stream's `metadata` event.
 - Features Converse cannot express for every model are refused with a

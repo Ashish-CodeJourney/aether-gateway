@@ -56,24 +56,66 @@ One rule decides whether a failed provider call is retried and then handed to th
 
 | What the provider did | Recorded as | Retried and failed over |
 |---|---|---|
-| Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529` and the rest) | `provider_error` with that status | Yes |
-| Answered any other `4xx` | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
+| Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529`, `520` to `527` and the rest) | `provider_error` with that status | Yes |
+| Refused the credentials the gateway called it with: `401` or `403` | `provider_auth_failed` with that status | [Failed over at once](#when-a-provider-refuses-the-gateways-key), without a second try on the same provider |
+| Blocked the request or its answer with its own content filter | `400 content_filtered` | [No](#when-a-provider-blocks-content). The request ends, whatever other providers the route has |
+| Answered any other `4xx`, one HTTP has no name for (`499`) included | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
 | Could not be reached: DNS, connect or TLS failure, or the connection closed before any response. Also a provider the gateway does not call because its host [has not passed the address check](providers.md#when-a-provider-host-does-not-resolve) | `502 provider_unreachable` | Yes |
 | Was connected to and did not answer within its [limit](#timeouts) | `504 provider_timeout` | Failed over at once, without a second try on the same provider |
 | Answered `200` with an empty body, a body that is not valid JSON or not in the provider's format, or a stream chunk that cannot be parsed | `502 provider_invalid_response` | Yes |
-| Dropped the connection while the response or stream was being read | `502 provider_connection_lost` | Yes |
-| Reported an error inside a stream it had answered with `200` (Anthropic's `error` event, a Bedrock exception frame) | `provider_error` with the status of that error type, for example `529` for `overloaded_error` | By its status, as above |
+| Dropped the connection while the response or stream was being read, or ended a stream without saying that the answer was complete | `502 provider_connection_lost` | Yes |
+| Reported an error inside an answer it had given with `200`: [each provider's own form](#errors-inside-a-200-answer) | `provider_error` with the status of that error, for example `529` for `overloaded_error` | By its status, as above |
 | Has an open circuit breaker or a full bulkhead | Skipped, not called | Yes |
 | Asked an earlier request to [come back later](#when-a-provider-says-how-long-to-wait) | Skipped, not called (`waiting_retry_after`) | Yes |
 | Has [no credentials](providers.md#missing-credentials) on the gateway: its key variable is unset or blank, its stored credential does not resolve, or its cloud credential source finds none | `401 provider_credentials_missing`, not called | Not retried; the next provider is tried |
 
-A failure that fails over counts against that provider's circuit breaker, a timeout included; a `500` counts exactly like a `503`. A terminal `4xx` does not, because the provider is healthy and the request is at fault. A provider with no credentials counts neither way: nothing was called, so its breaker stays as it was and the cause stays visible as `provider_credentials_missing` instead of turning into `circuit_open`.
+A failure that fails over counts against that provider's circuit breaker, a timeout included; a `500` counts exactly like a `503`. A terminal `4xx` or blocked content does not, because the provider is healthy and the request is at fault. A provider with no credentials counts neither way: nothing was called, so its breaker stays as it was and the cause stays visible as `provider_credentials_missing` instead of turning into `circuit_open`.
 
-When the provider with no credentials is the last one in the chain, the client gets `401 provider_credentials_missing` naming the provider. A `401` or `403` the provider itself answers, for a key that is set but wrong, is still a terminal `provider_error` ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
+When the provider with no credentials is the last one in the chain, the client gets `401 provider_credentials_missing` naming the provider.
 
 A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure still counts against the provider's circuit breaker.
 
 When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. There are two exceptions, both `504 provider_timeout`: the last provider called did not answer in time, or the request ran out of its [time budget](#timeouts). The message names the provider and the limit. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
+
+### When a provider refuses the gateway's key
+
+A `401` or `403` from a provider is about the gateway's credentials, not about the request, so the next provider in the chain is tried. The refusing provider is not asked again for that request, and the refusal counts against its circuit breaker. So that a fallback does not hide an expired key:
+
+- the attempt is recorded as `provider_auth_failed` with the provider's status;
+- every refusal is logged at `ERROR`, naming the provider;
+- [`aether_gateway_provider_auth_failures_total`](observability.md#metrics-reference) counts them. Alert on it.
+
+If no other provider can answer, the client gets the usual `502 no_healthy_provider`. What the provider said about the key is not passed on, logged or put in the audit log, because such messages can quote part of it.
+
+A caller that brings [its own provider key](security.md#bring-your-own-provider-key) is the exception. When that key is refused, the request ends with the provider's `401` or `403` as `provider_auth_failed`: it is not served, and billed, with somebody else's key, and it does not count against the provider.
+
+A provider also answers `403` when a valid key has no access to the model or region. That fails over too.
+
+### When a provider blocks content
+
+A request or answer that a provider's safety filter blocks ends with `400 content_filtered`. The message carries the provider's reason or category when it gives one. No other provider is tried, because that would be a way around the filter, and the circuit breaker does not count it. In a stream that has started, it is the final `error` event.
+
+| Provider | What counts as blocked |
+|---|---|
+| OpenAI-compatible, presets, Azure OpenAI | `finish_reason: "content_filter"`, or an error with the code `content_filter`; for OpenRouter also its `403` for flagged input and its `content_policy_violation` and `refusal` errors |
+| Gemini, Vertex AI (Google) | `promptFeedback.blockReason`, or a `finishReason` such as `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT` or `SPII` |
+| Anthropic, Vertex AI (Anthropic), Bedrock | `stop_reason: "refusal"`; on Bedrock also a guardrail that intervened |
+| Bedrock Converse | `stopReason` `guardrail_intervened` or `content_filtered` |
+| Ollama | Has no such signal |
+
+An answer cut off by the filter is an error even if part of it was produced: the gateway does not return the part, and does not record its usage. A Bedrock guardrail that only masks text also reports that it intervened, so such an answer is reported as blocked.
+
+### Errors inside a 200 answer
+
+| Provider | Form |
+|---|---|
+| OpenAI-compatible, presets, Azure OpenAI | An `error` object in place of a chunk or of the answer |
+| Anthropic, Vertex AI (Anthropic) | The `error` event |
+| Bedrock, Bedrock Converse | An exception frame |
+| Gemini, Vertex AI (Google) | An `error` object in place of a chunk |
+| Ollama | An `{"error": "..."}` line |
+
+A stream is complete once the provider has given a finish reason or its closing event. One that ends before that is `provider_connection_lost`, not a short answer.
 
 ### Since 1.6.0
 
@@ -83,12 +125,11 @@ Up to 1.6.0 each provider adapter had its own list. If you are upgrading:
 - **A timeout has its own code.** A provider that does not answer in time is recorded as `504 provider_timeout`; it used to be `502 provider_unreachable`.
 - **Two new codes.** `502 provider_invalid_response` replaces what was a `502 provider_unreachable` (malformed body) or an unhandled exception (empty body, malformed stream chunk). `502 provider_connection_lost` replaces the `provider_error` with status `200` that a stream lost part-way used to report.
 - **Embeddings fail over on connection failures and timeouts.** They used to fail over on `429`, `503` and `504` only.
+- **A refused gateway key fails over.** A provider's `401` or `403` used to end the request as `provider_error`, with the provider's message. It is now `provider_auth_failed` and the next provider is tried. If you relied on seeing it in the response, alert on `aether_gateway_provider_auth_failures_total` instead.
+- **Blocked content has one code.** `400 content_filtered` replaces a completion with `finish_reason: "content_filter"`, or, for some providers, a `provider_invalid_response` that failed over.
+- **A failure under a `200` is no longer a success.** Streams that ended early and `error` objects inside a stream used to pass for complete answers with some providers.
 
 A dashboard or alert keyed on `provider_unreachable` now counts only providers that could not be reached. Add `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` to keep the coverage it had.
-
-### Known limits
-
-- An error object sent inside a `200` stream is recognised for Anthropic and Bedrock only; a stream that ends cleanly without its final chunk counts as success; a response blocked by a provider's content filter is reported as `provider_invalid_response` and fails over; a non-standard terminal `4xx` is not passed through cleanly ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
 
 ## When a provider says how long to wait
 

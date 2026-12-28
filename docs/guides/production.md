@@ -54,7 +54,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 ## Observability
 
 - [ ] **Scrape `/actuator/prometheus`** (`k8s/14-gateway-servicemonitor.yaml` or the chart's `serviceMonitor.enabled` for the Prometheus Operator) and import the Grafana dashboard ([Observability](observability.md)).
-- [ ] **Alert on** error rate, circuit breaker state, latency, spend and quota refusals, and on `aether_gateway_provider_credentials_missing > 0` and `aether_gateway_provider_address_unverified > 0`. A mistyped provider host [no longer stops the gateway from starting](providers.md#when-a-provider-host-does-not-resolve), so the second gauge is how you find one.
+- [ ] **Alert on** error rate, circuit breaker state, latency, spend and quota refusals, and on `aether_gateway_provider_credentials_missing > 0`, `aether_gateway_provider_address_unverified > 0` and any increase of `aether_gateway_provider_auth_failures_total`, which is how you find an expired provider key while a fallback serves the traffic. A mistyped provider host [no longer stops the gateway from starting](providers.md#when-a-provider-host-does-not-resolve), so the address gauge is how you find one.
 - [ ] **Alert on the semantic cache being off** if you rely on it: `aether_gateway_semantic_cache_state{state="unavailable"} == 1` or `{state="refused"} == 1`. The gateway keeps serving without the model, so nothing else will tell you.
 - [ ] **Export traces** with the standard `OTEL_*` variables if you run an OpenTelemetry collector.
 - [ ] **Configure [budget alerts](../configuration.md#budget-alerts)** and, if you need an audit trail outside the gateway, [audit export](observability.md#audit-export-to-object-storage-or-otlp).

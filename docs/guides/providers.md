@@ -315,8 +315,8 @@ routes:
 - **Entra ID.** `client-secret` uses the client-credentials grant at `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` (or `AZURE_AUTHORITY_HOST`), scope `https://cognitiveservices.azure.com/.default`. `managed-identity` uses `IDENTITY_ENDPOINT`/`IDENTITY_HEADER` (App Service, Functions, Container Apps) or the instance metadata service (VMs, AKS). Tokens are cached, refreshed five minutes before expiry, and sent as `Authorization: Bearer`. The identity needs the *Cognitive Services OpenAI User* role.
 - A key from a stored credential or a [bring-your-own-key](security.md#bring-your-own-provider-key) mapping is always sent as `api-key`.
 - **SSRF.** The resource URL is checked like any base URL. The token URL must be https on a Microsoft authority host (`login.microsoftonline.com`, `.us`, `login.chinacloudapi.cn`, `login.partner.microsoftonline.cn`) or one in `AETHER_AZURE_TOKEN_HOSTS`, not resolving to a private address. Managed-identity endpoints are not checked.
-- **Auth failure** (missing Entra variables, token fetch fails) is a retryable `502 provider_auth_failed`, so the chain moves on.
-- **Not supported:** the batch API (use an `openai` provider for `/v1/batches`), provider-side token counting, and Azure content-filter annotations (dropped).
+- **Auth failure.** Missing Entra variables are `502 provider_auth_failed`, a refused token request is `401 provider_auth_failed`, and a token endpoint that cannot be reached is `502 provider_auth_unavailable`. The chain moves on in every case.
+- **Not supported:** the batch API (use an `openai` provider for `/v1/batches`), provider-side token counting, and Azure content-filter annotations on answers that were not blocked (dropped). [Blocked ones](routing.md#when-a-provider-blocks-content) are `content_filtered`.
 
 ## Custom provider types
 

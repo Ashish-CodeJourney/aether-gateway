@@ -89,9 +89,11 @@ A `429` that comes from the *provider* is not one of these: the gateway retries 
 
 ## A 400 stops the failover chain
 
-The gateway fails over on errors that another provider might not have: `408`, `429`, any `5xx`, a timeout, an unreachable host, a lost connection, an unusable response or an open circuit breaker. Any other `4xx` is the request's fault and would fail everywhere, so it is returned at once and the remaining providers are not tried. `X-Aether-Failover-Chain` lists what was tried. The rule is the same for every provider and is [tabulated in the routing guide](routing.md#which-failures-fail-over).
+The gateway fails over on errors that another provider might not have: `408`, `429`, any `5xx`, a timeout, an unreachable host, a lost connection, an unusable response or an open circuit breaker. A `401` or `403` from the provider fails over too: it is about the [gateway's key](routing.md#when-a-provider-refuses-the-gateways-key). Any other `4xx` is the request's fault and would fail everywhere, so it is returned at once and the remaining providers are not tried. `X-Aether-Failover-Chain` lists what was tried. The rule is the same for every provider and is [tabulated in the routing guide](routing.md#which-failures-fail-over).
 
-Common cases: `content_not_supported` (an attachment the provider can't take), `tool_choice_not_supported` (for example Ollama with a forced tool call), `embeddings_not_supported`, or an `invalid_request` from the provider itself. The [provider support matrix](providers.md) says which features are refused with `400` per provider; route that traffic to an alias whose providers all accept it.
+`content_filtered` means the provider's own safety filter blocked the request or the answer; the message has its reason if it gave one. It is [never taken to another provider](routing.md#when-a-provider-blocks-content).
+
+Other common cases: `content_not_supported` (an attachment the provider can't take), `tool_choice_not_supported` (for example Ollama with a forced tool call), `embeddings_not_supported`, or an `invalid_request` from the provider itself. The [provider support matrix](providers.md) says which features are refused with `400` per provider; route that traffic to an alias whose providers all accept it.
 
 A stream fails over only until its first chunk; after that a failure ends the stream with an `error` event ([routing policy](../design/routing-policy.md)).
 
@@ -104,7 +106,7 @@ These codes describe a provider that did not give a usable answer. All are retri
 | `502 provider_unreachable` | DNS, connection or TLS failure to the provider's `baseUrl`, or the connection was closed before any response |
 | `504 provider_timeout` | The provider accepted the request and did not answer within its [limit](routing.md#timeouts). The message names the provider and the limit, for example `Provider openai did not answer within 5m (timeouts.response)` |
 | `502 provider_invalid_response` | A `200` with an empty body, a body that is not the provider's JSON (often a proxy's HTML error page), or a stream chunk that cannot be parsed. Check that `baseUrl` points at the API and not at a login page or load balancer |
-| `502 provider_connection_lost` | The connection dropped while the response or stream was being read, typically an idle timeout on a proxy between the gateway and the provider |
+| `502 provider_connection_lost` | The connection dropped while the response or stream was being read, or a stream ended without its finish reason or closing event. Typically an idle timeout on a proxy between the gateway and the provider |
 
 Since 1.6.0: `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` are new. Up to 1.6.0 a timeout and a malformed body were both `502 provider_unreachable`, and a stream lost part-way was a `provider_error` with status `200`. A dashboard or alert keyed on `provider_unreachable` needs the three new codes added to see the same failures. In the same release `408` and every `5xx` started failing over for every provider, and embeddings started failing over on connection failures; the [routing guide](routing.md#since-160) has the full list.
 
@@ -127,11 +129,11 @@ A connection that could not be opened within `connect` (default `5s`) is `502 pr
 
 | Response | Cause |
 |---|---|
-| `provider_error` with status `401` and the provider's own message (for example `Invalid API Key`) | The env var named by the provider's `apiKeyEnvVar` holds a wrong or revoked key *on the gateway*. Environment changes need a restart; a `routing.yaml` reload does not re-read the environment |
+| `provider_auth_failed` with status `401` or `403`: in the gateway log as `refused the gateway's credentials`, on the attempt span, and in `aether_gateway_provider_auth_failures_total`. The client is served by the next provider, or gets `502 no_healthy_provider` | The env var named by the provider's `apiKeyEnvVar` holds a wrong or revoked key *on the gateway*, its Azure or Vertex token exchange was refused, or the key has no access to that model. Environment changes need a restart; a `routing.yaml` reload does not re-read the environment |
+| The client itself gets `401` or `403` `provider_auth_failed` | The [caller's own provider key](security.md#bring-your-own-provider-key) was refused. Replace the stored credential its API key is mapped to |
 | `401 provider_credentials_missing`, or `X-Aether-Failover-Chain` shows a provider was passed over | The gateway has [no credentials](providers.md#missing-credentials) for that provider: the variable its `apiKeyEnvVar` (or its type's default) names is unset or blank, its `credentialsRef` does not resolve, or Bedrock or Vertex found no [cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex). The startup log has one `WARN` per provider naming the variable, and `GET /admin/providers/health` shows `"credentials": "missing"` with the same detail |
 | The gateway does not start: `Provider credentials are missing and aether.routing.fail-on-missing-credentials is true` | The message lists each provider and the variable or stored credential it lacks. Set them, or remove the provider from `routing.yaml` |
-| `502 provider_auth_unavailable` | The credential source failed (metadata endpoint, token URL); retryable, so the chain moves on |
-| `401 provider_auth_failed` | Azure or Vertex token exchange was refused |
+| `502 provider_auth_unavailable` | The credential source could not be reached or failed (metadata endpoint, token URL); retryable, so the chain moves on |
 | `502 provider_unreachable` | DNS, connection or TLS failure to the provider's `baseUrl`; retryable |
 
 For [stored credentials](security.md#stored-provider-credentials) (`credentialsRef`), `AETHER_CREDENTIALS_MASTER_KEY` must be set or those providers fail.
