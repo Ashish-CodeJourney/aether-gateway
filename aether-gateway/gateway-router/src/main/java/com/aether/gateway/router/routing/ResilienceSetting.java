@@ -20,6 +20,8 @@ public enum ResilienceSetting {
     BREAKER_HALF_OPEN_CALLS("circuit-breaker.half-open-calls", "2", 1, 10_000),
     MAX_CONCURRENT_CALLS("bulkhead.max-concurrent-calls", "50", 1, 100_000);
 
+    /** The breaker and the backoff count in milliseconds; anything less would be read as no time at all. */
+    private static final Duration SHORTEST = Duration.ofMillis(1);
     private static final Duration LONGEST = Duration.ofHours(1);
 
     private final String property;
@@ -73,10 +75,12 @@ public enum ResilienceSetting {
     }
 
     Duration requireValid(Duration value) {
-        boolean tooShort = value.isNegative() || (value.isZero() && !mayBeZero);
-        if (tooShort || value.compareTo(LONGEST) > 0) {
-            throw new RoutingConfigurationException(property + " must be "
-                    + (mayBeZero ? "from 0s to 1h" : "longer than zero and at most 1h") + ", but is " + readable(value));
+        if (value.isZero() && mayBeZero) {
+            return value;
+        }
+        if (value.compareTo(SHORTEST) < 0 || value.compareTo(LONGEST) > 0) {
+            throw new RoutingConfigurationException(property + " must be " + (mayBeZero ? "0s, or " : "")
+                    + "from 1ms to 1h, but is " + readable(value));
         }
         return value;
     }
