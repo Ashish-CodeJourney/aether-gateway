@@ -2,6 +2,7 @@ package com.aether.gateway.providers.anthropic;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.providers.ModelVersion;
 import com.aether.gateway.providers.ParameterSupport;
 
 import java.util.EnumSet;
@@ -15,7 +16,8 @@ import java.util.regex.Pattern;
  * at 1. Which of temperature, top_p and top_k a model takes depends on
  * its version and on thinking: see "Sampling parameters" in Anthropic's
  * <a href="https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration">thinking
- * configuration reference</a>. A model whose name gives no version, such
+ * configuration reference</a>. A Claude whose name gives no version gets
+ * the rules of the newest; a name that does not say it is a Claude, such
  * as an inference profile, is sent what the request asks for.
  */
 public final class ClaudeParameters {
@@ -23,15 +25,17 @@ public final class ClaudeParameters {
     /** For the Messages API, on Anthropic's own endpoint, Bedrock and Vertex AI. */
     static final ParameterSupport MESSAGES_API = ParameterSupport
             .ignoring(RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS)
-            .alsoMapping(ParameterSupport.temperatureAtMost(1))
-            .alsoMapping(ClaudeParameters::withoutDefaults)
+            .withTemperatureAtMost(1)
+            .alsoDroppingDefaults(ClaudeParameters::withoutDefaults)
             .alsoIgnoring(ClaudeParameters::ignoredByModel);
 
-    private static final Pattern VERSIONED = Pattern.compile("claude-[a-z]+-(\\d{1,2})(?:-(\\d{1,2}))?(?!\\d)");
+    private static final Pattern VERSIONED = Pattern.compile("claude-(?:[a-z]+-|v)?(\\d{1,2})(?:[-.](\\d{1,2}))?(?!\\d)");
     private static final int FIRST_WITHOUT_SAMPLING = 407;
     private static final int FIRST_WITH_ONE_OF_TEMPERATURE_AND_TOP_P = 405;
     private static final double LOWEST_TOP_P_WHILE_THINKING = 0.95;
-    private static final double DEFAULT_TOP_P = 0.99;
+    /** The one value the newer models accept, and the 1 that is the default of the chat completions API. */
+    private static final Set<Double> DEFAULT_TOP_P = Set.of(0.99, 1.0);
+    private static final String FAMILY = "claude-";
 
     private ClaudeParameters() {
     }
@@ -42,7 +46,7 @@ public final class ClaudeParameters {
         ChatCompletionRequest cooled = (fixed || request.thinking() != null) && Double.valueOf(1).equals(request.temperature())
                 ? request.withTemperature(null) : request;
         Double topP = cooled.options().topP();
-        return fixed && topP != null && topP >= DEFAULT_TOP_P ? cooled.withOptions(cooled.options().withTopP(null)) : cooled;
+        return fixed && topP != null && DEFAULT_TOP_P.contains(topP) ? cooled.withOptions(cooled.options().withTopP(null)) : cooled;
     }
 
     public static Set<RequestParameter> ignoredByModel(ChatCompletionRequest request) {
@@ -61,16 +65,15 @@ public final class ClaudeParameters {
     }
 
     private static boolean takesNoSampling(String model) {
-        return model.contains("claude-mythos-preview") || versionOf(model) >= FIRST_WITHOUT_SAMPLING;
+        return versionOf(model) >= FIRST_WITHOUT_SAMPLING;
     }
 
-    /** 405 for version 4.5; 0 for a name that does not say, which older models' names do not in this form. */
+    /** 0 for a name that does not say it is a Claude. */
     private static int versionOf(String model) {
         Matcher version = VERSIONED.matcher(model);
-        if (!version.find()) {
-            return 0;
+        if (version.find()) {
+            return ModelVersion.of(version);
         }
-        int minor = version.group(2) == null ? 0 : Integer.parseInt(version.group(2));
-        return Integer.parseInt(version.group(1)) * 100 + minor;
+        return model.contains(FAMILY) ? ModelVersion.NEWEST : 0;
     }
 }

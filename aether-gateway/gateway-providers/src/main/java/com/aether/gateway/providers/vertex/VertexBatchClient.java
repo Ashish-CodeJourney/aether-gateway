@@ -12,6 +12,7 @@ import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.providers.anthropic.AnthropicMessages;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.gemini.GeminiBatchTranslation;
+import com.aether.gateway.providers.gemini.GeminiParameters;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
@@ -158,7 +159,7 @@ class VertexBatchClient implements BatchCapability {
         ObjectNode instance = JSON.createObjectNode();
         if (settings.publisher() == VertexPublisher.GOOGLE) {
             instance.put("key", line.customId());
-            instance.set("request", GeminiBatchTranslation.request(line.request()));
+            instance.set("request", GeminiBatchTranslation.request(line.request(), GeminiParameters.VERTEX_AI));
             return instance;
         }
         instance.put("custom_id", line.customId());

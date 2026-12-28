@@ -40,6 +40,8 @@ class ModelParameterRulesTest {
             Map.entry("gemini-3.6", "https://aistudio.google.com/docs/whats-new-gemini-3.6"),
             Map.entry("vertex-3.5-lite", "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite"),
             Map.entry("vertex-3.5", "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash"),
+            Map.entry("vertex-2.5", "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/2-5-flash"),
+            Map.entry("vertex-3.1", "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-pro"),
             Map.entry("vertex-inference", "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference"),
             Map.entry("firebase", "https://firebase.google.com/docs/ai-logic/model-parameters"),
             Map.entry("claude", "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration"),
@@ -86,6 +88,8 @@ class ModelParameterRulesTest {
             openai-compatible,azure-openai | my-deployment | yes | parallel_tool_calls temperature frequency_penalty logit_bias | top_k | general
             gemini,vertex (publisher: google) | gemini-2.5-flash | no | temperature top_p frequency_penalty presence_penalty | logit_bias | vertex-inference
             gemini | gemini-2.5-flash | no | top_k | logit_bias | vertex-inference
+            vertex (publisher: google) | gemini-2.5-flash | no | seed | top_k | vertex-2.5
+            vertex (publisher: google) | gemini-3.1-pro-preview | no | seed | top_k | vertex-3.1
             gemini,vertex (publisher: google) | gemini-3.1-pro-preview | no | temperature top_p frequency_penalty presence_penalty | logit_bias | vertex-inference
             gemini | gemini-3.5-flash | no | seed | temperature top_p top_k frequency_penalty presence_penalty | gemini-3.6
             vertex (publisher: google) | gemini-3.5-flash | no | seed temperature top_p | top_k frequency_penalty presence_penalty | vertex-3.5

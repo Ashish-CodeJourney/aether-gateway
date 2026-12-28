@@ -204,7 +204,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
     }
 
     private static WireChatCompletionRequest wireRequest(ChatCompletionRequest request, boolean stream, String deployment) {
-        return OpenAiWireMapping.toWireRequest(OpenAiParameters.OPENAI.fit(request), stream).withModel(deployment);
+        return OpenAiWireMapping.toWireRequest(request, stream, OpenAiParameters.OPENAI).withModel(deployment);
     }
 
     private static EmbeddingResponse toDomainEmbeddings(EmbeddingRequest request, WireEmbeddingResponse wire) {

@@ -1,14 +1,17 @@
 package com.aether.gateway.providers;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.RequestParameter;
 
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * What one provider does with the optional parameters of a request, taken
@@ -17,70 +20,114 @@ import java.util.stream.Collectors;
  * of the chat completions API. {@link #fit} is what the adapter sends and
  * {@link #ignoredIn} what it reports; both follow from the same
  * declaration, so they cannot disagree.
+ *
+ * <p>Every rule sees the values the caller sent. They are only mapped
+ * into the provider's range once it is settled what is sent at all.
  */
 public final class ParameterSupport {
 
     /** Nothing is sent anywhere, so every parameter is ignored. */
     public static final ParameterSupport NONE = ignoring(RequestParameter.values());
 
-    private final UnaryOperator<ChatCompletionRequest> ranges;
-    private final Function<ChatCompletionRequest, Set<RequestParameter>> unsupported;
+    private record Range(RequestParameter parameter, UnaryOperator<ChatCompletionRequest> mapping) {
 
-    private ParameterSupport(UnaryOperator<ChatCompletionRequest> ranges, Function<ChatCompletionRequest, Set<RequestParameter>> unsupported) {
-        this.ranges = ranges;
+        boolean changes(ChatCompletionRequest request) {
+            return parameter.isAskedForBy(request) && !mapping.apply(request).equals(request);
+        }
+    }
+
+    private final UnaryOperator<ChatCompletionRequest> withoutDefaults;
+    private final Function<ChatCompletionRequest, Set<RequestParameter>> unsupported;
+    private final List<Range> ranges;
+
+    private ParameterSupport(
+            UnaryOperator<ChatCompletionRequest> withoutDefaults, Function<ChatCompletionRequest, Set<RequestParameter>> unsupported,
+            List<Range> ranges) {
+        this.withoutDefaults = withoutDefaults;
         this.unsupported = unsupported;
+        this.ranges = ranges;
     }
 
     /** Everything is sent as it is, except {@code parameters}. */
     public static ParameterSupport ignoring(RequestParameter... parameters) {
         Set<RequestParameter> ignored = Set.of(parameters);
-        return new ParameterSupport(request -> request, request -> ignored);
+        return new ParameterSupport(ParameterSupport::onlyWhatIsAskedFor, request -> ignored, List.of());
     }
 
-    /** Also ignores what {@code rule} names for a request, whose values are already in the provider's range. */
+    /** Also ignores what {@code rule} names for a request. */
     public ParameterSupport alsoIgnoring(Function<ChatCompletionRequest, Set<RequestParameter>> rule) {
-        return new ParameterSupport(ranges, request -> {
+        return new ParameterSupport(withoutDefaults, request -> {
             Set<RequestParameter> all = EnumSet.noneOf(RequestParameter.class);
             all.addAll(unsupported.apply(request));
             all.addAll(rule.apply(request));
             return all;
-        });
+        }, ranges);
     }
 
-    /** Also maps values into the provider's range, or removes one that says what the provider does anyway. */
-    public ParameterSupport alsoMapping(UnaryOperator<ChatCompletionRequest> mapping) {
-        return new ParameterSupport(request -> mapping.apply(ranges.apply(request)), unsupported);
+    /** Also leaves out, without a report, a value that says what the model does anyway. */
+    public ParameterSupport alsoDroppingDefaults(UnaryOperator<ChatCompletionRequest> removal) {
+        return new ParameterSupport(request -> removal.apply(withoutDefaults.apply(request)), unsupported, ranges);
+    }
+
+    /**
+     * Also maps values of {@code parameter} into the provider's range. A
+     * strict request asks for its values as they are, so for one a value
+     * that would be changed counts as ignored.
+     */
+    public ParameterSupport alsoMapping(RequestParameter parameter, UnaryOperator<ChatCompletionRequest> mapping) {
+        return new ParameterSupport(withoutDefaults, unsupported,
+                Stream.concat(ranges.stream(), Stream.of(new Range(parameter, mapping))).toList());
+    }
+
+    public ParameterSupport withTemperatureAtMost(double maximum) {
+        return alsoMapping(RequestParameter.TEMPERATURE, request -> request.temperature() != null && request.temperature() > maximum
+                ? request.withTemperature(maximum) : request);
+    }
+
+    public ParameterSupport withPenaltiesAtMost(double maximum) {
+        return alsoMapping(RequestParameter.FREQUENCY_PENALTY, options(o -> isAbove(maximum, o.frequencyPenalty()) ? o.withFrequencyPenalty(maximum) : o))
+                .alsoMapping(RequestParameter.PRESENCE_PENALTY, options(o -> isAbove(maximum, o.presencePenalty()) ? o.withPresencePenalty(maximum) : o));
     }
 
     /** The request as this provider can take it: values in its range, and nothing it does not support. */
     public ChatCompletionRequest fit(ChatCompletionRequest request) {
-        ChatCompletionRequest inRange = ranges.apply(request);
-        ChatCompletionRequest supported = unsupported.apply(inRange).stream()
-                .reduce(inRange, (current, parameter) -> parameter.removeFrom(current), (first, second) -> second);
-        return supported.withOptions(supported.options().withStrict(false));
+        ChatCompletionRequest asked = withoutDefaults.apply(request);
+        ChatCompletionRequest supported = without(unsupported.apply(asked), asked);
+        ChatCompletionRequest inRange = ranges.stream()
+                .reduce(supported, (current, range) -> range.mapping().apply(current), (first, second) -> second);
+        return inRange.withOptions(inRange.options().withStrict(false));
     }
 
-    /** The parameters the request asks for that {@link #fit} leaves out. */
+    /**
+     * The parameters the request asks for that {@link #fit} leaves out
+     * and, when the request is strict, those whose value it would change.
+     */
     public Set<RequestParameter> ignoredIn(ChatCompletionRequest request) {
-        ChatCompletionRequest inRange = ranges.apply(request);
-        Set<RequestParameter> notSupported = unsupported.apply(inRange);
-        return Arrays.stream(RequestParameter.values())
-                .filter(notSupported::contains)
-                .filter(parameter -> parameter.isAskedForBy(inRange))
-                .collect(Collectors.toUnmodifiableSet());
+        ChatCompletionRequest asked = withoutDefaults.apply(request);
+        Set<RequestParameter> notSupported = unsupported.apply(asked);
+        Stream<RequestParameter> leftOut = notSupported.stream().filter(parameter -> parameter.isAskedForBy(asked));
+        Stream<RequestParameter> changed = request.options().strict()
+                ? ranges.stream().filter(range -> range.changes(asked)).map(Range::parameter)
+                : Stream.empty();
+        return Stream.concat(leftOut, changed).collect(Collectors.toUnmodifiableSet());
     }
 
-    public static UnaryOperator<ChatCompletionRequest> temperatureAtMost(double maximum) {
-        return request -> request.temperature() != null && request.temperature() > maximum ? request.withTemperature(maximum) : request;
+    /** The API's own defaults, such as a penalty of zero, ask for nothing and could only be rejected. */
+    private static ChatCompletionRequest onlyWhatIsAskedFor(ChatCompletionRequest request) {
+        return without(Arrays.stream(RequestParameter.values()).filter(parameter -> !parameter.isAskedForBy(request))
+                .collect(Collectors.toSet()), request);
     }
 
-    public static UnaryOperator<ChatCompletionRequest> penaltiesAtMost(double maximum) {
-        return request -> request.withOptions(request.options()
-                .withFrequencyPenalty(atMost(maximum, request.options().frequencyPenalty()))
-                .withPresencePenalty(atMost(maximum, request.options().presencePenalty())));
+    private static ChatCompletionRequest without(Set<RequestParameter> parameters, ChatCompletionRequest request) {
+        return parameters.stream().reduce(request, (current, parameter) -> parameter.removeFrom(current), (first, second) -> second);
     }
 
-    private static Double atMost(double maximum, Double value) {
-        return value == null ? null : Double.valueOf(Math.min(maximum, value));
+    /** A mapping of a request's options. */
+    public static UnaryOperator<ChatCompletionRequest> options(UnaryOperator<GenerationOptions> mapping) {
+        return request -> request.withOptions(mapping.apply(request.options()));
+    }
+
+    private static boolean isAbove(double maximum, Double value) {
+        return value != null && value > maximum;
     }
 }

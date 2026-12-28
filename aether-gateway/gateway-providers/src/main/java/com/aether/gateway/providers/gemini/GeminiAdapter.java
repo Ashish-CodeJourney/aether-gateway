@@ -91,7 +91,7 @@ public class GeminiAdapter implements ProviderAdapter {
 
     @Override
     public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
-        return GeminiParameters.SUPPORT.ignoredIn(request);
+        return GeminiParameters.GEMINI_API.ignoredIn(request);
     }
 
     @Override

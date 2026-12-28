@@ -15,4 +15,8 @@ public record WireOllamaOptions(
         Long seed,
         @JsonProperty("frequency_penalty") Double frequencyPenalty,
         @JsonProperty("presence_penalty") Double presencePenalty) {
+
+    public WireOllamaOptions(Double temperature, Integer numPredict, List<String> stop, Double topP, Integer topK, Long seed) {
+        this(temperature, numPredict, stop, topP, topK, seed, null, null);
+    }
 }

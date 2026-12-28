@@ -87,7 +87,7 @@ public class MockProviderAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        var wireRequest = OpenAiWireMapping.toWireRequest(OpenAiParameters.MOCK.fit(request), false);
+        var wireRequest = OpenAiWireMapping.toWireRequest(request, false, OpenAiParameters.MOCK);
         try {
             WireChatCompletionResponse wireResponse = UpstreamFailures.requireBody(restClient.post()
                     .uri("/v1/chat/completions")
@@ -110,7 +110,7 @@ public class MockProviderAdapter implements ProviderAdapter {
         Flux<WireStreamChunkResponse> wireChunks = webClient.post()
                 .uri("/v1/chat/completions")
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(OpenAiWireMapping.toWireRequest(OpenAiParameters.MOCK.fit(request), true))
+                .bodyValue(OpenAiWireMapping.toWireRequest(request, true, OpenAiParameters.MOCK))
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                 })

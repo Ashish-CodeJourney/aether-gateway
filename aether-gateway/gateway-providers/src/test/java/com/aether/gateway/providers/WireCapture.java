@@ -3,6 +3,7 @@ package com.aether.gateway.providers;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.UpstreamFailureFixtures.Fixture;
+import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -13,9 +14,10 @@ import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /** What a provider type's adapter puts on the wire for a request, seen by a stub server in the provider's place; null for nothing. */
@@ -59,22 +61,40 @@ final class WireCapture {
         void call(ProviderAdapter adapter);
     }
 
-    private static JsonNode capture(Fixture fixture, Caller caller) {
-        try (MockWebServer server = new MockWebServer()) {
-            server.enqueue(new MockResponse().setResponseCode(400));
-            server.start();
+    /** One server and one adapter for each fixture, kept for the whole test run: starting them is most of the cost of a call. */
+    private record Upstream(MockWebServer server, ProviderAdapter adapter) {
+
+        static Upstream of(Fixture fixture) {
+            MockWebServer server = new MockWebServer();
+            server.setDispatcher(new Dispatcher() {
+                @Override
+                public MockResponse dispatch(RecordedRequest request) {
+                    return new MockResponse().setResponseCode(400);
+                }
+            });
             String url = server.url("/").toString();
-            caller.call(adapter(fixture, url.substring(0, url.length() - 1)));
-            RecordedRequest received = server.takeRequest(1, TimeUnit.SECONDS);
-            if (received == null) {
-                return null;
-            }
-            return JSON.readTree(received.getBody().readUtf8());
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
+            return new Upstream(server, WireCapture.adapter(fixture, url.substring(0, url.length() - 1)));
         }
+
+        RecordedRequest next(long timeoutMillis) {
+            try {
+                return server.takeRequest(timeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private static final Map<String, Upstream> UPSTREAMS = new ConcurrentHashMap<>();
+
+    private static synchronized JsonNode capture(Fixture fixture, Caller caller) {
+        Upstream upstream = UPSTREAMS.computeIfAbsent(fixture.type(), type -> Upstream.of(fixture));
+        while (upstream.next(0) != null) {
+            // left over from an earlier call
+        }
+        caller.call(upstream.adapter());
+        RecordedRequest received = upstream.next(1000);
+        return received == null ? null : JSON.readTree(received.getBody().readUtf8());
     }
 }

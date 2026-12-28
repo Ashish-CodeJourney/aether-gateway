@@ -48,7 +48,7 @@ public record OpenAiCompatiblePreset(
     }
 
     WireChatCompletionRequest toWireRequest(ChatCompletionRequest request, boolean stream) {
-        WireChatCompletionRequest wire = OpenAiWireMapping.toWireRequest(parameters.fit(request), stream);
+        WireChatCompletionRequest wire = OpenAiWireMapping.toWireRequest(request, stream, parameters);
         return seedIsRandomSeed ? wire.withSeedAsRandomSeed() : wire;
     }
 

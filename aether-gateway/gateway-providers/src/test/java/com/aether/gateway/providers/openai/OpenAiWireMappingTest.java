@@ -56,4 +56,9 @@ class OpenAiWireMappingTest {
                 RequestParameter.PRESENCE_PENALTY, RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS);
     }
 
+    @Test
+    void theWireRecordsKeepTheConstructorsTheyHad() {
+        assertThat(new WireGeminiGenerationConfig(0.4, 5, List.of(), 0.8, 40, 7L, null, null, null).topK()).isEqualTo(40);
+        assertThat(new WireOllamaOptions(0.4, 5, List.of(), 0.8, 40, 7L).seed()).isEqualTo(7L);
+    }
 }

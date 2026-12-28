@@ -72,7 +72,7 @@ public class VertexAdapter implements ProviderAdapter {
     @Override
     public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
         ParameterSupport parameters = settings.publisher() == VertexPublisher.GOOGLE
-                ? GeminiParameters.SUPPORT : AnthropicMessages.parameters();
+                ? GeminiParameters.VERTEX_AI : AnthropicMessages.parameters();
         return parameters.ignoredIn(request);
     }
 
@@ -150,7 +150,7 @@ public class VertexAdapter implements ProviderAdapter {
             return OptionalInt.empty();
         }
         try {
-            byte[] body = GeminiMessages.mapper().writeValueAsBytes(GeminiMessages.toWireRequest(request));
+            byte[] body = GeminiMessages.mapper().writeValueAsBytes(GeminiMessages.toWireRequest(request, GeminiParameters.VERTEX_AI));
             String token = accessToken();
             byte[] responseBody = restClient.post()
                     .uri(settings.modelUri(request.model(), "countTokens"))
@@ -169,7 +169,7 @@ public class VertexAdapter implements ProviderAdapter {
         WireGeminiRequest wireRequest;
         String token;
         try {
-            wireRequest = GeminiMessages.toWireRequest(request);
+            wireRequest = GeminiMessages.toWireRequest(request, GeminiParameters.VERTEX_AI);
             token = accessToken();
         } catch (ProviderStreamException e) {
             return UpstreamFailure.from(e).asProviderError();
@@ -193,7 +193,7 @@ public class VertexAdapter implements ProviderAdapter {
     private Flow.Publisher<ProviderResponse.StreamChunk> streamGemini(ChatCompletionRequest request) {
         WireGeminiRequest wireRequest;
         try {
-            wireRequest = GeminiMessages.toWireRequest(request);
+            wireRequest = GeminiMessages.toWireRequest(request, GeminiParameters.VERTEX_AI);
         } catch (ProviderStreamException e) {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
         }

@@ -25,7 +25,7 @@ public enum RequestParameter {
     SEED("seed", r -> r.options().seed() != null, options(o -> o.withSeed(null))),
     FREQUENCY_PENALTY("frequency_penalty", r -> isNonZero(r.options().frequencyPenalty()), options(o -> o.withFrequencyPenalty(null))),
     PRESENCE_PENALTY("presence_penalty", r -> isNonZero(r.options().presencePenalty()), options(o -> o.withPresencePenalty(null))),
-    LOGIT_BIAS("logit_bias", r -> !r.options().logitBias().isEmpty(), options(o -> o.withLogitBias(null))),
+    LOGIT_BIAS("logit_bias", r -> r.options().logitBias().values().stream().anyMatch(bias -> bias != 0), options(o -> o.withLogitBias(null))),
     PARALLEL_TOOL_CALLS("parallel_tool_calls", r -> !r.tools().isEmpty() && Boolean.FALSE.equals(r.options().parallelToolCalls()),
             options(o -> o.withParallelToolCalls(null))),
     /** Whichever way the caller asked for reasoning, {@code thinking} included. */
@@ -71,7 +71,7 @@ public enum RequestParameter {
     /**
      * Whether leaving this parameter out could change the answer. False
      * when the request does not set it, and when the value it sets is what
-     * happens without it: a penalty of zero, an empty {@code logit_bias},
+     * happens without it: a penalty of zero, a {@code logit_bias} of zeroes,
      * {@code parallel_tool_calls: true}, or any
      * {@code parallel_tool_calls} on a request that offers no tools.
      */

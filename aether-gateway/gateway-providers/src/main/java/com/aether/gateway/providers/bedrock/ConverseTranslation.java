@@ -35,8 +35,8 @@ final class ConverseTranslation {
     static final ParameterSupport PARAMETERS = ParameterSupport
             .ignoring(RequestParameter.TOP_K, RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY,
                     RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS)
-            .alsoMapping(ParameterSupport.temperatureAtMost(1))
-            .alsoMapping(ClaudeParameters::withoutDefaults)
+            .withTemperatureAtMost(1)
+            .alsoDroppingDefaults(ClaudeParameters::withoutDefaults)
             .alsoIgnoring(ClaudeParameters::ignoredByModel);
 
     private ConverseTranslation() {
