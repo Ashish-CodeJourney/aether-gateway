@@ -58,6 +58,9 @@ jobs:
           path: /tmp/aether-onnx-cache
           warm-dir: /tmp/aether-onnx-cache
 
+      # `test` is every module's test task, the full-mode acceptance
+      # suite among them.
+      #
       # ArchUnit's hexagonal-boundary tests (ADR-009) live as plain
       # JUnit tests under gateway-core/src/test, so they run here too,
       # not as a separate stage.
