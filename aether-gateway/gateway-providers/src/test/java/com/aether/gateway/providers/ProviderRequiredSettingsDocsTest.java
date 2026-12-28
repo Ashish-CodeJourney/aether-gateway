@@ -24,7 +24,7 @@ class ProviderRequiredSettingsDocsTest {
 
     private static final Path PROVIDERS_GUIDE = Path.of("..", "..", "docs", "guides", "providers.md");
     private static final String MARKER = "<!-- provider-required-settings -->";
-    private static final String HEADER = "| Provider type | `baseUrl` | Base URL when `baseUrl` is omitted | Also required |";
+    private static final String HEADER = "| Provider type | `baseUrl` | Base URL when `baseUrl` is omitted | Also required | Default key variable |";
 
     @Test
     void theProvidersGuidePrintsTheSettingsTableTheLoaderValidatesAgainst() throws IOException {
@@ -41,7 +41,7 @@ class ProviderRequiredSettingsDocsTest {
     }
 
     private static String row(ProviderTypeSettings type) {
-        return "| `" + type.type() + "` | " + baseUrlRule(type) + " | " + baseUrlWhenOmitted(type) + " | " + alsoRequired(type) + " |";
+        return "| `" + type.type() + "` | " + baseUrlRule(type) + " | " + baseUrlWhenOmitted(type) + " | " + alsoRequired(type) + " | " + defaultKeyVariable(type) + " |";
     }
 
     private static String baseUrlRule(ProviderTypeSettings type) {
@@ -68,10 +68,14 @@ class ProviderRequiredSettingsDocsTest {
         return settings.isEmpty() ? "nothing" : settings;
     }
 
+    private static String defaultKeyVariable(ProviderTypeSettings type) {
+        return type.defaultApiKeyEnvVar().map(variable -> "`" + variable + "`").orElse("none");
+    }
+
     /** Prints the table, for pasting into the guide after a row changes. */
     public static void main(String[] args) {
         System.out.println(HEADER);
-        System.out.println("|---|---|---|---|");
+        System.out.println("|---|---|---|---|---|");
         BuiltInProviderTypes.settings().forEach(type -> System.out.println(row(type)));
     }
 }

@@ -68,24 +68,31 @@ providers:
   openrouter:
     type: openrouter
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: OPENROUTER_API_KEY
   mistral:
     type: mistral
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: MISTRAL_API_KEY
   deepseek:
     type: deepseek
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: DEEPSEEK_API_KEY
   xai:
     type: xai
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: XAI_API_KEY
   together:
     type: together
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: TOGETHER_API_KEY
   groq:
     type: groq
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: GROQ_API_KEY
   cohere:
     type: cohere
     baseUrl: https://8.8.8.8
+    apiKeyEnvVar: COHERE_API_KEY
   stored:
     type: openai
     baseUrl: https://8.8.8.8

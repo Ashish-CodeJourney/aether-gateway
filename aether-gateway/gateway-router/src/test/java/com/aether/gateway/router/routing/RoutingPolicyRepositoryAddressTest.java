@@ -64,6 +64,7 @@ class RoutingPolicyRepositoryAddressTest {
               primary:
                 type: openai
                 baseUrl: https://models.example.test/v1
+                apiKeyEnvVar: MODELS_KEY
               local:
                 type: echo
             routes: []

@@ -174,7 +174,8 @@ class ProviderAdapterWiringCharacterisationTest {
             Map.entry("AZURE_CLIENT_SECRET", "s"), Map.entry("AWS_ACCESS_KEY_ID", "AKID"), Map.entry("AWS_SECRET_ACCESS_KEY", "s"),
             Map.entry("OPENROUTER_API_KEY", "k"), Map.entry("MISTRAL_API_KEY", "k"), Map.entry("DEEPSEEK_API_KEY", "k"),
             Map.entry("XAI_API_KEY", "k"), Map.entry("TOGETHER_API_KEY", "k"), Map.entry("GROQ_API_KEY", "k"),
-            Map.entry("COHERE_API_KEY", "k"));
+            Map.entry("COHERE_API_KEY", "k"), Map.entry("OPENAI_API_KEY", "k"), Map.entry("ANTHROPIC_API_KEY", "k"),
+            Map.entry("GEMINI_API_KEY", "k"));
 
     /**
      * The adapter each provider gets when its credentials are present,
@@ -192,9 +193,9 @@ class ProviderAdapterWiringCharacterisationTest {
                 Arguments.of("anthropic", AnthropicAdapter.class, CALLED_WITHOUT),
                 Arguments.of("openai", OpenAiCompatibleAdapter.class, CALLED_WITHOUT),
                 Arguments.of("openai-compatible", OpenAiCompatibleAdapter.class, CALLED_WITHOUT),
-                Arguments.of("gemini-at-its-own-endpoint", GeminiAdapter.class, CALLED_WITHOUT),
-                Arguments.of("anthropic-at-its-own-endpoint", AnthropicAdapter.class, CALLED_WITHOUT),
-                Arguments.of("openai-at-its-own-endpoint", OpenAiCompatibleAdapter.class, CALLED_WITHOUT),
+                Arguments.of("gemini-at-its-own-endpoint", GeminiAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("anthropic-at-its-own-endpoint", AnthropicAdapter.class, NEEDS_CREDENTIALS),
+                Arguments.of("openai-at-its-own-endpoint", OpenAiCompatibleAdapter.class, NEEDS_CREDENTIALS),
                 Arguments.of("azure-api-key", AzureOpenAiAdapter.class, NEEDS_CREDENTIALS),
                 Arguments.of("azure-managed-identity", AzureOpenAiAdapter.class, CALLED_WITHOUT),
                 Arguments.of("azure-client-secret", AzureOpenAiAdapter.class, NEEDS_CREDENTIALS),
@@ -229,6 +230,7 @@ class ProviderAdapterWiringCharacterisationTest {
     void theProvidersReplacedWhenNoVariableIsSetAreTheOnesTheGatewayReplaces() {
         assertThat(adapterForEveryProvider().filter(row -> (boolean) row.get()[2]).map(row -> (String) row.get()[0]))
                 .containsExactlyInAnyOrder("azure-api-key", "azure-client-secret", "bedrock-static", "bedrock-converse", "vertex-static",
+                        "gemini-at-its-own-endpoint", "anthropic-at-its-own-endpoint", "openai-at-its-own-endpoint",
                         "openrouter", "mistral", "deepseek", "xai", "together", "groq", "cohere");
     }
 
