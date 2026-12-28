@@ -45,9 +45,23 @@ public final class AetherRouter {
     private final EmbeddingUseCase embedding;
 
     <R extends ChatCompletionUseCase & ChatStreamUseCase> AetherRouter(R chat, EmbeddingUseCase embedding) {
-        this.chatCompletion = new ChatCompletionOnly(chat);
-        this.chatStream = new ChatStreamOnly(chat);
+        this(chat, chat, embedding);
+    }
+
+    private AetherRouter(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding) {
+        this.chatCompletion = new ChatCompletionOnly(chatCompletion);
+        this.chatStream = new ChatStreamOnly(chatStream);
         this.embedding = new EmbeddingOnly(embedding);
+    }
+
+    /**
+     * A router that serves the use cases with these instead. Declared as
+     * a bean it takes the place of the starter's own, also under the
+     * application's beans that wrap it, and the routing file is not read.
+     * It is for tests and for tools that build on the starter.
+     */
+    public static AetherRouter of(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding) {
+        return new AetherRouter(chatCompletion, chatStream, embedding);
     }
 
     /** Non-streamed chat completions through the route's provider chain. */

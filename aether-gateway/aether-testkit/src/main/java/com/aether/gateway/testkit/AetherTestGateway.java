@@ -19,6 +19,8 @@ import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.CostModelPort;
@@ -113,7 +115,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             }
             recorded.put(name, new RecordingAdapter(adapter, recorder, clock));
         });
-        HarnessRouting routing = new HarnessRouting(recorded, Map.copyOf(builder.routes));
+        HarnessRouting routing = new HarnessRouting(recorded, Map.copyOf(builder.routes), Map.copyOf(builder.providerTimeouts));
 
         CircuitSettings circuit = builder.circuit;
         this.breakers = CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
@@ -129,12 +131,18 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                 added.getAddedEntry().transitionToForcedOpenState();
             }
         });
-        BulkheadRegistry bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(50).build());
+        BulkheadRegistry bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(builder.maxConcurrentCalls).build());
         RetryBackoff noWaiting = new RetryBackoff(0, 0);
-        this.router = new ResilientRouter(routing, breakers, bulkheads, noWaiting,
-                builder.maxRetriesPerProvider, builder.timeoutBudget, null, clock::nanoTime);
-        this.embeddingRouter = new ResilientEmbeddingRouter(routing, breakers, bulkheads, noWaiting,
-                builder.maxRetriesPerProvider, builder.timeoutBudget, null, clock::nanoTime);
+        this.router = builder.limits == null
+                ? new ResilientRouter(routing, breakers, bulkheads, noWaiting,
+                        builder.maxRetriesPerProvider, builder.timeoutBudget, null, clock::nanoTime)
+                : new ResilientRouter(routing, breakers, bulkheads, noWaiting,
+                        builder.maxRetriesPerProvider, builder.limits, null, clock::nanoTime);
+        this.embeddingRouter = builder.limits == null
+                ? new ResilientEmbeddingRouter(routing, breakers, bulkheads, noWaiting,
+                        builder.maxRetriesPerProvider, builder.timeoutBudget, null, clock::nanoTime)
+                : new ResilientEmbeddingRouter(routing, breakers, bulkheads, noWaiting,
+                        builder.maxRetriesPerProvider, builder.limits, null, clock::nanoTime);
     }
 
     /**
@@ -504,7 +512,10 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         private VirtualClock clock = new VirtualClock();
         private CircuitSettings circuit = CircuitSettings.forTests();
         private int maxRetriesPerProvider;
-        private Duration timeoutBudget = com.aether.gateway.core.domain.timeout.UpstreamTimeouts.DEFAULTS.request();
+        private final Map<String, TimeoutOverrides> providerTimeouts = new LinkedHashMap<>();
+        private int maxConcurrentCalls = 50;
+        private Duration timeoutBudget = UpstreamTimeouts.DEFAULTS.request();
+        private UpstreamTimeouts limits;
         private CostModelPort explicitCostModel;
         private QuotaPort quotaPort;
         private ApiKeyContext apiKey;
@@ -564,6 +575,33 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
          */
         public Builder timeoutBudget(Duration budget) {
             this.timeoutBudget = Durations.requireNotNegative(budget, "the timeout budget");
+            this.limits = null;
+            return this;
+        }
+
+        /**
+         * Every limit on upstream calls at once, on the virtual clock, as
+         * an application sets them with {@code aether.routing.timeouts.*}.
+         * It replaces {@link #timeoutBudget}; whichever is called last
+         * counts.
+         */
+        public Builder upstreamTimeouts(UpstreamTimeouts timeouts) {
+            this.limits = Objects.requireNonNull(timeouts, "timeouts");
+            return this;
+        }
+
+        /** The limits this provider sets for itself, as in its {@code timeouts:} block in a routing file. */
+        public Builder providerTimeouts(String provider, TimeoutOverrides timeouts) {
+            providerTimeouts.put(provider, Objects.requireNonNull(timeouts, "timeouts"));
+            return this;
+        }
+
+        /** How many calls each provider serves at once before the router passes it over. 50 by default. */
+        public Builder maxConcurrentCalls(int calls) {
+            if (calls < 1) {
+                throw new IllegalArgumentException("maxConcurrentCalls must be at least 1, got " + calls);
+            }
+            this.maxConcurrentCalls = calls;
             return this;
         }
 
@@ -636,6 +674,13 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                         throw new IllegalStateException("Route \"" + route.alias() + "\" uses provider \"" + missing
                                 + "\", which this gateway does not have. Providers: " + providers.keySet().stream().sorted().toList());
                     }));
+            providerTimeouts.keySet().stream()
+                    .filter(provider -> !providers.containsKey(provider))
+                    .findFirst()
+                    .ifPresent(missing -> {
+                        throw new IllegalStateException("Timeouts are set for provider \"" + missing
+                                + "\", which this gateway does not have. Providers: " + providers.keySet().stream().sorted().toList());
+                    });
             return new AetherTestGateway(this);
         }
 
