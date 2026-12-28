@@ -218,9 +218,6 @@ class AnthropicAdapterContractTest extends ProviderAdapterContractTest {
 
     @Test
     void treatsAnInvalidApiKeyAsRefusedCredentialsSoTheChainMovesOn() {
-        // Retrying a 401 just burns the request budget across every
-        // member of the chain and delays the real error reaching the
-        // client.
         server.enqueue(jsonResponse(401, """
                 {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}
                 """));

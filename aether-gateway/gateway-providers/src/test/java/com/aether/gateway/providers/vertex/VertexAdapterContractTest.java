@@ -255,7 +255,7 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(result.errorCode()).isEqualTo("provider_credentials_missing");
         assertThat(result.httpStatus()).isEqualTo(401);
-        assertThat(result.retryable()).isTrue();
+        assertThat(result.retryable()).isFalse();
     }
 
     @Test

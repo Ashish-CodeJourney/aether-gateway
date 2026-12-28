@@ -408,7 +408,7 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
 
         assertThat(result).isInstanceOfSatisfying(ProviderResponse.ProviderError.class, error -> {
             assertThat(error.httpStatus()).isEqualTo(400);
-            assertThat(error.retryable()).isTrue();
+            assertThat(error.retryable()).isFalse();
             assertThat(error.errorCode()).isEqualTo(errorCode);
             assertThat(error.message()).contains(mentioning);
         });
