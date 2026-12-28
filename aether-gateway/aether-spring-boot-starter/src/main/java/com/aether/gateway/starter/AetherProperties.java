@@ -42,6 +42,11 @@ public record AetherProperties(
             retryAfter = retryAfter == null ? RetryAfter.DEFAULTS : retryAfter;
         }
 
+        public Routing(String location, boolean failOnMissingCredentials, Timeouts timeouts, Retries retries,
+                       CircuitBreaker circuitBreaker, Bulkhead bulkhead) {
+            this(location, failOnMissingCredentials, timeouts, retries, circuitBreaker, bulkhead, RetryAfter.DEFAULTS);
+        }
+
         public Routing(String location, boolean failOnMissingCredentials, Timeouts timeouts) {
             this(location, failOnMissingCredentials, timeouts, Retries.DEFAULTS, CircuitBreaker.DEFAULTS, Bulkhead.DEFAULTS,
                     RetryAfter.DEFAULTS);
