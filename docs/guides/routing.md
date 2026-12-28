@@ -96,7 +96,7 @@ A provider that is rate limited or overloaded often says when to come back. The 
 
 | Form | Documented by |
 |---|---|
-| `Retry-After`, in seconds or as an HTTP date | OpenAI, Anthropic, Groq, OpenRouter, Amazon Bedrock |
+| `Retry-After`, in seconds or as an HTTP date | OpenAI, Anthropic, Groq, OpenRouter, Ollama, Amazon Bedrock |
 | `retry-after-ms` | Azure OpenAI, OpenAI |
 | `x-amz-retry-after`, in milliseconds | The AWS SDKs |
 | `google.rpc.RetryInfo` in the error body | Google (Gemini, Vertex AI) |
