@@ -122,7 +122,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     }
 
     /**
-     * On simulated time, for tests. As with a plain clock, <b>calls are
+     * On simulated time, for tests, with the default limits and
+     * {@code requestBudget}, which may be of any length, as the time a
+     * whole request has. As with a plain clock, <b>calls are
      * not cut</b>: each runs on the caller's thread and is judged by
      * {@code time} when it returns. A wait before a retry moves
      * {@code time} on instead of sleeping.
@@ -132,10 +134,11 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             CircuitBreakerRegistry breakerRegistry,
             BulkheadRegistry bulkheadRegistry,
             RetryRules rules,
-            UpstreamTimeouts limits,
+            Duration requestBudget,
             BreakerHintGateway breakerHintGateway,
             SimulatedTime time) {
-        this(routingSource, breakerRegistry, bulkheadRegistry, rules, limits, limits.request(), breakerHintGateway, UpstreamCalls.simulatedOn(time));
+        this(routingSource, breakerRegistry, bulkheadRegistry, rules, UpstreamTimeouts.DEFAULTS, requestBudget, breakerHintGateway,
+                UpstreamCalls.simulatedOn(time));
     }
 
     /**

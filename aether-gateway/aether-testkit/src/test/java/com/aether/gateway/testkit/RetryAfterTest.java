@@ -15,7 +15,9 @@ class RetryAfterTest {
     private static final Duration THREE_SECONDS = Duration.ofSeconds(3);
 
     private static MockLlm busyOnce(Duration wait) {
-        return MockLlm.named("primary").when(anyRequest()).thenFail(Failure.rateLimited(wait)).thenReply("back again");
+        MockLlm primary = MockLlm.named("primary");
+        primary.when(anyRequest()).thenFail(Failure.rateLimited(wait)).thenReply("back again");
+        return primary;
     }
 
     @Test

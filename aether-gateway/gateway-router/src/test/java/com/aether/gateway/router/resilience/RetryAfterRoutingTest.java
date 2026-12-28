@@ -16,8 +16,6 @@ import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
-import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
-import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.router.routing.RoutingSource;
@@ -149,10 +147,9 @@ class RetryAfterRoutingTest {
                 }
             };
             RetryRules rules = new RetryRules(new RetryBackoff(0, 0), retries, maxWait);
-            UpstreamTimeouts limits = UpstreamTimeouts.DEFAULTS.with(TimeoutOverrides.of(Map.of(UpstreamLimit.REQUEST, budget)));
-            this.chat = new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, limits, null, time);
+            this.chat = new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, budget, null, time);
             this.embeddings = new ResilientEmbeddingRouter(
-                    routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, limits, null, time);
+                    routing, CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), rules, budget, null, time);
         }
 
         static Gateway of(Provider... providers) {
