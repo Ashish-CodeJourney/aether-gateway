@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Parses routing.yaml into domain types.
@@ -110,7 +111,7 @@ public class RoutingYamlParser {
             AzureSettings azure = AzureSettings.parse(entry.getKey(), type, providerMap);
             String apiKeyEnvVar = credentialsRef != null || (azure != AzureSettings.NONE && !azure.usesApiKey())
                     ? null
-                    : (String) providerMap.getOrDefault("apiKeyEnvVar", defaultApiKeyEnvVar(type));
+                    : (String) providerMap.getOrDefault("apiKeyEnvVar", defaultApiKeyEnvVar(type, providerMap));
             CloudSettings cloud = CloudProviderDefaults.cloudSettings(entry.getKey(), type, providerMap);
             String baseUrl = AzureSettings.TYPE.equals(type)
                     ? AzureSettings.baseUrl(entry.getKey(), providerMap)
@@ -142,6 +143,7 @@ public class RoutingYamlParser {
                         "Route '" + alias + "' has unknown strategy '" + strategy + "' (expected 'chain', 'tiered' or 'ab')");
             }
         }
+        routes.values().forEach(route -> requireDeclaredProviders(route, providers.keySet()));
         routes.values().forEach(route -> route.tiering().ifPresent(policy -> {
             requireChainRoute(routes, route.alias(), policy.cheapAlias());
             requireChainRoute(routes, route.alias(), policy.strongAlias());
@@ -358,8 +360,24 @@ public class RoutingYamlParser {
         };
     }
 
-    private static String defaultApiKeyEnvVar(String type) {
-        return AzureSettings.TYPE.equals(type) ? AzureSettings.DEFAULT_API_KEY_ENV_VAR : OpenAiCompatiblePresetDefaults.apiKeyEnvVar(type);
+    // A type with a default base URL reads its key variable only when it
+    // uses that URL: nothing is assumed about an address the operator typed.
+    private static String defaultApiKeyEnvVar(String type, Map<String, Object> providerMap) {
+        return BuiltInProviderTypes.settingsOf(type)
+                .filter(settings -> settings.defaultBaseUrl().isEmpty() || explicitBaseUrl(providerMap).isEmpty())
+                .flatMap(ProviderTypeSettings::defaultApiKeyEnvVar)
+                .orElse(null);
+    }
+
+    private static void requireDeclaredProviders(RouteConfig route, Set<String> declared) {
+        for (int i = 0; i < route.chain().size(); i++) {
+            String provider = route.chain().get(i).provider();
+            if (!declared.contains(provider)) {
+                throw new RoutingConfigurationException("Route '" + route.alias() + "' chain member " + (i + 1)
+                        + " names provider '" + provider + "', which is not declared under 'providers'. Declared providers: "
+                        + (declared.isEmpty() ? "none" : declared.stream().sorted().collect(Collectors.joining(", "))));
+            }
+        }
     }
 
     private static String defaultBaseUrl(String type, String region) {

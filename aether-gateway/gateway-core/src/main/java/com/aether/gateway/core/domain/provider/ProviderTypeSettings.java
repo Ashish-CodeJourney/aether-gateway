@@ -14,8 +14,14 @@ import java.util.stream.Collectors;
  * <p>{@code baseUrlPattern} is the default URL itself for
  * {@link BaseUrl#DEFAULT}, the shape of the derived URL for
  * {@link BaseUrl#DERIVED}, and null otherwise.
+ *
+ * <p>{@code conventionalApiKeyEnvVar} is the vendor's usual key variable,
+ * null for a type that has none. For a {@link BaseUrl#DEFAULT} type it is
+ * read only when {@code baseUrl} is left out, so a key that happens to be
+ * in the environment is never sent to an address the operator typed.
  */
-public record ProviderTypeSettings(String type, BaseUrl baseUrl, String baseUrlPattern, List<Required> required) {
+public record ProviderTypeSettings(String type, BaseUrl baseUrl, String baseUrlPattern, List<Required> required,
+                                   String conventionalApiKeyEnvVar) {
 
     public enum BaseUrl {
         /** The operator must name the address: there is no endpoint to assume. */
@@ -48,6 +54,15 @@ public record ProviderTypeSettings(String type, BaseUrl baseUrl, String baseUrlP
 
     public ProviderTypeSettings {
         required = List.copyOf(required);
+    }
+
+    /** A type with no conventional key variable. */
+    public ProviderTypeSettings(String type, BaseUrl baseUrl, String baseUrlPattern, List<Required> required) {
+        this(type, baseUrl, baseUrlPattern, required, null);
+    }
+
+    public Optional<String> defaultApiKeyEnvVar() {
+        return Optional.ofNullable(conventionalApiKeyEnvVar);
     }
 
     public Optional<String> defaultBaseUrl() {

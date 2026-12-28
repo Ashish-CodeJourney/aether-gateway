@@ -65,7 +65,7 @@ class DefaultKeyVariableWiringTest {
             assertThat(request.getHeader("Authorization")).isNull();
             assertThat(request.getHeader("x-api-key")).isNull();
             assertThat(request.getHeader("api-key")).isNull();
-            assertThat(request.getHeaders().toString()).doesNotContain(SECRET);
+            assertThat(request.getHeaders().toMultimap().toString()).doesNotContain(SECRET);
             assertThat(request.getPath()).doesNotContain(SECRET);
             assertThat(wiring(Map.of()).missingCredentials(typed)).isEmpty();
         }
@@ -88,7 +88,7 @@ class DefaultKeyVariableWiringTest {
                     .invoke(chat());
 
             RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
-            assertThat(request.getHeaders().toString() + request.getPath()).contains(SECRET);
+            assertThat(request.getHeaders().toMultimap().toString() + request.getPath()).contains(SECRET);
         }
     }
 

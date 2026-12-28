@@ -203,7 +203,7 @@ class RoutingPolicyRepositoryCredentialsTest {
                     type: openai-compatible
                     baseUrl: https://8.8.8.8
                   hosted:
-                    type: openai
+                    type: groq
                 routes: []
                 """);
 
