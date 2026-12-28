@@ -168,4 +168,31 @@ class CostModelRepositoryTest {
         assertThat(load(dir, new ArrayList<>(), complete + incomplete).pricingFor("mine", "m")).isEmpty();
         assertThat(load(dir, new ArrayList<>(), incomplete + complete).pricingFor("mine", "m")).isPresent();
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "inputPricePerMillion: 3 | true",
+            "inputPricePerMillion: 3, outputPricePerMillion: -1 | true",
+            "inputPricePerMillion: 3, outputPricePerMillion: 3 | true",
+            "outputPricePerMillion: 3 | false",
+            "inputPricePerMillion: -3, outputPricePerMillion: 3 | false"})
+    void aCallWithoutOutputNeedsOnlyTheInputPrice(String prices, boolean priced, @TempDir Path dir) throws IOException {
+        CostModelPort both = load(dir, new ArrayList<>(), "  - { provider: mine, model: m, " + prices + " }\n" + ANY_PROVIDERS_PRICE)
+                .withFallback((provider, model) -> Optional.of(new ModelPricing(provider, model, BigDecimal.TEN, BigDecimal.TEN)));
+
+        assertThat(both.inputOnlyPricingFor("mine", "m").map(ModelPricing::inputPricePerMillion).map(BigDecimal::intValue))
+                .isEqualTo(priced ? Optional.of(3) : Optional.empty());
+        assertThat(both.inputOnlyPricingFor("mine", "other").map(ModelPricing::inputPricePerMillion)).contains(BigDecimal.TEN);
+    }
+
+    @Test
+    void theWarningForAMissingOutputPriceSaysThatEmbeddingsArePricedAllTheSame(@TempDir Path dir) throws IOException {
+        List<String> warnings = new ArrayList<>();
+
+        load(dir, warnings, "  - { provider: mine, model: only-input, inputPricePerMillion: 3 }\n  - { provider: mine, model: only-output, outputPricePerMillion: 3 }\n");
+
+        assertThat(warnings).hasSize(2);
+        assertThat(warnings.get(0)).contains("'only-input'").contains("Embeddings need no output price and are priced");
+        assertThat(warnings.get(1)).contains("'only-output'").doesNotContain("Embeddings");
+    }
 }

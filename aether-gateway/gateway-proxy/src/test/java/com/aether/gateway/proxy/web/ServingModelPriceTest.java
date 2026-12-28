@@ -103,12 +103,7 @@ class ServingModelPriceTest {
     Path dir;
 
     /** One provider, some of whose models are down. */
-    private record Provider(Set<String> down) implements ProviderAdapter {
-
-        @Override
-        public String providerName() {
-            return "twice";
-        }
+    private record Provider(String providerName, Set<String> down) implements ProviderAdapter {
 
         private ProviderResponse.ProviderError unavailable() {
             return new ProviderResponse.ProviderError("provider_error", "down", 503, true);
@@ -143,6 +138,12 @@ class ServingModelPriceTest {
     private static final Map<String, RouteConfig> ROUTES = Map.of(
             "chat", new RouteConfig("chat", CHEAP_THEN_STRONG),
             "cheap", new RouteConfig("cheap", CHEAP_THEN_STRONG),
+            "claude-sonnet-4-5", new RouteConfig("claude-sonnet-4-5", List.of(
+                    new ChainMember("anthropic-main", "claude-sonnet-4-5", null),
+                    new ChainMember("bedrock-us-east", "anthropic.claude-sonnet-4-5-20250929-v1:0", null),
+                    new ChainMember("vertex-eu", "claude-sonnet-4-5@20250929", null))),
+            "gpt-4o", new RouteConfig("gpt-4o", List.of(
+                    new ChainMember("openai-main", "gpt-4o", null), new ChainMember("azure-main", "prod-chat-eastus", null))),
             "judge", new RouteConfig("judge", CHEAP_THEN_STRONG),
             "single", new RouteConfig("single", List.of(new ChainMember("twice", "strong", null))),
             "verified", new RouteConfig("verified", CHEAP_THEN_STRONG, new RouteCacheConfig(true, OptionalDouble.empty(),
@@ -159,7 +160,7 @@ class ServingModelPriceTest {
 
             @Override
             public Optional<ProviderAdapter> adapterFor(String providerName) {
-                return Optional.of(new Provider(down));
+                return Optional.of(new Provider(providerName, down));
             }
 
             @Override
@@ -325,9 +326,70 @@ class ServingModelPriceTest {
                 """, Set.of("cheap"), new CacheDecision.Miss());
 
         ask(gateway, "cheap", false).expectStatus().isOk().expectHeader().valueEquals("X-Aether-Cost-Unpriced", "true");
-        embed(gateway, "cheap").expectStatus().isOk();
+        embed(gateway, "cheap").expectStatus().isOk().expectHeader().valueEquals("X-Aether-Cost-Unpriced", "true");
 
         assertThat(logged()).hasSize(2).allSatisfy(entry -> assertThat(entry.costUsd()).isZero());
+        verify(metrics, org.mockito.Mockito.times(2)).unpricedRequest("twice", "strong");
+    }
+
+    /** One model at several vendors, each with its own id for it: the price under the alias is the price of all of them. */
+    private WebTestClient gatewayWhereOnly(String alias, String serving) throws IOException {
+        Set<String> down = ROUTES.get(alias).chain().stream().map(ChainMember::model).filter(model -> !model.equals(serving))
+                .collect(java.util.stream.Collectors.toSet());
+        return gateway("""
+                models:
+                  - { provider: "*", model: %s, inputPricePerMillion: 3, outputPricePerMillion: 15 }
+                """.formatted(alias), down, new CacheDecision.Miss());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "claude-sonnet-4-5, anthropic.claude-sonnet-4-5-20250929-v1:0, false",
+            "claude-sonnet-4-5, anthropic.claude-sonnet-4-5-20250929-v1:0, true",
+            "claude-sonnet-4-5, claude-sonnet-4-5@20250929, false",
+            "claude-sonnet-4-5, claude-sonnet-4-5@20250929, true",
+            "gpt-4o, prod-chat-eastus, false",
+            "gpt-4o, prod-chat-eastus, true"})
+    void theAliasPriceStillAppliesWhenAnotherProviderTakesOverFromTheOneWhoseModelTheAliasIs(String alias, String serving, boolean stream)
+            throws IOException {
+        ask(gatewayWhereOnly(alias, serving), alias, stream).expectStatus().isOk()
+                .expectHeader().doesNotExist("X-Aether-Cost-Unpriced").returnResult(String.class).getResponseBody().blockLast(Duration.ofSeconds(10));
+
+        assertRecordedEverywhere(serving, "1.8");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "claude-sonnet-4-5, anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "claude-sonnet-4-5, claude-sonnet-4-5@20250929",
+            "gpt-4o, prod-chat-eastus"})
+    void theAliasPriceStillAppliesToAnEmbeddingFromAnotherProvider(String alias, String serving) throws IOException {
+        embed(gatewayWhereOnly(alias, serving), alias).expectStatus().isOk().expectHeader().doesNotExist("X-Aether-Cost-Unpriced");
+
+        assertRecordedEverywhere(serving, "0.3");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"inputPricePerMillion: 10", "inputPricePerMillion: 10, outputPricePerMillion: -1",
+            "inputPricePerMillion: 10, outputPricePerMillion: 0"})
+    void anInputPriceIsAllAnEmbeddingNeeds(String prices) throws IOException {
+        embed(gateway("models: [ { provider: twice, model: strong, " + prices + " } ]", Set.of(), new CacheDecision.Miss()), "single")
+                .expectStatus().isOk().expectHeader().doesNotExist("X-Aether-Cost-Unpriced");
+
+        assertRecordedEverywhere("strong", "1");
+        verify(metrics, org.mockito.Mockito.never()).unpricedRequest(any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "[]",
+            "[ { provider: twice, model: strong, outputPricePerMillion: 0 }, { provider: twice, model: single, inputPricePerMillion: 1 } ]",
+            "[ { provider: twice, model: strong, inputPricePerMillion: -1, outputPricePerMillion: 0 } ]"})
+    void anEmbeddingWithoutAUsablePriceIsFlaggedAsAChatAnswerIs(String entries) throws IOException {
+        embed(gateway("models: " + entries, Set.of(), new CacheDecision.Miss()), "single").expectStatus().isOk()
+                .expectHeader().valueEquals("X-Aether-Cost-USD", "0")
+                .expectHeader().valueEquals("X-Aether-Cost-Unpriced", "true");
+
         verify(metrics).unpricedRequest("twice", "strong");
     }
 
@@ -345,7 +407,6 @@ class ServingModelPriceTest {
                 .expectHeader().valueEquals("X-Aether-Cost-USD", "0")
                 .expectHeader().valueEquals("X-Aether-Cost-Unpriced", "true");
 
-        embed(gateway, "single").expectStatus().isOk().expectHeader().valueEquals("X-Aether-Cost-USD", "0");
         verify(metrics).unpricedRequest("twice", "strong");
         assertThat(spend.spentThisMonth(KEY_ID, "acme")).isZero();
     }

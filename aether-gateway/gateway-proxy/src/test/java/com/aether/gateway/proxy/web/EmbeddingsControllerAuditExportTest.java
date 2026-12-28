@@ -37,7 +37,7 @@ class EmbeddingsControllerAuditExportTest {
     void exportsEmbeddingRequestMetadataWithoutBodies() {
         EmbeddingUseCase embeddingUseCase = mock(EmbeddingUseCase.class);
         IpRateLimitPort ipRateLimitPort = mock(IpRateLimitPort.class);
-        CostModelPort costModelPort = mock(CostModelPort.class);
+        CostModelPort costModelPort = mock(CostModelPort.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         when(ipRateLimitPort.tryConsume(anyString())).thenReturn(true);
         when(costModelPort.pricingFor(anyString(), anyString())).thenReturn(Optional.empty());
         when(embeddingUseCase.embed(any())).thenReturn(new EmbeddingOutcome.Success(

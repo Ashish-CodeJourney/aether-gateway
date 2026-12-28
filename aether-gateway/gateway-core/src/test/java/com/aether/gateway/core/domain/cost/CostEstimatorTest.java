@@ -81,6 +81,31 @@ class CostEstimatorTest {
     }
 
     @Test
+    void anEmbeddingIsPricedByTheInputPriceAlone() {
+        CostEstimator inputOnly = new CostEstimator(new CostModelPort() {
+            @Override
+            public Optional<ModelPricing> pricingFor(String provider, String model) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+                return Optional.of(new ModelPricing(provider, model, java.math.BigDecimal.TEN, java.math.BigDecimal.ZERO));
+            }
+
+            @Override
+            public boolean hasUnusableEntryFor(String provider, String model) {
+                return true;
+            }
+        });
+        var embeddings = new com.aether.gateway.core.domain.EmbeddingOutcome.Success(
+                new com.aether.gateway.core.domain.EmbeddingResponse("e", java.util.List.of(), 100_000), "p", "e", 1, java.util.List.of("p"));
+
+        assertThat(inputOnly.estimate(embeddings).amountUsd()).hasValueSatisfying(usd -> assertThat(usd).isEqualByComparingTo("1"));
+        assertThat(inputOnly.estimate("p", "e", Usage.of(100_000, 1)).amountUsd()).isEmpty();
+    }
+
+    @Test
     void anAnswerThatDoesNotSayWhoServedItIsUnknown() {
         assertThat(costs.estimate(new Completion(response(new Usage(1_000, 500, 1_500)))).amountUsd()).isEmpty();
     }

@@ -98,6 +98,27 @@ class BuiltInPricesTest {
         });
     }
 
+    private static CostModelPort fixed(String usd) {
+        return (provider, model) -> Optional.of(new ModelPricing(provider, model, new BigDecimal(usd), new BigDecimal(usd)));
+    }
+
+    @Test
+    void anApplicationWithTwoPriceListsStartsWithoutAnEstimatorBecauseNeitherIsTheOneToUse() {
+        runner.withBean("one", CostModelPort.class, () -> fixed("1")).withBean("two", CostModelPort.class, () -> fixed("2")).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(com.aether.gateway.core.domain.cost.CostEstimator.class);
+        });
+    }
+
+    @Test
+    void ofTwoPriceListsTheEstimatorUsesThePrimaryOne() {
+        runner.withBean("one", CostModelPort.class, () -> fixed("1"))
+                .withBean("two", CostModelPort.class, () -> fixed("2"), definition -> definition.setPrimary(true))
+                .run(context -> assertThat(context.getBean(com.aether.gateway.core.domain.cost.CostEstimator.class)
+                        .estimate("p", "m", com.aether.gateway.core.domain.Usage.of(1_000_000, 0)).amountUsd())
+                        .hasValueSatisfying(usd -> assertThat(usd).isEqualByComparingTo("2")));
+    }
+
     @Test
     void aFileThatCannotBeReadAsPricesStopsTheApplicationFromStartingAndIsNamed() throws IOException {
         Path own = Files.writeString(dir.resolve("prices.yaml"), "models: [ { provider: p, model: m, inputPricePerMillion: cheap } ]");

@@ -1,5 +1,11 @@
 package com.aether.gateway.testkit;
 
+import java.util.Optional;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import com.aether.gateway.core.domain.ModelPricing;
+import com.aether.gateway.core.port.CostModelPort;
+import com.aether.gateway.core.port.ProviderAttemptObserver;
 import com.aether.gateway.core.domain.BreakerState;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -588,5 +594,50 @@ class AetherTestGatewayTest {
             assertThat(stream.cancelled()).isTrue();
             assertThat(stream.error()).isEmpty();
         });
+    }
+
+    private static final List<ProviderAttemptObserver> BROKEN_OBSERVERS = List.of(
+            attempt -> {
+                throw new IllegalStateException("observer broke");
+            },
+            attempt -> null,
+            attempt -> outcome -> {
+                throw new IllegalStateException("observer broke");
+            });
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void aCallIsRecordedInFullWhateverTheApplicationsObserverDoes(int broken) {
+        AetherTestGateway gateway = AetherTestGateway.of(down("primary"), replying("fallback", "hi"));
+        ChatCompletionRequest request = new ChatCompletionRequest("gpt-4o", List.of(new ChatMessage("user", "hello")), false);
+
+        gateway.complete(request, BROKEN_OBSERVERS.get(broken));
+        assertThat(gateway.lastCall().attempts()).extracting(Attempt::outcome).containsExactly(FAILED_OVER, SERVED);
+        assertThat(gateway.lastCall().attempts()).allSatisfy(attempt -> assertThat(attempt.interaction()).isPresent());
+
+        reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(gateway.stream(request, BROKEN_OBSERVERS.get(broken))).blockLast();
+        assertThat(gateway.lastCall().attempts()).extracting(Attempt::outcome).containsExactly(FAILED_OVER, SERVED);
+        assertThat(gateway.lastCall().attempts()).allSatisfy(attempt -> assertThat(attempt.interaction()).isPresent());
+    }
+
+    @Test
+    void anEmbeddingIsPricedFromACostModelThatHasOnlyItsInputPrice() {
+        CostModelPort inputOnly = new CostModelPort() {
+            @Override
+            public Optional<ModelPricing> pricingFor(String provider, String model) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+                return Optional.of(new ModelPricing(provider, model, BigDecimal.TEN, BigDecimal.ZERO));
+            }
+        };
+        AetherTestGateway gateway = AetherTestGateway.builder().providers(MockLlm.named("primary").embeds(4))
+                .price("another", "model", "1", "1").costModel(inputOnly).build();
+
+        gateway.embed("embed-small", "hello", "world");
+
+        assertThat(gateway.lastCall().estimatedCostUsd().orElseThrow()).isEqualByComparingTo("0.00002");
     }
 }
