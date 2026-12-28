@@ -23,6 +23,7 @@ import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.TokenEstimator;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.canary.CanaryMode;
 import com.aether.gateway.core.domain.experiment.ShadowPolicy;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
 import com.aether.gateway.core.port.CachePort;
@@ -43,6 +44,7 @@ import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
@@ -126,7 +128,13 @@ class WhoIsChargedForAnAnswerTest {
         public ProviderResponse invoke(ChatCompletionRequest request) {
             return failureOf(request.model()).<ProviderResponse>map(UpstreamFailure::asProviderError)
                     .orElseGet(() -> new ProviderResponse.Completion(new ChatCompletionResponse("r1", "chat.completion", 1L, "a-dated-snapshot",
-                            List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "no"), "stop")), USED)));
+                            List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", answerTo(request)), "stop")), USED)));
+        }
+
+        /** Repeats a system prompt, and with it the gateway's canary; says no to anything else. */
+        private static String answerTo(ChatCompletionRequest request) {
+            ChatMessage first = request.messages().getFirst();
+            return first.role().equals("system") ? first.content() : "no";
         }
 
         @Override
@@ -157,6 +165,8 @@ class WhoIsChargedForAnAnswerTest {
     private static final Map<String, RouteConfig> ROUTES = Map.of(
             "chat", new RouteConfig("chat", TWO_PROVIDERS),
             "twice", new RouteConfig("twice", ONE_PROVIDER_TWICE),
+            "withholds-a-leak", new RouteConfig("withholds-a-leak", ONE_PROVIDER_TWICE).withCanary(CanaryMode.BLOCK),
+            "marks-a-leak", new RouteConfig("marks-a-leak", ONE_PROVIDER_TWICE).withCanary(CanaryMode.FLAG),
             "judged", verifiedBy("judged", "chat"),
             "judged-twice", verifiedBy("judged-twice", "twice"),
             "shadowed", new RouteConfig("shadowed", TWO_PROVIDERS)
@@ -367,6 +377,16 @@ class WhoIsChargedForAnAnswerTest {
 
         assertThat(loggedOn("twice").model()).isEqualTo("strong");
         assertThat(loggedOn("twice").costUsd()).isEqualByComparingTo("0.03");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"withholds-a-leak, 502", "marks-a-leak, 200"})
+    void anAnswerThatRevealedTheSystemPromptIsChargedAtThePriceOfTheModelThatGaveIt(String route, int status) {
+        does("cheap", DOWN);
+
+        assertThat(ask(gateway(), route, false)).isEqualTo(status);
+
+        assertCharged(route, "twice", "strong", USED, "0.03", BigDecimal.ZERO);
     }
 
     @Test
