@@ -78,6 +78,15 @@ public sealed interface ProviderResponse permits
         }
 
         /**
+         * What the model said: its text, and the tools it asks to have
+         * run. To answer those, add this message to the conversation as
+         * it is, followed by one {@link ChatMessage#toolResult} for each.
+         */
+        public ChatMessage message() {
+            return response.choices().getFirst().message();
+        }
+
+        /**
          * Tries made on the provider that answered, retries included. It
          * does not count the tries on providers the router gave up on
          * before it: a call that tried the primary twice and was answered
