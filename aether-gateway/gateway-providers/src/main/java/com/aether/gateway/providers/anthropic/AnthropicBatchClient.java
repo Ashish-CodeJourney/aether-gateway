@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.anthropic;
 
+import com.aether.gateway.providers.UpstreamHttp;
 import com.aether.gateway.core.domain.batch.BatchCounts;
 import com.aether.gateway.core.domain.batch.BatchOutcome;
 import com.aether.gateway.core.domain.batch.BatchProviderException;
@@ -43,7 +44,7 @@ public class AnthropicBatchClient implements BatchCapability {
         this.providerName = providerName;
         this.defaultMaxTokens = defaultMaxTokens;
         this.autoCacheSystemMinChars = autoCacheSystemMinChars;
-        this.restClient = restClient;
+        this.restClient = UpstreamHttp.forBatchTransfers(restClient.mutate()).build();
     }
 
     @Override

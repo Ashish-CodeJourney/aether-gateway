@@ -6,6 +6,7 @@ import com.aether.gateway.core.domain.optimise.OptimisationSettings;
 import com.aether.gateway.core.domain.experiment.AbPolicy;
 import com.aether.gateway.core.domain.experiment.ShadowPolicy;
 import com.aether.gateway.core.domain.tiering.TierPolicy;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 
 import java.util.List;
 import java.util.Optional;
@@ -17,11 +18,15 @@ import java.util.Optional;
  * {@code canary} says whether a per-request marker guards the system prompt against leakage (off by default).
  * An A/B route has no chain of its own either; {@code abSplit} names the routes it splits traffic between.
  * {@code shadow} optionally mirrors a share of the route's traffic to a candidate route (off by default).
+ * {@code timeouts} holds the limits the route sets for calls made through it; a limit it leaves out is inherited.
  */
 public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering,
                           Optional<AbPolicy> abSplit, OptimisationSettings optimise, CanaryMode canary,
-                          Optional<ShadowPolicy> shadow) {
+                          Optional<ShadowPolicy> shadow, TimeoutOverrides timeouts) {
     public RouteConfig {
+        if (timeouts == null) {
+            timeouts = TimeoutOverrides.NONE;
+        }
         if (shadow == null) {
             shadow = Optional.empty();
         }
@@ -41,6 +46,12 @@ public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfi
         if (abSplit == null) {
             abSplit = Optional.empty();
         }
+    }
+
+    public RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering,
+                       Optional<AbPolicy> abSplit, OptimisationSettings optimise, CanaryMode canary,
+                       Optional<ShadowPolicy> shadow) {
+        this(alias, chain, cache, tiering, abSplit, optimise, canary, shadow, TimeoutOverrides.NONE);
     }
 
     public RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfig cache, Optional<TierPolicy> tiering,
@@ -80,17 +91,22 @@ public record RouteConfig(String alias, List<ChainMember> chain, RouteCacheConfi
 
     /** The same route with its opt-in {@code optimise:} block. */
     public RouteConfig withOptimise(OptimisationSettings settings) {
-        return new RouteConfig(alias, chain, cache, tiering, abSplit, settings, canary, shadow);
+        return new RouteConfig(alias, chain, cache, tiering, abSplit, settings, canary, shadow, timeouts);
     }
 
     /** The same route with its {@code canary:} mode. */
     public RouteConfig withCanary(CanaryMode mode) {
-        return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, mode, shadow);
+        return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, mode, shadow, timeouts);
     }
 
     /** The same route mirroring a share of its traffic to a candidate route. */
     public RouteConfig withShadow(Optional<ShadowPolicy> policy) {
-        return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, canary, policy);
+        return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, canary, policy, timeouts);
+    }
+
+    /** The same route with the limits of its {@code timeouts:} block. */
+    public RouteConfig withTimeouts(TimeoutOverrides limits) {
+        return new RouteConfig(alias, chain, cache, tiering, abSplit, optimise, canary, shadow, limits);
     }
 
     public boolean isChainRoute() {

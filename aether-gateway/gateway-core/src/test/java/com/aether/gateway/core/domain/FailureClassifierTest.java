@@ -60,6 +60,36 @@ class FailureClassifierTest {
         assertThat(FailureClassifier.failsOver(new ProviderStreamException(404, "provider_error", "no such model", false))).isFalse();
     }
 
+    /**
+     * A provider that did not answer in time has already cost the request
+     * a whole limit. Asking it again would cost another, so the request
+     * goes straight to the next provider.
+     */
+    @Test
+    void aTimeoutFailsOverButIsNotTriedAgainOnTheSameProvider() {
+        var timedOut = new ProviderResponse.ProviderError("provider_timeout", "no answer", 504, true);
+        var timedOutStream = new ProviderStreamException(504, "provider_timeout", "no first chunk", true);
+
+        assertThat(FailureClassifier.failsOver(timedOut)).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(timedOut)).isFalse();
+        assertThat(FailureClassifier.failsOver(timedOutStream)).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(timedOutStream)).isFalse();
+    }
+
+    @Test
+    void everyOtherFailureThatFailsOverIsTriedAgainOnTheSameProviderFirst() {
+        assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderResponse.ProviderError("provider_error", "boom", 503, false))).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderResponse.ProviderError("provider_unreachable", "refused", 502, true))).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderResponse.ProviderError("provider_error", "a gateway in between gave up", 504, false))).isTrue();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderStreamException(429, "rate_limited", "slow down", false))).isTrue();
+    }
+
+    @Test
+    void aFailureThatDoesNotFailOverIsNotTriedAgainEither() {
+        assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderResponse.ProviderError("provider_error", "bad request", 400, false))).isFalse();
+        assertThat(FailureClassifier.retriesOnTheSameProvider(new ProviderStreamException(404, "provider_error", "no such model", false))).isFalse();
+    }
+
     @Test
     void missingCredentialsAreRecognisedByTheirCodeOnBothKindsOfFailure() {
         ProviderResponse.ProviderError error = UpstreamFailure.credentialsMissing("no key").asProviderError();

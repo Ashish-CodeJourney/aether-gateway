@@ -64,6 +64,25 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `AETHER_CACHE_EMBEDDING_MIRROR_URL` | `aether.cache.embedding.mirror-url` | empty | Base URL to download `model.onnx` and `tokenizer.json` from instead of their pinned sources, when no model directory is set. The same checksums apply |
 | `AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR` | `aether.cache.onnx-resource-cache-dir` | `/tmp/aether-onnx-cache` | Where a downloaded embedding model is kept (full mode). Not used when `AETHER_CACHE_EMBEDDING_MODEL_DIR` is set, as it is in the full-mode image |
 
+## Upstream timeouts
+
+How long a call to a provider may take before it is given up as `504 provider_timeout` and the request moves on to the next provider. These are the defaults for every provider and route; a provider or a route can set its own in a `timeouts:` block in `routing.yaml` ([Timeouts](/docs/guides/routing/#timeouts)). Values are a number with a unit (`30s`, `2m`, `500ms`) or an ISO-8601 duration (`PT30S`), longer than zero and at most `1h`, exactly as in `routing.yaml`. Anything else stops the gateway from starting, a number without a unit included: `30` is refused, not read as 30 milliseconds. Read at startup.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_ROUTING_TIMEOUTS_CONNECT` | `aether.routing.timeouts.connect` | `5s` | Opening the connection to a provider. Running out is `502 provider_unreachable` |
+| `AETHER_ROUTING_TIMEOUTS_RESPONSE` | `aether.routing.timeouts.response` | `5m` | A call that is not streamed, chat or embeddings: the whole answer |
+| `AETHER_ROUTING_TIMEOUTS_FIRST_CHUNK` | `aether.routing.timeouts.first-chunk` | `5m` | A streamed call: its first chunk |
+| `AETHER_ROUTING_TIMEOUTS_STREAM_IDLE` | `aether.routing.timeouts.stream-idle` | `2m` | A streamed call: the longest silence between two chunks, counted while the gateway is waiting for the provider |
+| `AETHER_ROUTING_TIMEOUTS_REQUEST` | `aether.routing.timeouts.request` | `10m` | One request across all its attempts, retries, the waits between them and failovers included. For a stream, until its first chunk |
+| `AETHER_ROUTING_TIMEOUTS_BATCH_TRANSFER` | `aether.routing.timeouts.batch-transfer` | `30m` | A call a batch makes to its provider (uploading input, creating, asking for status, downloading results), in place of `response`. Set here only, not in `routing.yaml` |
+
+The defaults only stop a call that would otherwise hang; routes that serve fast models should set shorter limits of their own ([Fast failover](/docs/guides/routing/#fast-failover)). The Spring Boot starter reads the same `aether.routing.timeouts.*` properties.
+
+### Outbound proxy
+
+Calls to providers are made with the JDK's HTTP client, which honours the JVM's standard proxy system properties for every call, streamed or not: `https.proxyHost` and `https.proxyPort`, `http.proxyHost` and `http.proxyPort`, and `http.nonProxyHosts` for hosts that are called directly. Pass them on the command line or in `JAVA_TOOL_OPTIONS`, for example `-Dhttps.proxyHost=proxy.internal -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts="localhost|*.internal"`. The `HTTP_PROXY` and `HTTPS_PROXY` environment variables are not read. Up to 1.6.0 the gateway ignored the system properties as well.
+
 ## Payload limits and tool-result screening
 
 `aether.payload-limits.default` and `aether.tool-screening.default-mode` apply to keys with no setting of their own, and to anonymous traffic. See [payload limits](/docs/guides/cost/#payload-limits-for-long-agent-conversations) and [tool-result screening](/docs/guides/security/#tool-result-screening-prompt-injection).

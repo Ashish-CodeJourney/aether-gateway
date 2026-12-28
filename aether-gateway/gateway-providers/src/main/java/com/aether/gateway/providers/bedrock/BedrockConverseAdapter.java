@@ -9,7 +9,6 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.StreamFailures;
-import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -81,7 +80,7 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         }
         BedrockTransport.SignedCall call;
         try {
-            call = signedCall(request, "/converse");
+            call = signed(request, "/converse", ConverseTranslation.requestBody(request));
         } catch (ProviderStreamException e) {
             return UpstreamFailure.from(e).asProviderError();
         }
@@ -116,21 +115,9 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         if (refusal.isPresent()) {
             return failed(new ProviderStreamException(400, refusal.get().errorCode(), refusal.get().message(), false));
         }
-        BedrockTransport.SignedCall call;
-        try {
-            call = signedCall(request, "/converse-stream");
-        } catch (ProviderStreamException e) {
-            return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
-        }
-        Flux<DataBuffer> body = webClient.post()
-                .uri(call.uri())
-                .headers(headers -> call.headers().forEach(headers::set))
-                .contentType(MediaType.APPLICATION_JSON)
-                .accept(BedrockTransport.EVENT_STREAM)
-                .bodyValue(call.body())
-                .retrieve()
-                .bodyToFlux(DataBuffer.class);
-        var chunks = ConverseStreamTranslation.chunks(BedrockTransport.messages(body), responseId());
+        byte[] body = ConverseTranslation.requestBody(request);
+        var messages = BedrockTransport.stream(webClient, () -> signed(request, "/converse-stream", body));
+        var chunks = ConverseStreamTranslation.chunks(messages, responseId());
         return StreamFailures.publish(chunks);
     }
 
@@ -138,8 +125,8 @@ public class BedrockConverseAdapter implements ProviderAdapter {
         return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(failure));
     }
 
-    private BedrockTransport.SignedCall signedCall(ChatCompletionRequest request, String action) {
-        return BedrockTransport.sign(settings, BedrockTransport.credentials(settings), clock.instant(), request.model(), action, ConverseTranslation.requestBody(request));
+    private BedrockTransport.SignedCall signed(ChatCompletionRequest request, String action, byte[] body) {
+        return BedrockTransport.sign(settings, BedrockTransport.credentials(settings), clock.instant(), request.model(), action, body);
     }
 
     private String responseId() {

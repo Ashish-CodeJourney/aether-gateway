@@ -8,8 +8,13 @@ import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
 import com.aether.gateway.core.domain.provider.ProviderProblem;
+import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
+import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.core.port.ProviderAdapterFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import reactor.adapter.JdkFlowAdapter;
@@ -20,12 +25,14 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
@@ -355,6 +362,56 @@ class RoutingPolicyRepositoryAddressTest {
 
         assertThat(errorOf(primary.invoke(chat())).message()).isEqualTo("reached upstream");
         assertThat(repository.providerProblems()).isEmpty();
+    }
+
+    /**
+     * The limits on a provider's calls are part of what it is built
+     * with. A provider that is built later, once its token endpoint
+     * resolves, is built with the limits it would have had at startup:
+     * the global ones with its own {@code timeouts:} block applied.
+     */
+    @Test
+    void aProviderBuiltLaterIsBuiltWithTheLimitsItWouldHaveHadAtStartup() throws IOException {
+        dns.put("models.example.test", new String[] {PUBLIC});
+        AtomicReference<String> tokenHost = new AtomicReference<>();
+        List<UpstreamTimeouts> builtWith = new ArrayList<>();
+        ProviderAdapterFactory buildsOnlyWhenTheTokenHostResolves = (provider, context) -> {
+            if (!provider.name().equals("primary")) {
+                return Optional.empty();
+            }
+            if (tokenHost.get() == null) {
+                throw new UnresolvableProviderHostException(
+                        "Provider 'primary token endpoint' base URL host could not be resolved: login.example.test",
+                        new UnknownHostException("login.example.test"));
+            }
+            builtWith.add(context.timeouts());
+            return Optional.of(upstream);
+        };
+        UpstreamTimeouts global = UpstreamTimeouts.DEFAULTS.with(TimeoutOverrides.of(Map.of(UpstreamLimit.STREAM_IDLE, Duration.ofSeconds(20))));
+        ProviderAdapterResolver resolver = new ProviderAdapterResolver(List.of(buildsOnlyWhenTheTokenHostResolves),
+                (provider, context) -> Optional.of(new Upstream()),
+                new ProviderAdapterContext(Map.of(), Path.of("/nonexistent-home"), Clock.systemUTC(), (description, url) -> { }).withTimeouts(global),
+                reference -> Optional.empty());
+        RoutingPolicyRepository repository = new RoutingPolicyRepository(Files.writeString(tempDir.resolve("routing.yaml"), """
+                providers:
+                  primary:
+                    type: ollama
+                    baseUrl: https://models.example.test
+                    timeouts: { connect: 1s, response: 40s }
+                routes: []
+                """), resolver, options());
+        ProviderAdapter primary = repository.adapterFor("primary").orElseThrow();
+        assertThat(errorOf(primary.invoke(chat())).errorCode()).isEqualTo("provider_unreachable");
+        assertThat(builtWith).isEmpty();
+
+        tokenHost.set("resolves now");
+        later(Duration.ofSeconds(6));
+        primary.invoke(chat());
+
+        assertThat(builtWith).containsExactly(new UpstreamTimeouts(Duration.ofSeconds(1), Duration.ofSeconds(40),
+                UpstreamTimeouts.DEFAULTS.firstChunk(), Duration.ofSeconds(20), UpstreamTimeouts.DEFAULTS.request(),
+                UpstreamTimeouts.DEFAULTS.batchTransfer()));
+        assertThat(upstream.calls).hasValue(1);
     }
 
     @Test

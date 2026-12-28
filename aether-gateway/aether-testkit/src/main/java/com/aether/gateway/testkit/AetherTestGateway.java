@@ -502,7 +502,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         private VirtualClock clock = new VirtualClock();
         private CircuitSettings circuit = CircuitSettings.forTests();
         private int maxRetriesPerProvider;
-        private Duration timeoutBudget = Duration.ofSeconds(10);
+        private Duration timeoutBudget = com.aether.gateway.core.domain.timeout.UpstreamTimeouts.DEFAULTS.request();
         private CostModelPort explicitCostModel;
         private QuotaPort quotaPort;
         private ApiKeyContext apiKey;
@@ -552,7 +552,14 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             return this;
         }
 
-        /** The time one call may spend across all its attempts, on the virtual clock. 10 seconds by default, as in the starter. */
+        /**
+         * The time one call may spend across all its attempts, on the
+         * virtual clock: 5 minutes by default, as in the gateway and the
+         * starter ({@code aether.routing.timeouts.request}). An attempt
+         * that takes longer than what is left of it, or than the
+         * gateway's default limit on one attempt (2 minutes), is a
+         * {@code provider_timeout}.
+         */
         public Builder timeoutBudget(Duration budget) {
             this.timeoutBudget = Durations.requireNotNegative(budget, "the timeout budget");
             return this;

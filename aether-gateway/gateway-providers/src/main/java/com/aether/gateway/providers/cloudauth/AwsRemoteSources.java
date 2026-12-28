@@ -114,6 +114,9 @@ final class AwsRemoteSources {
                         .body(JsonNode.class);
                 return Optional.of(fromMetadataJson(response));
             } catch (RestClientException e) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw e;
+                }
                 return Optional.empty();
             }
         };

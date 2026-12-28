@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.gemini;
 
+import com.aether.gateway.providers.UpstreamHttp;
 import com.aether.gateway.core.domain.batch.BatchCounts;
 import com.aether.gateway.core.domain.batch.BatchOutcome;
 import com.aether.gateway.core.domain.batch.BatchProviderException;
@@ -44,7 +45,7 @@ class GeminiBatchClient implements BatchCapability {
         this.providerName = providerName;
         this.apiKey = apiKey;
         String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        this.restClient = restBuilder.clone().baseUrl(base).build();
+        this.restClient = UpstreamHttp.forBatchTransfers(restBuilder).baseUrl(base).build();
     }
 
     @Override

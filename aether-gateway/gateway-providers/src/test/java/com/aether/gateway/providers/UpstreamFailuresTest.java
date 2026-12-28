@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeoutException;
@@ -127,6 +128,26 @@ class UpstreamFailuresTest {
 
     /** Stands in for an HTTP client's own timeout type, which this module does not depend on. */
     private static final class ReadTimeoutException extends RuntimeException {
+    }
+
+    @Test
+    void aConnectionThatWasNotMadeInTimeIsUnreachableNotATimeoutOfTheAnswer() {
+        var blocking = new ResourceAccessException("I/O error on POST request", new HttpConnectTimeoutException("HTTP connect timed out"));
+        var streaming = new WebClientRequestException(new HttpConnectTimeoutException("HTTP connect timed out"), HttpMethod.POST, URL, HttpHeaders.EMPTY);
+        var nettyStyle = new WebClientRequestException(new ConnectTimeoutException(), HttpMethod.POST, URL, HttpHeaders.EMPTY);
+
+        assertThat(java.util.List.<Throwable>of(blocking, streaming, nettyStyle))
+                .allSatisfy(thrown -> {
+                    UpstreamFailure failure = UpstreamFailures.classify(thrown);
+                    assertThat(failure)
+                            .extracting(UpstreamFailure::httpStatus, UpstreamFailure::errorCode, UpstreamFailure::retryable)
+                            .containsExactly(502, "provider_unreachable", true);
+                    assertThat(failure.message()).contains("connect");
+                });
+    }
+
+    /** Stands in for another HTTP client's connect timeout type. */
+    private static final class ConnectTimeoutException extends RuntimeException {
     }
 
     @Test

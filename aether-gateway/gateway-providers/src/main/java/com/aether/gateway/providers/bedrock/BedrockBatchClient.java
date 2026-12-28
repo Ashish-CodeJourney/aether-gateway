@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.bedrock;
 
+import com.aether.gateway.providers.UpstreamHttp;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -80,7 +81,7 @@ final class BedrockBatchClient implements BatchCapability {
         this.batch = settings.batch();
         this.format = format;
         this.clock = clock;
-        this.restClient = restBuilder.build();
+        this.restClient = UpstreamHttp.forBatchTransfers(restBuilder).build();
     }
 
     @Override

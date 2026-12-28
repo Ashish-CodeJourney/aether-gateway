@@ -84,6 +84,13 @@ aether:
   routing:
     location: classpath:routing.yaml   # default; any Spring resource location, e.g. file:/etc/aether/routing.yaml
     fail-on-missing-credentials: false # true: do not start when a provider's key variable is unset
+    timeouts:                          # limits on calls to providers; these are the defaults
+      connect: 5s
+      response: 5m                     # a call that is not streamed
+      first-chunk: 5m                  # a stream's first chunk
+      stream-idle: 2m                  # silence between two chunks
+      request: 10m                     # one request across retries and failovers
+      batch-transfer: 30m              # a call of a batch, in place of response
   cost-model:
     location: classpath:cost-model.yaml   # optional; no CostModelPort bean without it
   cache:
@@ -96,6 +103,8 @@ aether:
   security:
     allowed-provider-hosts: []   # e.g. [localhost, 10.20.0.0/16] for a local Ollama or vLLM
 ```
+
+A call that reaches one of the `timeouts` is cut, recorded as `504 provider_timeout` and failed over to the next provider; a provider or a route can set its own in `routing.yaml`. See [Timeouts](/docs/guides/routing/#timeouts). Up to 1.6.0 the starter had no such limits and a provider that never answered held the calling thread.
 
 A provider `baseUrl` that resolves to a loopback or private address fails the context at startup unless its host is in `aether.security.allowed-provider-hosts`; see [self-hosted models](/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others). A host that does not resolve at all does not: the application starts, logs a `WARN`, and does not call that provider until its host resolves and its addresses pass the same check, so a test or a restart needs no DNS. See [when a provider host does not resolve](/docs/guides/providers/#when-a-provider-host-does-not-resolve).
 
@@ -175,7 +184,7 @@ How factories are consulted:
 - **`credentialsRef` is not available to custom types.** Stored credentials only apply to the built-in types that authenticate with a single API key. Use `apiKeyEnvVar`.
 - **Only the standard provider settings are passed.** `ProviderDefinition` carries `name`, `type`, `baseUrl`, `apiKeyEnvVar` and the Bedrock, Vertex and Azure settings. Other keys you add under a provider in `routing.yaml` are ignored; read your own settings from Spring configuration.
 
-`ProviderAdapterContext` is how a factory reads anything outside `routing.yaml`: `environmentVariable(name)`, `userHome()`, `clock()`, the already resolved `apiKey()`, and `endpoints().validate(description, url)` for any extra URL (a token endpoint, say) that should pass the private-address check. That check is the strict one: `aether.security.allowed-provider-hosts` applies to provider base URLs only and never lets a token endpoint through. By default it reads the real process environment. Define your own `ProviderAdapterContext` bean to replace it, which keeps a test off the machine's environment variables and home directory:
+`ProviderAdapterContext` is how a factory reads anything outside `routing.yaml`: `environmentVariable(name)`, `userHome()`, `clock()`, the already resolved `apiKey()`, the [`timeouts()`](/docs/guides/routing/#custom-provider-types) that hold for the provider being built, and `endpoints().validate(description, url)` for any extra URL (a token endpoint, say) that should pass the private-address check. That check is the strict one: `aether.security.allowed-provider-hosts` applies to provider base URLs only and never lets a token endpoint through. By default it reads the real process environment. Define your own `ProviderAdapterContext` bean to replace it, which keeps a test off the machine's environment variables and home directory:
 
 ```java
 @TestConfiguration

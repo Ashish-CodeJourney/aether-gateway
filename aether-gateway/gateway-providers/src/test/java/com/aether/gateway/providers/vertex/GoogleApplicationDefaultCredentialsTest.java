@@ -24,7 +24,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -252,5 +254,27 @@ class GoogleApplicationDefaultCredentialsTest {
 
         policy.check("https://sts.googleapis.com/v1/token");
         policy.check("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/x:generateAccessToken");
+    }
+
+    @Test
+    void aCallerInterruptedWhileTheMetadataServerIsSlowDoesNotLeaveTheNextCallerWithoutAToken() throws Exception {
+        google.enqueue(oauthToken("too-late", 3600).setHeadersDelay(900, TimeUnit.MILLISECONDS));
+        google.enqueue(oauthToken("metadata-token", 3600));
+        var adc = adc(Map.of());
+        var outcome = new AtomicReference<Object>();
+        Thread givenUpOn = Thread.ofVirtual().start(() -> {
+            try {
+                outcome.set(adc.accessToken());
+            } catch (RuntimeException e) {
+                outcome.set(e);
+            }
+        });
+        assertThat(google.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
+
+        givenUpOn.interrupt();
+
+        assertThat(givenUpOn.join(Duration.ofSeconds(5))).isTrue();
+        assertThat(outcome.get()).isInstanceOf(CancellationException.class);
+        assertThat(adc.accessToken()).isEqualTo("metadata-token");
     }
 }

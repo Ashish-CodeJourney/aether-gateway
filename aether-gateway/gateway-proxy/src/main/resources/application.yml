@@ -115,6 +115,24 @@ aether:
   routing:
     config-path: ${ROUTING_CONFIG_PATH:routing.yaml}
     fail-on-missing-credentials: ${AETHER_ROUTING_FAIL_ON_MISSING_CREDENTIALS:false}
+    # How long a call to a provider may take before it is given up
+    # as 504 provider_timeout and the request moves on to
+    # the next provider. These are the limits for every provider and
+    # route that does not set its own `timeouts:` in routing.yaml. They
+    # are generous on purpose: a reasoning model can work for minutes
+    # before it answers, so they only have to stop a call that would
+    # otherwise hang for ever; a route that wants fast failover sets
+    # shorter ones of its own. batch-transfer takes the place of response
+    # for the calls of a batch, which move whole files, and is set here
+    # only. Each is a number with a unit (400ms, 30s, 2m, 1h) or an
+    # ISO-8601 duration, longer than zero and at most 1h.
+    timeouts:
+      connect: ${AETHER_ROUTING_TIMEOUTS_CONNECT:5s}
+      response: ${AETHER_ROUTING_TIMEOUTS_RESPONSE:5m}
+      first-chunk: ${AETHER_ROUTING_TIMEOUTS_FIRST_CHUNK:5m}
+      stream-idle: ${AETHER_ROUTING_TIMEOUTS_STREAM_IDLE:2m}
+      request: ${AETHER_ROUTING_TIMEOUTS_REQUEST:10m}
+      batch-transfer: ${AETHER_ROUTING_TIMEOUTS_BATCH_TRANSFER:30m}
   quota:
     assumed-max-output-tokens: ${AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS:500}
   cache:

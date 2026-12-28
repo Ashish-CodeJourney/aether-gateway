@@ -63,7 +63,13 @@ public final class GoogleApplicationDefaultCredentials implements AccessTokens {
     }
 
     public static GoogleApplicationDefaultCredentials standard(Map<String, String> env, Path home, TokenEndpointPolicy policy, Clock clock) {
-        return standard(env, home, GoogleCredentialEndpoints.fromEnvironment(env, policy), clock, RestClient.builder(),
+        return standard(env, home, policy, clock, RestClient.builder());
+    }
+
+    /** The standard chain, fetching tokens with this HTTP client so the caller decides its timeouts. */
+    public static GoogleApplicationDefaultCredentials standard(Map<String, String> env, Path home, TokenEndpointPolicy policy, Clock clock,
+                                                               RestClient.Builder restBuilder) {
+        return standard(env, home, GoogleCredentialEndpoints.fromEnvironment(env, policy), clock, restBuilder,
                 Executors.newVirtualThreadPerTaskExecutor());
     }
 
@@ -182,6 +188,9 @@ public final class GoogleApplicationDefaultCredentials implements AccessTokens {
                     .body(JsonNode.class);
             return Optional.of(OAuthTokens.fromOAuthResponse(response, now));
         } catch (RestClientException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw e;
+            }
             return Optional.empty();
         }
     }

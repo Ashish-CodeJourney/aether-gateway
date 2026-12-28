@@ -1,0 +1,37 @@
+providers:
+  hanging:
+    type: hang-test
+  tuned:
+    type: hang-test
+    timeouts:
+      connect: 1s
+      response: 40s
+  echo:
+    type: echo
+
+routes:
+  - alias: fails-over
+    chain:
+      - provider: hanging
+        model: m1
+      - provider: echo
+        model: echo-1
+    timeouts:
+      response: 300ms
+      firstChunk: 300ms
+  - alias: nobody-else
+    chain:
+      - provider: hanging
+        model: m1
+    timeouts:
+      request: 300ms
+  - alias: patient
+    chain:
+      - provider: tuned
+        model: m1
+    timeouts:
+      response: 10m
+  - alias: waits
+    chain:
+      - provider: hanging
+        model: m1

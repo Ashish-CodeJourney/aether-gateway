@@ -8,12 +8,17 @@ import com.aether.gateway.core.sigv4.SigV4Signer;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.MediaType;
+import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 
 final class BedrockTransport {
 
@@ -39,6 +44,8 @@ final class BedrockTransport {
         Optional<AwsCredentials> resolved;
         try {
             resolved = settings.credentials().resolve();
+        } catch (CancellationException givenUpOn) {
+            throw givenUpOn;
         } catch (RuntimeException e) {
             throw UpstreamFailure.of(502, "provider_auth_unavailable",
                     "Cannot obtain AWS credentials for provider '" + settings.providerName() + "': " + e.getMessage()).asStreamException();
@@ -47,7 +54,26 @@ final class BedrockTransport {
                 "No AWS credentials configured for provider '" + settings.providerName() + "'").asStreamException());
     }
 
-    static Flux<EventStreamDecoder.Message> messages(Flux<DataBuffer> buffers) {
+    /**
+     * The messages of a streamed call. It is signed when it is
+     * subscribed to and away from the subscriber's thread, because
+     * signing may first fetch credentials over the network: that wait is
+     * part of the stream, held to its limits and given up on with it.
+     */
+    static Flux<EventStreamDecoder.Message> stream(WebClient webClient, Callable<SignedCall> signing) {
+        return messages(Mono.fromCallable(signing)
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(call -> webClient.post()
+                        .uri(call.uri())
+                        .headers(headers -> call.headers().forEach(headers::set))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(EVENT_STREAM)
+                        .bodyValue(call.body())
+                        .retrieve()
+                        .bodyToFlux(DataBuffer.class)));
+    }
+
+    private static Flux<EventStreamDecoder.Message> messages(Flux<DataBuffer> buffers) {
         return buffers
                 .map(BedrockTransport::drain)
                 .scan(EventStreamDecoder.decode(new byte[0]), (previous, bytes) -> EventStreamDecoder.decode(concat(previous.remainder(), bytes)))

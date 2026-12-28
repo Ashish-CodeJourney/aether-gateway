@@ -156,7 +156,7 @@ class RouterClockTest {
         ProviderResponse result = router.complete(request(false));
 
         assertThat(result).isInstanceOfSatisfying(ProviderResponse.ProviderError.class,
-                error -> assertThat(error.errorCode()).isEqualTo("no_healthy_provider"));
+                error -> assertThat(error.errorCode()).isEqualTo("provider_timeout"));
         assertThat(fallback.calls).hasValue(0);
     }
 
@@ -181,7 +181,7 @@ class RouterClockTest {
         Throwable error = errorOf(router.stream(request(true)));
 
         assertThat(error).isInstanceOfSatisfying(ProviderStreamException.class,
-                failure -> assertThat(failure.errorCode()).isEqualTo("no_healthy_provider"));
+                failure -> assertThat(failure.errorCode()).isEqualTo("provider_timeout"));
         assertThat(fallback.calls).hasValue(0);
     }
 
@@ -197,7 +197,7 @@ class RouterClockTest {
         EmbeddingOutcome outcome = router.embed(new EmbeddingRequest("mock", List.of("hello"), null));
 
         assertThat(outcome).isInstanceOfSatisfying(EmbeddingOutcome.Failure.class,
-                failure -> assertThat(failure.error().errorCode()).isEqualTo("no_healthy_provider"));
+                failure -> assertThat(failure.error().errorCode()).isEqualTo("provider_timeout"));
         assertThat(fallback.calls).hasValue(0);
     }
 }

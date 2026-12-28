@@ -64,6 +64,7 @@ public class GeminiAdapter implements ProviderAdapter {
             String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         this.providerName = providerName;
         this.apiKey = apiKey;
+        RestClient.Builder batchBuilder = restBuilder.clone();
         this.restClient = restBuilder
                 .baseUrl(baseUrl)
                 .messageConverters(converters -> {
@@ -72,7 +73,7 @@ public class GeminiAdapter implements ProviderAdapter {
                 })
                 .build();
         this.webClient = webBuilder.baseUrl(baseUrl).build();
-        this.batches = new GeminiBatchClient(providerName, baseUrl, apiKey, RestClient.builder());
+        this.batches = new GeminiBatchClient(providerName, baseUrl, apiKey, batchBuilder);
     }
 
     /** The Gemini API's batch mode. */

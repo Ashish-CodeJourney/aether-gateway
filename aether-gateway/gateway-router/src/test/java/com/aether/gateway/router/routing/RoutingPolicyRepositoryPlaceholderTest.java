@@ -2,6 +2,7 @@ package com.aether.gateway.router.routing;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import com.aether.gateway.core.port.ProviderAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +96,55 @@ class RoutingPolicyRepositoryPlaceholderTest {
         assertThat(built.get("models").baseUrl()).isEqualTo("https://93.184.216.34/v1");
         assertThat(built.get("models").apiKeyEnvVar()).isEqualTo("PROD_OAI");
         assertThat(repository.routeFor("chat").orElseThrow().chain().get(0).model()).isEqualTo("gpt-4.1-mini");
+    }
+
+    private static final String LIMITS_FROM_THE_ENVIRONMENT = """
+            providers:
+              models:
+                type: openai-compatible
+                baseUrl: https://${MODELS_HOST}/v1
+                apiKeyEnvVar: PROD_OAI
+                timeouts: { response: "${SLOW_PROVIDER_LIMIT:30s}" }
+            routes:
+              - alias: chat
+                chain:
+                  - { provider: models, model: gpt-4.1-mini }
+                timeouts:
+                  request: ${CHAT_BUDGET}
+                  streamIdle: ${CHAT_IDLE:15s}
+            """;
+
+    @Test
+    void aLimitMayComeFromThePlaceholderOfAVariableOrFromItsDefault() throws IOException {
+        environment.put("CHAT_BUDGET", "90s");
+
+        RoutingPolicyRepository repository = load(LIMITS_FROM_THE_ENVIRONMENT, options());
+
+        assertThat(built.get("models").timeouts().own().get(UpstreamLimit.RESPONSE)).contains(Duration.ofSeconds(30));
+        assertThat(repository.routeFor("chat").orElseThrow().timeouts().get(UpstreamLimit.REQUEST)).contains(Duration.ofSeconds(90));
+        assertThat(repository.routeFor("chat").orElseThrow().timeouts().get(UpstreamLimit.STREAM_IDLE)).contains(Duration.ofSeconds(15));
+    }
+
+    @Test
+    void aReloadReadsALimitFromItsVariableAgain() throws IOException {
+        environment.put("CHAT_BUDGET", "90s");
+        RoutingPolicyRepository repository = load(LIMITS_FROM_THE_ENVIRONMENT, options());
+        environment.put("SLOW_PROVIDER_LIMIT", "2m");
+
+        repository.reload();
+
+        assertThat(built.get("models").timeouts().own().get(UpstreamLimit.RESPONSE)).contains(Duration.ofMinutes(2));
+    }
+
+    @Test
+    void aVariableThatHoldsNoDurationIsRefusedNamingTheLimitLikeAnyOtherValue() {
+        environment.put("CHAT_BUDGET", "90");
+
+        assertThatThrownBy(() -> load(LIMITS_FROM_THE_ENVIRONMENT, options()))
+                .isInstanceOf(RoutingConfigurationException.class)
+                .hasMessageContaining("Route 'chat'")
+                .hasMessageContaining("timeouts.request")
+                .hasMessageContaining("unit");
     }
 
     @Test

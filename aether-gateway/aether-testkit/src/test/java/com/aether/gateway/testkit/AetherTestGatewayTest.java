@@ -258,8 +258,20 @@ class AetherTestGatewayTest {
 
         ChatResult result = gateway.chat("gpt-4o", "hello");
 
-        assertThat(result.error().orElseThrow().errorCode()).isEqualTo("no_healthy_provider");
+        assertThat(result.error().orElseThrow().errorCode()).isEqualTo("provider_timeout");
+        assertThat(result.error().orElseThrow().httpStatus()).isEqualTo(504);
         assertThat(fallback.callCount()).isZero();
+    }
+
+    @Test
+    void aReplySlowerThanTheGatewaysLimitOnOneAttemptIsATimeoutAndTheCallFailsOver() {
+        MockLlm primary = MockLlm.named("primary").alwaysReplies(Reply.text("too late").after(Duration.ofMinutes(6)));
+        AetherTestGateway gateway = AetherTestGateway.of(primary, replying("fallback", "in time"));
+
+        ChatResult result = gateway.chat("gpt-4o", "hello");
+
+        assertThat(result.servedBy()).contains("fallback");
+        assertThat(gateway.lastCall().attempts().get(0).errorType()).contains("provider_timeout");
     }
 
     @Test

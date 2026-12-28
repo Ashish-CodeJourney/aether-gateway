@@ -17,10 +17,52 @@ public record AetherProperties(
      * does not start when a provider in routing.yaml has no credentials
      * (a key variable that is unset or blank, a stored credential that
      * does not resolve); by default it starts, warns once per provider
-     * and passes such a provider over at request time.
+     * and passes such a provider over at request time. {@code timeouts}
+     * are the limits on calls to providers.
      */
     public record Routing(@DefaultValue("classpath:routing.yaml") String location,
-                          @DefaultValue("false") boolean failOnMissingCredentials) {
+                          @DefaultValue("false") boolean failOnMissingCredentials,
+                          @DefaultValue Timeouts timeouts) {
+
+        @org.springframework.boot.context.properties.bind.ConstructorBinding
+        public Routing {
+            timeouts = timeouts == null ? Timeouts.DEFAULTS : timeouts;
+        }
+
+        public Routing(String location, boolean failOnMissingCredentials) {
+            this(location, failOnMissingCredentials, Timeouts.DEFAULTS);
+        }
+
+        public Routing(String location) {
+            this(location, false, Timeouts.DEFAULTS);
+        }
+    }
+
+    /**
+     * How long a call to a provider may take, for every provider and
+     * route that does not set its own in routing.yaml. A limit left
+     * unset keeps its default: {@code connect} 5s, {@code response} 5m,
+     * {@code first-chunk} 5m, {@code stream-idle} 2m, {@code request}
+     * 10m and {@code batch-transfer} 30m.
+     *
+     * <p>Each is kept as it was written and read the way a
+     * {@code timeouts:} block in routing.yaml reads a duration: a number
+     * with a unit ({@code 400ms}, {@code 30s}, {@code 2m}, {@code 1h}) or
+     * an ISO-8601 duration. A number without a unit is refused.
+     */
+    public record Timeouts(String connect, String response, String firstChunk, String streamIdle, String request,
+                           String batchTransfer) {
+
+        static final Timeouts DEFAULTS = new Timeouts(null, null, null, null, null, null);
+
+        /**
+         * The limits in force; throws naming the property when one is
+         * not a duration with a unit, or is zero, negative or longer
+         * than an hour.
+         */
+        public com.aether.gateway.core.domain.timeout.UpstreamTimeouts limits() {
+            return com.aether.gateway.router.routing.GlobalTimeouts.of(connect, response, firstChunk, streamIdle, request, batchTransfer);
+        }
     }
 
     public record CostModel(String location) {

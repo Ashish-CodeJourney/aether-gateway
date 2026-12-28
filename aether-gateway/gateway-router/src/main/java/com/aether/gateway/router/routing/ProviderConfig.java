@@ -13,12 +13,20 @@ import com.aether.gateway.core.domain.provider.ProviderDefinition;
  * adapters are wired up (a Spring bean factory method), not here.
  * {@code credentialsRef} instead names an encrypted
  * credential stored through the admin API; at most one of the two is set.
+ * {@code timeouts} holds the limits of the provider's
+ * {@code timeouts:} block and what the routes through it ask for.
  */
 public record ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
-                             String credentialsRef, AzureSettings azure) implements ProviderDefinition {
+                             String credentialsRef, AzureSettings azure, ProviderTimeouts timeouts) implements ProviderDefinition {
 
     public ProviderConfig {
         azure = azure == null ? AzureSettings.NONE : azure;
+        timeouts = timeouts == null ? ProviderTimeouts.NONE : timeouts;
+    }
+
+    public ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
+                          String credentialsRef, AzureSettings azure) {
+        this(name, baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, azure, ProviderTimeouts.NONE);
     }
 
     public ProviderConfig(String name, String baseUrl, String type, String apiKeyEnvVar, CloudSettings cloud,
@@ -36,5 +44,10 @@ public record ProviderConfig(String name, String baseUrl, String type, String ap
 
     public ProviderConfig(String name, String baseUrl) {
         this(name, baseUrl, "mock", null);
+    }
+
+    /** The same provider with the limits its calls are bound by. */
+    public ProviderConfig withTimeouts(ProviderTimeouts limits) {
+        return new ProviderConfig(name, baseUrl, type, apiKeyEnvVar, cloud, credentialsRef, azure, limits);
     }
 }

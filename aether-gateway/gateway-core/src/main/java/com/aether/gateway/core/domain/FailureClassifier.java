@@ -15,6 +15,7 @@ public final class FailureClassifier {
 
     private static final int REQUEST_TIMEOUT = 408;
     private static final int TOO_MANY_REQUESTS = 429;
+    private static final String TIMED_OUT = "provider_timeout";
 
     private FailureClassifier() {
     }
@@ -32,6 +33,21 @@ public final class FailureClassifier {
      */
     public static boolean failsOver(ProviderResponse.ProviderError error) {
         return error.retryable() || isRetryable(error.httpStatus());
+    }
+
+    /**
+     * Whether the router asks the same provider again before it moves on.
+     * It does for every failure that fails over, except a timeout: a
+     * provider that did not answer in time has already cost the request a
+     * whole limit, and asking it again would cost another.
+     */
+    public static boolean retriesOnTheSameProvider(ProviderResponse.ProviderError error) {
+        return failsOver(error) && !TIMED_OUT.equals(error.errorCode());
+    }
+
+    /** The streaming counterpart of {@link #retriesOnTheSameProvider(ProviderResponse.ProviderError)}: the same rule. */
+    public static boolean retriesOnTheSameProvider(ProviderStreamException failure) {
+        return failsOver(failure) && !TIMED_OUT.equals(failure.errorCode());
     }
 
     /** The streaming counterpart of {@link #failsOver(ProviderResponse.ProviderError)}: the same rule. */

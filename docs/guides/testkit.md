@@ -130,6 +130,8 @@ llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 
 Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds. The timeout budget for one call, across every provider it tries, is 10 seconds unless `timeoutBudget(...)` sets another, as in the starter: a timeout longer than what is left of it uses the budget up, and no further provider is tried. Likewise, `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.
 
+The gateway's [limits on upstream calls](routing.md#timeouts) apply on that clock, with their default values. A reply scripted to take longer than five minutes, a stream whose first chunk comes later than that, or one with more than two minutes between two chunks is a `provider_timeout`, as it would be in production, and so is an attempt that takes longer than what is left of `timeoutBudget` (ten minutes unless you set it). A provider that times out is not tried again; the call moves on to the next one. A call that runs out of time ends as `504 provider_timeout`. One difference from production: the clock still advances by the mock's whole scripted latency, where a real gateway would have stopped waiting at the limit, so `duration()` of such a call reads longer than it would be. Per-route and per-provider limits cannot be set on the test gateway yet.
+
 ## The test gateway
 
 `AetherTestGateway.of(primary, fallback)` routes every model name to those providers in that order. The builder gives more control:
@@ -388,7 +390,7 @@ ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(
 
 `stream(...)` and `embed(...)` do the same for the other two operations. In replay the function is never called.
 
-**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts. `@AetherReplay(timings = true)` does both. With a session of your own:
+**Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts. The gateway's [limits on upstream calls](routing.md#timeouts) hold on that clock: a call recorded as slower than a limit replays as a `provider_timeout`. `@AetherReplay(timings = true)` does both. With a session of your own:
 
 ```java
 VirtualClock clock = new VirtualClock();

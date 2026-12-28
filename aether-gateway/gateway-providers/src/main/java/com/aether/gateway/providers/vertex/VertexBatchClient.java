@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import com.aether.gateway.providers.UpstreamHttp;
 import com.aether.gateway.core.domain.batch.BatchCounts;
 import com.aether.gateway.core.domain.batch.BatchOutcome;
 import com.aether.gateway.core.domain.batch.BatchProviderException;
@@ -48,7 +49,7 @@ class VertexBatchClient implements BatchCapability {
     VertexBatchClient(VertexSettings settings, Supplier<String> accessToken, RestClient restClient) {
         this.settings = settings;
         this.accessToken = accessToken;
-        this.restClient = restClient;
+        this.restClient = UpstreamHttp.forBatchTransfers(restClient.mutate()).build();
     }
 
     @Override
