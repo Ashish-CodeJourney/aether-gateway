@@ -64,6 +64,7 @@ One rule decides whether a failed provider call is retried and then handed to th
 | Dropped the connection while the response or stream was being read | `502 provider_connection_lost` | Yes |
 | Reported an error inside a stream it had answered with `200` (Anthropic's `error` event, a Bedrock exception frame) | `provider_error` with the status of that error type, for example `529` for `overloaded_error` | By its status, as above |
 | Has an open circuit breaker or a full bulkhead | Skipped, not called | Yes |
+| Asked an earlier request to [come back later](#when-a-provider-says-how-long-to-wait) | Skipped, not called (`waiting_retry_after`) | Yes |
 | Has [no credentials](providers.md#missing-credentials) on the gateway: its key variable is unset or blank, its stored credential does not resolve, or its cloud credential source finds none | `401 provider_credentials_missing`, not called | Not retried; the next provider is tried |
 
 A failure that fails over counts against that provider's circuit breaker, a timeout included; a `500` counts exactly like a `503`. A terminal `4xx` does not, because the provider is healthy and the request is at fault. A provider with no credentials counts neither way: nothing was called, so its breaker stays as it was and the cause stays visible as `provider_credentials_missing` instead of turning into `circuit_open`.
@@ -88,7 +89,30 @@ A dashboard or alert keyed on `provider_unreachable` now counts only providers t
 ### Known limits
 
 - An error object sent inside a `200` stream is recognised for Anthropic and Bedrock only; a stream that ends cleanly without its final chunk counts as success; a response blocked by a provider's content filter is reported as `provider_invalid_response` and fails over; a non-standard terminal `4xx` is not passed through cleanly ([#194](https://github.com/Ashish-CodeJourney/aether-gateway/issues/194)).
-- A provider's `Retry-After` is not carried or honoured: retries use the gateway's own backoff ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)).
+
+## When a provider says how long to wait
+
+A provider that is rate limited or overloaded often says when to come back. The gateway reads that wait from every provider type, streamed or not, in whichever of these forms the provider sends:
+
+| Form | Documented by |
+|---|---|
+| `Retry-After`, in seconds or as an HTTP date | OpenAI, Anthropic, Groq, OpenRouter, Amazon Bedrock |
+| `retry-after-ms` | Azure OpenAI, OpenAI |
+| `x-amz-retry-after`, in milliseconds | The AWS SDKs |
+| `google.rpc.RetryInfo` in the error body | Google (Gemini, Vertex AI) |
+| `X-RateLimit-Reset`, as a time in milliseconds | OpenRouter |
+
+It is used in three ways:
+
+- **A retry on the same provider waits that long** instead of the gateway's own backoff. The wait is part of the request's [time budget](#timeouts). If it is longer than `aether.routing.retry-after.max-wait` (`10s` unless set) or than what is left of the budget, the provider is not retried.
+- **Moving on to another provider never waits.** The next provider in the chain is called at once.
+- **Other requests leave the provider alone** until the wait is over, or for `max-wait` if that is shorter. They skip it as they would one with an open circuit breaker and go to the next provider in their chain. This is kept per provider and model, in each gateway replica, and does not touch the circuit breaker. If the route has no other provider, those requests fail at once. A caller that brings [its own provider key](security.md#bring-your-own-provider-key) has its own limits: it neither causes nor observes such a pause.
+
+When no provider could serve the request and the last one was rate limited or unavailable (`429`, `503`, `529`, or skipped because of an earlier wait), the client's `502 no_healthy_provider` carries a `Retry-After` header: the shortest wait any provider of the chain still asks for, in whole seconds, rounded up. No other response carries a provider's wait: not a success, not a `504 provider_timeout`, and not an error that ended the chain because the request itself was at fault.
+
+A wait that cannot be read, is negative, or is longer than 24 hours is ignored.
+
+With one retry per provider, a route with a healthy fallback still waits up to `max-wait` for its first provider before it moves on. Set `AETHER_ROUTING_RETRY_AFTER_MAX_WAIT=1s` if failing over quickly matters more to you than staying on the first provider. `0s` turns all waiting off: a provider that asks for a wait is not retried, and other requests still call it.
 
 ## Timeouts
 

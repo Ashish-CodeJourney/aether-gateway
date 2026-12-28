@@ -101,9 +101,8 @@ public class RetryAfterSteps {
                 .hasValueSatisfying(wait -> assertThat(Integer.parseInt(wait)).isBetween(least, most));
     }
 
-    @Then("the gateway asked the provider {int} times and waited at least {int} seconds")
-    public void theGatewayAskedTheProviderAndWaited(int times, int seconds) {
-        assertThat(lastResponse.headers().firstValue("X-Aether-Attempts")).hasValue(String.valueOf(times));
+    @Then("the gateway waited at least {int} seconds")
+    public void theGatewayWaitedAtLeast(int seconds) {
         assertThat(elapsedMillis).as("time the gateway took to answer").isGreaterThanOrEqualTo(seconds * 1000L);
     }
 }

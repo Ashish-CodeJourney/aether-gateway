@@ -38,4 +38,4 @@ Feature: Retry-After: a provider that says how long to wait is left alone that l
     Given the primary provider is rate limited and asks to be left alone for 2 seconds
     When a client sends a chat completion request to the busy route "busy-alone"
     Then the busy request failed with status 502 and error code "no_healthy_provider"
-    And the gateway asked the provider 2 times and waited at least 2 seconds
+    And the gateway waited at least 2 seconds

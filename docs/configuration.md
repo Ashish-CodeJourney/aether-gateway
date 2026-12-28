@@ -79,6 +79,14 @@ How long a call to a provider may take before it is given up as `504 provider_ti
 
 The defaults only stop a call that would otherwise hang; routes that serve fast models should set shorter limits of their own ([Fast failover](/docs/guides/routing/#fast-failover)). The Spring Boot starter reads the same `aether.routing.timeouts.*` properties.
 
+### Retry-After
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_ROUTING_RETRY_AFTER_MAX_WAIT` | `aether.routing.retry-after.max-wait` | `10s` | The longest wait a provider may ask for (`Retry-After` and its equivalents) and have it honoured. A retry on the same provider waits that long, and other requests leave the provider alone meanwhile, for this long at most. A provider that asks for more is not retried and the request moves on at once. From `0s`, which turns waiting off, to `1h`, written as the timeouts are |
+
+See [When a provider says how long to wait](/docs/guides/routing/#when-a-provider-says-how-long-to-wait). The Spring Boot starter reads the same property.
+
 ### Outbound proxy
 
 Calls to providers are made with the JDK's HTTP client, which honours the JVM's standard proxy system properties for every call, streamed or not: `https.proxyHost` and `https.proxyPort`, `http.proxyHost` and `http.proxyPort`, and `http.nonProxyHosts` for hosts that are called directly. Pass them on the command line or in `JAVA_TOOL_OPTIONS`, for example `-Dhttps.proxyHost=proxy.internal -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts="localhost|*.internal"`. The `HTTP_PROXY` and `HTTPS_PROXY` environment variables are not read. Up to 1.6.0 the gateway ignored the system properties as well.
