@@ -6,6 +6,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.UpstreamFailure;
@@ -244,8 +245,19 @@ final class ConverseTranslation {
         boolean blocked = CONTENT_FILTERED.equals(stopReason)
                 || GUARDRAIL_INTERVENED.equals(stopReason) && GuardrailIntervention.in(report.path("trace")) == GuardrailIntervention.BLOCKED;
         if (blocked) {
-            throw UpstreamFailure.contentFiltered(Optional.of(stopReason)).withUsage(reportedUsage(report)).asStreamException();
+            throw blocked(stopReason, report);
         }
+    }
+
+    /** For an answer without a message: a guardrail that intervened then left nothing, whether or not a trace says so. */
+    static void requireNotWithheld(JsonNode response) {
+        if (GUARDRAIL_INTERVENED.equals(response.path("stopReason").asString(null))) {
+            throw blocked(GUARDRAIL_INTERVENED, response);
+        }
+    }
+
+    private static ProviderStreamException blocked(String stopReason, JsonNode report) {
+        return UpstreamFailure.contentFiltered(Optional.of(stopReason)).withUsage(reportedUsage(report)).asStreamException();
     }
 
     static Optional<Usage> reportedUsage(JsonNode report) {

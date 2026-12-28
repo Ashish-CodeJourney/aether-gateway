@@ -64,12 +64,14 @@ public final class AnthropicMessages {
      */
     public static ProviderResponse.Completion completion(WireAnthropicResponse wire) {
         ReportedErrors.requireNone(UpstreamFailures.requireBody(wire).error());
-        if (wire.content() == null) {
-            throw UpstreamFailures.unusable("The provider's response has no content");
-        }
         Optional<Usage> usage = reported(wire.usage());
         requireNotRefused(wire.stopReason(), wire.stopDetails(), usage);
-        guardrailIntervention(wire.guardrailAction(), wire.guardrailTrace()).ifPresent(did -> requireNotBlocked(did, usage));
+        boolean withheld = wire.content() == null;
+        guardrailIntervention(wire.guardrailAction(), wire.guardrailTrace())
+                .ifPresent(did -> requireNotBlocked(withheld ? GuardrailIntervention.BLOCKED : did, usage));
+        if (withheld) {
+            throw UpstreamFailures.unusable("The provider's response has no content");
+        }
         return UpstreamFailures.completion(toDomainResponse(wire));
     }
 

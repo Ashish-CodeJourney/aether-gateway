@@ -6,8 +6,9 @@ import org.springframework.http.HttpHeaders;
 import tools.jackson.databind.JsonNode;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 /**
@@ -32,13 +33,26 @@ final class RefusedKeys {
     private static final int BAD_REQUEST = 400;
     private static final int UNAUTHORIZED = 401;
     private static final int FORBIDDEN = 403;
-    private static final Set<String> NAMES = Set.of(
-            "API_KEY_INVALID", "UNAUTHENTICATED", "invalid_api_key", "authentication_error",
-            "IncompleteSignature", "NotAuthorized", "InvalidSignatureException", "InvalidClientTokenId", "UnrecognizedClientException",
-            "ExpiredTokenException");
+    /** The names providers give a refused key, in any case, with the status each stands for where a provider only names it. */
+    private static final Map<String, Integer> NAMES = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+    static {
+        NAMES.putAll(Map.of(
+                "API_KEY_INVALID", UNAUTHORIZED, "UNAUTHENTICATED", UNAUTHORIZED,
+                "invalid_api_key", UNAUTHORIZED, "authentication_error", UNAUTHORIZED,
+                "IncompleteSignature", UNAUTHORIZED, "NotAuthorized", UNAUTHORIZED,
+                "InvalidSignatureException", FORBIDDEN, "InvalidClientTokenId", FORBIDDEN,
+                "UnrecognizedClientException", FORBIDDEN, "ExpiredTokenException", FORBIDDEN));
+    }
+
     private static final String XAI_MESSAGE = "Incorrect API key provided";
 
     private RefusedKeys() {
+    }
+
+    /** The status {@code name} stands for; empty when it is not a name for a refused key. */
+    static Optional<Integer> statusNamed(String name) {
+        return Optional.ofNullable(NAMES.get(name));
     }
 
     /** {@code body} is the whole error response; what it says is not kept, except the provider's name for the error. */
@@ -47,14 +61,14 @@ final class RefusedKeys {
         if (status == UNAUTHORIZED || status == FORBIDDEN) {
             return Optional.of(refused(status, names));
         }
-        return status == BAD_REQUEST && (names.stream().anyMatch(NAMES::contains) || body.path("error").asString("").startsWith(XAI_MESSAGE))
+        return status == BAD_REQUEST && (names.stream().anyMatch(NAMES::containsKey) || body.path("error").asString("").startsWith(XAI_MESSAGE))
                 ? Optional.of(refused(UNAUTHORIZED, names))
                 : Optional.empty();
     }
 
     private static UpstreamFailure refused(int status, List<String> names) {
         return UpstreamFailure.credentialsRefused(status)
-                .withProviderCode(names.stream().filter(NAMES::contains).findFirst().or(() -> names.stream().findFirst()));
+                .withProviderCode(names.stream().filter(NAMES::containsKey).findFirst().or(() -> names.stream().findFirst()));
     }
 
     /** Most telling first. A number is the status over again, not a name. */

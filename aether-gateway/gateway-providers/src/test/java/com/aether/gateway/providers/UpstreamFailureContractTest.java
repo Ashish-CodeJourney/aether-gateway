@@ -139,6 +139,7 @@ class UpstreamFailureContractTest {
             403 with Retry-After in seconds                   | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed
             401 with Retry-After in seconds                   | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed
             the provider's own answer to a key it refuses     | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed
+            the same answer inside an array                   | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed
             200 with the provider's own error object          | retryable 500 provider_error | - | retryable 500 provider_error
             connection refused                                | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection reset before the response              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
@@ -311,6 +312,8 @@ class UpstreamFailureContractTest {
             FailureCase.hinted(403, "Retry-After in seconds", response -> response.setHeader("Retry-After", "5")),
             FailureCase.hinted(401, "Retry-After in seconds", response -> response.setHeader("Retry-After", "5")),
             FailureCase.of(REFUSED_KEY, EVERY_CALL, (server, fixture, call) -> server.enqueue(refusalOfTheKey(fixture))),
+            FailureCase.of("the same answer inside an array", EVERY_CALL, (server, fixture, call) -> server.enqueue(
+                    refusalOfTheKey(fixture).setBody("[" + fixture.refusedKey().body() + "]"))),
             FailureCase.of("200 with the provider's own error object", NOT_STREAMED,
                     (server, fixture, call) -> server.enqueue(ok(fixture, call).setBody(new Buffer().write(fixture.wire().errorAnswer())))),
             new FailureCase("connection refused", EVERY_CALL, null, (fixture, call) -> upstream("http://127.0.0.1:1", () -> { })),

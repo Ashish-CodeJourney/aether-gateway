@@ -74,13 +74,25 @@ public final class ReportedErrors {
         return knownStatus(name).orElse(SERVER_ERROR);
     }
 
-    /** The body of an error response, which is empty here when it is not JSON. */
+    /**
+     * The object with the error in it, from the body of an error response.
+     * Google wraps it in an array when a stream was asked for, and so may a
+     * proxy in front of any provider: the first element with an error
+     * counts. Empty when the body is not JSON.
+     */
     static JsonNode bodyOf(String body) {
         try {
-            return body == null || body.isBlank() ? JSON.createObjectNode() : JSON.readTree(body);
+            return body == null || body.isBlank() ? JSON.createObjectNode() : withoutArray(JSON.readTree(body));
         } catch (JacksonException notJson) {
             return JSON.createObjectNode();
         }
+    }
+
+    private static JsonNode withoutArray(JsonNode root) {
+        return !root.isArray() ? root : root.valueStream()
+                .filter(element -> element.has("error"))
+                .findFirst()
+                .orElseGet(() -> root.path(0));
     }
 
     /** The content filter's verdict in the body of an error response, when that is what the error is. */
@@ -127,11 +139,9 @@ public final class ReportedErrors {
     }
 
     private static Optional<Integer> knownStatus(String name) {
-        return Optional.ofNullable(switch (name.toLowerCase(Locale.ROOT)) {
+        return RefusedKeys.statusNamed(name).or(() -> Optional.ofNullable(switch (name.toLowerCase(Locale.ROOT)) {
             case "invalid_request_error", "invalid_argument", "context_length_exceeded", "validationexception" -> 400;
-            case "authentication_error", "invalid_api_key", "unauthenticated" -> 401;
-            case "permission_error", "permission_denied", "accessdeniedexception", "unrecognizedclientexception", "expiredtokenexception",
-                 "invalidsignatureexception" -> 403;
+            case "permission_error", "permission_denied", "accessdeniedexception" -> 403;
             case "not_found_error", "model_not_found", "not_found", "resourcenotfoundexception" -> 404;
             case "modeltimeoutexception" -> 408;
             case "request_too_large" -> 413;
@@ -141,7 +151,7 @@ public final class ReportedErrors {
             case "timeout_error", "deadline_exceeded" -> 504;
             case "overloaded_error" -> 529;
             default -> null;
-        });
+        }));
     }
 
     private static String messageIn(JsonNode error) {

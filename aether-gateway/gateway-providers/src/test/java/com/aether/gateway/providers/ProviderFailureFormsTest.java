@@ -101,6 +101,25 @@ class ProviderFailureFormsTest {
                 "violence, jailbreak");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"openai", "azure-openai", "gemini", UpstreamFailureFixtures.VERTEX_GOOGLE, "openrouter"})
+    void aBlockReportedInsideAnArrayIsFilteredContent(String type) throws IOException {
+        String body = """
+                [{"error":{"message":"filtered","code":"content_filter","innererror":{"content_filter_result":{"violence":{"filtered":true}}}}}]""";
+
+        assertFiltered(chat(type, 400, body), "violence");
+        assertFiltered(stream(type, new MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody(body)).failure(),
+                "violence");
+    }
+
+    /** Several errors may be sent in one array; the first element that has one counts. */
+    @Test
+    void theErrorOfAnArrayIsFoundWhereverItStands() throws IOException {
+        assertThat(chat("gemini", 400, """
+                [{},{"error":{"code":400,"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}]""").errorCode())
+                .isEqualTo("provider_auth_failed");
+    }
+
     @Test
     void inputOpenRouterFlagsUnderA403IsFilteredContentAndNotARefusedKey() throws IOException {
         assertFiltered(chat("openrouter", 403, """
@@ -297,6 +316,23 @@ class ProviderFailureFormsTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+            "API_KEY_INVALID, 401", "UNAUTHENTICATED, 401", "invalid_api_key, 401", "authentication_error, 401", "IncompleteSignature, 401",
+            "NotAuthorized, 401", "InvalidSignatureException, 403", "InvalidClientTokenId, 403", "UnrecognizedClientException, 403",
+            "ExpiredTokenException, 403"})
+    void everyNameForARefusedKeyIsKnownUnderA200AndUnderA400(String name, int status) throws IOException {
+        for (String type : List.of("bedrock", "bedrock-converse")) {
+            String body = "{\"__type\":\"" + name + "\",\"message\":\"m\"}";
+            assertThat(chat(type, 200, body)).as(type).extracting(UpstreamFailure::httpStatus, UpstreamFailure::errorCode)
+                    .containsExactly(status, "provider_auth_failed");
+            assertThat(chat(type, 400, body)).as(type).extracting(UpstreamFailure::httpStatus, UpstreamFailure::errorCode)
+                    .containsExactly(401, "provider_auth_failed");
+        }
+        assertThat(chat("openai", 200, "{\"error\":{\"code\":\"" + name + "\",\"message\":\"m\"}}"))
+                .extracting(UpstreamFailure::httpStatus, UpstreamFailure::errorCode).containsExactly(status, "provider_auth_failed");
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"mock", "openai", "azure-openai", "gemini"})
     void anErrorObjectInPlaceOfEmbeddingsIsClassifiedByWhatItSays(String type) throws IOException {
         assertThat(embeddings(type, "{\"error\":{\"code\":400,\"message\":\"too long\"}}"))
@@ -323,6 +359,27 @@ class ProviderFailureFormsTest {
         assertThat(chat("openai", 403, "{\"error\":{\"code\":\"" + "x".repeat(65) + "\"}}").providerCode()).isEmpty();
         assertThat(chat("openai", 403, "<html>blocked</html>").providerCode()).isEmpty();
         assertThat(chat("openai", 400, "{\"error\":{\"code\":\"context_length_exceeded\"}}").providerCode()).isEmpty();
+    }
+
+    /** A blocked answer may leave out what an answer consists of; that it was blocked is still what is reported. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "bedrock-converse | {\"stopReason\":\"content_filtered\",\"usage\":{\"inputTokens\":3,\"outputTokens\":4}}",
+            "bedrock-converse | {\"stopReason\":\"guardrail_intervened\",\"output\":{},\"usage\":{\"inputTokens\":3,\"outputTokens\":4},\"trace\":{\"guardrail\":{\"inputAssessment\":{\"g\":{\"topicPolicy\":{\"topics\":[{\"action\":\"BLOCKED\"}]}}}}}}",
+            "bedrock-converse | {\"stopReason\":\"guardrail_intervened\",\"usage\":{\"inputTokens\":3,\"outputTokens\":4}}",
+            "bedrock          | {\"id\":\"m\",\"amazon-bedrock-guardrailAction\":\"INTERVENED\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}",
+            "anthropic        | {\"id\":\"m\",\"stop_reason\":\"refusal\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}",
+            "vertex           | {\"id\":\"m\",\"stop_reason\":\"refusal\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}",
+            "bedrock          | {\"id\":\"m\",\"stop_reason\":\"refusal\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}",
+            "openai           | {\"id\":\"c\",\"choices\":[{\"index\":0,\"finish_reason\":\"content_filter\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}",
+            "azure-openai     | {\"id\":\"c\",\"choices\":[{\"index\":0,\"finish_reason\":\"content_filter\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}",
+            "mock             | {\"id\":\"c\",\"choices\":[{\"index\":0,\"finish_reason\":\"content_filter\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}",
+            "gemini           | {\"candidates\":[{\"index\":0,\"finishReason\":\"SAFETY\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":4}}"})
+    void aBlockedAnswerWithoutAnythingInItIsFilteredContentNotAnUnusableResponse(String type, String body) throws IOException {
+        UpstreamFailure failure = chat(type, 200, body);
+
+        assertThat(failure.errorCode()).isEqualTo("content_filtered");
+        assertThat(failure.usage()).map(Usage::totalTokens).contains(7);
     }
 
     @Test
