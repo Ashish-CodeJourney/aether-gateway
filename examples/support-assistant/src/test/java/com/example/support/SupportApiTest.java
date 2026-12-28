@@ -22,10 +22,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The whole application: the HTTP endpoints, the starter's own router and
- * the application's routing.yaml and cost-model.yaml, with scripted mocks
- * in place of the providers. The tests share one application, so the
- * mocks are reset after each, and the circuit breakers are set never to
- * see enough calls to open.
+ * the application's routing.yaml, with scripted mocks in place of the
+ * providers. The tests share one application, so the mocks are reset after
+ * each, and the circuit breakers are set never to see enough calls to open.
  */
 @SpringBootTest(properties = {
         "aether.routing.circuit-breaker.window=1000",
@@ -59,7 +58,7 @@ class SupportApiTest {
                         {
                           "answer": "You can return any item within 30 days.",
                           "provider": "primary",
-                          "model": "echo",
+                          "model": "gpt-5-mini",
                           "llmCalls": 1,
                           "toolsUsed": [],
                           "usage": {"promptTokens": 1000, "completionTokens": 500, "totalTokens": 1500},

@@ -29,11 +29,16 @@ public sealed interface ProviderResponse permits
      * @param upstreamAttempts how many calls were made to providers for this request, on every
      *     provider tried: retries and failovers included. A provider that was skipped because its
      *     circuit was open or its bulkhead full was not called and is not counted.
+     * @param servedModel the model the provider that answered was called with: the {@code model} of
+     *     its chain member in routing.yaml, which prices are listed by. {@code response().model()} is
+     *     the name the provider reports, often a dated snapshot. Null when no router was involved
+     * @param cacheHit whether the answer came from a cache, so that no provider was called for it.
+     *     The router never sets it; code that keeps answers does, with {@link #fromCache}
      * @param ignoredParameters the parameters the request asked for that the provider that answered
      *     has no equivalent for; the answer was generated without them
      */
     record Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
-                      int upstreamAttempts, Set<RequestParameter> ignoredParameters)
+                      int upstreamAttempts, String servedModel, boolean cacheHit, Set<RequestParameter> ignoredParameters)
             implements ProviderResponse {
         public Completion {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
@@ -42,8 +47,25 @@ public sealed interface ProviderResponse permits
 
         /** A completion that ignored no parameter. */
         public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, String servedModel, boolean cacheHit) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, cacheHit, Set.of());
+        }
+
+        /** A completion that does not say which model it was served by, and was not cached. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, Set<RequestParameter> ignoredParameters) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, false, ignoredParameters);
+        }
+
+        /** A completion that does not say which model it was served by, and was not cached. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
                           int upstreamAttempts) {
-            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, Set.of());
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, false);
+        }
+
+        /** An answer taken from a cache: no provider, no attempts. Its usage is what the original call used. */
+        public static Completion fromCache(ChatCompletionResponse response) {
+            return new Completion(response, null, 0, List.of(), 0, null, true);
         }
 
         /** A completion whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

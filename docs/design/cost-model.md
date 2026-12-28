@@ -55,11 +55,37 @@ pricing before relying on them.
 Embedding models (`POST /v1/embeddings`) use the same entry shape with
 `outputPricePerMillion: 0.0`, since an embedding has no completion
 tokens; cost is `input_tokens * inputPricePerMillion / 1,000,000`. The
-embeddings endpoint looks an entry up by the serving chain member's
-upstream model first, then by the route alias, and reports `0` for a
-model with no entry.
+output price may also be left out.
+
+A chat model's entry must have both an input and an output price; write `0`
+for a price of nothing. An embedding needs only the input price. If a price
+that a request needs is missing, or is negative, the file still loads, but
+the entry does not price that request: its model is
+[unpriced](#built-in-catalogue-and-unpriced-models), and no `"*"` or
+built-in price takes its place. Each load logs one warning per incomplete
+entry, naming the provider, the model and the price at fault. A price that
+is not a number makes the whole file invalid.
+
+### Which entry prices a request
+
+The entry of the model that served it. A route may list one provider more
+than once with different models, and after a failover or a retry the price
+is that of the attempt that produced the answer, for chat, streams,
+embeddings, cache judges, classifiers and shadow calls alike. If that model
+has no entry, an entry whose `model` is the route alias is used. So a route
+`claude-sonnet-4-5` that fails over from Anthropic's `claude-sonnet-4-5` to
+Bedrock's `anthropic.claude-sonnet-4-5-20250929-v1:0` needs one entry, for
+`claude-sonnet-4-5`. The alias entry is not used in one case: when the same
+provider is on the route with both the model that served and another model
+whose name is the alias. The entry is then that other model's price, and the
+one that served is unpriced until it has an entry.
 
 ## Built-in catalogue and unpriced models
+
+The same catalogue is packaged in the libraries, so an application on
+the [Spring Boot starter](/docs/spring-boot-starter/#what-an-answer-cost)
+has it without a file of its own. The build copies this file; there is
+no second list.
 
 An entry's `provider` is normally a provider name from `routing.yaml`
 (`openai-main`). An entry with `provider: "*"` prices that model ID for
@@ -79,13 +105,14 @@ its pricing page does not show API model IDs. Local models (Ollama) have
 no list price; add your own entries at `0` if you want them counted as
 priced.
 
-When a provider serves a request and no entry matches, the request is
+When a provider serves a request and no usable entry matches, the request is
 recorded at `$0` and flagged rather than silently treated as free:
 
-- the response carries `X-Aether-Cost-Unpriced: true` (non-streamed);
+- the response carries `X-Aether-Cost-Unpriced: true` (chat that is not
+  streamed, and embeddings);
 - `aether_gateway_unpriced_requests_total{provider,model}` increases;
 - the gateway logs one warning per (provider, model) naming the model to
-  add.
+  add or complete.
 
 Cache hits and failed requests are never flagged.
 
@@ -180,7 +207,7 @@ route/model) as a defensible stand-in for "what this would have cost
 had it gone to the provider" - not a guess at which specific provider
 would have actually served it, but the natural default given no better
 signal exists. This choice is implemented once, in
-`ChatCompletionController.resolvePricing`, and used identically for
+`ServingModel` (`gateway-proxy`), and used identically for
 both the `X-Aether-Cost-USD` response header and the `request_log`/
 metrics values, so the three surfaces never disagree with each other.
 

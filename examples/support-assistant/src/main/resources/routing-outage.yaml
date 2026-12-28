@@ -15,4 +15,4 @@ routes:
       - provider: primary
         model: unreachable-model
       - provider: fallback
-        model: echo
+        model: gpt-5-mini

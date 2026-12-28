@@ -95,7 +95,7 @@ class IgnoredParametersRoutingTest {
             modelsCalled.add(request.model());
             return JdkFlowAdapter.publisherToFlowPublisher(down
                     ? Flux.error(new ProviderStreamException(503, "service_unavailable", "down", true))
-                    : Flux.just(new ProviderResponse.StreamChunk("s", 0, "ok", true)));
+                    : Flux.just(new ProviderResponse.StreamChunk("s", 0, "ok", true, List.of(), "stop", Usage.of(1, 1))));
         }
     }
 
@@ -147,6 +147,20 @@ class IgnoredParametersRoutingTest {
         var completion = (ProviderResponse.Completion) routerOver(Provider.without("a", FREQUENCY_PENALTY, TOP_K)).complete(request(TUNED));
 
         assertThat(completion.ignoredParameters()).containsExactly(FREQUENCY_PENALTY);
+    }
+
+    @Test
+    void anAnswerSaysWhatItTakesToPriceItAndWhatWasIgnored() {
+        ResilientRouter router = routerOver(Provider.without("a", FREQUENCY_PENALTY));
+
+        var completion = (ProviderResponse.Completion) router.complete(request(TUNED));
+        StreamAttribution stream = read(router.stream(request(TUNED))).attribution();
+
+        assertThat(completion.servedModel()).isEqualTo("m");
+        assertThat(completion.ignoredParameters()).containsExactly(FREQUENCY_PENALTY);
+        assertThat(stream.servedModel()).isEqualTo("m");
+        assertThat(stream.usage()).contains(Usage.of(1, 1));
+        assertThat(stream.ignoredParameters()).containsExactly(FREQUENCY_PENALTY);
     }
 
     @Test

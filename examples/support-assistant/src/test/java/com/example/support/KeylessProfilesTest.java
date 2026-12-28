@@ -24,7 +24,7 @@ class KeylessProfilesTest {
 
             assertThat(answer.answer()).isEqualTo("Echo: Where is my order A-1001?");
             assertThat(answer.provider()).isEqualTo("primary");
-            assertThat(answer.model()).isEqualTo("echo");
+            assertThat(answer.model()).isEqualTo("gpt-5-mini");
             assertThat(answer.estimatedCostUsd()).isPresent();
         }
     }

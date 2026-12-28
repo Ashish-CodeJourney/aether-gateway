@@ -3,14 +3,35 @@ package com.aether.gateway.core.port;
 import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.ProviderAttempt;
 
+/**
+ * Watches one routed call: told about every attempt at a provider as it
+ * starts and as it ends, retries and failovers included. Pass one to
+ * {@link ChatCompletionUseCase#complete(com.aether.gateway.core.domain.ChatCompletionRequest, ProviderAttemptObserver)}
+ * or its streaming counterpart to log, count or trace attempts. It is not
+ * needed to learn who answered: the answer says so itself.
+ *
+ * <p><b>Threads.</b> For a call that is not streamed, both methods run on
+ * the thread that made the call. For a stream they run on whichever
+ * thread carries the stream's signals at that moment, so an observer
+ * passed to a stream must not rely on thread-locals and must publish what
+ * it collects safely. The attempts of one call are reported one after
+ * another, never at the same time. The router waits for each method to
+ * return, so an observer must not block.
+ *
+ * <p><b>Failures.</b> An observer that throws a {@link RuntimeException},
+ * or returns null, does not fail the call: the router logs it and carries
+ * on.
+ */
 public interface ProviderAttemptObserver {
 
     ProviderAttemptObserver NOOP = attempt -> outcome -> {
     };
 
+    /** An attempt is about to be made; the result is told how it ended. */
     InFlightAttempt started(ProviderAttempt attempt);
 
     interface InFlightAttempt {
+        /** Called once, when the attempt is over. For a stream that was served, that is when the stream ends. */
         void ended(AttemptOutcome outcome);
     }
 }

@@ -25,6 +25,8 @@ final class ChatResponses {
                 .id(textOrEmpty(completion.response().id()))
                 .model(textOrEmpty(completion.response().model()))
                 .keyValue(AetherMetadata.PROVIDER, completion.servedByProvider())
+                .keyValue(AetherMetadata.MODEL, completion.servedModel())
+                .keyValue(AetherMetadata.CACHE_HIT, completion.cacheHit())
                 .keyValue(AetherMetadata.ATTEMPTS, completion.upstreamAttempts())
                 .keyValue(AetherMetadata.FAILOVER_CHAIN, completion.failoverChain())
                 .keyValue(AetherMetadata.IGNORED_PARAMETERS, RequestParameter.wireNames(completion.ignoredParameters()));

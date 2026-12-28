@@ -161,8 +161,21 @@ With `strictParameters(true)` the router passes over providers that would ignore
 | the provider's model name | `ChatResponseMetadata.getModel()` (calls only; a streamed response has none) |
 | response id | `ChatResponseMetadata.getId()` |
 | the provider that answered | `response.getMetadata().get(AetherMetadata.PROVIDER)` |
+| the model that provider was called with, as `routing.yaml` names it | `AetherMetadata.MODEL` |
+| whether the answer came from a cache; always `false` on the starter's own router, which has none (chat only) | `AetherMetadata.CACHE_HIT` |
 | calls made to providers for the request (retries and failovers included), and the providers tried in order | `AetherMetadata.ATTEMPTS`, `AetherMetadata.FAILOVER_CHAIN` |
 | options the provider that answered has no equivalent for | `AetherMetadata.IGNORED_PARAMETERS`, a `List<String>` of chat completions API names; empty when there are none |
+
+### What a response cost
+
+`AetherMetadata.estimatedCost` prices a chat response with the starter's `CostEstimator` bean and its [built-in price list](../spring-boot-starter.md#what-an-answer-cost):
+
+```java
+ChatResponse response = chat.prompt().user(question).call().chatResponse();
+Optional<BigDecimal> usd = AetherMetadata.estimatedCost(response, costEstimator).amountUsd();   // empty: not known
+```
+
+It is the cost of one model call. When `ChatClient` runs tools it makes several and returns the response of the last, so this is the cost of that last call, not of the whole loop. For a stream, pass the last response: it is the one that carries the usage.
 
 ## Tool calling
 
