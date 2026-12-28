@@ -99,7 +99,7 @@ class ResilienceSettingsStartupTest {
                 "aether.routing.circuit-breaker.window=20", "aether.routing.circuit-breaker.minimum-calls=10",
                 "aether.routing.bulkhead.max-concurrent-calls=7")) {
             OneProviderThatIsDown.CALLS.set(0);
-            context.getBean(ResilientRouter.class)
+            context.getBean("resilientRouter", ResilientRouter.class)
                     .complete(new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), false));
 
             assertThat(OneProviderThatIsDown.CALLS).hasValue(4);
