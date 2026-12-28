@@ -290,7 +290,7 @@ publishedModules.forEach { (moduleName, summary) ->
         val artifact = if (moduleName.startsWith("aether-")) moduleName else "aether-$moduleName"
         val pomDescription = when {
             moduleName.startsWith("aether-") -> summary
-            moduleName == "gateway-core" -> "Core domain model and ports of Aether Gateway, used through aether-spring-boot-starter, aether-testkit and aether-spring-ai. The ports the TestKit exposes are a stable API (ADR-035)."
+            moduleName == "gateway-core" -> "Core domain model and ports of Aether Gateway, used through aether-spring-boot-starter, aether-testkit, aether-testkit-spring and aether-spring-ai. The ports the TestKit exposes are a stable API (ADR-035)."
             else -> "Internal $summary module of aether-spring-boot-starter. Not a stable API: depend on the starter instead."
         }
 

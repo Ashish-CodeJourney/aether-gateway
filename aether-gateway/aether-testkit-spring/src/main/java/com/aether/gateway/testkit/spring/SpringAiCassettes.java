@@ -35,9 +35,9 @@ import java.lang.annotation.Target;
  * the test passes, writes
  * {@code src/test/resources/aether-cassettes/OrderAssistantTest/cancelsAnOrder.json}.
  * Commit the file. Every other run replays it: no provider is called and
- * no key is needed, because each {@code spring.ai.*.api-key} property a model starter has is
- * given a stand-in value. A request that was not recorded fails the test
- * with what was asked and the closest recording. Recording is refused
+ * no key is needed, because each {@code spring.ai.*.api-key} property a
+ * model starter has is given a stand-in value. A request that was not
+ * recorded fails the test with what was asked and what is recorded. Recording is refused
  * when the {@code CI} environment variable is set.
  *
  * <p>{@link AetherCassette} names the cassette, or changes how requests

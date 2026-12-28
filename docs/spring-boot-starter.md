@@ -271,9 +271,9 @@ The built-in factory reads through the same context, so this also controls the v
 
 ### Replacing a bean
 
-Define your own bean of any type in the table and the starter's backs off; no `@Primary` is needed. `AetherRouter` is the one exception: it is the starter's internal collaborator and is always there.
+Define your own bean of any type in the table and the starter's backs off; no `@Primary` is needed. `AetherRouter` is there to be wrapped; the one reason to define it is to put other use cases under everything that wraps it, with `AetherRouter.of(...)`, as the test slice does.
 
-The three use cases back off one by one. A single bean that implements all three, such as the TestKit's `AetherTestGateway` in a test configuration, replaces all three; a bean that implements only `ChatCompletionUseCase` replaces that one, and streaming and embeddings stay on the starter's router. When all three are replaced the starter builds no router and does not read `routing.yaml`, so a test on the TestKit gateway needs neither the file nor the provider hosts in it.
+The three use cases back off one by one. A single bean that implements all three, such as the TestKit's `AetherTestGateway` in a test configuration, replaces all three; a bean that implements only `ChatCompletionUseCase` replaces that one, and streaming and embeddings stay on the starter's router. When all three are replaced the starter builds no router and does not read `routing.yaml`, so a test on the TestKit gateway needs neither the file nor the provider hosts in it. To test the application on its own `routing.yaml` with scripted providers, use [`@AetherSpringTest`](guides/testkit-spring.md).
 
 To wrap the starter's implementation rather than replace it, take it from `AetherRouter`, which holds the starter's three use cases and implements none of them:
 
@@ -389,7 +389,7 @@ The outer function runs when an attempt starts, the inner one once when it ends,
 - **Do not block.** The router waits for the observer to return.
 - **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. The first failure of an observer class is logged with its stack trace; after that there is at most one line a minute, with the number of failures since the last. Up to 1.6.0 the exception reached the caller.
 
-The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back and reading a stream.
+The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md) and its [Spring test slice](guides/testkit-spring.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back and reading a stream.
 
 A smaller one, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
 

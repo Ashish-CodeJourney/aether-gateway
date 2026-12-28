@@ -10,7 +10,7 @@ sidebar:
 
 `aether-testkit` tests the part of your application that talks to an LLM, without a network, an API key or a running gateway. You script what each provider answers, or how it fails, or [replay what real providers answered](#record-and-replay), and the **production router** runs in-process on those answers: the failover, retries, circuit breakers and timeout budget your tests see are the ones your application gets in production.
 
-[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. A Spring test slice is planned and not part of this version.
+[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. For Spring Boot tests, see [TestKit in Spring tests](testkit-spring.md).
 
 ## A first test
 
@@ -243,7 +243,7 @@ class OrderAssistantReplayTest {
 - **Provider names and retries** come from `@AetherTest` when the class has it too. `@AetherMock` cannot be combined with `@AetherReplay`: a provider answers from a mock or from a cassette, not both.
 - **Inspecting the cassette.** Take a `CassetteSession` parameter: `unusedInteractions()` lists recordings the test never asked for, and `verifyAllInteractionsUsed()` fails if there are any.
 
-The [support assistant sample](../../examples/support-assistant/README.md) tests with mocks only so far; a replay test will be added there with the Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), which is built on the `CassetteSession` described [below](#without-junit). A Spring AI `ChatModel` replays a cassette today: see [Testing](spring-ai.md#testing) in the Spring AI guide.
+The [support assistant sample](../../examples/support-assistant/README.md) has a replay test, `SupportReplayTest`, on the [Spring test slice](testkit-spring.md#replay-instead-of-scripts). A Spring AI application that does not use Aether can [record its own model](testkit-spring.md#a-spring-ai-application-without-aether). A Spring AI `ChatModel` replays a cassette today: see [Testing](spring-ai.md#testing) in the Spring AI guide.
 
 ### Recording
 
@@ -487,7 +487,6 @@ The file is meant to be read in a code review. Fields are always written in the 
 
 - **Cassettes: no restoring of masked values.** Replay answers with the placeholders that were recorded, not with the original text.
 - **Cassettes: token counting and batches are not recorded.** Chat, streaming and embedding calls are.
-- **Spring test slice.** There is no auto-configuration that swaps the starter's router for the test gateway yet. Hand the gateway to your beans yourself, or declare it as a `@Bean` in a test configuration: it implements the three use cases, so the starter's own beans of those types back off, no `@Primary` is needed, and the application's `routing.yaml` is not read (the sample's [`SupportApiOnTestGatewayTest`](../../examples/support-assistant/src/test/java/com/example/support/SupportApiOnTestGatewayTest.java)). To keep the application's own `routing.yaml` and the starter's router in a Spring test, put a `MockLlm` behind each provider with a `ProviderAdapterFactory` bean instead; the sample's [`MockProviders`](../../examples/support-assistant/src/test/java/com/example/support/MockProviders.java) shows how.
-- **`routing.yaml`.** Routes are declared in code. Loading the application's own `routing.yaml` into the test gateway is planned.
+- **`routing.yaml` outside Spring.** Routes are declared in code. A Spring Boot test runs on the application's own file with [`@AetherSpringTest`](testkit-spring.md).
 - **Remote gateways.** The TestKit runs in-process only; it does not drive a deployed gateway.
 - **Caching, guardrails and the HTTP layer** are not part of the test gateway, which is the router alone.
