@@ -60,6 +60,9 @@ public class MockChatController {
         boolean streaming = Boolean.TRUE.equals(request.stream());
 
         var failure = faultInjector.determineFailure(controls);
+        if (failure.filter(MockFailure::insideTheAnswer).isPresent()) {
+            return streaming ? brokenStream(request, controls, failure.get()) : brokenAnswer(request, controls, failure.get());
+        }
         if (failure.isPresent()) {
             return failureResponse(failure.get(), controls);
         }
@@ -69,6 +72,33 @@ public class MockChatController {
         }
 
         return streaming ? streamingResponse(request, controls) : nonStreamingResponse(request, controls);
+    }
+
+    private static final Map<String, Object> ERROR_UNDER_200 =
+            Map.of("code", 503, "type", "server_error", "message", "Injected failure via X-Mock-Fail: stream_error");
+
+    private Mono<ResponseEntity<Object>> brokenAnswer(ChatCompletionRequestDto request, MockControls controls, MockFailure failure) {
+        Object body = MockFailure.CONTENT_FILTER.equals(failure.errorCode())
+                ? new ChatCompletionResponseDto("mock-" + UUID.randomUUID(), "chat.completion", Instant.now().getEpochSecond(), request.model(),
+                        List.of(new ChoiceDto(0, new ChatMessageDto("assistant", ""), MockFailure.CONTENT_FILTER)), usage(request, controls))
+                : Map.of("error", ERROR_UNDER_200);
+        return applyLatency(Mono.just(ResponseEntity.ok(body)), controls.latencyMs());
+    }
+
+    /** {@code truncateAt} says how many chunks go out before the failure; none when it is not set. */
+    private Mono<ResponseEntity<Object>> brokenStream(ChatCompletionRequestDto request, MockControls controls, MockFailure failure) {
+        String responseId = "mock-" + UUID.randomUUID();
+        List<StreamChunkGenerator.Chunk> chunks = streamChunkGenerator.generate(responseId, request.model(), streamedText(request));
+        int sent = controls.truncateAt() == null ? 0 : Math.min(controls.truncateAt(), chunks.size() - 1);
+        Flux<ServerSentEvent<String>> ending = MockFailure.CONTENT_FILTER.equals(failure.errorCode())
+                ? Flux.just(toSseEvent(new StreamChunkGenerator.Chunk(responseId, sent, request.model(), "", MockFailure.CONTENT_FILTER)),
+                        ServerSentEvent.<String>builder("[DONE]").build())
+                : Flux.just(ServerSentEvent.builder(writeJson(Map.of("id", responseId, "error", ERROR_UNDER_200))).build());
+        Flux<ServerSentEvent<String>> events = Flux.fromIterable(chunks.subList(0, sent)).map(this::toSseEvent).concatWith(ending);
+        Flux<ServerSentEvent<String>> body = (controls.streamDelayMs() == null ? events : events.delayElements(Duration.ofMillis(controls.streamDelayMs())))
+                .doOnSubscribe(s -> activeStreamTracker.streamStarted())
+                .doFinally(signal -> activeStreamTracker.streamFinished());
+        return applyLatency(Mono.just(ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body((Object) body)), controls.latencyMs());
     }
 
     /** OpenAI's own body for an unknown model, so a caller's error handling sees the real shape. */

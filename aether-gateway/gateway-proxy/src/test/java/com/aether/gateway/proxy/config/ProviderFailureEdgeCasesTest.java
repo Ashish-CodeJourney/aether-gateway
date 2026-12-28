@@ -130,7 +130,7 @@ class ProviderFailureEdgeCasesTest {
         HttpResponse<String> response = post("/v1/chat/completions", "filtered-late", STREAMED);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("Hel", "event:error", "content_filtered").doesNotContain("[DONE]");
+        assertThat(response.body()).contains("Hel", "\"error\"", "content_filtered").doesNotContain("[DONE]");
     }
 
     @Test

@@ -18,6 +18,10 @@ import java.util.Optional;
  *   <li>an HTTP status becomes a {@code provider_error} carrying that
  *       status: retryable for 408, 429 and every 5xx, terminal for any
  *       other 4xx.</li>
+ *   <li>a 401 or 403 becomes {@code provider_auth_failed}: the next
+ *       provider is tried at once, never the same one again.</li>
+ *   <li>content the provider's filter blocked becomes a terminal
+ *       {@code content_filtered} (400).</li>
  *   <li>a timeout becomes a retryable {@code provider_timeout} (504).</li>
  *   <li>a connection reset becomes a retryable
  *       {@code provider_unreachable} (502) before any response, and a
@@ -35,7 +39,7 @@ import java.util.Optional;
 public final class Failure {
 
     private enum Kind {
-        STATUS, TIMEOUT, CONNECTION_RESET, MALFORMED
+        STATUS, REPORTED_IN_STREAM, FILTERED, TIMEOUT, CONNECTION_RESET, INCOMPLETE, MALFORMED
     }
 
     private static final Map<Integer, String> REASONS = Map.ofEntries(
@@ -52,6 +56,7 @@ public final class Failure {
             Map.entry(502, "Bad Gateway"),
             Map.entry(503, "Service Unavailable"),
             Map.entry(504, "Gateway Timeout"),
+            Map.entry(499, "Client Closed Request"),
             Map.entry(529, "Overloaded"));
 
     private final Kind kind;
@@ -101,6 +106,39 @@ public final class Failure {
             throw new IllegalArgumentException("a failure status must be 400-599, got " + httpStatus);
         }
         return of(Kind.STATUS, httpStatus, Duration.ZERO);
+    }
+
+    /**
+     * HTTP 401: the provider refuses the gateway's credentials. The next
+     * provider is tried and this one is not asked again for the request.
+     */
+    public static Failure credentialsRefused() {
+        return status(401);
+    }
+
+    /** The provider's content filter blocks the request or the answer. No other provider is tried. */
+    public static Failure contentFiltered() {
+        return of(Kind.FILTERED, 400, Duration.ZERO);
+    }
+
+    /** As {@link #contentFiltered()}, with what the provider says it found, such as {@code violence}. */
+    public static Failure contentFiltered(String category) {
+        return contentFiltered().message(category);
+    }
+
+    /**
+     * The provider has answered 200 and then reports an error in its
+     * answer, the way each provider's stream format does. The error is
+     * the one {@code httpStatus} (400 to 599) stands for. Unlike
+     * {@link #status} it can also happen after the first chunk.
+     */
+    public static Failure errorInStream(int httpStatus) {
+        return of(Kind.REPORTED_IN_STREAM, status(httpStatus).status, Duration.ZERO);
+    }
+
+    /** The stream ends normally, but before the provider said that the answer was complete. See {@link Streaming#truncateAfter}. */
+    static Failure incompleteStream() {
+        return of(Kind.INCOMPLETE, 502, Duration.ZERO);
     }
 
     /** The provider does not answer; the call gives up after {@code after}, which passes on the virtual clock. */
@@ -162,6 +200,9 @@ public final class Failure {
     String describe() {
         return switch (kind) {
             case STATUS -> statusLine();
+            case REPORTED_IN_STREAM -> "an error in its answer: " + statusLine();
+            case FILTERED -> "content blocked by its filter" + message.map(category -> ": " + category).orElse("");
+            case INCOMPLETE -> "a stream that ends too early";
             case TIMEOUT -> "a timeout after " + Durations.format(latency);
             case CONNECTION_RESET -> "a connection reset";
             case MALFORMED -> "a malformed response";
@@ -179,6 +220,8 @@ public final class Failure {
     RuntimeException toMidStreamFailure(String providerName) {
         return flagged(switch (kind) {
             case STATUS -> throw new IllegalStateException("an HTTP status cannot fail a stream that has started");
+            case REPORTED_IN_STREAM, FILTERED -> reported(providerName);
+            case INCOMPLETE -> UpstreamFailure.connectionLost(message.orElse("The provider's stream ended before the answer was complete"));
             case TIMEOUT -> UpstreamFailure.timedOut(lostMessage(providerName));
             case CONNECTION_RESET -> UpstreamFailure.connectionLost(lostMessage(providerName));
             case MALFORMED -> UpstreamFailure.invalidResponse(malformedMessage(providerName));
@@ -187,11 +230,18 @@ public final class Failure {
 
     private UpstreamFailure beforeAnyResponse(String providerName) {
         return flagged(switch (kind) {
-            case STATUS -> UpstreamFailure.httpStatus(status, statusMessage(providerName));
+            case STATUS, REPORTED_IN_STREAM, FILTERED -> reported(providerName);
+            case INCOMPLETE -> UpstreamFailure.invalidResponse(message.orElse("The provider ended the stream without sending anything"));
             case TIMEOUT -> UpstreamFailure.timedOut(ioMessage(providerName));
             case CONNECTION_RESET -> UpstreamFailure.unreachable(ioMessage(providerName));
             case MALFORMED -> UpstreamFailure.invalidResponse(malformedMessage(providerName));
         });
+    }
+
+    private UpstreamFailure reported(String providerName) {
+        return kind == Kind.FILTERED
+                ? UpstreamFailure.contentFiltered(message)
+                : UpstreamFailure.httpStatus(status, statusMessage(providerName));
     }
 
     private UpstreamFailure flagged(UpstreamFailure classified) {

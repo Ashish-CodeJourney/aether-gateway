@@ -75,6 +75,6 @@ public class FailureEdgeCaseSteps {
     @Then("the stream ends with the error {string} and is not reported as complete")
     public void theStreamEndsWithTheError(String errorCode) {
         assertThat(lastResponse.statusCode()).isEqualTo(200);
-        assertThat(lastResponse.body()).contains("Mock ", "event:error", errorCode).doesNotContain("[DONE]");
+        assertThat(lastResponse.body()).contains("Mock ", "\"error\"", errorCode).doesNotContain("[DONE]");
     }
 }
