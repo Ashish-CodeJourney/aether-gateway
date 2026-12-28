@@ -34,7 +34,7 @@ class RoutingYamlCredentialsRefTest {
 
     @Test
     void withoutAReferenceTheEnvVarStillApplies() {
-        var config = parser.parse(provider("groq", "")).providers().get("p");
+        var config = parser.parse("providers:\n  p:\n    type: groq\nroutes: []\n").providers().get("p");
 
         assertThat(config.credentialsRef()).isNull();
         assertThat(config.apiKeyEnvVar()).isEqualTo("GROQ_API_KEY");
