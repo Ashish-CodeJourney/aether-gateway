@@ -63,6 +63,18 @@ public record ChatResult(ProviderResponse response) {
         return response instanceof ProviderResponse.Completion completion ? completion.ignoredParameters() : Set.of();
     }
 
+    /**
+     * The upstream model the serving provider was called with, which prices
+     * are listed by. {@code completion().model()} is the name the provider
+     * reported, which may differ. Empty when no gateway or provider served
+     * the call.
+     */
+    public Optional<String> servedModel() {
+        return response instanceof ProviderResponse.Completion completion
+                ? Optional.ofNullable(completion.servedModel())
+                : Optional.empty();
+    }
+
     /** The provider that served the call, when it came through a gateway and one did. */
     public Optional<String> servedBy() {
         return response instanceof ProviderResponse.Completion completion

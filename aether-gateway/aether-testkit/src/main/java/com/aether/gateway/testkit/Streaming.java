@@ -1,15 +1,25 @@
 package com.aether.gateway.testkit;
 
+import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.ToolCallDelta;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * How a reply is delivered when it is asked for as a stream: how its text
- * is cut into chunks, how long each chunk takes on the virtual clock, and
- * whether the stream breaks part-way. A non-streaming call ignores it.
+ * and the arguments of its tool calls are cut into chunks, how long each
+ * chunk takes on the virtual clock, and whether the stream breaks
+ * part-way. A non-streaming call ignores it.
+ *
+ * <p>A tool call arrives as real providers send it: a first chunk with its
+ * id and function name and no arguments, then the arguments in fragments
+ * without either. {@link #wholeToolCalls()} sends it in one chunk instead.
+ *
  * Instances are immutable; every modifier returns a new one.
  */
 public final class Streaming {
@@ -18,6 +28,7 @@ public final class Streaming {
         BY_WORD, INTO_COUNT, BY_SIZE
     }
 
+    private static final int ARGUMENT_FRAGMENT_CHARACTERS = 8;
     private static final Pattern AFTER_WHITESPACE = Pattern.compile("(?<=\\s)");
 
     private final Split split;
@@ -25,33 +36,45 @@ public final class Streaming {
     private final Duration delayBetweenChunks;
     private final Optional<Failure> failure;
     private final int failAfterChunks;
+    private final boolean wholeToolCalls;
 
-    private Streaming(Split split, int amount, Duration delayBetweenChunks, Optional<Failure> failure, int failAfterChunks) {
+    private Streaming(Split split, int amount, Duration delayBetweenChunks, Optional<Failure> failure, int failAfterChunks,
+                      boolean wholeToolCalls) {
         this.split = split;
         this.amount = amount;
         this.delayBetweenChunks = delayBetweenChunks;
         this.failure = failure;
         this.failAfterChunks = failAfterChunks;
+        this.wholeToolCalls = wholeToolCalls;
     }
 
-    /** One chunk per word, each keeping its trailing space. The default. */
+    /** One chunk per word, each keeping its trailing space, and tool-call arguments 8 characters at a time. The default. */
     public static Streaming byWord() {
-        return new Streaming(Split.BY_WORD, 0, Duration.ZERO, Optional.empty(), 0);
+        return new Streaming(Split.BY_WORD, 0, Duration.ZERO, Optional.empty(), 0, false);
     }
 
-    /** The text cut into {@code count} chunks of equal length (the last may be shorter; fewer chunks if the text is shorter than {@code count}). */
+    /**
+     * The text, and the arguments of each tool call, cut into {@code count}
+     * chunks of equal length (the last may be shorter; fewer chunks if there
+     * are fewer characters than {@code count}).
+     */
     public static Streaming chunks(int count) {
-        return new Streaming(Split.INTO_COUNT, requirePositive(count, "chunk count"), Duration.ZERO, Optional.empty(), 0);
+        return new Streaming(Split.INTO_COUNT, requirePositive(count, "chunk count"), Duration.ZERO, Optional.empty(), 0, false);
     }
 
-    /** The text cut into chunks of {@code characters} characters. */
+    /** The text, and the arguments of each tool call, cut into chunks of {@code characters} characters. */
     public static Streaming chunkSize(int characters) {
-        return new Streaming(Split.BY_SIZE, requirePositive(characters, "chunk size"), Duration.ZERO, Optional.empty(), 0);
+        return new Streaming(Split.BY_SIZE, requirePositive(characters, "chunk size"), Duration.ZERO, Optional.empty(), 0, false);
     }
 
     /** A slow stream: this much time passes on the virtual clock before every chunk after the first. */
     public Streaming delayBetweenChunks(Duration delay) {
-        return new Streaming(split, amount, Durations.requireNotNegative(delay, "a delay"), failure, failAfterChunks);
+        return new Streaming(split, amount, Durations.requireNotNegative(delay, "a delay"), failure, failAfterChunks, wholeToolCalls);
+    }
+
+    /** Each tool call in a single chunk, with its id, function name and all its arguments, as some providers send a short one. */
+    public Streaming wholeToolCalls() {
+        return new Streaming(split, amount, delayBetweenChunks, failure, failAfterChunks, true);
     }
 
     /**
@@ -72,7 +95,7 @@ public final class Streaming {
                     "A provider cannot send an HTTP status after its stream has started. "
                             + "Use Failure.connectionReset(), Failure.timeout(...) or Failure.malformedResponse(), or fail after 0 chunks.");
         }
-        return new Streaming(split, amount, delayBetweenChunks, Optional.of(midStreamFailure), chunks);
+        return new Streaming(split, amount, delayBetweenChunks, Optional.of(midStreamFailure), chunks, wholeToolCalls);
     }
 
     /** The connection is lost after {@code chunks} chunks: {@code failAfter(chunks, Failure.connectionReset())}. */
@@ -101,6 +124,17 @@ public final class Streaming {
             case INTO_COUNT -> bySize(text, (text.length() + amount - 1) / amount);
             case BY_SIZE -> bySize(text, amount);
         };
+    }
+
+    /** The chunks that carry this tool call, the call at {@code index} of its reply. */
+    List<ToolCallDelta> split(int index, ToolCall call) {
+        if (wholeToolCalls) {
+            return List.of(new ToolCallDelta(index, call.id(), call.functionName(), call.argumentsJson()));
+        }
+        List<String> fragments = split == Split.BY_WORD ? bySize(call.argumentsJson(), ARGUMENT_FRAGMENT_CHARACTERS) : split(call.argumentsJson());
+        return Stream.concat(
+                Stream.of(new ToolCallDelta(index, call.id(), call.functionName(), "")),
+                fragments.stream().map(fragment -> new ToolCallDelta(index, null, null, fragment))).toList();
     }
 
     private static List<String> bySize(String text, int size) {

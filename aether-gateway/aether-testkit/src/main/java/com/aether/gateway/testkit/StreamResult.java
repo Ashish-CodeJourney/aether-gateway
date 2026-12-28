@@ -106,6 +106,11 @@ public record StreamResult(List<StreamChunk> chunks, Optional<Throwable> error, 
         return attribution.map(StreamAttribution::ignoredParameters).orElse(Set.of());
     }
 
+    /** The upstream model the serving provider was called with, which prices are listed by, when the stream came through a gateway. */
+    public Optional<String> servedModel() {
+        return attribution.map(StreamAttribution::servedModel);
+    }
+
     /** The provider that served the stream, when it came through a gateway and one did. */
     public Optional<String> servedBy() {
         return attribution.map(StreamAttribution::servedByProvider);
