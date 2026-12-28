@@ -11,6 +11,7 @@ import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.router.routing.GlobalTimeouts;
 import com.aether.gateway.router.routing.ResilienceSetting;
 import com.aether.gateway.router.routing.ResilienceSettings;
+import com.aether.gateway.testkit.Circuits;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -139,7 +140,7 @@ class ResilienceSettingsTest {
             }
             int callsUntilItOpened = provider.calls.get();
 
-            context.getBean(CircuitBreakerRegistry.class).getAllCircuitBreakers().forEach(CircuitBreaker::reset);
+            Circuits.closeAll(context.getBean("aetherCircuitBreakerRegistry"));
             ask(chat);
 
             assertThat(callsUntilItOpened).isEqualTo(3);
