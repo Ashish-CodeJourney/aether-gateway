@@ -14,9 +14,10 @@ import org.springframework.context.annotation.Bean;
  * the chain order and the starter's router stay exactly as in production
  * and only the provider calls are replaced.
  *
- * <p>The starter's circuit breakers live as long as the Spring context, so
- * a test class using this should start each test with a fresh context
- * ({@code @DirtiesContext}); otherwise failures scripted in one test open a
+ * <p>The mocks and the starter's circuit breakers live as long as the
+ * Spring context. A test class using this resets the mocks after each test
+ * and sets {@code aether.routing.circuit-breaker.minimum-calls} higher than
+ * its tests will reach; otherwise failures scripted in one test open a
  * breaker for the next.
  */
 @TestConfiguration(proxyBeanMethods = false)
@@ -31,5 +32,9 @@ class MockProviders {
 
     MockLlm named(String provider) {
         return mocks.computeIfAbsent(provider, MockLlm::named);
+    }
+
+    void reset() {
+        mocks.values().forEach(MockLlm::reset);
     }
 }

@@ -216,6 +216,25 @@ class ResilienceSettingsTest {
         });
     }
 
+    @Test
+    void theGuidesExampleForAnswersThatTakeMinutesStartsAndSaysWhatTheGuideSaysItDoes() throws IOException {
+        String guide = Files.readString(Path.of("../../docs/spring-boot-starter.md"));
+        String section = guide.substring(guide.indexOf("### Resilience and timeouts"));
+        String example = section.substring(section.indexOf("```yaml") + 7, section.indexOf("```", section.indexOf("```yaml") + 7));
+        PropertySource<?> settings = new YamlPropertySourceLoader()
+                .load("example", new org.springframework.core.io.ByteArrayResource(example.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .getFirst();
+
+        starter().withInitializer(context -> context.getEnvironment().getPropertySources().addLast(settings)).run(context -> {
+            AetherProperties.Routing routing = context.getBean(AetherProperties.class).routing();
+            assertThat(routing.timeouts().limits().response()).isEqualTo(Duration.ofMinutes(20));
+            assertThat(routing.timeouts().limits().request()).isEqualTo(Duration.ofMinutes(45));
+            assertThat(routing.resilience().retriesPerProvider()).isZero();
+            assertThat(routing.resilience().breakerOpenTime()).isEqualTo(Duration.ofMinutes(1));
+            assertThat(routing.resilience().maxConcurrentCalls()).isEqualTo(200);
+        });
+    }
+
     private static Stream<String> boundUnder(String group) {
         RecordComponent component = Arrays.stream(AetherProperties.Routing.class.getRecordComponents())
                 .filter(candidate -> candidate.getName().equals(group)).findFirst().orElseThrow();

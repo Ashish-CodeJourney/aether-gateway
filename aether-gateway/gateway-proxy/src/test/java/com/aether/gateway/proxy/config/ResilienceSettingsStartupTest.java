@@ -4,10 +4,10 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RetryBackoff;
-import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.proxy.AetherGatewayApplication;
+import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.routing.ResilienceSetting;
 import com.aether.gateway.router.routing.ResilienceSettings;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
@@ -99,7 +99,7 @@ class ResilienceSettingsStartupTest {
                 "aether.routing.circuit-breaker.window=20", "aether.routing.circuit-breaker.minimum-calls=10",
                 "aether.routing.bulkhead.max-concurrent-calls=7")) {
             OneProviderThatIsDown.CALLS.set(0);
-            context.getBean(ChatCompletionUseCase.class)
+            context.getBean(ResilientRouter.class)
                     .complete(new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), false));
 
             assertThat(OneProviderThatIsDown.CALLS).hasValue(4);

@@ -25,9 +25,7 @@ import com.aether.gateway.router.routing.AllowedProviderHosts;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingLoadOptions;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
-import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -41,15 +39,12 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
 
-import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Optional;
 
 @AutoConfiguration
 @EnableConfigurationProperties(AetherProperties.class)
 public class AetherAutoConfiguration {
-
-    private static final int MAX_RETRIES_PER_PROVIDER = 1;
 
     @Bean
     @ConditionalOnMissingBean
@@ -59,26 +54,20 @@ public class AetherAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public CircuitBreakerRegistry aetherCircuitBreakerRegistry() {
-        return CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
-                .slidingWindowSize(5)
-                .minimumNumberOfCalls(3)
-                .failureRateThreshold(50)
-                .waitDurationInOpenState(Duration.ofSeconds(5))
-                .permittedNumberOfCallsInHalfOpenState(2)
-                .build());
+    public CircuitBreakerRegistry aetherCircuitBreakerRegistry(AetherProperties properties) {
+        return properties.routing().resilience().circuitBreakers();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public BulkheadRegistry aetherBulkheadRegistry() {
-        return BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(50).build());
+    public BulkheadRegistry aetherBulkheadRegistry(AetherProperties properties) {
+        return properties.routing().resilience().bulkheads();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public RetryBackoff aetherRetryBackoff() {
-        return new RetryBackoff(30, 2000);
+    public RetryBackoff aetherRetryBackoff(AetherProperties properties) {
+        return properties.routing().resilience().backoff();
     }
 
     @Bean
@@ -132,9 +121,10 @@ public class AetherAutoConfiguration {
             AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
             BulkheadRegistry bulkheads, RetryBackoff backoff) {
         UpstreamTimeouts limits = properties.routing().timeouts().limits();
+        int retries = properties.routing().resilience().retriesPerProvider();
         return new AetherRouter(
-                new ResilientRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, limits, null),
-                new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, MAX_RETRIES_PER_PROVIDER, limits, null));
+                new ResilientRouter(routing, breakers, bulkheads, backoff, retries, limits, null),
+                new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, retries, limits, null));
     }
 
     @Bean
