@@ -91,6 +91,11 @@ public record ChatCompletionRequest(
                 toolResultFlags, cacheTemplate);
     }
 
+    public ChatCompletionRequest withThinking(ThinkingConfig newThinking) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, newThinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
     public ChatCompletionRequest withOptions(GenerationOptions newOptions) {
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, newOptions, responseFormat, attribution,
                 toolResultFlags, cacheTemplate);

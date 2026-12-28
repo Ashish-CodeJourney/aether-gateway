@@ -70,7 +70,8 @@ public class OllamaAdapter implements ProviderAdapter {
     private static final AttachmentSupport ATTACHMENTS = new AttachmentSupport(false, false, false);
 
     private static final ParameterSupport PARAMETERS =
-            ParameterSupport.ignoring(RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS);
+            ParameterSupport.ignoring(RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS,
+                    RequestParameter.REASONING_EFFORT);
 
     private static final JsonMapper FORMAT_JSON = JsonMapper.builder().build();
 

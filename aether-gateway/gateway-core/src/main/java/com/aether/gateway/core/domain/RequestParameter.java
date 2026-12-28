@@ -27,7 +27,9 @@ public enum RequestParameter {
     PRESENCE_PENALTY("presence_penalty", r -> isNonZero(r.options().presencePenalty()), options(o -> o.withPresencePenalty(null))),
     LOGIT_BIAS("logit_bias", r -> !r.options().logitBias().isEmpty(), options(o -> o.withLogitBias(null))),
     PARALLEL_TOOL_CALLS("parallel_tool_calls", r -> !r.tools().isEmpty() && Boolean.FALSE.equals(r.options().parallelToolCalls()),
-            options(o -> o.withParallelToolCalls(null)));
+            options(o -> o.withParallelToolCalls(null))),
+    /** Whichever way the caller asked for reasoning, {@code thinking} included. */
+    REASONING_EFFORT("reasoning_effort", r -> r.thinking() != null, r -> r.withThinking(null));
 
     private final String wireName;
     private final Predicate<ChatCompletionRequest> askedFor;
