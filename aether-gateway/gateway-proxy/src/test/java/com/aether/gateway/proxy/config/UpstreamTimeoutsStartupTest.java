@@ -103,6 +103,18 @@ class UpstreamTimeoutsStartupTest {
                 .hasMessageContaining("unit");
     }
 
+    @ParameterizedTest
+    @CsvSource({"10,unit", "2h,from 0s to 1h", "soon,unit"})
+    void aLongestRetryAfterWaitThatCannotBeOneStopsTheGatewayFromStarting(String value, String reason, @TempDir Path tempDir) throws IOException {
+        Path routing = Files.writeString(tempDir.resolve("routing.yaml"), ONE_ECHO_PROVIDER.formatted(""));
+
+        assertThatThrownBy(() -> gateway().run(arguments(tempDir, routing, "--aether.routing.retry-after.max-wait=" + value)))
+                .rootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("aether.routing.retry-after.max-wait")
+                .hasMessageContaining(reason);
+    }
+
     @Test
     void thePropertiesSetTheLimitsEveryProviderIsBuiltWith(@TempDir Path tempDir) throws IOException {
         Path routing = Files.writeString(tempDir.resolve("routing.yaml"), ONE_ECHO_PROVIDER.formatted(""));

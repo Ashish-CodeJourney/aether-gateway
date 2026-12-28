@@ -1,0 +1,23 @@
+providers:
+  busy:
+    type: busy-test
+  echo:
+    type: echo
+
+routes:
+  - alias: chat-busy
+    chain: [{ provider: busy, model: "7500" }]
+  - alias: stream-busy
+    chain: [{ provider: busy, model: "7501" }]
+  - alias: messages-busy
+    chain: [{ provider: busy, model: "7502" }]
+  - alias: messages-stream-busy
+    chain: [{ provider: busy, model: "7503" }]
+  - alias: responses-busy
+    chain: [{ provider: busy, model: "7504" }]
+  - alias: embeddings-busy
+    chain: [{ provider: busy, model: "7505" }]
+  - alias: short-wait
+    chain: [{ provider: busy, model: "50" }]
+  - alias: fails-over
+    chain: [{ provider: busy, model: "7506" }, { provider: echo, model: echo-1 }]
