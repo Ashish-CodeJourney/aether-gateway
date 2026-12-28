@@ -4,6 +4,7 @@ import com.aether.gateway.proxy.web.ContentParts;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
+import com.aether.gateway.proxy.web.RequestValues;
 import com.aether.gateway.proxy.web.ToolCallDto;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,20 +36,20 @@ public final class ResponsesRequestTranslation {
                 request.path("model").asString(null),
                 messages,
                 request.path("stream").asBoolean(false),
-                number(request.path("temperature")),
+                RequestValues.number(request, "temperature"),
                 request.path("tools").valueStream().map(ResponsesRequestTranslation::toChatTool).toList(),
                 null,
                 toolChoice(request.path("tool_choice")),
                 null,
-                request.path("reasoning").path("effort").asString(null),
-                request.path("max_output_tokens").isInt() ? request.path("max_output_tokens").asInt() : null,
+                effort(request.path("reasoning").path("effort")),
+                RequestValues.wholeNumber(request, "max_output_tokens"),
                 null,
                 null,
-                number(request.path("top_p")),
+                RequestValues.number(request, "top_p"),
                 null,
                 null,
                 responseFormat(request.path("text").path("format")))
-                .withParallelToolCalls(request.path("parallel_tool_calls").isBoolean() ? request.path("parallel_tool_calls").asBoolean() : null)
+                .withParallelToolCalls(RequestValues.flag(request, "parallel_tool_calls"))
                 .withOtherFields(otherFields(request));
     }
 
@@ -106,8 +107,14 @@ public final class ResponsesRequestTranslation {
                 });
     }
 
-    private static Double number(JsonNode node) {
-        return node.isNumber() ? node.asDouble() : null;
+    private static String effort(JsonNode effort) {
+        if (effort.isMissingNode() || effort.isNull()) {
+            return null;
+        }
+        if (!effort.isString()) {
+            throw new IllegalArgumentException("reasoning.effort must be a string");
+        }
+        return effort.asString();
     }
 
     private static Stream<ChatMessageDto> instructions(JsonNode instructions) {

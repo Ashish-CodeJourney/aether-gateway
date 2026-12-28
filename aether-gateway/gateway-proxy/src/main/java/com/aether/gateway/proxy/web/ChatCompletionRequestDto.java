@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -48,9 +49,13 @@ public record ChatCompletionRequestDto(
     @JsonCreator
     ChatCompletionRequestDto(
             String model, List<ChatMessageDto> messages, Boolean stream, Double temperature, List<JsonNode> tools, Map<String, String> variables,
-            JsonNode toolChoice, JsonNode thinking, String reasoningEffort, Integer maxTokens, Integer maxCompletionTokens, JsonNode stop,
-            Double topP, Integer topK, Long seed, JsonNode responseFormat, Double frequencyPenalty, Double presencePenalty, JsonNode logitBias,
-            Boolean parallelToolCalls) {
+            JsonNode toolChoice, JsonNode thinking, String reasoningEffort,
+            @JsonDeserialize(using = WholeNumberDeserializer.OfInteger.class) Integer maxTokens,
+            @JsonDeserialize(using = WholeNumberDeserializer.OfInteger.class) Integer maxCompletionTokens,
+            JsonNode stop, Double topP,
+            @JsonDeserialize(using = WholeNumberDeserializer.OfInteger.class) Integer topK,
+            @JsonDeserialize(using = WholeNumberDeserializer.OfLong.class) Long seed,
+            JsonNode responseFormat, Double frequencyPenalty, Double presencePenalty, JsonNode logitBias, Boolean parallelToolCalls) {
         this(model, messages, stream, temperature, tools, variables, toolChoice, thinking, reasoningEffort, maxTokens, maxCompletionTokens,
                 stop, topP, topK, seed, responseFormat, frequencyPenalty, presencePenalty, logitBias, parallelToolCalls, null);
     }

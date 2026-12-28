@@ -6,6 +6,7 @@ import com.aether.gateway.proxy.web.ContentParts;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
+import com.aether.gateway.proxy.web.RequestValues;
 import com.aether.gateway.proxy.web.ToolCallDto;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -30,35 +31,38 @@ public final class AnthropicRequestTranslation {
     }
 
     public static ChatCompletionRequestDto toChatRequest(JsonNode request) {
+        if (request.hasNonNull("messages") && !request.path("messages").isArray()) {
+            throw new IllegalArgumentException("messages must be an array");
+        }
         List<ChatMessageDto> messages = Stream.concat(
                         systemMessage(request.path("system")),
                         request.path("messages").valueStream().flatMap(AnthropicRequestTranslation::toChatMessages))
                 .toList();
-        Double temperature = request.path("temperature").isNumber() ? request.path("temperature").asDouble() : null;
         return new ChatCompletionRequestDto(
                 request.path("model").asString(null),
                 messages,
                 request.path("stream").asBoolean(false),
-                temperature,
+                RequestValues.number(request, "temperature"),
                 request.path("tools").valueStream().map(AnthropicRequestTranslation::toFunctionTool).toList(),
                 null,
                 toolChoice(request.path("tool_choice")),
                 request.hasNonNull("thinking") ? request.get("thinking") : null,
                 null,
-                request.path("max_tokens").isInt() ? request.path("max_tokens").asInt() : null,
+                RequestValues.wholeNumber(request, "max_tokens"),
                 null,
                 request.hasNonNull("stop_sequences") ? request.get("stop_sequences") : null,
-                request.path("top_p").isNumber() ? request.path("top_p").asDouble() : null,
-                request.path("top_k").isInt() ? request.path("top_k").asInt() : null,
+                RequestValues.number(request, "top_p"),
+                RequestValues.wholeNumber(request, "top_k"),
                 null)
-                .withParallelToolCalls(parallelToolCalls(request.path("tool_choice").path("disable_parallel_tool_use")))
+                .withParallelToolCalls(parallelToolCalls(request.path("tool_choice")))
                 .withOtherFields(request.propertyStream()
                         .filter(field -> !TRANSLATED.contains(field.getKey()))
                         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
     }
 
-    private static Boolean parallelToolCalls(JsonNode disabled) {
-        return disabled.isBoolean() ? !disabled.asBoolean() : null;
+    private static Boolean parallelToolCalls(JsonNode toolChoice) {
+        Boolean disabled = RequestValues.flag(toolChoice, "disable_parallel_tool_use");
+        return disabled == null ? null : !disabled;
     }
 
     private static Stream<ChatMessageDto> systemMessage(JsonNode system) {
@@ -69,17 +73,17 @@ public final class AnthropicRequestTranslation {
     }
 
     private static Stream<ChatMessageDto> toChatMessages(JsonNode message) {
-        String role = message.path("role").asString();
+        String role = RequestValues.requiredText(message, "role", "messages.role");
         JsonNode content = message.path("content");
         if (!content.isArray()) {
-            return Stream.of(new ChatMessageDto(role, content.asString()));
+            return Stream.of(new ChatMessageDto(role, RequestValues.requiredText(message, "content", "messages.content")));
         }
         if ("assistant".equals(role)) {
             return Stream.of(assistantMessage(content));
         }
         Stream<ChatMessageDto> toolResults = blocksOfType(content, "tool_result")
                 .map(block -> withCacheControl(
-                        new ChatMessageDto("tool", text(block.path("content")), null, block.path("tool_use_id").asString()),
+                        new ChatMessageDto("tool", text(block.path("content")), null, RequestValues.requiredText(block, "tool_use_id", "tool_result.tool_use_id")),
                         marker(block)));
         List<JsonNode> textBlocks = blocksOfType(content, "text").toList();
         List<Attachment> attachments = ContentParts.attachments(content);
@@ -92,8 +96,8 @@ public final class AnthropicRequestTranslation {
 
     private static ChatMessageDto assistantMessage(JsonNode content) {
         List<ToolCallDto> toolCalls = blocksOfType(content, "tool_use")
-                .map(block -> new ToolCallDto(null, block.path("id").asString(), "function",
-                        new FunctionCallDto(block.path("name").asString(), block.path("input").toString())))
+                .map(block -> new ToolCallDto(null, RequestValues.requiredText(block, "id", "tool_use.id"), "function",
+                        new FunctionCallDto(RequestValues.requiredText(block, "name", "tool_use.name"), block.path("input").toString())))
                 .toList();
         List<JsonNode> textBlocks = blocksOfType(content, "text").toList();
         String text = textBlocks.isEmpty() ? null : joinText(textBlocks.stream());
@@ -140,7 +144,7 @@ public final class AnthropicRequestTranslation {
     }
 
     private static JsonNode toFunctionTool(JsonNode tool) {
-        ObjectNode function = NODES.objectNode().put("name", tool.path("name").asString());
+        ObjectNode function = NODES.objectNode().put("name", RequestValues.requiredText(tool, "name", "tools.name"));
         if (tool.has("description")) {
             function.set("description", tool.get("description"));
         }
@@ -160,7 +164,7 @@ public final class AnthropicRequestTranslation {
         }
         if ("tool".equals(type)) {
             ObjectNode named = NODES.objectNode().put("type", "function");
-            named.set("function", NODES.objectNode().put("name", choice.path("name").asString()));
+            named.set("function", NODES.objectNode().put("name", RequestValues.requiredText(choice, "name", "tool_choice.name")));
             return named;
         }
         return NODES.stringNode(TOOL_CHOICE_MODES.getOrDefault(type, type));

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * The only place HTTP-facing DTOs and gateway-core domain types cross,
@@ -46,7 +47,7 @@ public class ChatCompletionDtoMapper {
             .build();
 
     public ChatCompletionRequest toDomain(ChatCompletionRequestDto dto) {
-        List<ChatMessage> messages = dto.messages().stream()
+        List<ChatMessage> messages = present(dto.messages(), "messages").stream()
                 .map(this::toDomainMessage)
                 .toList();
         boolean stream = dto.stream() != null && dto.stream();
@@ -55,6 +56,17 @@ public class ChatCompletionDtoMapper {
                 .toList();
         String toolChoice = dto.toolChoice() == null || dto.toolChoice().isNull() ? null : dto.toolChoice().toString();
         return new ChatCompletionRequest(dto.model(), messages, stream, dto.temperature(), tools, toolChoice, thinking(dto), options(dto), responseFormat(dto.responseFormat()));
+    }
+
+    /** JSON can say null where the API has an object. */
+    private static <T> List<T> present(List<T> values, String field) {
+        if (values == null) {
+            throw new IllegalArgumentException(field + " must be an array");
+        }
+        IntStream.range(0, values.size()).filter(index -> values.get(index) == null).findFirst().ifPresent(index -> {
+            throw new IllegalArgumentException(field + "[" + index + "] must not be null");
+        });
+        return values;
     }
 
     private static ResponseFormat responseFormat(JsonNode format) {
@@ -131,7 +143,7 @@ public class ChatCompletionDtoMapper {
     }
 
     private ChatMessage toDomainMessage(ChatMessageDto dto) {
-        List<ToolCall> toolCalls = dto.toolCalls() == null ? List.of() : dto.toolCalls().stream()
+        List<ToolCall> toolCalls = dto.toolCalls() == null ? List.of() : present(dto.toolCalls(), "messages.tool_calls").stream()
                 .map(call -> new ToolCall(
                         call.id(),
                         call.type(),
@@ -140,7 +152,7 @@ public class ChatCompletionDtoMapper {
                 .toList();
         // OpenAI sends "content": null on an assistant turn that only calls tools.
         String content = dto.content() == null && !toolCalls.isEmpty() ? "" : dto.content();
-        List<ThinkingBlock> thinkingBlocks = dto.thinkingBlocks() == null ? List.of() : dto.thinkingBlocks().stream()
+        List<ThinkingBlock> thinkingBlocks = dto.thinkingBlocks() == null ? List.of() : present(dto.thinkingBlocks(), "messages.thinking_blocks").stream()
                 .map(ChatCompletionDtoMapper::toDomain)
                 .toList();
         return new ChatMessage(dto.role(), content, toolCalls, dto.toolCallId(), toDomain(dto.cacheControl()), thinkingBlocks,

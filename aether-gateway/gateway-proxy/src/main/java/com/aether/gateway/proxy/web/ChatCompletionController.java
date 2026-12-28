@@ -617,6 +617,12 @@ public class ChatCompletionController {
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_request", e.getMessage())));
     }
 
+    /** A body that is not this API's JSON: says which field, where the reader got that far. */
+    @org.springframework.web.bind.annotation.ExceptionHandler(org.springframework.web.server.ServerWebInputException.class)
+    public ResponseEntity<Object> unreadableRequest(org.springframework.web.server.ServerWebInputException e) {
+        return promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_request", RequestValues.whyUnreadable(e));
+    }
+
     private static ChatCompletionRequest withStrictParameters(ChatCompletionRequest request, boolean strict) {
         return strict ? request.withOptions(request.options().withStrict(true)) : request;
     }

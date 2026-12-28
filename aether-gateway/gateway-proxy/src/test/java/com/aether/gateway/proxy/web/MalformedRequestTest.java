@@ -220,7 +220,8 @@ class MalformedRequestTest {
             "/v1/responses | \"temperature\":\"0.5\" | temperature", "/v1/responses | \"top_p\":\"0.5\" | top_p",
             "/v1/responses | \"max_output_tokens\":100.5 | max_output_tokens", "/v1/responses | \"max_output_tokens\":\"100\" | max_output_tokens",
             "/v1/responses | \"parallel_tool_calls\":\"no\" | parallel_tool_calls", "/v1/responses | \"reasoning\":{\"effort\":3} | reasoning.effort",
-            "/v1/chat/completions | \"top_k\":5.5 | top_k", "/v1/chat/completions | \"temperature\":{} | temperature"})
+            "/v1/chat/completions | \"top_k\":5.5 | top_k", "/v1/chat/completions | \"seed\":7.5 | seed", "/v1/chat/completions | \"max_completion_tokens\":9.5 | max_completion_tokens",
+            "/v1/chat/completions | \"temperature\":{} | temperature"})
     void aParameterOfTheWrongTypeIsNamedRatherThanLeftOut(String uri, String parameter, String field) {
         isABadRequestNaming(field, send(uri, minimal(uri).replaceFirst("}$", "," + parameter + "}")));
     }

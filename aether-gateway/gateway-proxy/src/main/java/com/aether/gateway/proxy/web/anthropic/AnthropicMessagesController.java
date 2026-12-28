@@ -155,6 +155,11 @@ public class AnthropicMessagesController {
                 .body(AnthropicErrorDto.of("invalid_request_error", "The request body is not valid JSON or is missing."));
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<AnthropicErrorDto> malformedRequest(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(AnthropicErrorDto.of("invalid_request_error", e.getMessage()));
+    }
+
     @ExceptionHandler(JsonNodeException.class)
     public ResponseEntity<AnthropicErrorDto> valueOfTheWrongType(JsonNodeException e) {
         return ResponseEntity.badRequest().body(AnthropicErrorDto.of("invalid_request_error", RequestFields.WRONG_TYPE));
