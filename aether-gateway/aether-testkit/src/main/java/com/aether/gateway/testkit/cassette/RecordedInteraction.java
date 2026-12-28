@@ -5,11 +5,13 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.testkit.Operation;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * One exchange held by a cassette: a request and what answered it, in the
@@ -20,7 +22,9 @@ import java.util.Objects;
  * id, because an interaction's place in the cassette identifies it.
  *
  * <p>Timings are {@link Duration#ZERO} (or an empty list) unless the
- * recording asked for them.
+ * recording asked for them. {@code ignoredParameters} are those the
+ * request set and the provider said it has no equivalent for; a
+ * cassette older than format version 2 names none.
  */
 public sealed interface RecordedInteraction
         permits RecordedInteraction.Chat, RecordedInteraction.Stream, RecordedInteraction.Embedding {
@@ -34,8 +38,14 @@ public sealed interface RecordedInteraction
     Duration latency();
 
     /** {@code response} is a completion or a provider error, never a stream chunk. */
-    record Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency) implements RecordedInteraction {
+    record Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency, Set<RequestParameter> ignoredParameters)
+            implements RecordedInteraction {
+        public Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency) {
+            this(provider, request, response, latency, Set.of());
+        }
+
         public Chat {
+            ignoredParameters = Set.copyOf(ignoredParameters);
             Objects.requireNonNull(provider, "provider");
             Objects.requireNonNull(request, "request");
             Objects.requireNonNull(latency, "latency");
@@ -51,9 +61,14 @@ public sealed interface RecordedInteraction
     }
 
     /** {@code chunkDelays} has the wait before each chunk, one entry per chunk, or is empty when timings were not recorded. */
-    record Stream(String provider, ChatCompletionRequest request, List<StreamChunk> chunks, StreamEnd end, List<Duration> chunkDelays)
-            implements RecordedInteraction {
+    record Stream(String provider, ChatCompletionRequest request, List<StreamChunk> chunks, StreamEnd end, List<Duration> chunkDelays,
+                  Set<RequestParameter> ignoredParameters) implements RecordedInteraction {
+        public Stream(String provider, ChatCompletionRequest request, List<StreamChunk> chunks, StreamEnd end, List<Duration> chunkDelays) {
+            this(provider, request, chunks, end, chunkDelays, Set.of());
+        }
+
         public Stream {
+            ignoredParameters = Set.copyOf(ignoredParameters);
             Objects.requireNonNull(provider, "provider");
             Objects.requireNonNull(request, "request");
             Objects.requireNonNull(end, "end");

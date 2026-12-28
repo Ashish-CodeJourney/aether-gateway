@@ -7,6 +7,7 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.Operation;
 import com.aether.gateway.testkit.VirtualClock;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
@@ -154,6 +156,10 @@ public final class CassetteSession implements AutoCloseable {
      * recording.
      */
     public ProviderResponse chat(String provider, ChatCompletionRequest request, Supplier<ProviderResponse> live) {
+        return chat(provider, request, live, Set::of);
+    }
+
+    ProviderResponse chat(String provider, ChatCompletionRequest request, Supplier<ProviderResponse> live, Supplier<Set<RequestParameter>> ignored) {
         if (!recording) {
             RecordedInteraction.Chat hit = (RecordedInteraction.Chat) answerFor(Operation.CHAT, provider, InteractionCodec.request(request), request);
             spend(hit.latency());
@@ -162,12 +168,17 @@ public final class CassetteSession implements AutoCloseable {
         int slot = reserve();
         long startedAt = now();
         ProviderResponse response = live.get();
-        file(slot, new RecordedInteraction.Chat(provider, request, response, since(startedAt)));
+        file(slot, new RecordedInteraction.Chat(provider, request, response, since(startedAt), ignored.get()));
         return response;
     }
 
     /** The streaming counterpart of {@link #chat}. In replay a request with no recording fails here, before anything is subscribed. */
     public Flow.Publisher<StreamChunk> stream(String provider, ChatCompletionRequest request, Supplier<Flow.Publisher<StreamChunk>> live) {
+        return stream(provider, request, live, Set::of);
+    }
+
+    Flow.Publisher<StreamChunk> stream(
+            String provider, ChatCompletionRequest request, Supplier<Flow.Publisher<StreamChunk>> live, Supplier<Set<RequestParameter>> ignored) {
         if (!recording) {
             RecordedInteraction.Stream hit = (RecordedInteraction.Stream) answerFor(Operation.STREAM, provider, InteractionCodec.request(request), request);
             return new ReplayedStream(hit, replayClock);
@@ -175,7 +186,23 @@ public final class CassetteSession implements AutoCloseable {
         int slot = reserve();
         long startedAt = now();
         Flow.Publisher<StreamChunk> upstream = live.get();
-        return subscriber -> upstream.subscribe(new RecordingSubscriber(subscriber, slot, provider, request, startedAt));
+        return subscriber -> upstream.subscribe(new RecordingSubscriber(subscriber, slot, provider, request, startedAt, ignored.get()));
+    }
+
+    /** What the provider ignored when the answer this request would get next was recorded; nothing when there is none. */
+    synchronized Set<RequestParameter> ignoredParameters(String provider, ChatCompletionRequest request) {
+        Operation operation = request.stream() ? Operation.STREAM : Operation.CHAT;
+        return candidates(operation, provider, InteractionCodec.request(request), request).stream()
+                .filter(Candidate::accepted)
+                .map(Candidate::recording)
+                .filter(held -> !held.used)
+                .findFirst()
+                .map(held -> switch (held.interaction) {
+                    case RecordedInteraction.Chat chat -> chat.ignoredParameters();
+                    case RecordedInteraction.Stream stream -> stream.ignoredParameters();
+                    case RecordedInteraction.Embedding embedding -> Set.<RequestParameter>of();
+                })
+                .orElse(Set.of());
     }
 
     /** The embeddings counterpart of {@link #chat}. */
@@ -244,13 +271,7 @@ public final class CassetteSession implements AutoCloseable {
     }
 
     private synchronized RecordedInteraction answerFor(Operation operation, String provider, Map<String, Object> request, ChatCompletionRequest chat) {
-        Map<String, Object> masked = redaction.masked(request);
-        Map<String, Object> received = rules.view(masked);
-        ChatCompletionRequest maskedChat = chat == null ? null : InteractionCodec.chatRequest(masked, chat.stream());
-        List<Candidate> candidates = recordings.stream()
-                .filter(held -> held.interaction.operation() == operation)
-                .map(held -> candidate(held, provider, received, maskedChat))
-                .toList();
+        List<Candidate> candidates = candidates(operation, provider, request, chat);
         List<Candidate> matches = candidates.stream().filter(Candidate::accepted).toList();
         Optional<Candidate> next = matches.stream().filter(match -> !match.recording().used).findFirst();
         if (next.isPresent()) {
@@ -260,6 +281,16 @@ public final class CassetteSession implements AutoCloseable {
         CassetteMismatchError mismatch = new CassetteMismatchError(mismatchMessage(operation, provider, candidates, matches), name, provider);
         mismatches.add(mismatch);
         throw mismatch;
+    }
+
+    private List<Candidate> candidates(Operation operation, String provider, Map<String, Object> request, ChatCompletionRequest chat) {
+        Map<String, Object> masked = redaction.masked(request);
+        Map<String, Object> received = rules.view(masked);
+        ChatCompletionRequest maskedChat = chat == null ? null : InteractionCodec.chatRequest(masked, chat.stream());
+        return recordings.stream()
+                .filter(held -> held.interaction.operation() == operation)
+                .map(held -> candidate(held, provider, received, maskedChat))
+                .toList();
     }
 
     private Candidate candidate(Recording held, String provider, Map<String, Object> received, ChatCompletionRequest chat) {
@@ -373,17 +404,19 @@ public final class CassetteSession implements AutoCloseable {
         private final int slot;
         private final String provider;
         private final ChatCompletionRequest request;
+        private final Set<RequestParameter> ignored;
         private final List<StreamChunk> chunks = new CopyOnWriteArrayList<>();
         private final List<Duration> delays = new CopyOnWriteArrayList<>();
         private final AtomicLong lastEventAt;
         private final AtomicBoolean filed = new AtomicBoolean();
 
         private RecordingSubscriber(Flow.Subscriber<? super StreamChunk> downstream, int slot, String provider, ChatCompletionRequest request,
-                                    long startedAt) {
+                                    long startedAt, Set<RequestParameter> ignored) {
             this.downstream = downstream;
             this.slot = slot;
             this.provider = provider;
             this.request = request;
+            this.ignored = ignored;
             this.lastEventAt = new AtomicLong(startedAt);
         }
 
@@ -429,7 +462,7 @@ public final class CassetteSession implements AutoCloseable {
 
         private void ended(StreamEnd end) {
             if (filed.compareAndSet(false, true)) {
-                file(slot, new RecordedInteraction.Stream(provider, request, chunks, end, delays));
+                file(slot, new RecordedInteraction.Stream(provider, request, chunks, end, delays, ignored));
             }
         }
     }

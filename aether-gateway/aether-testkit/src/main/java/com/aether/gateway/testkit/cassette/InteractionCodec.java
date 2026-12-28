@@ -13,6 +13,7 @@ import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ThinkingConfig;
@@ -29,16 +30,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * Format version 1: how an interaction maps to and from JSON. Field
+ * Format version 2: how an interaction maps to and from JSON. Field
  * names are those of the gateway's domain types, in camelCase, and the
  * order fields are written in is fixed here. A field at its default
  * (null, an empty list, one attempt, text response format) is left out.
+ *
+ * <p>Version 2 added {@code frequencyPenalty}, {@code presencePenalty},
+ * {@code logitBias} and {@code parallelToolCalls} to a request, and
+ * {@code ignoredParameters} to an interaction. Version 1 is read by the
+ * same code, which leaves those fields unread, and so refused. Whether a
+ * request was strict is not stored: it says where the gateway may send
+ * the request, not what the provider is asked.
  *
  * <p>JSON the gateway carries as opaque text is stored in two ways. In a
  * request (tool definitions, tool choice, a response schema) it is
@@ -48,6 +57,8 @@ import java.util.stream.IntStream;
  * because the application receives them byte for byte.
  */
 final class InteractionCodec {
+
+    private static final int PARAMETERS_ADDED_IN = 2;
 
     /** Embedded JSON sits several levels down in a cassette, and the whole file must stay within the reader's limit. */
     private static final int EMBEDDED_MAX_DEPTH = Json.MAX_DEPTH - 8;
@@ -94,11 +105,13 @@ final class InteractionCodec {
         return switch (interaction) {
             case RecordedInteraction.Chat chat -> members
                     .with("request", request(chat.request()))
+                    .with("ignoredParameters", RequestParameter.wireNames(chat.ignoredParameters()))
                     .withAll(outcome(chat.response()))
                     .withNumber("latencyMs", millisOrNull(chat.latency()))
                     .build();
             case RecordedInteraction.Stream stream -> members
                     .with("request", request(stream.request()))
+                    .with("ignoredParameters", RequestParameter.wireNames(stream.ignoredParameters()))
                     .with("chunks", stream.chunks().stream().map(InteractionCodec::chunk).toList())
                     .withAll(end(stream.end()))
                     .with("delaysMs", stream.chunkDelays().stream().map(delay -> Json.Num.of(delay.toMillis())).toList())
@@ -120,7 +133,8 @@ final class InteractionCodec {
         Operation operation = operation(fields);
         Fields request = fields.object("request");
         RecordedInteraction decoded = switch (operation) {
-            case CHAT -> new RecordedInteraction.Chat(provider, chatRequest(request, false), chatOutcome(fields), latency(fields));
+            case CHAT -> new RecordedInteraction.Chat(provider, chatRequest(request, false), chatOutcome(fields), latency(fields),
+                    ignoredParameters(fields));
             case STREAM -> stream(provider, chatRequest(request, true), fields);
             case EMBEDDING -> new RecordedInteraction.Embedding(provider, embeddingRequest(request), embeddingOutcome(fields), latency(fields));
         };
@@ -141,9 +155,22 @@ final class InteractionCodec {
                 .withNumber("topP", options.topP())
                 .withNumber("topK", options.topK())
                 .withNumber("seed", options.seed())
+                .withNumber("frequencyPenalty", options.frequencyPenalty())
+                .withNumber("presencePenalty", options.presencePenalty())
+                .with("logitBias", logitBias(options.logitBias()))
+                .with("parallelToolCalls", options.parallelToolCalls())
                 .with("thinking", request.thinking() == null ? null : new Members().withNumber("budgetTokens", request.thinking().budgetTokens()).build())
                 .with("responseFormat", responseFormat(request.responseFormat()))
                 .build();
+    }
+
+    private static Map<String, Object> logitBias(Map<String, Integer> bias) {
+        if (bias.isEmpty()) {
+            return null;
+        }
+        Members members = new Members();
+        bias.forEach(members::withNumber);
+        return members.build();
     }
 
     static Map<String, Object> request(EmbeddingRequest request) {
@@ -413,8 +440,29 @@ final class InteractionCodec {
                     .orElse(null);
             ResponseFormat format = request.optionalObject("responseFormat").map(InteractionCodec::responseFormat).orElse(ResponseFormat.TEXT);
             return valid(request, () -> new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking,
-                    new GenerationOptions(maxTokens, stop, topP, topK, seed), format));
+                    withAddedParameters(new GenerationOptions(maxTokens, stop, topP, topK, seed), request), format));
         });
+    }
+
+    private static GenerationOptions withAddedParameters(GenerationOptions options, Fields request) {
+        if (!request.reads(PARAMETERS_ADDED_IN)) {
+            return options;
+        }
+        return options
+                .withFrequencyPenalty(request.optionalDecimal("frequencyPenalty").orElse(null))
+                .withPresencePenalty(request.optionalDecimal("presencePenalty").orElse(null))
+                .withLogitBias(request.optionalObject("logitBias").map(Fields::smallIntegers).orElse(Map.of()))
+                .withParallelToolCalls(request.optionalFlag("parallelToolCalls").orElse(null));
+    }
+
+    private static Set<RequestParameter> ignoredParameters(Fields interaction) {
+        if (!interaction.reads(PARAMETERS_ADDED_IN)) {
+            return Set.of();
+        }
+        return interaction.strings("ignoredParameters").stream()
+                .map(name -> RequestParameter.named(name).orElseThrow(() -> interaction.mistyped("ignoredParameters",
+                        "an array of request parameters, but has " + Json.quote(name))))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private static ResponseFormat responseFormat(Fields fields) {
@@ -550,7 +598,7 @@ final class InteractionCodec {
                 chunk.optionalObject("thinking").map(block -> inObject(block, InteractionCodec::thinkingBlock)).orElse(null)));
         StreamEnd end = streamEnd(fields);
         List<Duration> delays = fields.numbers("delaysMs").stream().map(delay -> wholeMillis(fields, "delaysMs", delay)).toList();
-        return valid(fields, () -> new RecordedInteraction.Stream(provider, request, chunks, end, delays));
+        return valid(fields, () -> new RecordedInteraction.Stream(provider, request, chunks, end, delays, ignoredParameters(fields)));
     }
 
     private static StreamEnd streamEnd(Fields fields) {

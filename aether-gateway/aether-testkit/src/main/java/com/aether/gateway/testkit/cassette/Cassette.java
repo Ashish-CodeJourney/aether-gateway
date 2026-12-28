@@ -21,7 +21,7 @@ import java.util.stream.IntStream;
 public record Cassette(List<RecordedInteraction> interactions) {
 
     /** The format version this TestKit writes, and the newest it reads. */
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
 
     static final String FORMAT = "aether-cassette";
 
@@ -45,7 +45,7 @@ public record Cassette(List<RecordedInteraction> interactions) {
             throw new CassetteFormatException("Not an Aether cassette: the file must hold a JSON object.");
         }
         requireReadableVersion(top);
-        Fields root = Fields.of(document.value(), "", document.positions());
+        Fields root = Fields.of(document.value(), "", document.positions(), versionOf(top));
         root.integer("version");
         root.string("format");
         List<Object> recorded = root.list("interactions");
@@ -62,6 +62,10 @@ public record Cassette(List<RecordedInteraction> interactions) {
         root.put("format", FORMAT);
         root.put("interactions", interactions.stream().map(InteractionCodec::encode).collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
         return Json.pretty(root) + "\n";
+    }
+
+    private static int versionOf(Map<?, ?> top) {
+        return ((Json.Num) top.get("version")).decimal().intValue();
     }
 
     private static void requireReadableVersion(Map<?, ?> top) {
