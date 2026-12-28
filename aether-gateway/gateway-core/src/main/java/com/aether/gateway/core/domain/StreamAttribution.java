@@ -1,6 +1,7 @@
 package com.aether.gateway.core.domain;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Which provider a stream ended up on and how it got there: what a
@@ -11,10 +12,34 @@ import java.util.List;
  * @param failoverChain the providers the router turned to, in order
  * @param upstreamAttempts how many calls were made to providers for this stream, on every provider
  *     tried: retries and failovers included, zero when no provider was called
+ * @param servedModel the model that provider was called with: the {@code model} of its chain member
+ *     in routing.yaml, which prices are listed by. Null when no provider served the stream
+ * @param usage the tokens the provider reported, empty until the chunk that carries them (the last)
+ *     has arrived, and for good when it reports none
+ * @param cacheHit whether the stream was replayed from a cache, so that no provider was called for
+ *     it. The router never sets it
  */
-public record StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
+public record StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts,
+                                String servedModel, Optional<Usage> usage, boolean cacheHit) {
     public StreamAttribution {
         failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+        usage = usage == null ? Optional.empty() : usage;
+    }
+
+    /** An attribution that does not say which model served the stream or what it used. */
+    public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain, int upstreamAttempts) {
+        this(servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, Optional.empty(), false);
+    }
+
+    /** The attribution of a stream replayed from a cache; {@code original} is what the call it was kept from used. */
+    public static StreamAttribution fromCache(Usage original) {
+        return new StreamAttribution(null, 0, List.of(), 0, null, Optional.ofNullable(original), true);
+    }
+
+    /** This attribution with the usage the provider has now reported. */
+    public StreamAttribution withUsage(Usage reported) {
+        return new StreamAttribution(servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel,
+                Optional.ofNullable(reported), cacheHit);
     }
 
     /** An attribution whose total number of provider calls is not stated: taken to be {@code attemptCount}. */
