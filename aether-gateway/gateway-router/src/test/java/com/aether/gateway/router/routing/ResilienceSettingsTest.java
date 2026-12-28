@@ -119,15 +119,26 @@ class ResilienceSettingsTest {
 
     @ParameterizedTest
     @CsvSource({
-            "retries.backoff-base,-1s,from 0s to 1h",
-            "retries.backoff-max,2h,from 0s to 1h",
-            "circuit-breaker.open-time,0s,longer than zero and at most 1h",
-            "circuit-breaker.open-time,2h,longer than zero and at most 1h"})
+            "retries.backoff-base,-1s,'0s, or from 1ms to 1h'",
+            "retries.backoff-base,0.4ms,'0s, or from 1ms to 1h'",
+            "retries.backoff-max,PT0.0009S,'0s, or from 1ms to 1h'",
+            "retries.backoff-max,2h,'0s, or from 1ms to 1h'",
+            "circuit-breaker.open-time,0s,from 1ms to 1h",
+            "circuit-breaker.open-time,0.0001ms,from 1ms to 1h",
+            "circuit-breaker.open-time,2h,from 1ms to 1h"})
     void aDurationOutsideItsRangeIsRefusedNamingTheProperty(String setting, String value, String range) {
         assertThatThrownBy(() -> with("aether.routing." + setting, value))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("aether.routing." + setting)
                 .hasMessageContaining(range);
+    }
+
+    @Test
+    void oneMillisecondIsTheShortestTime() {
+        ResilienceSettings settings = with(Map.of("aether.routing.retries.backoff-base", "1ms", "aether.routing.circuit-breaker.open-time", "1ms"));
+
+        assertThat(settings.backoff().delayMillis(1, LONGEST)).isEqualTo(2);
+        assertThat(settings.circuitBreakers().circuitBreaker("p:m").getCircuitBreakerConfig().getWaitIntervalFunctionInOpenState().apply(1)).isEqualTo(1L);
     }
 
     @Test
