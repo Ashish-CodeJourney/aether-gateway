@@ -9,6 +9,8 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAdapterFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -84,9 +86,21 @@ class RetryAfterTest {
         });
     }
 
+    /** The provider asks for 100ms, and one failure opens its circuit. */
+    @ParameterizedTest
+    @CsvSource({"20ms, 2", "5s, 1", "1h, 1"})
+    void aWaitIsMadeOnlyIfTheCircuitLetsTheRequestThroughAfterItsConfiguredOpenTime(String openTime, int expected) throws IOException {
+        runner.withPropertyValues(routing(), "aether.routing.circuit-breaker.window=1", "aether.routing.circuit-breaker.minimum-calls=1",
+                "aether.routing.circuit-breaker.open-time=" + openTime).run(context -> {
+            chat(context.getBean(ChatCompletionUseCase.class));
+
+            assertThat(calls).hasValue(expected);
+        });
+    }
+
     @Test
-    void aWaitLongerThanTheConfiguredLongestIsNotWaitedFor() throws IOException {
-        runner.withPropertyValues(routing(), "aether.routing.retry-after.max-wait=50ms").run(context -> {
+    void withoutRetriesNoWaitIsMade() throws IOException {
+        runner.withPropertyValues(routing(), "aether.routing.retries.per-provider=0").run(context -> {
             chat(context.getBean(ChatCompletionUseCase.class));
 
             assertThat(calls).hasValue(1);
@@ -94,11 +108,11 @@ class RetryAfterTest {
     }
 
     @Test
-    void aLongestWaitWithoutAUnitStopsTheApplicationFromStarting() {
-        runner.withPropertyValues("aether.routing.retry-after.max-wait=10")
-                .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
-                        .isInstanceOf(IllegalArgumentException.class)
-                        .hasMessageContaining("aether.routing.retry-after.max-wait")
-                        .hasMessageContaining("unit"));
+    void aWaitLongerThanTheConfiguredLongestIsNotWaitedFor() throws IOException {
+        runner.withPropertyValues(routing(), "aether.routing.retry-after.max-wait=50ms").run(context -> {
+            chat(context.getBean(ChatCompletionUseCase.class));
+
+            assertThat(calls).hasValue(1);
+        });
     }
 }

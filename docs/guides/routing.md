@@ -114,6 +114,16 @@ A wait that cannot be read, is negative, or is longer than 24 hours is ignored. 
 
 [`aether_gateway_provider_passed_over_total`](observability.md#metrics-reference) counts the requests taken to another provider because of such a wait. `AETHER_ROUTING_RETRY_AFTER_MAX_WAIT=0s` turns all of this off: a provider that asks for a wait is not asked again by the same request, and other requests call it as usual.
 
+## Retries, circuit breakers and bulkheads
+
+Three settings decide how much a provider in trouble is asked for. They are [properties](../configuration.md#retries-circuit-breakers-and-bulkheads) that hold for every provider and route; `routing.yaml` cannot override them.
+
+- **Retries.** A failure that is retried is tried again on the same provider `retries.per-provider` times (1), after a short random wait, before the next provider is tried. A timeout is never retried on the same provider.
+- **Circuit breaker**, one per provider and model. When `failure-rate` percent (50) of its last `window` calls (5) failed, and there were at least `minimum-calls` (3), it opens: the provider's model is skipped without a call for `open-time` (5 seconds). Then `half-open-calls` (2) are let through, and it closes or opens again on their outcome. Every retry counts as a call. State is kept in each process.
+- **Bulkhead**, one per provider. A provider with `max-concurrent-calls` (50) in flight is skipped, without waiting, and the request goes to the next one. A stream holds its place until it ends.
+
+The defaults suit many short calls. Calls that take minutes hold a bulkhead place for minutes, so size it as calls per minute times minutes per call; the [starter guide](../spring-boot-starter.md#resilience-and-timeouts) works through an example that applies to the gateway too.
+
 ## Timeouts
 
 No call to a provider is unbounded. A provider that accepts a request and then says nothing is cut off, recorded as `504 provider_timeout`, counted against its circuit breaker, and the request moves on to the next provider in the chain. The same limits apply to every provider type and to chat completions, streams and embeddings.

@@ -79,6 +79,24 @@ How long a call to a provider may take before it is given up as `504 provider_ti
 
 The defaults only stop a call that would otherwise hang; routes that serve fast models should set shorter limits of their own ([Fast failover](/docs/guides/routing/#fast-failover)). The Spring Boot starter reads the same `aether.routing.timeouts.*` properties.
 
+### Retries, circuit breakers and bulkheads
+
+How a provider that fails or is busy is treated, for every provider. What each one does is in the [routing guide](/docs/guides/routing/#retries-circuit-breakers-and-bulkheads). Durations are written as the timeouts are and are at most `1h`; numbers are whole numbers. Anything else stops the gateway from starting with a message naming the property. Read at startup.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `AETHER_ROUTING_RETRIES_PER_PROVIDER` | `aether.routing.retries.per-provider` | `1` | Times a provider is asked again after a failure that is retried, before the next provider is tried. `0` (no retries) to `10` |
+| `AETHER_ROUTING_RETRIES_BACKOFF_BASE` | `aether.routing.retries.backoff-base` | `30ms` | Sets the wait before a retry: random, from nothing up to this doubled for each retry (60ms before the first, 120ms before the second). `0s` retries at once |
+| `AETHER_ROUTING_RETRIES_BACKOFF_MAX` | `aether.routing.retries.backoff-max` | `2s` | The longest wait before any retry. Not shorter than `backoff-base` |
+| `AETHER_ROUTING_CIRCUIT_BREAKER_WINDOW` | `aether.routing.circuit-breaker.window` | `5` | How many of the latest calls the failure rate is taken over, `1` to `10000` |
+| `AETHER_ROUTING_CIRCUIT_BREAKER_MINIMUM_CALLS` | `aether.routing.circuit-breaker.minimum-calls` | `3` | Calls there must have been before the breaker can open. Not more than `window` |
+| `AETHER_ROUTING_CIRCUIT_BREAKER_FAILURE_RATE` | `aether.routing.circuit-breaker.failure-rate` | `50` | Percentage of failed calls at which the breaker opens, `1` to `100` |
+| `AETHER_ROUTING_CIRCUIT_BREAKER_OPEN_TIME` | `aether.routing.circuit-breaker.open-time` | `5s` | How long an open breaker keeps calls away before it lets some through again |
+| `AETHER_ROUTING_CIRCUIT_BREAKER_HALF_OPEN_CALLS` | `aether.routing.circuit-breaker.half-open-calls` | `2` | Calls it then lets through to decide whether the provider is back, `1` to `10000` |
+| `AETHER_ROUTING_BULKHEAD_MAX_CONCURRENT_CALLS` | `aether.routing.bulkhead.max-concurrent-calls` | `50` | Calls one provider may have in flight in this process, `1` to `100000` |
+
+The [Spring Boot starter](/docs/spring-boot-starter/#resilience-and-timeouts) reads the same properties with the same defaults.
+
 ### Retry-After
 
 | Variable | Property | Default | Meaning |
