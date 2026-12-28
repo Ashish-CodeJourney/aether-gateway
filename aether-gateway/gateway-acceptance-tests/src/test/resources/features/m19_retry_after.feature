@@ -1,18 +1,19 @@
 Feature: Retry-After: a provider that says how long to wait is left alone that long
 
-  The gateway waits up to 10 seconds before it asks the same provider
-  again, never waits before asking another one, and tells the client how
-  long to wait when nobody could serve the request.
+  A request never waits while another provider can be asked. When none
+  can, the gateway waits up to 10 seconds before it asks the same provider
+  again, and tells the client how long to wait when nobody could serve the
+  request.
 
   @m19 @issue-188
-  Scenario: A provider that asks for a longer wait than the gateway allows is failed over at once
-    Given the primary provider is rate limited and asks to be left alone for 40 seconds
+  Scenario: A provider that asks for a wait does not hold up a request another provider can serve
+    Given the primary provider is rate limited and asks to be left alone for 9 seconds
     When a client sends a chat completion request to the busy route "busy-chat"
     Then the busy request was served by "mock-fallback" within 8 seconds
     And the client is not told to wait
 
   @m19 @issue-188
-  Scenario: Other requests leave a rate limited provider alone until its wait is over
+  Scenario: Other requests prefer another provider until its wait is over
     Given the primary provider is rate limited and asks to be left alone for 40 seconds
     And a client sends a streaming chat completion request to the busy route "busy-later"
     And the primary provider would answer again
