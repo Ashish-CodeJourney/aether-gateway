@@ -161,18 +161,19 @@ public class RoutingPolicyRepository implements RoutingSource, RoutingReloadUseC
         }
     }
 
-    // Only a provider whose base URL the operator typed can be without its
-    // type's key variable while naming neither a variable nor a credential.
+    // About an address the operator typed. At the default one, naming no
+    // variable takes an apiKeyEnvVar written with no value.
     private void warnIfCalledWithoutItsUsualKey(ProviderConfig provider) {
         if (provider.apiKeyEnvVar() != null || provider.credentialsRef() != null) {
             return;
         }
         BuiltInProviderTypes.settingsOf(provider.type())
-                .filter(settings -> settings.defaultBaseUrl().isPresent())
+                .filter(settings -> settings.defaultBaseUrl().isPresent() && !settings.isDefaultAddress(provider.baseUrl()))
                 .flatMap(ProviderTypeSettings::defaultApiKeyEnvVar)
                 .ifPresent(variable -> options.warn("Provider '" + provider.name() + "' of type '" + provider.type()
                         + "' sets 'baseUrl' and names no apiKeyEnvVar or credentialsRef, so it is called without a key: "
-                        + variable + " is used only with the default base URL."));
+                        + variable + " is used only with the default base URL. Name it with apiKeyEnvVar to send it,"
+                        + " or ignore this for a server that needs no key."));
     }
 
     private ProviderAddressGuard guardFor(ProviderConfig provider, boolean startingUp, List<String> unresolved) {

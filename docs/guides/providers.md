@@ -80,6 +80,8 @@ What a provider of each type must have in `routing.yaml` before the gateway load
 | `vertex` | optional | `https://{region}-aiplatform.googleapis.com` | `region`, `project` | none |
 | `xai` | optional | `https://api.x.ai/v1` | nothing | `XAI_API_KEY` |
 
+`azure-openai` reads its default key variable whenever key authentication is used, at any `resource` or `endpoint`, because its address is always named by the operator.
+
 ```yaml
 providers:
   claude:
@@ -93,7 +95,7 @@ providers:
 - **A missing required setting is a configuration error at load.** The gateway (or an application on the starter) does not start, and `POST /admin/routes/reload` answers `400` and keeps the previous routing. The message names the provider, its type and the setting: `Provider 'local' of type 'ollama' requires 'baseUrl': the address of your Ollama server, for example http://localhost:11434`. A blank value counts as missing.
 - **An explicit `baseUrl` always wins** over the default or derived one, for example to send `openai` traffic through a proxy. `vertex` with `region: global` uses `https://aiplatform.googleapis.com`.
 - **`mock` is a client, not a stand-in.** It calls the repository's `mock-provider` test server, so it needs that server's `baseUrl`. A provider with no `type` is a `mock` provider and needs one too. For a provider that answers in-process with no server, use `type: echo`.
-- **The default key variable goes with the default base URL.** `openai`, `anthropic`, `gemini` and the [presets](#openai-compatible-presets) read the variable in the last column when `apiKeyEnvVar` is left out and `baseUrl` is too. Once `baseUrl` is set, nothing is assumed: name the variable in `apiKeyEnvVar`, or use `credentialsRef`, or the provider is called without a key, and the load logs a `WARN` saying so. A key that happens to be in the environment is never sent to an address you typed. [`azure-openai`](#azure-openai) has no default base URL: its address is always your own resource or endpoint, and it reads its variable for either. `bedrock` and `vertex` authenticate with cloud credentials, not an API key. A variable that is named but not set is [missing credentials](#missing-credentials), not a missing setting.
+- **The default key variable goes with the default base URL.** `openai`, `anthropic`, `gemini` and the [presets](#openai-compatible-presets) read the variable in the last column when `apiKeyEnvVar` is left out and `baseUrl` is left out too, or is the type's default address: the same scheme, host, port and path, where the host's case, a trailing slash and an explicit default port make no difference. With any other `baseUrl` nothing is assumed: name the variable in `apiKeyEnvVar`, or use `credentialsRef`, or the provider is called without a key, and the load logs a `WARN` saying so. A key that happens to be in the environment is never sent to another address you typed. `bedrock` and `vertex` authenticate with cloud credentials, not an API key. A variable that is named but not set is [missing credentials](#missing-credentials), not a missing setting.
 - **Routes are checked the same way.** A route needs an `alias`, and every chain member a `model` and a `provider` that is declared under `providers`. A member naming an undeclared provider is refused: `Route 'chat' chain member 2 names provider 'opnai', which is not declared under 'providers'. Declared providers: claude, openai`.
 - **A custom type** (one a `ProviderAdapterFactory` builds) is not in this table; its factory decides what it needs, and it may leave `baseUrl` out.
 - **Keeping it true:** this table is printed from the one the loader validates against (`BuiltInProviderTypes.settings()`), and `ProviderRequiredSettingsDocsTest` fails the build if a row here differs.
@@ -104,7 +106,7 @@ A provider can be complete in `routing.yaml` and still have nothing to authentic
 
 | Provider type | Has no credentials when |
 |---|---|
-| `openai`, `anthropic`, `gemini` and the [presets](#openai-compatible-presets) | The variable named by `apiKeyEnvVar` is unset or blank; without `apiKeyEnvVar` and `baseUrl`, the type's [default variable](#required-settings-per-provider-type). With a `baseUrl` and no `apiKeyEnvVar` nothing is checked and no key is sent |
+| `openai`, `anthropic`, `gemini` and the [presets](#openai-compatible-presets) | The variable named by `apiKeyEnvVar` is unset or blank; without `apiKeyEnvVar`, at the default base URL, the type's [default variable](#required-settings-per-provider-type). With another `baseUrl` and no `apiKeyEnvVar` nothing is checked and no key is sent |
 | `ollama`, `openai-compatible`, [custom types](#custom-provider-types) | The variable named by `apiKeyEnvVar` is unset or blank. With no `apiKeyEnvVar` nothing is checked and the provider is called without a key, which is what a local model server expects |
 | `azure-openai` | `credentials: api-key` (the default): `apiKeyEnvVar`, by default `AZURE_OPENAI_API_KEY`. `client-secret`: any of the tenant, client id and client secret variables. `managed-identity`: not checked |
 | `bedrock`, `bedrock-converse` | `credentials: static` (the default): the access key id or the secret access key variable, by default `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; the session token is optional. `credentials: default`: not checked at load |
@@ -131,7 +133,7 @@ A stored credential is looked up on every call, so creating it brings the provid
 ### Since 1.6.0
 
 - **A named key variable that is unset is no longer sent as "no key".** `openai`, `anthropic`, `gemini`, `ollama`, `openai-compatible`, the presets and custom types used to call the provider without a key, and the provider's own `401` ended the chain. Now the provider is not called and the chain moves on. If a provider really takes no key, remove its `apiKeyEnvVar`.
-- **The presets' default key variable is no longer sent to a `baseUrl` you set.** A preset with its own `baseUrl` and no `apiKeyEnvVar` used to send, for example, `GROQ_API_KEY` to that address. Name the variable in `apiKeyEnvVar` to keep sending it.
+- **The presets' default key variable is no longer sent to a `baseUrl` you set.** A preset with a `baseUrl` other than its default address and no `apiKeyEnvVar` used to send, for example, `GROQ_API_KEY` to that address. Name the variable in `apiKeyEnvVar` to keep sending it.
 - **`openai`, `anthropic` and `gemini` have a default key variable.** At their default base URL and with no `apiKeyEnvVar` they now send `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, and when it is unset the provider is passed over as having no credentials.
 - **A chain member naming an undeclared provider is refused at load.** It used to be skipped silently on every request.
 - **A variable that is set but blank** counts as unset, in the gateway as well as in the starter.
@@ -159,7 +161,7 @@ The gateway checks where each provider's `baseUrl` points before it sends anythi
 
 [Beta](feature-status.md#beta): each preset is tested against a stub server, not the provider's real API.
 
-A preset is the OpenAI-compatible adapter with the provider's base URL and API key variable filled in. The variable is assumed only at that base URL: with your own `baseUrl`, name `apiKeyEnvVar` too. It refuses (400) only what the provider's docs explicitly rule out; anything else is sent and the provider's answer returned. Override with `baseUrl` / `apiKeyEnvVar`.
+A preset is the OpenAI-compatible adapter with the provider's base URL and API key variable filled in. The variable is assumed only at that base URL: with a `baseUrl` of your own, name `apiKeyEnvVar` too. It refuses (400) only what the provider's docs explicitly rule out; anything else is sent and the provider's answer returned. Override with `baseUrl` / `apiKeyEnvVar`.
 
 ```yaml
 providers:
@@ -185,7 +187,7 @@ routes:
 - Where only `json_object` is supported, send `response_format: {"type": "json_object"}`.
 - Reasoning text stays in the provider's own field (`reasoning` on OpenRouter and Groq, `reasoning_content` on DeepSeek); it is not translated yet.
 - Model-specific limits (xAI reasoning models refuse `stop`, DeepSeek refuses a forced tool choice in thinking mode) are left to the provider, whose error is returned.
-- **Upgrading `groq`:** it used to be a plain alias of `openai-compatible`. Now, with neither `apiKeyEnvVar` nor `baseUrl` it reads `GROQ_API_KEY` (before: no key) and calls `https://api.groq.com/openai/v1`, and embeddings skip Groq (or answer `400 embeddings_not_supported` if it is the only provider). Everything else is unchanged.
+- **Upgrading `groq`:** it used to be a plain alias of `openai-compatible`. Now, with no `apiKeyEnvVar` and no other `baseUrl` it reads `GROQ_API_KEY` (before: no key) and calls `https://api.groq.com/openai/v1`, and embeddings skip Groq (or answer `400 embeddings_not_supported` if it is the only provider). Everything else is unchanged.
 
 Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistral](https://docs.mistral.ai/api/endpoint/chat), [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/), [xAI](https://docs.x.ai/docs/api-reference), [Together](https://docs.together.ai/docs/openai-api-compatibility), [Groq](https://console.groq.com/docs/openai), [Cohere](https://docs.cohere.com/docs/compatibility-api).
 

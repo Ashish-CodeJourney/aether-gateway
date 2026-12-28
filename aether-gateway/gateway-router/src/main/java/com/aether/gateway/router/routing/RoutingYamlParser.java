@@ -361,10 +361,11 @@ public class RoutingYamlParser {
     }
 
     // A type with a default base URL reads its key variable only when it
-    // uses that URL: nothing is assumed about an address the operator typed.
+    // calls that address: nothing is assumed about any other one.
     private static String defaultApiKeyEnvVar(String type, Map<String, Object> providerMap) {
         return BuiltInProviderTypes.settingsOf(type)
-                .filter(settings -> settings.defaultBaseUrl().isEmpty() || explicitBaseUrl(providerMap).isEmpty())
+                .filter(settings -> settings.defaultBaseUrl().isEmpty()
+                        || explicitBaseUrl(providerMap).map(settings::isDefaultAddress).orElse(true))
                 .flatMap(ProviderTypeSettings::defaultApiKeyEnvVar)
                 .orElse(null);
     }
