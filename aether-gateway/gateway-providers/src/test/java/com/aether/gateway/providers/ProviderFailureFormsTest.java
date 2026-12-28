@@ -1,6 +1,10 @@
 package com.aether.gateway.providers;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
+import com.aether.gateway.core.domain.EmbeddingOutcome;
+import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
@@ -149,17 +153,175 @@ class ProviderFailureFormsTest {
         assertFiltered(stream(type, "bedrock".equals(type) ? frames(EventStreamFrames.chunk(delta)) : sse(delta)).failure(), "cyber");
     }
 
+    private static final String BLOCKED = """
+            {"outputAssessments":{"g1":[{"topicPolicy":{"topics":[{"name":"n","type":"DENY","action":"BLOCKED"}]},
+              "sensitiveInformationPolicy":{"piiEntities":[{"type":"NAME","match":"Jane Roe","action":"ANONYMIZED"}]}}]}}""";
+    private static final String MASKED = """
+            {"modelOutput":["Jane Roe said BLOCKED"],
+             "outputAssessments":{"g1":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"NAME","match":"Jane Roe","action":"ANONYMIZED"}]}}]}}""";
+
+    private static String invokeModelAnswer(String trace) {
+        return "{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"{NAME} said\"}],\"stop_reason\":\"end_turn\","
+                + "\"usage\":{\"input_tokens\":3,\"output_tokens\":4}," + invokeModelIntervention(trace) + "}";
+    }
+
+    private static String invokeModelIntervention(String trace) {
+        return "\"amazon-bedrock-guardrailAction\":\"INTERVENED\""
+                + (trace == null ? "" : ",\"amazon-bedrock-trace\":{\"guardrail\":" + trace + "}");
+    }
+
+    private static MockResponse invokeModelStream(String trace) {
+        return frames(
+                EventStreamFrames.chunk("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{NAME} said\"},"
+                        + "\"amazon-bedrock-guardrailAction\":\"INTERVENED\"}"),
+                EventStreamFrames.chunk("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}"),
+                EventStreamFrames.chunk("{\"type\":\"message_stop\"," + invokeModelIntervention(trace) + "}"));
+    }
+
+    private static String converseAnswer(String trace) {
+        return "{\"output\":{\"message\":{\"role\":\"assistant\",\"content\":[{\"text\":\"{NAME} said\"}]}},\"stopReason\":\"guardrail_intervened\","
+                + "\"usage\":{\"inputTokens\":3,\"outputTokens\":4}" + converseTrace(trace) + "}";
+    }
+
+    private static String converseTrace(String trace) {
+        return trace == null ? "" : ",\"trace\":{\"guardrail\":" + trace + "}";
+    }
+
+    private static MockResponse converseStream(String trace) {
+        return frames(
+                EventStreamFrames.event("contentBlockDelta", "{\"contentBlockIndex\":0,\"delta\":{\"text\":\"{NAME} said\"}}"),
+                EventStreamFrames.event("messageStop", "{\"stopReason\":\"guardrail_intervened\"}"),
+                EventStreamFrames.event("metadata", "{\"usage\":{\"inputTokens\":3,\"outputTokens\":4}" + converseTrace(trace) + "}"));
+    }
+
     @Test
-    void anInterventionOfABedrockGuardrailIsFilteredContent() throws IOException {
-        assertFiltered(chat("bedrock", 200,
-                "{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Sorry\"}],\"stop_reason\":\"end_turn\",\"amazon-bedrock-guardrailAction\":\"INTERVENED\"}"),
-                "guardrail_intervened");
-        assertFiltered(stream("bedrock", frames(EventStreamFrames.chunk(
-                "{\"type\":\"message_stop\",\"amazon-bedrock-guardrailAction\":\"INTERVENED\"}"))).failure(), "guardrail_intervened");
-        assertFiltered(chat("bedrock-converse", 200,
-                "{\"output\":{\"message\":{\"role\":\"assistant\",\"content\":[{\"text\":\"Sorry\"}]}},\"stopReason\":\"guardrail_intervened\"}"), "guardrail_intervened");
-        assertFiltered(stream("bedrock-converse", frames(EventStreamFrames.event("messageStop", "{\"stopReason\":\"guardrail_intervened\"}"))).failure(),
-                "guardrail_intervened");
+    void aGuardrailWhoseTraceShowsABlockIsFilteredContentAndTheTraceIsNotQuoted() throws IOException {
+        List<UpstreamFailure> failures = List.of(
+                chat("bedrock", 200, invokeModelAnswer(BLOCKED)), stream("bedrock", invokeModelStream(BLOCKED)).failure(),
+                chat("bedrock-converse", 200, converseAnswer(BLOCKED)), stream("bedrock-converse", converseStream(BLOCKED)).failure());
+
+        assertThat(failures).allSatisfy(failure -> {
+            assertFiltered(failure, "guardrail_intervened");
+            assertThat(failure.usage()).contains(Usage.of(3, 4));
+        });
+    }
+
+    /** Amazon reports a masked answer as an intervention too, and only the trace tells it from a block. */
+    @Test
+    void aGuardrailThatOnlyMaskedTextLeavesAnOrdinaryAnswer() throws IOException {
+        assertAnswered("bedrock", invokeModelAnswer(MASKED), invokeModelStream(MASKED), "stop");
+        assertAnswered("bedrock-converse", converseAnswer(MASKED), converseStream(MASKED), "stop");
+    }
+
+    @Test
+    void withoutATraceTheTextIsReturnedAndMarkedAsFiltered() throws IOException {
+        assertAnswered("bedrock", invokeModelAnswer(null), invokeModelStream(null), "content_filter");
+        assertAnswered("bedrock-converse", converseAnswer(null), converseStream(null), "content_filter");
+    }
+
+    private static void assertAnswered(String type, String body, MockResponse streamed, String finishReason) throws IOException {
+        var choice = answer(type, body).choices().getFirst();
+        assertThat(choice.message().content()).isEqualTo("{NAME} said");
+        assertThat(choice.finishReason()).isEqualTo(finishReason);
+
+        Streamed stream = stream(type, streamed);
+        assertThat(stream.failure()).isNull();
+        assertThat(stream.chunks()).extracting(StreamChunk::deltaContent).containsExactly("{NAME} said", "");
+        assertThat(stream.chunks().getLast().finishReason()).isEqualTo(finishReason);
+        assertThat(stream.chunks().getLast().usage()).isEqualTo(Usage.of(3, 4));
+    }
+
+    /** A block says so in the body that is thrown away with it, or in an event after the one that ended the answer. */
+    @Test
+    void usageReportedWithAFilteredAnswerIsKept() throws IOException {
+        Usage usage = Usage.of(3, 4);
+        assertThat(chat("openai", 200, "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":\"content_filter\"}],"
+                + "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}").usage()).contains(usage);
+        assertThat(stream("openai", sse(
+                "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}",
+                "{\"id\":\"c1\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}", "[DONE]")).failure().usage()).contains(usage);
+        String gemini = "{\"candidates\":[{\"finishReason\":\"SAFETY\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":4}}";
+        assertThat(chat("gemini", 200, gemini).usage()).contains(usage);
+        assertThat(stream("gemini", sse(gemini)).failure().usage()).contains(usage);
+        assertThat(chat("anthropic", 200, "{\"id\":\"m\",\"content\":[],\"stop_reason\":\"refusal\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}").usage())
+                .contains(usage);
+        assertThat(stream("anthropic", sse(
+                "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":4}}")).failure().usage()).contains(usage);
+        assertThat(chat("bedrock-converse", 200, converseAnswer(null).replace("guardrail_intervened", "content_filtered")).usage()).contains(usage);
+        assertThat(stream("bedrock-converse", frames(
+                EventStreamFrames.event("messageStop", "{\"stopReason\":\"content_filtered\"}"),
+                EventStreamFrames.event("metadata", "{\"usage\":{\"inputTokens\":3,\"outputTokens\":4}}"))).failure().usage()).contains(usage);
+    }
+
+    @Test
+    void aFilteredAnswerWithoutReportedUsageHasNone() throws IOException {
+        assertThat(stream("openai", sse("{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}", "[DONE]"))
+                .failure().usage()).isEmpty();
+        assertThat(chat("gemini", 200, "{\"candidates\":[{\"finishReason\":\"SAFETY\",\"index\":0}]}").usage()).isEmpty();
+        assertThat(chat("anthropic", 200, "{\"id\":\"m\",\"content\":[],\"stop_reason\":\"refusal\"}").usage()).isEmpty();
+    }
+
+    @Test
+    void aStreamThatBreaksAfterItsAnswerWasBlockedIsStillFilteredContent() throws IOException {
+        assertThat(stream("openai", sse("{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}", "{\"id\": broken"))
+                .failure().errorCode()).isEqualTo("content_filtered");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"\"", "\"  \"", "{}", "false", "null", "0", "[]"})
+    void anErrorFieldThatSaysNothingIsNotAFailure(String nothing) throws IOException {
+        String error = "\"error\":" + nothing + ",";
+        String openAi = "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}";
+        String gemini = "\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}],\"role\":\"model\"},\"finishReason\":\"STOP\",\"index\":0}]}";
+
+        assertThat(chat("openai", 200, "{" + error + openAi)).isNull();
+        assertThat(stream("openai", sse("{" + error + openAi)).failure()).isNull();
+        assertThat(chat("gemini", 200, "{" + error + gemini)).isNull();
+        assertThat(chat("ollama", 200, "{" + error + "\"message\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"done\":true}")).isNull();
+        assertThat(chat("anthropic", 200, "{" + error + "\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Hi\"}],\"stop_reason\":\"end_turn\"}")).isNull();
+        assertThat(embeddings("openai", "{" + error + "\"data\":[{\"index\":0,\"embedding\":[0.1]}]}")).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "anthropic        | {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"m\"}} | 400 | provider_error",
+            "anthropic        | {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"m\"}}      | 529 | provider_error",
+            "vertex           | {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"m\"}} | 400 | provider_error",
+            "bedrock          | {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"m\"}}  | 401 | provider_auth_failed",
+            "bedrock-converse | {\"__type\":\"ValidationException\",\"message\":\"m\"}                                 | 400 | provider_error",
+            "bedrock-converse | {\"__type\":\"com.amazon.coral.service#ThrottlingException\",\"message\":\"m\"}         | 429 | provider_error"})
+    void anErrorObjectInPlaceOfAnAnswerIsClassifiedByWhatItSays(String type, String body, int status, String code) throws IOException {
+        assertThat(chat(type, 200, body)).extracting(UpstreamFailure::httpStatus, UpstreamFailure::errorCode).containsExactly(status, code);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mock", "openai", "azure-openai", "gemini"})
+    void anErrorObjectInPlaceOfEmbeddingsIsClassifiedByWhatItSays(String type) throws IOException {
+        assertThat(embeddings(type, "{\"error\":{\"code\":400,\"message\":\"too long\"}}"))
+                .isEqualTo(new UpstreamFailure(400, "provider_error", "too long", false));
+    }
+
+    /** A 400 is the request's fault unless the provider says that it is the key's. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "xai     | {\"code\":\"Client specified an invalid argument\",\"error\":\"Argument not supported: Incorrect API key provided\"} | 400 | provider_error",
+            "gemini  | {\"error\":{\"code\":400,\"message\":\"API key not valid\",\"status\":\"INVALID_ARGUMENT\"}}                | 400 | provider_error",
+            "bedrock | {\"__type\":\"IncompleteSignature\",\"message\":\"m\"}                                                     | 401 | provider_auth_failed",
+            "bedrock | {\"__type\":\"NotAuthorized\",\"message\":\"m\"}                                                           | 401 | provider_auth_failed",
+            "bedrock | {\"__type\":\"ValidationException\",\"message\":\"m\"}                                                     | 400 | provider_error"})
+    void aBadRequestIsAboutTheKeyOnlyWhenTheProviderSaysSo(String type, String body, int status, String code) throws IOException {
+        assertThat(chat(type, 400, body)).extracting(UpstreamFailure::httpStatus, UpstreamFailure::errorCode).containsExactly(status, code);
+    }
+
+    @Test
+    void theOperatorIsToldWhatKindOfRefusalItWasOnlyWhenThatIsAName() throws IOException {
+        assertThat(chat("anthropic", 403, "{\"error\":{\"type\":\"permission_error\",\"message\":\"m\"}}").providerCode()).contains("permission_error");
+        assertThat(chat("openai", 403, "{\"error\":{\"code\":\"unsupported country: sk-1\",\"type\":\"request_forbidden\"}}").providerCode())
+                .contains("request_forbidden");
+        assertThat(chat("openai", 403, "{\"error\":{\"code\":\"" + "x".repeat(65) + "\"}}").providerCode()).isEmpty();
+        assertThat(chat("openai", 403, "<html>blocked</html>").providerCode()).isEmpty();
+        assertThat(chat("openai", 400, "{\"error\":{\"code\":\"context_length_exceeded\"}}").providerCode()).isEmpty();
     }
 
     @Test
@@ -244,7 +406,24 @@ class ProviderFailureFormsTest {
             server.enqueue(new MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json")
                     .setBody(new Buffer().write(body.getBytes(StandardCharsets.UTF_8))));
             return adapter(type, server).invoke(request(false)) instanceof ProviderResponse.ProviderError error
-                    ? new UpstreamFailure(error.httpStatus(), error.errorCode(), error.message(), error.retryable(), error.retryAfter())
+                    ? UpstreamFailure.from(error)
+                    : null;
+        }
+    }
+
+    private static ChatCompletionResponse answer(String type, String body) throws IOException {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody(body));
+            return ((ProviderResponse.Completion) adapter(type, server).invoke(request(false))).response();
+        }
+    }
+
+    /** The failure, or null when the adapter answered. */
+    private static UpstreamFailure embeddings(String type, String body) throws IOException {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody(body));
+            return adapter(type, server).embed(new EmbeddingRequest(UpstreamFailureFixtures.MODEL, List.of("hello"), null)) instanceof EmbeddingOutcome.Failure failure
+                    ? UpstreamFailure.from(failure.error())
                     : null;
         }
     }

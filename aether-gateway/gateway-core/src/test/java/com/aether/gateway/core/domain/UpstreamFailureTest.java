@@ -1,5 +1,6 @@
 package com.aether.gateway.core.domain;
 
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -126,5 +127,35 @@ class UpstreamFailureTest {
         assertThat(failure.errorCode()).isEqualTo("provider_credentials_missing");
         assertThat(failure.retryable()).isFalse();
         assertThat(failure.message()).isEqualTo("environment variable OPENAI_API_KEY is not set");
+    }
+
+    @Test
+    void aRefusedKeyNeverCarriesAWaitBecauseWaitingDoesNotMakeItValid() {
+        Optional<Duration> hint = Optional.of(Duration.ofSeconds(5));
+
+        assertThat(UpstreamFailure.credentialsRefused(403).withRetryAfter(hint).retryAfter()).isEmpty();
+        assertThat(new ProviderResponse.ProviderError("provider_auth_failed", "m", 403, true).withRetryAfter(hint).retryAfter()).isEmpty();
+        assertThat(new ProviderStreamException(403, "provider_auth_failed", "m", true, hint).retryAfter()).isEmpty();
+        assertThat(UpstreamFailure.httpStatus(429, "m").withRetryAfter(hint).retryAfter()).isEqualTo(hint);
+    }
+
+    @Test
+    void theUsageOfABlockedAnswerAndTheProvidersNameForTheErrorSurviveEveryForm() {
+        UpstreamFailure failure = UpstreamFailure.credentialsRefused(401)
+                .withUsage(Optional.of(Usage.of(3, 4))).withProviderCode(Optional.of("invalid_api_key"));
+
+        assertThat(UpstreamFailure.from(failure.asProviderError())).isEqualTo(failure);
+        assertThat(UpstreamFailure.from(failure.asStreamException())).isEqualTo(failure);
+        assertThat(failure.ofTheCallersKey().providerCode()).contains("invalid_api_key");
+        assertThat(failure.ofTheCallersKey().usage()).contains(Usage.of(3, 4));
+        assertThat(failure.asProviderError().withRetryAfter(Optional.empty()).usage()).contains(Usage.of(3, 4));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "two words", "sk/1", "line\nbreak", "a:b", "k\u00e9y",
+            "a2345678901234567890123456789012345678901234567890123456789012345"})
+    void aProvidersNameForAnErrorIsKeptOnlyWhenItCanBeNothingButAName(String text) {
+        assertThat(UpstreamFailure.credentialsRefused(401).withProviderCode(Optional.of(text)).providerCode()).isEmpty();
+        assertThat(UpstreamFailure.credentialsRefused(401).withProviderCode(Optional.of("Invalid_Key-2.x")).providerCode()).contains("Invalid_Key-2.x");
     }
 }

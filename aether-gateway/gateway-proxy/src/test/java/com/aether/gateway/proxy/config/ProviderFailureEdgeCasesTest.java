@@ -72,7 +72,7 @@ class ProviderFailureEdgeCasesTest {
         private static UpstreamFailure failure(String model) {
             return "filtered".equals(model)
                     ? UpstreamFailure.contentFiltered(Optional.of("violence"))
-                    : UpstreamFailure.httpStatus(Integer.parseInt(model), "key sk-secret");
+                    : UpstreamFailure.httpStatus(Integer.parseInt(model), "key sk-secret").withProviderCode(Optional.of("permission_error"));
         }
 
         @Override
@@ -140,9 +140,9 @@ class ProviderFailureEdgeCasesTest {
         HttpResponse<String> served = post("/v1/chat/completions", "refused-key", CHAT);
 
         assertThat(served.statusCode()).isEqualTo(502);
-        assertThat(served.body()).contains("no_healthy_provider").doesNotContain("sk-secret", "provider_auth_failed");
+        assertThat(served.body()).contains("no_healthy_provider").doesNotContain("sk-secret", "provider_auth_failed", "permission_error");
         assertThat(refusals() - before).isEqualTo(1.0);
-        assertThat(log.getOut()).contains("ERROR").contains("'failing' refused the gateway's credentials (status 403)").doesNotContain("sk-secret");
+        assertThat(log.getOut()).contains("ERROR").contains("'failing' refused the gateway's credentials (status 403, permission_error)").doesNotContain("sk-secret");
     }
 
     private double refusals() {

@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * One fixture per routing.yaml provider {@code type}: how to build that
@@ -46,6 +47,77 @@ final class UpstreamFailureFixtures {
     /** Provider types whose API has no way to say that a content filter blocked an answer, with what that rests on. */
     static final Map<String, String> WITHOUT_A_CONTENT_FILTER = Map.of(
             "ollama", "runs a local model with no filter of its own; its API reference lists done_reason values and errors, none for blocked content");
+
+    /** A part of the key, which some providers quote when they refuse it. */
+    static final String QUOTED_KEY = "sk-quot***key";
+
+    /**
+     * How a provider type answers a key it does not accept, as its public
+     * documentation has it. {@code reportedAs} is the status the gateway
+     * gives the failure, {@code code} the machine-readable name the
+     * provider gives it, if any.
+     */
+    record RefusedKey(int status, Map<String, String> headers, String body, int reportedAs, Optional<String> code) {
+
+        static RefusedKey of(int status, String body) {
+            return new RefusedKey(status, Map.of(), body, status, Optional.empty());
+        }
+
+        RefusedKey named(String name) {
+            return new RefusedKey(status, headers, body, reportedAs, Optional.of(name));
+        }
+
+        RefusedKey reportedAs(int other) {
+            return new RefusedKey(status, headers, body, other, code);
+        }
+
+        RefusedKey withHeader(String name, String value) {
+            return new RefusedKey(status, Map.of(name, value), body, reportedAs, code);
+        }
+    }
+
+    private static final RefusedKey OPENAI_STYLE = RefusedKey.of(401, """
+            {"error":{"message":"Incorrect API key provided: %s.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"""
+            .formatted(QUOTED_KEY)).named("invalid_api_key");
+    private static final RefusedKey GOOGLE_CLOUD = RefusedKey.of(401, """
+            {"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}""").named("UNAUTHENTICATED");
+    private static final RefusedKey AWS_REFUSAL = RefusedKey.of(403, """
+            {"message":"The security token included in the request is invalid."}""")
+            .withHeader("x-amzn-ErrorType", "UnrecognizedClientException:http://internal.amazon.com/coral/com.amazon.coral.service/")
+            .named("UnrecognizedClientException");
+
+    private static final Map<String, RefusedKey> REFUSED_KEYS = Map.ofEntries(
+            Map.entry("mock", OPENAI_STYLE),
+            Map.entry("openai", OPENAI_STYLE),
+            Map.entry("openai-compatible", OPENAI_STYLE),
+            Map.entry("together", OPENAI_STYLE),
+            Map.entry("groq", OPENAI_STYLE),
+            Map.entry("openrouter", RefusedKey.of(401, """
+                    {"error":{"code":401,"message":"Invalid credentials"}}""")),
+            Map.entry("mistral", RefusedKey.of(401, """
+                    {"detail":"Invalid API Key"}""")),
+            Map.entry("deepseek", RefusedKey.of(401, """
+                    {"error":{"message":"Authentication Fails, Your api key: %s is invalid","type":"authentication_error","param":null,"code":"invalid_request_error"}}"""
+                    .formatted(QUOTED_KEY)).named("authentication_error")),
+            Map.entry("xai", RefusedKey.of(400, """
+                    {"code":"Client specified an invalid argument","error":"Incorrect API key provided: %s. You can obtain an API key from https://console.x.ai."}"""
+                    .formatted(QUOTED_KEY)).reportedAs(401)),
+            Map.entry("cohere", RefusedKey.of(401, """
+                    {"message":"invalid api token"}""")),
+            Map.entry("azure-openai", RefusedKey.of(401, """
+                    {"error":{"code":"401","message":"Access denied due to invalid subscription key or wrong API endpoint."}}""")),
+            Map.entry("ollama", RefusedKey.of(401, """
+                    {"error":"unauthorized"}""")),
+            Map.entry("gemini", RefusedKey.of(400, """
+                    {"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[
+                      {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com","metadata":{"service":"generativelanguage.googleapis.com"}}]}}""")
+                    .reportedAs(401).named("API_KEY_INVALID")),
+            Map.entry("anthropic", RefusedKey.of(401, """
+                    {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}""").named("authentication_error")),
+            Map.entry("bedrock", AWS_REFUSAL),
+            Map.entry("bedrock-converse", AWS_REFUSAL),
+            Map.entry("vertex", GOOGLE_CLOUD),
+            Map.entry(VERTEX_GOOGLE, GOOGLE_CLOUD));
 
     private UpstreamFailureFixtures() {
     }
@@ -194,6 +266,18 @@ final class UpstreamFailureFixtures {
             return filteredAnswer.clone();
         }
 
+        /** The provider's own error object, saying that it failed, as the whole body of a 200. */
+        byte[] errorAnswer() {
+            return bytes(switch (this) {
+                case OPENAI_SSE -> "{\"error\":{\"code\":\"server_error\",\"type\":\"server_error\",\"message\":\"boom\"}}";
+                case OLLAMA_NDJSON -> "{\"error\":\"an error was encountered while running the model\"}";
+                case GEMINI_SSE -> "{\"error\":{\"code\":500,\"message\":\"An internal error has occurred\",\"status\":\"INTERNAL\"}}";
+                case ANTHROPIC_SSE, BEDROCK_EVENT_STREAM ->
+                        "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Internal server error\"}}";
+                case CONVERSE_EVENT_STREAM -> "{\"__type\":\"InternalServerException\",\"message\":\"boom\"}";
+            });
+        }
+
         String contentType() {
             return contentType;
         }
@@ -213,6 +297,11 @@ final class UpstreamFailureFixtures {
 
         ProviderAdapter adapter(String baseUrl, RestClient.Builder rest, WebClient.Builder web) {
             return factory.create(baseUrl, rest, web);
+        }
+
+        RefusedKey refusedKey() {
+            return Optional.ofNullable(REFUSED_KEYS.get(type))
+                    .orElseThrow(() -> new AssertionError("How does provider type '" + type + "' answer a key it does not accept?"));
         }
 
         @Override

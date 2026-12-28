@@ -7,6 +7,7 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 import com.aether.gateway.core.domain.timeout.UpstreamLimit;
@@ -81,6 +82,9 @@ class UpstreamFailureContractTest {
     private static final Set<Call> STREAMED = EnumSet.of(Call.STREAM);
 
     private static final String CONTENT_FILTER = "content filter: ";
+    private static final String REFUSED_KEY = "the provider's own answer to a key it refuses";
+    /** Stands in the table for the status a type's refusal is reported with, which is 401 unless it answers 403. */
+    private static final String STATUS_OF_A_REFUSED_KEY = "KEY";
     private static final String NOT_APPLICABLE = "-";
     private static final String EMBEDDINGS_NOT_SUPPORTED = "not supported";
     private static final String EVERY_PROVIDER_TYPE = "every provider type";
@@ -132,6 +136,10 @@ class UpstreamFailureContractTest {
             429 with a negative Retry-After                   | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
             429 with a Retry-After of two days                | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
             400 with Retry-After in seconds                   | terminal 400 provider_error | terminal 400 provider_error | terminal 400 provider_error
+            403 with Retry-After in seconds                   | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed
+            401 with Retry-After in seconds                   | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed
+            the provider's own answer to a key it refuses     | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed
+            200 with the provider's own error object          | retryable 500 provider_error | - | retryable 500 provider_error
             connection refused                                | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection reset before the response              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection attempt is never answered              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
@@ -300,6 +308,11 @@ class UpstreamFailureContractTest {
             FailureCase.hinted(429, "a negative Retry-After", response -> response.setHeader("Retry-After", "-20")),
             FailureCase.hinted(429, "a Retry-After of two days", response -> response.setHeader("Retry-After", "172800")),
             FailureCase.hinted(400, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
+            FailureCase.hinted(403, "Retry-After in seconds", response -> response.setHeader("Retry-After", "5")),
+            FailureCase.hinted(401, "Retry-After in seconds", response -> response.setHeader("Retry-After", "5")),
+            FailureCase.of(REFUSED_KEY, EVERY_CALL, (server, fixture, call) -> server.enqueue(refusalOfTheKey(fixture))),
+            FailureCase.of("200 with the provider's own error object", NOT_STREAMED,
+                    (server, fixture, call) -> server.enqueue(ok(fixture, call).setBody(new Buffer().write(fixture.wire().errorAnswer())))),
             new FailureCase("connection refused", EVERY_CALL, null, (fixture, call) -> upstream("http://127.0.0.1:1", () -> { })),
             FailureCase.of("connection reset before the response", EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))),
@@ -349,6 +362,31 @@ class UpstreamFailureContractTest {
                             : ok(fixture, call).setBody(new Buffer().write(fixture.wire().filteredAnswer())))),
             FailureCase.of(CONTENT_FILTER + "blocked after the first chunk", STREAMED,
                     (server, fixture, call) -> server.enqueue(chunkThen(fixture, fixture.wire().filteredEnding()))));
+
+    private static MockResponse refusalOfTheKey(Fixture fixture) {
+        UpstreamFailureFixtures.RefusedKey refusal = fixture.refusedKey();
+        MockResponse response = new MockResponse()
+                .setResponseCode(refusal.status())
+                .setHeader("Content-Type", "application/json")
+                .setBody(refusal.body());
+        refusal.headers().forEach(response::setHeader);
+        return response;
+    }
+
+    /** What the provider wrote may quote the key; its name for the error is kept for the operator. */
+    @TestFactory
+    Stream<DynamicNode> whatAProviderSaysAboutAKeyItRefusesIsWithheldExceptItsNameForTheError() {
+        FailureCase refusal = FAILURES.stream().filter(failure -> failure.label().equals(REFUSED_KEY)).findFirst().orElseThrow();
+        return UpstreamFailureFixtures.all().stream().map(fixture -> DynamicTest.dynamicTest(fixture.type(), () -> {
+            try (Upstream upstream = refusal.scenario().start(fixture, Call.CHAT)) {
+                UpstreamHttp http = UpstreamHttp.of(PATIENT);
+                var error = (ProviderResponse.ProviderError) fixture.adapter(upstream.baseUrl(), http.rest(), http.web()).invoke(request(false));
+
+                assertThat(error.message()).isEqualTo(UpstreamFailure.credentialsRefused(fixture.refusedKey().reportedAs()).message());
+                assertThat(error.providerCode()).isEqualTo(fixture.refusedKey().code());
+            }
+        }));
+    }
 
     private static MockResponse chunkThen(Fixture fixture, byte[] ending) {
         return stream(fixture, fixture.wire().chunk(), ending).throttleBody(fixture.wire().chunk().length, 100, TimeUnit.MILLISECONDS);
@@ -442,7 +480,8 @@ class UpstreamFailureContractTest {
         Map<String, Map<Call, String>> rows = expected.getOrDefault(fixture.type(), expected.get(EVERY_PROVIDER_TYPE));
         assertThat(rows).as("a table section for provider type %s", fixture.type()).isNotNull();
         assertThat(rows).as("a row for '%s'", failure.label()).containsKey(failure.label());
-        return rows.get(failure.label()).get(call);
+        return rows.get(failure.label()).get(call)
+                .replace(STATUS_OF_A_REFUSED_KEY, String.valueOf(fixture.refusedKey().reportedAs()));
     }
 
     private String observe(Fixture fixture, FailureCase failure, Call call) throws IOException {

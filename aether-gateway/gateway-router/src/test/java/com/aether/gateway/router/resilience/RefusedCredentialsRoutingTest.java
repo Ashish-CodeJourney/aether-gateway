@@ -1,5 +1,6 @@
 package com.aether.gateway.router.resilience;
 
+import org.junit.jupiter.api.Test;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -50,7 +51,7 @@ class RefusedCredentialsRoutingTest {
     private static final UpstreamFailure FILTERED = UpstreamFailure.contentFiltered(Optional.of("violence"));
 
     /** Always fails the same way, or always answers. */
-    private static final class Provider implements ProviderAdapter {
+    private static class Provider implements ProviderAdapter {
         private final String name;
         private final Optional<UpstreamFailure> failure;
         private int calls;
@@ -131,6 +132,11 @@ class RefusedCredentialsRoutingTest {
             return callAs(null, call);
         }
 
+        /** Calls the breaker has counted, whichever way. */
+        int callsCountedFor(String provider) {
+            return breakers.circuitBreaker(provider + ":m").getMetrics().getNumberOfBufferedCalls();
+        }
+
         float failureRateOf(String provider) {
             return breakers.circuitBreaker(provider + ":m").getMetrics().getNumberOfFailedCalls();
         }
@@ -164,7 +170,7 @@ class RefusedCredentialsRoutingTest {
             } catch (ProviderStreamException failure) {
                 var route = stream.attribution().orElseThrow();
                 return new Result(null, new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(),
-                        failure.retryable(), 1, route.failoverChain(), route.upstreamAttempts(), failure.retryAfter()));
+                        failure.retryable(), 1, route.failoverChain(), route.upstreamAttempts(), failure.retryAfter()).withUsage(failure.usage()));
             }
         }
 
@@ -271,5 +277,67 @@ class RefusedCredentialsRoutingTest {
         assertThat(error.message()).contains("violence");
         assertThat(fallback.calls).isZero();
         assertThat(gateway.failureRateOf("primary")).isZero();
+    }
+
+    /** One caller's request can be what a provider forbids, and must not take the provider away from the others. */
+    @ParameterizedTest
+    @EnumSource
+    void aForbiddenCallFailsOverAndIsReportedButSaysNothingAboutTheProvidersHealth(Call call) {
+        Provider primary = new Provider("primary", UpstreamFailure.httpStatus(403, "blocked"));
+        Gateway gateway = new Gateway(primary, new Provider("fallback", null));
+
+        for (int request = 0; request < 150; request++) {
+            assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
+        }
+
+        assertThat(primary.calls).isEqualTo(150);
+        assertThat(gateway.callsCountedFor("primary")).isZero();
+        assertThat(gateway.refusals).hasSize(150).containsOnly("primary 403");
+    }
+
+    @Test
+    void aForbiddenErrorInsideAStreamIsNotHeldAgainstTheProviderEither() {
+        ProviderAdapter primary = new Provider("primary", null) {
+            @Override
+            public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                return JdkFlowAdapter.publisherToFlowPublisher(Flux.just(new ProviderResponse.StreamChunk("s", 0, "Hel", false))
+                        .concatWith(Flux.error(UpstreamFailure.httpStatus(403, "blocked").asStreamException())));
+            }
+        };
+        Gateway gateway = new Gateway(primary);
+
+        gateway.call(Call.STREAM);
+
+        assertThat(gateway.failureRateOf("primary")).isZero();
+    }
+
+    /** An adapter of the application's own may still attach a wait to its refusal. */
+    @ParameterizedTest
+    @EnumSource
+    void aRefusedKeyIsNoReasonToWaitAndNotTheWaitTheClientIsTold(Call call) {
+        UpstreamFailure refusedWithAWait = UpstreamFailure.httpStatus(403, "blocked").withRetryAfter(Optional.of(Duration.ofSeconds(1)));
+        UpstreamFailure limited = UpstreamFailure.httpStatus(429, "slow down").withRetryAfter(Optional.of(Duration.ofSeconds(30)));
+        Provider primary = new Provider("primary", refusedWithAWait);
+        Gateway gateway = new Gateway(primary, new Provider("fallback", limited));
+
+        assertThat(gateway.call(call).error().retryAfter()).contains(Duration.ofSeconds(30));
+        gateway.call(call);
+        assertThat(primary.calls).as("other requests still try it first").isEqualTo(2);
+        assertThat(gateway.outcomes).filteredOn(outcome -> outcome.startsWith("primary"))
+                .containsOnly("primary failed_over provider_auth_failed");
+    }
+
+    @Test
+    void theLogNamesTheProvidersOwnCodeForTheRefusalWhenItHasOne() {
+        assertThat(new CredentialWatch.Refusal("p", 403, Optional.of("permission_error")).message()).contains("(status 403, permission_error)");
+        assertThat(new CredentialWatch.Refusal("p", 401, Optional.empty()).message()).contains("(status 401)");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void usageReportedWithBlockedContentReachesTheCaller(Call call) {
+        Gateway gateway = new Gateway(new Provider("primary", FILTERED.withUsage(Optional.of(Usage.of(3, 4)))));
+
+        assertThat(gateway.call(call).error().usage()).contains(Usage.of(3, 4));
     }
 }
