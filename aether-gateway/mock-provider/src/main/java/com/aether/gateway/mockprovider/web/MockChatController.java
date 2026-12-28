@@ -210,6 +210,9 @@ public class MockChatController {
         if (last.attachmentCount() > 0) {
             return MockToolCalling.replyToAttachments(request.model(), last.attachmentCount());
         }
+        if (request.asksForItsParameters()) {
+            return "Mock received " + request.describeParameters();
+        }
         return "tool".equals(last.role())
                 ? MockToolCalling.replyToToolResult(request.model(), last.toolCallId(), last.content())
                 : defaultText;
