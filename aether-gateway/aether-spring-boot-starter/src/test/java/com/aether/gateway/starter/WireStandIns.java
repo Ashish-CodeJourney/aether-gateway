@@ -122,22 +122,22 @@ final class WireStandIns extends Dispatcher {
         return text("text/event-stream", events.toString());
     }
 
-    private static MockResponse json(String body) {
+    static MockResponse json(String body) {
         return text("application/json", body);
     }
 
-    private static MockResponse text(String contentType, String body) {
+    static MockResponse text(String contentType, String body) {
         return new MockResponse().setResponseCode(200).setHeader("Content-Type", contentType).setBody(body);
     }
 
-    private static MockResponse eventStream(Stream<byte[]> frames) {
+    static MockResponse eventStream(Stream<byte[]> frames) {
         Buffer body = new Buffer();
         frames.forEach(body::write);
         return new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/vnd.amazon.eventstream").setBody(body);
     }
 
     /** One message of AWS's binary event stream: lengths, their checksum, the headers, the payload and the checksum of it all. */
-    private static byte[] frame(String eventType, String json) {
+    static byte[] frame(String eventType, String json) {
         ByteArrayOutputStream headers = new ByteArrayOutputStream();
         Map.of(":message-type", "event", ":event-type", eventType, ":content-type", "application/json").forEach((name, value) -> {
             headers.write(name.length());
