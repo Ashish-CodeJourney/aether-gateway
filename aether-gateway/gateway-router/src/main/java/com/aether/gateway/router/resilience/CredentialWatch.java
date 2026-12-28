@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
@@ -16,6 +17,7 @@ import reactor.adapter.JdkFlowAdapter;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.Flow;
 import java.util.function.Consumer;
 
@@ -105,6 +107,11 @@ public final class CredentialWatch implements RoutingSource {
             return JdkFlowAdapter.publisherToFlowPublisher(JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(request))
                     .doOnError(ProviderStreamException.class,
                             failure -> look(UpstreamFailure.from(failure))));
+        }
+
+        @Override
+        public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+            return adapter.ignoredParameters(request);
         }
 
         @Override

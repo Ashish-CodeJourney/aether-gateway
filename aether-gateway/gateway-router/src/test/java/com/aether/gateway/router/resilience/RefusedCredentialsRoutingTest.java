@@ -1,6 +1,5 @@
 package com.aether.gateway.router.resilience;
 
-import org.junit.jupiter.api.Test;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -22,11 +21,15 @@ import com.aether.gateway.router.credentials.BringYourOwnKeyProviderAdapter;
 import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Flow;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -338,5 +342,40 @@ class RefusedCredentialsRoutingTest {
         Gateway gateway = new Gateway(new Provider("primary", FILTERED.withUsage(Optional.of(Usage.of(3, 4)))));
 
         assertThat(gateway.call(call).error().usage()).contains(Usage.of(3, 4));
+    }
+
+    static Stream<Method> optionalQuestionsToAnAdapter() {
+        return Stream.of(ProviderAdapter.class.getMethods()).filter(Method::isDefault);
+    }
+
+    @ParameterizedTest
+    @MethodSource("optionalQuestionsToAnAdapter")
+    void theWatchedProviderAnswersEveryQuestionItself(Method question) throws ReflectiveOperationException {
+        List<Method> asked = new ArrayList<>();
+        ProviderAdapter adapter = (ProviderAdapter) Proxy.newProxyInstance(ProviderAdapter.class.getClassLoader(), new Class<?>[]{ProviderAdapter.class},
+                (proxy, method, arguments) -> {
+                    asked.add(method);
+                    return method.getReturnType() == boolean.class ? false : null;
+                });
+        RoutingSource routing = new RoutingSource() {
+            @Override
+            public Optional<RouteConfig> routeFor(String alias) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<ProviderAdapter> adapterFor(String name) {
+                return Optional.of(adapter);
+            }
+
+            @Override
+            public Map<String, RouteConfig> allRoutes() {
+                return Map.of();
+            }
+        };
+
+        question.invoke(new CredentialWatch(routing, refusal -> { }).adapterFor("p").orElseThrow(), new Object[question.getParameterCount()]);
+
+        assertThat(asked).containsExactly(question);
     }
 }
