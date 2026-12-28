@@ -2,6 +2,7 @@ package com.aether.gateway.router.resilience;
 
 import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.EndedBy;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.FailureClassifier;
@@ -26,7 +27,6 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -268,11 +268,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         private final LeftAlone.ForOneRequest leaveAlone;
         private final ProviderAttemptObserver observer;
         private int announced;
-        private final List<String> providers = new ArrayList<>();
         private final AtomicInteger calls = new AtomicInteger();
         private boolean anySupported;
         private ProviderResponse.ProviderError lastCallTimedOut;
         private EmbeddingOutcome.Failure lastHadNoCredentials;
+        private ChainMember hadNoCredentials;
 
         private Attempts(WaitsAskedFor waits, ChainWalk walk, LeftAlone.ForOneRequest leaveAlone, ProviderAttemptObserver observer) {
             this.waits = waits;
@@ -285,9 +285,9 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             return observer.started(new ProviderAttempt(member.provider(), member.model(), ++announced));
         }
 
-        private void called() {
+        private void called(ChainMember member) {
             calls.incrementAndGet();
-            walk.called();
+            walk.called(member);
         }
 
         private AttemptOutcome movedOn(String errorType, TimeoutBudget budget) {
@@ -326,7 +326,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     public EmbeddingOutcome embed(EmbeddingRequest request, ProviderAttemptObserver observer) {
         Optional<RouteConfig> route = routingSource.routeFor(request.model());
         if (route.isEmpty()) {
-            return failure("unknown_route", "No route configured for model " + request.model(), 400, List.of(), 0);
+            return failure("unknown_route", "No route configured for model " + request.model(), 400, List.of(), 0, Optional.empty());
         }
 
         TimeoutBudget budget = new TimeoutBudget(limits.requestBudgetOf(route.get()));
@@ -343,14 +343,11 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
             if (adapter.isEmpty()) {
                 continue;
             }
-            if (step.isFirstTry()) {
-                attempts.providers.add(member.provider());
-            }
             attempts.lastHadNoCredentials = null;
             if (attempts.leavesForLast(step)) {
                 continue;
             }
-            Optional<Duration> wait = Retries.spend(step.waitFrom(nanoClock.getAsLong()), budget);
+            Optional<Duration> wait = waitFor(step, budget);
             if (wait.isEmpty()) {
                 continue;
             }
@@ -361,6 +358,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                     return cancelledWhileCalling(member, attempts);
                 }
             }
+            walk.trying(member);
             Optional<EmbeddingOutcome> outcome = attemptMember(request.withModel(member.model()), route.get(), step, adapter.get(), budget, attempts);
             if (outcome.isPresent()) {
                 return outcome.get();
@@ -369,14 +367,15 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
 
         if (attempts.lastHadNoCredentials != null) {
             ProviderResponse.ProviderError error = attempts.lastHadNoCredentials.error();
-            return failure(error.errorCode(), error.message(), error.httpStatus(), attempts.providers, attempts.calls.get());
+            return failure(error.errorCode(), error.message(), error.httpStatus(), walk.providersTried(), attempts.calls.get(),
+                    Optional.ofNullable(attempts.hadNoCredentials).map(EndedBy::of));
         }
-        if (!attempts.anySupported && !attempts.providers.isEmpty()) {
+        if (!attempts.anySupported && !walk.providersTried().isEmpty()) {
             return failure(EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED,
-                    "Route " + request.model() + " has no provider that supports embeddings (attempted: " + attempts.providers + ")",
-                    400, attempts.providers, attempts.calls.get());
+                    "Route " + request.model() + " has no provider that supports embeddings (attempted: " + walk.providersTried() + ")",
+                    400, walk.providersTried(), attempts.calls.get(), Optional.empty());
         }
-        return new EmbeddingOutcome.Failure(limits.chainExhausted(request.model(), attempts.providers, attempts.calls.get(), attempts.calls.get(),
+        return new EmbeddingOutcome.Failure(limits.chainExhausted(request.model(), walk, attempts.calls.get(), attempts.calls.get(),
                 route.get(), budget,
                 Optional.ofNullable(attempts.lastCallTimedOut), attempts.waits.shortest()));
     }
@@ -407,15 +406,15 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                     attempts.calls.incrementAndGet();
                 }
                 if (!hasNoCredentials(outcome) && !isUnsupported(outcome)) {
-                    attempts.walk.called();
+                    attempts.walk.called(member);
                 }
             } catch (UpstreamCalls.TimedOut e) {
-                attempts.called();
+                attempts.called(member);
                 outcome = new EmbeddingOutcome.Failure(limit.timedOut(member.provider()));
                 cutAtItsLimit = true;
             } catch (UpstreamCalls.Cancelled e) {
                 if (e.whileCallingTheProvider()) {
-                    attempts.called();
+                    attempts.called(member);
                 }
                 inFlight.ended(AttemptOutcome.failed("cancelled"));
                 return Optional.of(cancelledWhileCalling(member, attempts));
@@ -443,6 +442,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 // nothing was called, so nothing to retry
                 inFlight.ended(attempts.movedOn(UpstreamFailure.CREDENTIALS_MISSING, budget));
                 attempts.lastHadNoCredentials = (EmbeddingOutcome.Failure) outcome;
+                attempts.hadNoCredentials = member;
                 return Optional.empty();
             }
             if (outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.failsOver(failure.error())) {
@@ -451,7 +451,8 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 attempts.leaveAlone.askedToWait(member, failure.error().retryAfter());
                 failures++;
                 Optional<Duration> wait = attempts.walk.waitBeforeAnotherTry(retries, member, failures,
-                        FailureClassifier.retriesOnTheSameProvider(failure.error()), failure.error().retryAfter(), budget);
+                        FailureClassifier.retriesOnTheSameProvider(failure.error()), failure.error().retryAfter(), budget,
+                        new Door(breaker, bulkhead));
                 inFlight.ended((wait.isEmpty()
                         ? attempts.movedOn(failure.error().errorCode(), budget)
                         : AttemptOutcome.failedOver(failure.error().errorCode())).withRetryAfter(failure.error().retryAfter()));
@@ -477,7 +478,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     /** What a caller that has stopped waiting would be told; it ends the walk without another provider being tried. */
     private static EmbeddingOutcome.Failure cancelledWhileCalling(ChainMember member, Attempts attempts) {
         return failure("request_cancelled", "The request was cancelled while waiting for provider " + member.provider(),
-                499, List.copyOf(attempts.providers), attempts.calls.get());
+                499, attempts.walk.providersTried(), attempts.calls.get(), Optional.of(EndedBy.of(member)));
     }
 
     private static Optional<Throwable> blamedOnTheProvider(EmbeddingOutcome outcome) {
@@ -487,13 +488,13 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     }
 
     private EmbeddingOutcome attribute(EmbeddingOutcome outcome, ChainMember member, Attempts attempts) {
-        List<String> chain = List.copyOf(attempts.providers);
+        List<String> chain = attempts.walk.providersTried();
         return switch (outcome) {
             case EmbeddingOutcome.Success success ->
                     new EmbeddingOutcome.Success(success.response(), member.provider(), member.model(), attempts.calls.get(), chain);
             case EmbeddingOutcome.Failure failure -> {
                 ProviderResponse.ProviderError error = failure.error();
-                yield failure(error.errorCode(), error.message(), error.httpStatus(), chain, attempts.calls.get());
+                yield failure(error.errorCode(), error.message(), error.httpStatus(), chain, attempts.calls.get(), Optional.of(EndedBy.of(member)));
             }
         };
     }
@@ -519,8 +520,17 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
         }
     }
 
-    private static EmbeddingOutcome.Failure failure(String code, String message, int status, List<String> chain, int calls) {
-        return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain, calls));
+    private static EmbeddingOutcome.Failure failure(String code, String message, int status, List<String> chain, int calls,
+                                                    Optional<EndedBy> endedBy) {
+        return new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(code, message, status, false, calls, chain, calls).withEndedBy(endedBy));
+    }
+
+    /** The wait before this step, taken from the request's time; empty when it is not to be made and the walk goes on without the step. */
+    private Optional<Duration> waitFor(ChainWalk.Step step, TimeoutBudget budget) {
+        ChainMember member = step.member();
+        return Optional.of(step.waitFrom(nanoClock.getAsLong()))
+                .filter(new Door(breakerFor(member), bulkheadRegistry.bulkhead(member.provider()))::isOpenAfter)
+                .flatMap(wait -> Retries.spend(wait, budget));
     }
 
     private Duration elapsedSince(long startNanos) {

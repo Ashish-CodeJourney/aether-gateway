@@ -145,11 +145,11 @@ Anthropic requests and results over the same pipeline. See the
 | `X-Aether-Similarity` | Cosine score when semantically hit |
 | `X-Aether-Provider` | Provider that actually served the request |
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included, tries on a provider failed over from not counted); the number of providers tried when none answered. On `/v1/embeddings`: every provider call made for the request |
-| `X-Aether-Failover-Chain` | Every provider tried, in order, comma-separated (absent when there is nothing to report) |
+| `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, comma-separated (absent when there is nothing to report). A provider the request came back to is listed twice; one passed over and never called is not listed |
 | `X-Aether-Cost-USD` | Cost of this request; `0` for a cache hit, absent on a streamed miss (whose final chunk carries `aether.cost_usd`) |
 | `X-Aether-Quota-Remaining` | Tokens remaining this budget period |
 | `X-Aether-Prompt-Version` | Prompt version that served the request, when one was referenced |
-| `Retry-After` | Only on `502 no_healthy_provider`, on every endpoint and before a stream's first chunk, when the chain ended on a provider that was rate limited or unavailable: whole seconds, rounded up, until the first of the tried providers asked to be [called again](../guides/routing.md#when-a-provider-says-how-long-to-wait). Never sent on a success |
+| `Retry-After` | Only on `502 no_healthy_provider`, on every endpoint and before a stream's first chunk, when at least one provider asked for a wait and none failed in a passing way (`5xx`, `429`, timeout, lost connection) without asking for one: whole seconds, rounded up, until the first of the tried providers asked to be [called again](../guides/routing.md#when-a-provider-says-how-long-to-wait). Never sent on a success |
 
 ## Error envelope
 

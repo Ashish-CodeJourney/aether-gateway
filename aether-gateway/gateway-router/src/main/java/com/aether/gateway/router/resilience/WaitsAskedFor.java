@@ -7,47 +7,52 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.LongSupplier;
 
 /**
  * What the providers one request tried said about when to come back, to
  * tell the caller when none of them could serve it. Only the last thing
- * each provider said counts. The caller is told to wait only when the
- * request ended on a provider that was rate limited or unavailable;
- * after any other failure, waiting is not what would help.
+ * each provider said counts, and the order they were tried in does not
+ * matter.
+ *
+ * <p>The caller is told to wait only when every provider that failed in
+ * a way that may pass said for how long. One that did not, because it
+ * answered a plain server error, timed out or lost the connection, may
+ * work again at any moment, and to tell the caller to wait would be
+ * wrong. A provider that was not called (open circuit, full bulkhead, no
+ * credentials) says nothing about the time.
  */
 final class WaitsAskedFor {
 
-    private static final Set<Integer> COME_BACK_LATER = Set.of(429, 503, 529);
-
     private final LongSupplier nanoClock;
-    private final Map<ChainMember, Long> readyAtNanos = new HashMap<>();
-    private boolean endedOnComeBackLater;
+    private final Map<ChainMember, Optional<Long>> readyAtNanos = new HashMap<>();
 
     WaitsAskedFor(LongSupplier nanoClock) {
         this.nanoClock = nanoClock;
     }
 
+    /** A provider failed in a way another one, or a later call, may not. */
     void failed(ChainMember member, ProviderResponse.ProviderError error) {
-        endedOnComeBackLater = COME_BACK_LATER.contains(error.httpStatus());
-        error.retryAfter().ifPresentOrElse(
-                wait -> readyAtNanos.put(member, nanoClock.getAsLong() + wait.toNanos()),
-                () -> readyAtNanos.remove(member));
+        readyAtNanos.put(member, error.retryAfter().map(this::fromNow));
     }
 
+    /** A provider had asked an earlier request to wait, and {@code timeLeft} of that is left. */
     void leftAlone(ChainMember member, Duration timeLeft) {
-        endedOnComeBackLater = true;
-        readyAtNanos.put(member, nanoClock.getAsLong() + timeLeft.toNanos());
+        readyAtNanos.put(member, Optional.of(fromNow(timeLeft)));
     }
 
-    /** The time until the first of the providers may be called again; empty when none said, or when waiting would not help. */
+    private long fromNow(Duration wait) {
+        return nanoClock.getAsLong() + wait.toNanos();
+    }
+
+    /** The time until the first of the providers may be called again; empty when none said, or when one may work again at any moment. */
     Optional<Duration> shortest() {
-        if (!endedOnComeBackLater) {
+        if (readyAtNanos.values().stream().anyMatch(Optional::isEmpty)) {
             return Optional.empty();
         }
         long now = nanoClock.getAsLong();
         return readyAtNanos.values().stream()
+                .flatMap(Optional::stream)
                 .map(readyAt -> Duration.ofNanos(Math.max(1, readyAt - now)))
                 .min(Duration::compareTo);
     }
