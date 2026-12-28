@@ -1,6 +1,7 @@
 package com.aether.gateway.springai;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import java.util.List;
@@ -16,7 +17,17 @@ public record AetherSpringAiProperties(@DefaultValue Chat chat, @DefaultValue Em
     }
 
     public record ChatDefaults(
-            String model, Double temperature, Double topP, Integer topK, Integer maxTokens, List<String> stopSequences, Long seed) {
+            String model, Double temperature, Double topP, Integer topK, Integer maxTokens, List<String> stopSequences, Long seed,
+            Double frequencyPenalty, Double presencePenalty, Boolean parallelToolCalls, Boolean strictParameters) {
+
+        @ConstructorBinding
+        public ChatDefaults {
+        }
+
+        public ChatDefaults(
+                String model, Double temperature, Double topP, Integer topK, Integer maxTokens, List<String> stopSequences, Long seed) {
+            this(model, temperature, topP, topK, maxTokens, stopSequences, seed, null, null, null, null);
+        }
     }
 
     public record Embedding(@DefaultValue EmbeddingDefaults options) {

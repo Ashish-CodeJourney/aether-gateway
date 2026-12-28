@@ -20,6 +20,14 @@ public final class AetherMetadata {
     /** {@code List<String>}: every provider tried for the call, in order; the last one served it. */
     public static final String FAILOVER_CHAIN = "aether.failover-chain";
 
+    /**
+     * {@code List<String>}: the options of the call the provider that
+     * answered has no equivalent for, by their names in the chat
+     * completions API ({@code frequency_penalty}); empty when it was sent
+     * all of them.
+     */
+    public static final String IGNORED_PARAMETERS = "aether.ignored-parameters";
+
     private AetherMetadata() {
     }
 }

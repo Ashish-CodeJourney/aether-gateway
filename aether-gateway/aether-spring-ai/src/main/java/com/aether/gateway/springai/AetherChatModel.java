@@ -123,26 +123,15 @@ public final class AetherChatModel implements ChatModel {
             case AetherChatOptions own -> own.mutate().model(defaultOptions.getModel()).build();
             default -> defaultOptions.mutate().combineWith(given.mutate()).build();
         };
-        return supported(resolved);
+        return routable(resolved);
     }
 
-    private static AetherChatOptions supported(AetherChatOptions options) {
+    private static AetherChatOptions routable(AetherChatOptions options) {
         if (options.getModel() == null || options.getModel().isBlank()) {
             throw new IllegalArgumentException(
                     "No model to route to: name an Aether route in the prompt's options, or set aether.spring-ai.chat.options.model");
         }
-        if (options.getFrequencyPenalty() != null) {
-            throw notCarried("frequencyPenalty");
-        }
-        if (options.getPresencePenalty() != null) {
-            throw notCarried("presencePenalty");
-        }
         return options;
-    }
-
-    private static IllegalArgumentException notCarried(String option) {
-        return new IllegalArgumentException(
-                "Aether's provider-neutral request has no " + option + "; remove the option instead of having it dropped silently");
     }
 
     public static final class Builder {
