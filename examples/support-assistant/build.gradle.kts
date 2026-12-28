@@ -22,6 +22,7 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("io.github.ashish-codejourney:aether-testkit:$aetherVersion")
+    testImplementation("io.github.ashish-codejourney:aether-testkit-spring:$aetherVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

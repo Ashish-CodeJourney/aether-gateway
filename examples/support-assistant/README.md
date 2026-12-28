@@ -2,7 +2,7 @@
 
 A small customer-support service that answers questions with an LLM through Aether's in-process router. It uses the [Spring Boot starter](../../docs/spring-boot-starter.md) in the application and the [TestKit](../../docs/guides/testkit.md) in its tests, and it runs with no provider key.
 
-It is a separate Gradle build that takes both libraries by their Maven coordinates, the way your own application would. Copy the directory to start from it.
+It is a separate Gradle build that takes the libraries by their Maven coordinates, the way your own application would. Copy the directory to start from it.
 
 ## What it shows
 
@@ -14,7 +14,7 @@ It is a separate Gradle build that takes both libraries by their Maven coordinat
 | Streaming, tool calls included, over server-sent events | `SupportAssistant.stream`, `StreamedReply`, `SupportController` |
 | Which provider and model served each answer, its token usage and estimated cost | `SupportAssistant.complete`, `StreamedReply.read`, `SupportAnswer` |
 | Logging every attempt that failed, with an observer | `AttemptLog` |
-| Tests on scripted providers: failover, rate limits, timeouts, tool calls, streams | `src/test/java` |
+| Tests on scripted and recorded providers: failover, rate limits, timeouts, tool calls, streams | `src/test/java` |
 
 The sample does not use Spring AI yet: it calls the starter's use cases directly and runs the tool loop itself. For `ChatClient` on the same router, see the optional [`aether-spring-ai`](../../docs/guides/spring-ai.md) module.
 
@@ -22,7 +22,7 @@ The sample does not use Spring AI yet: it calls the starter's use cases directly
 
 - Java 21 or newer. The build uses a Java 21 toolchain and Gradle downloads one if none is installed.
 - Spring Boot 4.1 (set in `build.gradle.kts`).
-- The Aether libraries in a version that runs on Java 21 and includes the TestKit. **No released version does yet:** releases up to 1.6.0 were compiled for Java 25, and `aether-testkit` is first published with the release after 1.6.0. Until then, build them from this repository:
+- The Aether libraries in a version that runs on Java 21 and includes the TestKit. **No released version does yet:** releases up to 1.6.0 were compiled for Java 25, and `aether-testkit` and `aether-testkit-spring` are first published with the release after 1.6.0. Until then, build them from this repository:
 
   ```bash
   (cd ../../aether-gateway && ./gradlew publishToMavenLocal)   # publishes version 0.0.0-SNAPSHOT to ~/.m2
@@ -131,23 +131,24 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 ./gradlew test
 ```
 
-40 tests, no network and no key.
+41 tests, no network and no key.
 
 | Test class | How it is wired | What it covers |
 |---|---|---|
 | `SupportAssistantTest` | `@AetherTest`: the production router in-process on two `MockLlm` providers, no Spring | a scripted answer; failover on 503 and on 500; a rate limit retried on the same provider; the tool-call round trip and what goes back to the model; an unknown order; unusable tool arguments; the tool-loop limit; a timeout on the virtual clock; every provider down; cost with and without a price, priced by the routed model and not by the name the provider reports |
 | `SupportAssistantStreamingTest` | the same | the answer piece by piece; a tool call in a stream, also when its arguments arrive in fragments; failover before the first piece; a stream that breaks part way; a listener that fails (the provider call is cancelled); a stream that goes silent |
 | `UnscriptedQuestionTest` | a gateway built by hand | a request no rule matches fails with the request and the scripted rules in the message |
-| `SupportApiTest` | `@SpringBootTest` and MockMvc, the starter's own router, a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
-| `SupportApiOnTestGatewayTest` | `@SpringBootTest` and MockMvc, an `AetherTestGateway` bean in place of the starter's router | failover and streaming over HTTP on routes built in the test; `routing.yaml` is not read |
+| `SupportApiTest` | `@SpringBootTest`, MockMvc and `@AetherSpringTest`: a `MockLlm` behind every provider of `routing.yaml` | both endpoints over HTTP, the JSON and event-stream bodies, failover through the application's routing file, 503, 400 and an unknown cost written as `null` |
+| `ProvidersProfileFailoverTest` | `@SpringBootTest` and `@AetherSpringTest` on the `providers` profile | failover along the real-provider chain, with a mock for Anthropic, Ollama and the OpenAI-compatible provider; no key |
+| `SupportReplayTest` | `@SpringBootTest`, `@AetherSpringTest` and `@AetherCassette` | an answer and a stream replayed from `src/test/resources/aether-cassettes` |
 | `KeylessProfilesTest` | `@SpringBootTest`, nothing replaced | the default and `outage` profiles answer with the echo provider |
 | `ProvidersProfileTest` | starts the `providers` profile for each route | the real-provider routing file loads, and its hosted models have a price; no provider is called |
 
 Three things in them are worth copying:
 
 - **`Assistants.assistantOn(gateway)`**: the assistant depends on the `ChatCompletionUseCase` and `ChatStreamUseCase` ports, and `AetherTestGateway` implements both, so a plain unit test hands it the test gateway and gets the real failover, retries, circuit breakers and timeout budget.
-- **`MockProviders`**: until Aether has a Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), this `@TestConfiguration` is the way to keep the application's own `routing.yaml` and the starter's router in a Spring test while replacing only the provider calls. The mocks and the starter's circuit breakers live as long as the context, so `SupportApiTest` resets the mocks after each test and sets `aether.routing.circuit-breaker.minimum-calls` too high for a breaker to open.
-- **An `AetherTestGateway` bean**: declared in a `@TestConfiguration`, it replaces the starter's three use cases with no `@Primary`, because each of the starter's beans backs off for an application bean of its type. Use it when the routes can be built in the test; use `MockProviders` when the test should run on the application's own routing file.
+- **`@AetherSpringTest`**: one annotation keeps the application's own `routing.yaml` in a Spring test and replaces only the providers. Mocks, call log and circuit breakers are new for each test on the same application context. See [TestKit in Spring tests](../../docs/guides/testkit-spring.md).
+- **`@AetherCassette`**: replays recorded answers. The recordings here come from the echo provider, so you can make them again without a key: `AETHER_TESTKIT_MODE=record ./gradlew test --tests '*SupportReplayTest'`. With a real provider in the routing file the same command records that one.
 
 The timeout test scripts a four second timeout. A provider that times out is not tried again, so the virtual clock moves on four seconds before the fallback answers, and the test itself takes milliseconds. The gateway's own [limits](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts) (five minutes for one attempt, ten for the whole request) are far from being reached.
 
