@@ -37,17 +37,36 @@ public final class ReportedErrors {
 
     /** The failure an error object found under a 200 stands for. */
     public static UpstreamFailure under200(JsonNode error) {
-        return contentFiltered(error).orElseGet(() -> {
-            UpstreamFailure failure = UpstreamFailure.httpStatus(statusIn(error), messageIn(error));
-            return failure.retryable()
-                    ? failure.withRetryAfter(RetryHints.in(failure.httpStatus(), HttpHeaders.EMPTY, "{\"error\":" + error + "}", Instant.now()))
-                    : failure;
-        });
+        int status = statusIn(error);
+        JsonNode body = JSON.createObjectNode().set("error", error);
+        return contentFiltered(error)
+                .or(() -> RefusedKeys.in(status, HttpHeaders.EMPTY, body))
+                .orElseGet(() -> {
+                    UpstreamFailure failure = UpstreamFailure.httpStatus(status, messageIn(error));
+                    return failure.retryable()
+                            ? failure.withRetryAfter(RetryHints.in(status, HttpHeaders.EMPTY, body.toString(), Instant.now()))
+                            : failure;
+                });
     }
 
-    /** Whether the wire object holds an error at all; a field written as {@code null} is none. */
+    /** Whether the wire object holds an error at all. A field that says nothing, such as {@code null}, {@code ""} or {@code {}}, is none. */
     public static boolean isPresent(JsonNode error) {
-        return error != null && !error.isNull() && !error.isMissingNode();
+        return error != null && (error.isString() ? !error.asString().isBlank() : error.isObject() && !error.isEmpty());
+    }
+
+    /** For an adapter to call with the {@code error} field of a 200's body before it reads the answer. */
+    public static void requireNone(JsonNode error) {
+        if (isPresent(error)) {
+            throw under200(error).asStreamException();
+        }
+    }
+
+    /** {@link #requireNone} for the whole body of an AWS service, which may name its error in {@code __type} instead. */
+    public static void requireNoneInAwsBody(JsonNode body) {
+        requireNone(body.path("error"));
+        AwsErrors.nameIn(body).ifPresent(name -> requireNone(JSON.createObjectNode()
+                .put("type", name)
+                .put("message", body.path("message").asString(""))));
     }
 
     /** The status a provider documents for an error it only names; 500 for a name that is not known. */
@@ -55,16 +74,18 @@ public final class ReportedErrors {
         return knownStatus(name).orElse(SERVER_ERROR);
     }
 
-    /** The content filter's verdict in the body of an error response, when that is what the error is. */
-    static Optional<UpstreamFailure> contentFilteredIn(String body) {
-        if (body == null || body.isBlank()) {
-            return Optional.empty();
-        }
+    /** The body of an error response, which is empty here when it is not JSON. */
+    static JsonNode bodyOf(String body) {
         try {
-            return contentFiltered(JSON.readTree(body).path("error"));
+            return body == null || body.isBlank() ? JSON.createObjectNode() : JSON.readTree(body);
         } catch (JacksonException notJson) {
-            return Optional.empty();
+            return JSON.createObjectNode();
         }
+    }
+
+    /** The content filter's verdict in the body of an error response, when that is what the error is. */
+    static Optional<UpstreamFailure> contentFilteredIn(JsonNode body) {
+        return contentFiltered(body.path("error"));
     }
 
     /** The categories a filter result object marks as filtered, such as {@code violence, self_harm}. */
@@ -107,13 +128,16 @@ public final class ReportedErrors {
 
     private static Optional<Integer> knownStatus(String name) {
         return Optional.ofNullable(switch (name.toLowerCase(Locale.ROOT)) {
-            case "invalid_request_error", "invalid_argument", "context_length_exceeded" -> 400;
+            case "invalid_request_error", "invalid_argument", "context_length_exceeded", "validationexception" -> 400;
             case "authentication_error", "invalid_api_key", "unauthenticated" -> 401;
-            case "permission_error", "permission_denied" -> 403;
-            case "not_found_error", "model_not_found", "not_found" -> 404;
+            case "permission_error", "permission_denied", "accessdeniedexception", "unrecognizedclientexception", "expiredtokenexception",
+                 "invalidsignatureexception" -> 403;
+            case "not_found_error", "model_not_found", "not_found", "resourcenotfoundexception" -> 404;
+            case "modeltimeoutexception" -> 408;
             case "request_too_large" -> 413;
-            case "rate_limit_error", "rate_limit_exceeded", "insufficient_quota", "resource_exhausted" -> 429;
-            case "service_unavailable", "unavailable" -> 503;
+            case "rate_limit_error", "rate_limit_exceeded", "insufficient_quota", "resource_exhausted", "throttlingexception",
+                 "modelnotreadyexception" -> 429;
+            case "service_unavailable", "unavailable", "serviceunavailableexception" -> 503;
             case "timeout_error", "deadline_exceeded" -> 504;
             case "overloaded_error" -> 529;
             default -> null;

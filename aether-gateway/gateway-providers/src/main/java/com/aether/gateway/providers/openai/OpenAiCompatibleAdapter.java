@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -148,6 +149,7 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireEmbeddingResponse.class));
+            ReportedErrors.requireNone(wireResponse.error());
             return UpstreamFailures.embeddings(toDomainEmbeddings(request, wireResponse));
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asEmbeddingFailure();

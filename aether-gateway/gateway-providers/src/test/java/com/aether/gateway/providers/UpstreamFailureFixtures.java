@@ -117,7 +117,7 @@ final class UpstreamFailureFixtures {
             Map.entry("bedrock", AWS_REFUSAL),
             Map.entry("bedrock-converse", AWS_REFUSAL),
             Map.entry("vertex", GOOGLE_CLOUD),
-            Map.entry(VERTEX_GOOGLE, GOOGLE_CLOUD));
+            Map.entry(UpstreamFailureFixtures.VERTEX_GOOGLE, GOOGLE_CLOUD));
 
     private UpstreamFailureFixtures() {
     }

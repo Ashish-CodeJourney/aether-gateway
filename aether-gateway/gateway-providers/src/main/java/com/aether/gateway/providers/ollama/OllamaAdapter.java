@@ -179,9 +179,7 @@ public class OllamaAdapter implements ProviderAdapter {
     }
 
     private static void requireNoError(WireOllamaChatResponse wire) {
-        if (ReportedErrors.isPresent(wire.error())) {
-            throw ReportedErrors.under200(wire.error()).asStreamException();
-        }
+        ReportedErrors.requireNone(wire.error());
     }
 
     /** Ollama reports prompt_eval_count/eval_count on the final ({@code done}) line only. */
@@ -208,6 +206,7 @@ public class OllamaAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireOllamaEmbedResponse.class));
+            ReportedErrors.requireNone(wireResponse.error());
             List<Embedding> data = IntStream.range(0, wireResponse.embeddings().size())
                     .mapToObj(i -> new Embedding(i, wireResponse.embeddings().get(i)))
                     .toList();

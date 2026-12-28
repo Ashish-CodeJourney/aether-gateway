@@ -2,6 +2,7 @@ package com.aether.gateway.providers.azure;
 
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ContentNotSupported;
@@ -158,6 +159,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireEmbeddingResponse.class));
+            ReportedErrors.requireNone(wire.error());
             return UpstreamFailures.embeddings(toDomainEmbeddings(request, wire));
         } catch (CancellationException givenUpOn) {
             throw givenUpOn;

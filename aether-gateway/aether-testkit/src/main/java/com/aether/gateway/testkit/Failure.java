@@ -2,6 +2,7 @@ package com.aether.gateway.testkit;
 
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.Usage;
 
 import java.time.Duration;
 import java.util.Map;
@@ -65,19 +66,21 @@ public final class Failure {
     private final Optional<Boolean> retryable;
     private final Optional<String> message;
     private final Optional<Duration> retryAfter;
+    private final Optional<Usage> usage;
 
     private Failure(Kind kind, int status, Duration latency, Optional<Boolean> retryable, Optional<String> message,
-                    Optional<Duration> retryAfter) {
+                    Optional<Duration> retryAfter, Optional<Usage> usage) {
         this.kind = kind;
         this.status = status;
         this.latency = latency;
         this.retryable = retryable;
         this.message = message;
         this.retryAfter = retryAfter;
+        this.usage = usage;
     }
 
     private static Failure of(Kind kind, int status, Duration latency) {
-        return new Failure(kind, status, latency, Optional.empty(), Optional.empty(), Optional.empty());
+        return new Failure(kind, status, latency, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** HTTP 429. */
@@ -158,7 +161,7 @@ public final class Failure {
 
     /** Time that passes on the virtual clock before the failure happens. */
     public Failure after(Duration delay) {
-        return new Failure(kind, status, Durations.requireNotNegative(delay, "a delay"), retryable, message, retryAfter);
+        return new Failure(kind, status, Durations.requireNotNegative(delay, "a delay"), retryable, message, retryAfter, usage);
     }
 
     /**
@@ -169,12 +172,12 @@ public final class Failure {
      * so {@code retryable(false)} does not make a 503 terminal.
      */
     public Failure retryable(boolean isRetryable) {
-        return new Failure(kind, status, latency, Optional.of(isRetryable), message, retryAfter);
+        return new Failure(kind, status, latency, Optional.of(isRetryable), message, retryAfter, usage);
     }
 
     /** Replaces the default error text. */
     public Failure message(String text) {
-        return new Failure(kind, status, latency, retryable, Optional.of(text), retryAfter);
+        return new Failure(kind, status, latency, retryable, Optional.of(text), retryAfter, usage);
     }
 
     /**
@@ -186,7 +189,19 @@ public final class Failure {
      * is not retryable carries none.
      */
     public Failure retryAfter(Duration wait) {
-        return new Failure(kind, status, latency, retryable, message, Optional.of(Durations.requireNotNegative(wait, "Retry-After")));
+        return new Failure(kind, status, latency, retryable, message, Optional.of(Durations.requireNotNegative(wait, "Retry-After")), usage);
+    }
+
+    /**
+     * The tokens a provider reports for an answer its content filter
+     * blocked. The gateway charges them to the caller, as it does for a
+     * real provider; without them such a call costs nothing.
+     */
+    public Failure reportingUsage(int promptTokens, int completionTokens) {
+        if (kind != Kind.FILTERED) {
+            throw new IllegalStateException("only a blocked answer can report usage, not " + describe());
+        }
+        return new Failure(kind, status, latency, retryable, message, retryAfter, Optional.of(Usage.of(promptTokens, completionTokens)));
     }
 
     Duration latency() {
@@ -240,7 +255,7 @@ public final class Failure {
 
     private UpstreamFailure reported(String providerName) {
         return kind == Kind.FILTERED
-                ? UpstreamFailure.contentFiltered(message)
+                ? UpstreamFailure.contentFiltered(message).withUsage(usage)
                 : UpstreamFailure.httpStatus(status, statusMessage(providerName));
     }
 

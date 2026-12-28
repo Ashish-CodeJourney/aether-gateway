@@ -84,7 +84,7 @@ public final class GeminiMessages {
 
     /** The completion in a 200's body, unless the body says that Gemini failed or blocked the prompt or the answer. */
     public static ProviderResponse.Completion completion(String providerName, String model, WireGeminiResponse wire) {
-        requireAnAnswer(UpstreamFailures.requireBody(wire));
+        requireAnAnswer(UpstreamFailures.requireBody(wire), wire.usageMetadata());
         if (!hasCandidates(wire)) {
             throw UpstreamFailures.unusable("The provider's response has no candidates");
         }
@@ -95,12 +95,11 @@ public final class GeminiMessages {
         return wire.candidates() != null && !wire.candidates().isEmpty();
     }
 
-    private static void requireAnAnswer(WireGeminiResponse wire) {
-        if (ReportedErrors.isPresent(wire.error())) {
-            throw ReportedErrors.under200(wire.error()).asStreamException();
-        }
+    private static void requireAnAnswer(WireGeminiResponse wire, WireGeminiUsageMetadata usage) {
+        ReportedErrors.requireNone(wire.error());
         blockReason(wire).ifPresent(reason -> {
-            throw UpstreamFailure.contentFiltered(Optional.of(reason)).asStreamException();
+            throw UpstreamFailure.contentFiltered(Optional.of(reason))
+                    .withUsage(Optional.ofNullable(usage).map(GeminiMessages::toUsage)).asStreamException();
         });
     }
 
@@ -139,10 +138,10 @@ public final class GeminiMessages {
             AtomicInteger toolCallOrdinal = new AtomicInteger(0);
             AtomicReference<WireGeminiUsageMetadata> latestUsage = new AtomicReference<>();
             return responses.mapNotNull(chunk -> {
-                requireAnAnswer(chunk);
                 if (chunk.usageMetadata() != null) {
                     latestUsage.set(chunk.usageMetadata());
                 }
+                requireAnAnswer(chunk, latestUsage.get());
                 if (!hasCandidates(chunk)) {
                     return null;
                 }

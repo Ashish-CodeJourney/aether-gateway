@@ -2,9 +2,11 @@ package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.providers.ReportedErrors;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Map;
+import java.util.Optional;
 
 final class BedrockStreamExceptions {
 
@@ -31,7 +33,7 @@ final class BedrockStreamExceptions {
         String text = exceptionType + ": " + message;
         return (MODEL_FAILED_WHILE_STREAMING.equals(exceptionType)
                 ? new UpstreamFailure(status, UpstreamFailure.PROVIDER_ERROR, text, true)
-                : UpstreamFailure.httpStatus(status, text)).asStreamException();
+                : UpstreamFailure.httpStatus(status, text)).withProviderCode(Optional.ofNullable(exceptionType)).asStreamException();
     }
 
     private static int statusOf(String exceptionType) {
@@ -41,7 +43,7 @@ final class BedrockStreamExceptions {
             case "modelTimeoutException" -> 408;
             case MODEL_FAILED_WHILE_STREAMING -> 424;
             case "serviceUnavailableException" -> 503;
-            default -> 500;
+            default -> ReportedErrors.statusNamed(exceptionType);
         };
     }
 }

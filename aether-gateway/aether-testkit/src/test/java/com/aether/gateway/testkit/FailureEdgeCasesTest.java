@@ -1,5 +1,6 @@
 package com.aether.gateway.testkit;
 
+import com.aether.gateway.core.domain.ApiKeyContext;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,5 +48,43 @@ class FailureEdgeCasesTest {
         assertThatThrownBy(() -> Streaming.byWord().failAfter(1, Failure.serverError()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Failure.errorInStream");
+    }
+
+    @Test
+    void theUsageAProviderReportsForAnAnswerItBlockedIsChargedAsTheGatewayDoes() {
+        Failure blocked = Failure.contentFiltered("violence").reportingUsage(80, 40);
+
+        assertThat(tokensChargedFor(new MockAnswer(blocked, false))).isEqualTo(120);
+        assertThat(tokensChargedFor(new MockAnswer(blocked, true))).isEqualTo(120);
+    }
+
+    @Test
+    void anAnswerBlockedBeforeItStartedCostsNothingWhenNoUsageIsReported() {
+        assertThat(tokensChargedFor(new MockAnswer(Failure.contentFiltered(), false))).isZero();
+        assertThat(tokensChargedFor(new MockAnswer(Failure.contentFiltered(), true))).isZero();
+    }
+
+    @Test
+    void onlyABlockedAnswerCanReportUsage() {
+        assertThatThrownBy(() -> Failure.serverError().reportingUsage(1, 1)).isInstanceOf(IllegalStateException.class);
+    }
+
+    private record MockAnswer(Failure failure, boolean streamed) {
+    }
+
+    private static long tokensChargedFor(MockAnswer answer) {
+        TestQuota quota = TestQuota.enforcingBudgets();
+        ApiKeyContext key = new ApiKeyContext("key", 100, 10, 1_000_000L);
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .provider(MockLlm.named("only").alwaysFails(answer.failure()))
+                .quota(quota)
+                .apiKey(key)
+                .build();
+        if (answer.streamed()) {
+            gateway.stream("m", "hi");
+        } else {
+            gateway.chat("m", "hi");
+        }
+        return quota.usedTokens("key");
     }
 }

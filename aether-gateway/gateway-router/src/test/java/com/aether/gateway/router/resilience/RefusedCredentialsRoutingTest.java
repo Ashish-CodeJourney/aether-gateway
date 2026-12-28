@@ -176,7 +176,7 @@ class RefusedCredentialsRoutingTest {
 
         private Result embed(String apiKeyId) {
             EmbeddingRequest request = new EmbeddingRequest("alias", List.of("hi"), null);
-            return switch (embeddings.embed(apiKeyId == null ? request : request.forApiKey(apiKeyId))) {
+            return switch (embeddings.embed(apiKeyId == null ? request : request.forApiKey(apiKeyId), this::observe)) {
                 case EmbeddingOutcome.Success success -> new Result(success.servedByProvider(), null);
                 case EmbeddingOutcome.Failure failure -> new Result(null, failure.error());
             };
@@ -205,9 +205,7 @@ class RefusedCredentialsRoutingTest {
         assertThat(gateway.call(call).servedBy()).isEqualTo("fallback");
         assertThat(primary.calls).as("not asked again with the same key").isEqualTo(1);
         assertThat(gateway.failureRateOf("primary")).isEqualTo(1);
-        if (call != Call.EMBEDDINGS) {
-            assertThat(gateway.outcomes).containsExactly("primary failed_over provider_auth_failed", "fallback served");
-        }
+        assertThat(gateway.outcomes).containsExactly("primary failed_over provider_auth_failed", "fallback served");
     }
 
     @ParameterizedTest

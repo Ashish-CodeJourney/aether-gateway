@@ -36,7 +36,7 @@ public final class ProviderStreamException extends RuntimeException {
         this.retryable = retryable;
         this.retryAfter = RetryAfter.usable(errorCode, retryAfter);
         this.usage = usage == null ? Optional.empty() : usage;
-        this.providerCode = ProviderErrorCode.usable(providerCode);
+        this.providerCode = ProviderErrorCode.usable(errorCode, providerCode);
     }
 
     public int httpStatus() {

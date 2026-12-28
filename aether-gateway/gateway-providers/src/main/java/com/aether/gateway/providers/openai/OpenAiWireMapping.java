@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
@@ -35,10 +36,12 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Domain to OpenAI chat-completions wire shape and back, shared by every
@@ -109,19 +112,25 @@ public final class OpenAiWireMapping {
 
     /** The completion in a 200's body, unless the body says that the provider failed or its filter blocked the answer. */
     public static ProviderResponse.Completion completion(WireChatCompletionResponse wire) {
-        if (ReportedErrors.isPresent(UpstreamFailures.requireBody(wire).error())) {
-            throw ReportedErrors.under200(wire.error()).asStreamException();
-        }
+        ReportedErrors.requireNone(UpstreamFailures.requireBody(wire).error());
         if (wire.choices() != null) {
-            wire.choices().forEach(choice -> requireAnAnswer(choice.finishReason(), choice.contentFilterResults()));
+            wire.choices().forEach(choice -> {
+                requireNoError(choice.finishReason());
+                blocked(choice.finishReason(), choice.contentFilterResults()).ifPresent(block -> {
+                    throw block.withUsage(Optional.ofNullable(wire.usage()).map(OpenAiWireMapping::toUsage)).asStreamException();
+                });
+            });
         }
         return UpstreamFailures.completion(toDomainResponse(wire));
     }
 
-    private static void requireAnAnswer(String finishReason, JsonNode contentFilterResults) {
-        if (CONTENT_FILTER.equals(finishReason)) {
-            throw UpstreamFailure.contentFiltered(ReportedErrors.filteredCategories(contentFilterResults)).asStreamException();
-        }
+    private static Optional<UpstreamFailure> blocked(String finishReason, JsonNode contentFilterResults) {
+        return CONTENT_FILTER.equals(finishReason)
+                ? Optional.of(UpstreamFailure.contentFiltered(ReportedErrors.filteredCategories(contentFilterResults)))
+                : Optional.empty();
+    }
+
+    private static void requireNoError(String finishReason) {
         if (ERROR.equals(finishReason)) {
             throw UpstreamFailure.httpStatus(500, "The provider finished the answer with an error").asStreamException();
         }
@@ -166,7 +175,8 @@ public final class OpenAiWireMapping {
      * finish chunk with one more chunk carrying {@code usage} and empty
      * {@code choices}. The finish chunk is therefore held back until the
      * stream ends, so it can still be the last chunk and carry that usage;
-     * the usage-only chunk itself is never relayed.
+     * the usage-only chunk itself is never relayed. An answer the content
+     * filter blocked fails at the end too, with the usage reported for it.
      */
     public static Flux<ProviderResponse.StreamChunk> toStreamChunks(Flux<WireStreamChunkResponse> wireChunks, String responseId) {
         return toStreamChunks(wireChunks, responseId, () -> false);
@@ -177,19 +187,22 @@ public final class OpenAiWireMapping {
         AtomicInteger index = new AtomicInteger(0);
         AtomicReference<ProviderResponse.StreamChunk> heldFinish = new AtomicReference<>();
         AtomicReference<Usage> usage = new AtomicReference<>();
+        AtomicReference<UpstreamFailure> block = new AtomicReference<>();
 
         Flux<ProviderResponse.StreamChunk> relayed = wireChunks.handle((wire, sink) -> {
-            if (ReportedErrors.isPresent(wire.error())) {
-                throw ReportedErrors.under200(wire.error()).asStreamException();
-            }
+            ReportedErrors.requireNone(wire.error());
             if (wire.usage() != null) {
                 usage.set(toUsage(wire.usage()));
             }
-            if (wire.choices() == null || wire.choices().isEmpty()) {
+            if (wire.choices() == null || wire.choices().isEmpty() || block.get() != null) {
                 return;
             }
             var choice = wire.choices().get(0);
-            requireAnAnswer(choice.finishReason(), choice.contentFilterResults());
+            requireNoError(choice.finishReason());
+            blocked(choice.finishReason(), choice.contentFilterResults()).ifPresent(block::set);
+            if (block.get() != null) {
+                return;
+            }
             var chunk = toStreamChunk(choice, responseId, index.getAndIncrement());
             if (chunk.last()) {
                 heldFinish.set(chunk);
@@ -197,7 +210,11 @@ public final class OpenAiWireMapping {
                 sink.next(chunk);
             }
         });
-        return relayed.concatWith(Mono.fromSupplier(() -> withUsage(
+        Supplier<ProviderStreamException> blocked = () -> block.get().withUsage(Optional.ofNullable(usage.get())).asStreamException();
+        return relayed
+                .concatWith(Mono.defer(() -> block.get() == null ? Mono.empty() : Mono.error(blocked.get())))
+                .onErrorMap(failure -> block.get() != null, failure -> blocked.get())
+                .concatWith(Mono.fromSupplier(() -> withUsage(
                 heldFinish.get() == null && saidDone.getAsBoolean() && index.get() > 0
                         ? new ProviderResponse.StreamChunk(responseId, index.get(), "", true)
                         : heldFinish.get(),

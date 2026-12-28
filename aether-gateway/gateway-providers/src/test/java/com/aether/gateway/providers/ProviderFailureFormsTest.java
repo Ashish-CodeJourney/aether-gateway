@@ -272,7 +272,8 @@ class ProviderFailureFormsTest {
     @ValueSource(strings = {"\"\"", "\"  \"", "{}", "false", "null", "0", "[]"})
     void anErrorFieldThatSaysNothingIsNotAFailure(String nothing) throws IOException {
         String error = "\"error\":" + nothing + ",";
-        String openAi = "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}";
+        String openAi = "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
         String gemini = "\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}],\"role\":\"model\"},\"finishReason\":\"STOP\",\"index\":0}]}";
 
         assertThat(chat("openai", 200, "{" + error + openAi)).isNull();

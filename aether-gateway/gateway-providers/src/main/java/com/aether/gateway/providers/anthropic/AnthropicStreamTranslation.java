@@ -9,6 +9,7 @@ import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicError;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicStreamEvent;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
+import com.aether.gateway.providers.GuardrailIntervention;
 import com.aether.gateway.providers.ReportedErrors;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -16,6 +17,7 @@ import reactor.core.publisher.Mono;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 public final class AnthropicStreamTranslation {
 
@@ -42,7 +44,8 @@ public final class AnthropicStreamTranslation {
     static ProviderStreamException failureOf(WireAnthropicError error) {
         String type = error == null || error.type() == null ? "error" : error.type();
         String message = error == null || error.message() == null ? "" : error.message();
-        return UpstreamFailure.httpStatus(ReportedErrors.statusNamed(type), type + ": " + message).asStreamException();
+        return UpstreamFailure.httpStatus(ReportedErrors.statusNamed(type), type + ": " + message)
+                .withProviderCode(Optional.of(type)).asStreamException();
     }
 
     private record State(
@@ -52,14 +55,27 @@ public final class AnthropicStreamTranslation {
             String stopReason,
             WireAnthropicUsage usage,
             StreamChunk emitted,
-            Integer jsonOutputIndex) {
+            Integer jsonOutputIndex,
+            Optional<GuardrailIntervention> guardrail) {
 
         static State initial(String responseId) {
-            return new State(responseId, 0, Map.of(), null, WireAnthropicUsage.NONE, null, null);
+            return new State(responseId, 0, Map.of(), null, WireAnthropicUsage.NONE, null, null, Optional.empty());
         }
 
         State next(WireAnthropicStreamEvent event) {
-            AnthropicMessages.requireNotBlocked(null, null, event.guardrailAction());
+            return seeing(event).handle(event);
+        }
+
+        /** The trace comes with the last event only, so nothing is decided before the end of the answer. */
+        private State seeing(WireAnthropicStreamEvent event) {
+            boolean intervened = guardrail.isPresent() || AnthropicMessages.GUARDRAIL_INTERVENED.equals(event.guardrailAction());
+            GuardrailIntervention traced = GuardrailIntervention.in(event.guardrailTrace());
+            Optional<GuardrailIntervention> known = guardrail.filter(did -> traced == GuardrailIntervention.UNKNOWN);
+            return new State(responseId, nextIndex, toolOrdinals, stopReason, usage, emitted, jsonOutputIndex,
+                    intervened ? known.or(() -> Optional.of(traced)) : Optional.empty());
+        }
+
+        private State handle(WireAnthropicStreamEvent event) {
             return switch (event.type()) {
                 case "message_start" -> event.message() != null && event.message().usage() != null
                         ? withUsage(event.message().usage()).silent()
@@ -68,38 +84,46 @@ public final class AnthropicStreamTranslation {
                 case "content_block_delta" -> emit(contentDelta(event));
                 case "message_delta" -> messageDelta(event);
                 case "message_stop" -> finished();
-                case "end_of_stream" -> stopReason == null ? silent() : finished();
+                case "end_of_stream" -> endOfStream();
                 case "error" -> throw failureOf(event.error());
                 default -> silent();
             };
         }
 
+        private State endOfStream() {
+            guardrail.ifPresent(did -> AnthropicMessages.requireNotBlocked(did, AnthropicMessages.reported(usage)));
+            return stopReason == null ? silent() : finished();
+        }
+
         /** The stop reason is spent with the last chunk, so the end of the events does not produce a second one. */
         private State finished() {
+            guardrail.ifPresent(did -> AnthropicMessages.requireNotBlocked(did, AnthropicMessages.reported(usage)));
             return new State(responseId, nextIndex + 1, toolOrdinals, null, usage, new StreamChunk(
                     responseId, nextIndex, "", true, List.of(),
-                    jsonOutputIndex != null ? "stop" : AnthropicMessages.mapStopReason(stopReason), streamedUsage()), jsonOutputIndex);
+                    AnthropicMessages.finishReason(guardrail, jsonOutputIndex != null ? "stop" : AnthropicMessages.mapStopReason(stopReason)),
+                    streamedUsage()), jsonOutputIndex, guardrail);
         }
 
         private State silent() {
-            return new State(responseId, nextIndex, toolOrdinals, stopReason, usage, null, jsonOutputIndex);
+            return new State(responseId, nextIndex, toolOrdinals, stopReason, usage, null, jsonOutputIndex, guardrail);
         }
 
         private State emit(StreamChunk chunk) {
-            return new State(responseId, nextIndex + 1, toolOrdinals, stopReason, usage, chunk, jsonOutputIndex);
+            return new State(responseId, nextIndex + 1, toolOrdinals, stopReason, usage, chunk, jsonOutputIndex, guardrail);
         }
 
         private State withUsage(WireAnthropicUsage latest) {
-            return new State(responseId, nextIndex, toolOrdinals, stopReason, this.usage.overlaidWith(latest), emitted, jsonOutputIndex);
+            return new State(responseId, nextIndex, toolOrdinals, stopReason, this.usage.overlaidWith(latest), emitted, jsonOutputIndex, guardrail);
         }
 
         private State messageDelta(WireAnthropicStreamEvent event) {
-            if (event.delta() != null) {
-                AnthropicMessages.requireNotBlocked(event.delta().stopReason(), event.delta().stopDetails(), null);
-            }
             String reason = event.delta() != null && event.delta().stopReason() != null ? event.delta().stopReason() : stopReason;
-            State withReason = new State(responseId, nextIndex, toolOrdinals, reason, usage, null, jsonOutputIndex);
-            return event.usage() != null ? withReason.withUsage(event.usage()) : withReason;
+            State withReason = new State(responseId, nextIndex, toolOrdinals, reason, usage, null, jsonOutputIndex, guardrail);
+            State counted = event.usage() != null ? withReason.withUsage(event.usage()) : withReason;
+            if (event.delta() != null) {
+                AnthropicMessages.requireNotRefused(event.delta().stopReason(), event.delta().stopDetails(), AnthropicMessages.reported(counted.usage()));
+            }
+            return counted;
         }
 
         private State contentBlockStart(WireAnthropicStreamEvent event) {
@@ -116,14 +140,14 @@ public final class AnthropicStreamTranslation {
                 return silent();
             }
             if (AnthropicMessages.JSON_OUTPUT_TOOL.equals(block.name())) {
-                return new State(responseId, nextIndex, toolOrdinals, stopReason, usage, null, event.index());
+                return new State(responseId, nextIndex, toolOrdinals, stopReason, usage, null, event.index(), guardrail);
             }
             int ordinal = toolOrdinals.size();
             var ordinals = new HashMap<>(toolOrdinals);
             ordinals.put(event.index(), ordinal);
             var delta = new ToolCallDelta(ordinal, block.id(), block.name(), "");
             return new State(responseId, nextIndex + 1, Map.copyOf(ordinals), stopReason, usage,
-                    new StreamChunk(responseId, nextIndex, "", false, List.of(delta), null), jsonOutputIndex);
+                    new StreamChunk(responseId, nextIndex, "", false, List.of(delta), null), jsonOutputIndex, guardrail);
         }
 
         private StreamChunk contentDelta(WireAnthropicStreamEvent event) {

@@ -25,7 +25,7 @@ public record UpstreamFailure(int httpStatus, String errorCode, String message, 
     public UpstreamFailure {
         retryAfter = RetryAfter.usable(errorCode, retryAfter);
         usage = usage == null ? Optional.empty() : usage;
-        providerCode = ProviderErrorCode.usable(providerCode);
+        providerCode = ProviderErrorCode.usable(errorCode, providerCode);
     }
 
     /** A failure whose provider reported no usage and gave no name of its own for it. */

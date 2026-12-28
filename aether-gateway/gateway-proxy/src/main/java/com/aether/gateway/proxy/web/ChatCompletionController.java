@@ -174,6 +174,7 @@ public class ChatCompletionController {
     private static final String RECEIPT_HEADER = "X-Aether-Receipt";
     private static final String CACHE_VERIFY_MS_HEADER = "X-Aether-Cache-Verify-Ms";
     private static final String CACHE_VERIFY_COST_HEADER = "X-Aether-Cache-Verify-Cost-USD";
+    private static final Usage NO_USAGE = Usage.of(0, 0);
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
@@ -736,33 +737,39 @@ public class ChatCompletionController {
             allowed = reserved;
         }
         long start = System.nanoTime();
+        ProviderResponse answer;
         try {
-            ProviderResponse.Completion completion = switch (chatCompletionUseCase.complete(question)) {
-                case ProviderResponse.Completion done -> done;
-                default -> throw new IllegalStateException(classifier + " route did not complete");
-            };
-            reconcileAndRelease(key, allowed, completion);
-            costSink.accept(logClassifierCall(question, key, completion, elapsedMillis(start), linkedRequestId));
-            return completion;
+            answer = chatCompletionUseCase.complete(question);
         } catch (RuntimeException e) {
             reconcileAndReleaseOnFailure(key, allowed);
             throw e;
         }
+        reconcileAndRelease(key, allowed, answer);
+        if (answer instanceof ProviderResponse.ProviderError error && error.usage().isPresent()) {
+            logClassifierCall(question, key, usageOf(error), chargedBy(error.usage(), error.failoverChain()), ReportedAttempts.of(error),
+                    error.failoverChain(), "FAILED", error.errorCode(), elapsedMillis(start), linkedRequestId);
+        }
+        if (!(answer instanceof ProviderResponse.Completion completion)) {
+            throw new IllegalStateException(classifier + " route did not complete");
+        }
+        costSink.accept(logClassifierCall(question, key, completion.response().usage(), completion.servedByProvider(), ReportedAttempts.of(completion),
+                completion.failoverChain(), "OK", null, elapsedMillis(start), linkedRequestId));
+        return completion;
     }
 
     private BigDecimal logClassifierCall(
-            ChatCompletionRequest question, ApiKeyContext key, ProviderResponse.Completion completion, long totalMs, UUID linkedRequestId) {
-        Usage usage = completion.response().usage();
-        Optional<ChainMember> member = pricedChainMember(completion.servedByProvider(), question.model());
+            ChatCompletionRequest question, ApiKeyContext key, Usage usage, String servedByProvider, int attempts, List<String> failoverChain,
+            String status, String errorCode, long totalMs, UUID linkedRequestId) {
+        Optional<ChainMember> member = pricedChainMember(servedByProvider, question.model());
         String model = member.map(ChainMember::model).orElse(question.model());
-        ModelPricing pricing = resolvePricing(completion.servedByProvider(), member, question.model());
+        ModelPricing pricing = resolvePricing(servedByProvider, member, question.model());
         BigDecimal costUsd = pricing != null ? CostCalculator.costUsd(pricing, usage) : BigDecimal.ZERO;
-        String provider = completion.servedByProvider() != null ? completion.servedByProvider() : (pricing != null ? pricing.provider() : null);
+        String provider = servedByProvider != null ? servedByProvider : (pricing != null ? pricing.provider() : null);
         String keyTag = key != null ? key.keyId() : ANONYMOUS_NAMESPACE;
         requestLogPort.log(new RequestLogEntry(
                 UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null, question.model(), provider, model,
                 null, null, false, "BYPASS", null, usage.promptTokens(), usage.completionTokens(), costUsd, BigDecimal.ZERO,
-                (int) totalMs, (int) totalMs, ReportedAttempts.of(completion), completion.failoverChain(), "OK", null, Instant.now(),
+                (int) totalMs, (int) totalMs, attempts, failoverChain, status, errorCode, Instant.now(),
                 null, List.of(), null, null, null)
                 .withAttribution(question.attribution().customerId(), question.attribution().featureId())
                 .withLinkedRequest(linkedRequestId));
@@ -771,7 +778,7 @@ public class ChatCompletionController {
             spendAnomalyMonitor.record(key.keyId(), costUsd);
         }
         metricsPort.recordRequest(new RequestMetrics(
-                provider, model, question.model(), keyTag, "BYPASS", "OK", totalMs, usage.promptTokens(), usage.completionTokens(),
+                provider, model, question.model(), keyTag, "BYPASS", status, totalMs, usage.promptTokens(), usage.completionTokens(),
                 costUsd.doubleValue(), 0.0, usage.cacheWriteTokens(), usage.cacheReadTokens(), 0.0));
         return costUsd;
     }
@@ -1694,28 +1701,34 @@ public class ChatCompletionController {
         if (key == null || allowed == null) {
             return;
         }
-        long actualTokens = response instanceof ProviderResponse.Completion completion
-                ? completion.response().usage().totalTokens()
-                : 0;
-        quotaPort.reconcile(key.keyId(), allowed.requestId(), actualTokens);
+        quotaPort.reconcile(key.keyId(), allowed.requestId(), usageOf(response).totalTokens());
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
         customerBudgets.release(allowed.requestId());
+    }
+
+    /** What a call is charged for: the usage of its answer, or what a provider reported for one it blocked. */
+    private static Usage usageOf(ProviderResponse response) {
+        return switch (response) {
+            case ProviderResponse.Completion completion -> completion.response().usage();
+            case ProviderResponse.ProviderError error -> error.usage().orElse(NO_USAGE);
+            case ProviderResponse.StreamChunk chunk -> NO_USAGE;
+        };
+    }
+
+    /** The provider that charges for an answer it did not give: the last one tried, since it ended the request. */
+    private static String chargedBy(Optional<Usage> usage, List<String> failoverChain) {
+        return usage.isPresent() && !failoverChain.isEmpty() ? failoverChain.getLast() : null;
     }
 
     private void reconcileAndReleaseOnFailure(ApiKeyContext key, QuotaDecision.Allowed allowed) {
-        if (key == null || allowed == null) {
-            return;
-        }
-        quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
-        quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
-        customerBudgets.release(allowed.requestId());
+        settleQuota(key, allowed, 0);
     }
 
-    private void releaseStreamQuota(ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens) {
+    private void settleQuota(ApiKeyContext key, QuotaDecision.Allowed allowed, long tokens) {
         if (key == null || allowed == null) {
             return;
         }
-        quotaPort.reconcile(key.keyId(), allowed.requestId(), estimatedTokens);
+        quotaPort.reconcile(key.keyId(), allowed.requestId(), tokens);
         quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
         customerBudgets.release(allowed.requestId());
     }
@@ -1760,8 +1773,8 @@ public class ChatCompletionController {
                         error.httpStatus(),
                         error.message(),
                         "/v1/chat/completions");
-                CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                        Usage.of(0, 0), totalMs, totalMs, ReportedAttempts.of(error), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(error.usage(), error.failoverChain()), cacheHeaderValue, false, null,
+                        usageOf(error), totalMs, totalMs, ReportedAttempts.of(error), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(error)))
@@ -1842,11 +1855,12 @@ public class ChatCompletionController {
     private ResponseEntity<Object> streamFailedBeforeFirstChunk(
             SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
-        reconcileAndReleaseOnFailure(key, allowed);
+        Usage usage = failure.usage().orElse(NO_USAGE);
+        settleQuota(key, allowed, usage.totalTokens());
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
-        CostOutcome cost = recordObservability(session, domainRequest, key, null, cacheHeaderValue, false, null,
-                Usage.of(0, 0), totalMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+        CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(failure.usage(), attribution.failoverChain()), cacheHeaderValue, false, null,
+                usage, totalMs, totalMs, ReportedAttempts.of(attribution), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -1923,6 +1937,7 @@ public class ChatCompletionController {
                     ttfbNanos.compareAndSet(-1, System.nanoTime());
                 })
                 .doOnError(e -> sawError.set(true))
+                .doOnError(ProviderStreamException.class, failure -> failure.usage().ifPresent(reportedUsage::set))
                 .transform(upstreamChunks -> PiiResponseRestorer.restore(upstreamChunks, vault))
                 .map(chunk -> toSseEvent(chunk, chunkModel))
                 .concatWith(Mono.fromSupplier(() -> costSummaryEvent(streamId, chunkModel, settle.apply("OK"), reportedUsage.get())))
@@ -1942,7 +1957,8 @@ public class ChatCompletionController {
                 })
                 // Cost, the request log, metrics and the quota
                 // reconciliation all use the usage the provider reported
-                // on its last chunk. A stream that never got that far
+                // on its last chunk, or with the block of an answer its
+                // content filter stopped. A stream that never got that far
                 // (cancelled by the client, F1.5, or failed mid-way), or
                 // whose provider reports no usage, falls back to the
                 // pre-request estimate. Either way the reservation is
@@ -1951,7 +1967,7 @@ public class ChatCompletionController {
                 .doFinally(signal -> {
                     metricsPort.streamEnded();
                     StreamTokens tokens = StreamTokens.of(reportedUsage.get(), estimatedTokens);
-                    releaseStreamQuota(key, allowed, tokens.total());
+                    settleQuota(key, allowed, tokens.total());
                     // F4.6: never cache a cancelled stream or one that errored.
                     if (CacheDecision.storesResponse(cacheLookup.decision()) && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
                         storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get());

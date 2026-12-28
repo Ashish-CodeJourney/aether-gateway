@@ -20,4 +20,9 @@ public final class ProviderErrorCode {
     public static Optional<String> usable(Optional<String> code) {
         return code == null ? Optional.empty() : code.filter(text -> NAME.matcher(text).matches());
     }
+
+    /** Kept for refused credentials only: any other failure tells its caller the whole message. */
+    static Optional<String> usable(String errorCode, Optional<String> code) {
+        return UpstreamFailure.AUTH_FAILED.equals(errorCode) ? usable(code) : Optional.empty();
+    }
 }
