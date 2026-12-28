@@ -51,7 +51,7 @@ class SupportApiTest {
                         {
                           "answer": "You can return any item within 30 days.",
                           "provider": "primary",
-                          "model": "echo",
+                          "model": "gpt-5-mini",
                           "llmCalls": 1,
                           "toolsUsed": [],
                           "usage": {"promptTokens": 1000, "completionTokens": 500, "totalTokens": 1500},
