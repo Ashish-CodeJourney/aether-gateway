@@ -9,13 +9,13 @@ import com.aether.gateway.testkit.Streaming;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,12 +23,15 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The whole application: the HTTP endpoints, the starter's own router and
  * the application's routing.yaml and cost-model.yaml, with scripted mocks
- * in place of the providers.
+ * in place of the providers. The tests share one application, so the
+ * mocks are reset after each, and the circuit breakers are set never to
+ * see enough calls to open.
  */
-@SpringBootTest
+@SpringBootTest(properties = {
+        "aether.routing.circuit-breaker.window=1000",
+        "aether.routing.circuit-breaker.minimum-calls=1000"})
 @AutoConfigureMockMvc
 @Import(MockProviders.class)
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class SupportApiTest {
 
     @Autowired
@@ -39,6 +42,11 @@ class SupportApiTest {
 
     @Autowired
     JsonMapper json;
+
+    @AfterEach
+    void forgetTheScripts() {
+        providers.reset();
+    }
 
     @Test
     void answersAQuestionWithTheProviderUsageAndCostOfTheAnswer() {

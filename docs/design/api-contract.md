@@ -145,7 +145,7 @@ Anthropic requests and results over the same pipeline. See the
 | `X-Aether-Similarity` | Cosine score when semantically hit |
 | `X-Aether-Provider` | Provider that actually served the request |
 | `X-Aether-Attempts` | Tries made on the provider that answered (retries included, tries on a provider failed over from not counted); the number of providers tried when none answered. On `/v1/embeddings`: every provider call made for the request |
-| `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, comma-separated (absent when there is nothing to report). A provider the request came back to is listed twice; one passed over and never called is not listed |
+| `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, comma-separated (absent when there is nothing to report). A provider the request came back to is listed twice; one skipped because it had asked an earlier request to wait, and never called for this one, is not listed; one skipped for an open circuit, a full bulkhead or missing credentials is |
 | `X-Aether-Cost-USD` | Cost of this request; `0` for a cache hit, absent on a streamed miss (whose final chunk carries `aether.cost_usd`) |
 | `X-Aether-Quota-Remaining` | Tokens remaining this budget period |
 | `X-Aether-Prompt-Version` | Prompt version that served the request, when one was referenced |

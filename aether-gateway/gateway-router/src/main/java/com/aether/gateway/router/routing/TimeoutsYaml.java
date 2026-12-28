@@ -100,17 +100,13 @@ final class TimeoutsYaml {
      * @param setting the setting as an error should name it, such as {@code Provider 'openai': timeouts.response}
      */
     static Duration duration(String setting, Object written) {
-        return duration(setting, written, "longer than zero and at most " + AT_MOST);
-    }
-
-    /** As {@link #duration(String, Object)}, for a setting whose {@code allowed} range is another one. */
-    static Duration duration(String setting, Object written, String allowed) {
         String text = String.valueOf(written).trim();
         Matcher number = NUMBER_WITH_UNIT.matcher(text);
         if (written instanceof String && number.matches()) {
             BigDecimal nanos = new BigDecimal(number.group(1)).multiply(nanosIn(number.group(2)));
             if (nanos.abs().compareTo(MOST_NANOSECONDS_A_DURATION_IS_READ_AS) > 0) {
-                throw new RoutingConfigurationException(setting + " must be " + allowed + ", but is " + text);
+                throw new RoutingConfigurationException(setting + " must be longer than zero and at most "
+                        + AT_MOST + ", but is " + text);
             }
             return Duration.ofNanos(nanos.longValue());
         }

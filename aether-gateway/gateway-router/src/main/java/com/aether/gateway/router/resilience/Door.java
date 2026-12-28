@@ -11,17 +11,16 @@ import java.time.Duration;
  * to. It only looks: whether a call is made is decided by the circuit
  * breaker and the bulkhead themselves when it is tried.
  */
-record Door(CircuitBreaker breaker, Bulkhead bulkhead) {
+record Door(CircuitBreaker breaker, OpenCircuits openCircuits, Bulkhead bulkhead) {
 
     boolean isOpenAfter(Duration wait) {
         return wait.isZero() || circuitLetsACallThroughAfter(wait) && bulkhead.getMetrics().getAvailableConcurrentCalls() > 0;
     }
 
-    /** An open circuit lets a trial call through once its open time has passed, counted from now at the latest. */
     private boolean circuitLetsACallThroughAfter(Duration wait) {
         return switch (breaker.getState()) {
             case FORCED_OPEN -> false;
-            case OPEN -> wait.toMillis() >= breaker.getCircuitBreakerConfig().getWaitIntervalFunctionInOpenState().apply(1);
+            case OPEN -> wait.compareTo(openCircuits.timeLeft(breaker)) > 0;
             default -> true;
         };
     }

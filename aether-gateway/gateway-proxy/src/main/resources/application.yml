@@ -133,6 +133,21 @@ aether:
       stream-idle: ${AETHER_ROUTING_TIMEOUTS_STREAM_IDLE:2m}
       request: ${AETHER_ROUTING_TIMEOUTS_REQUEST:10m}
       batch-transfer: ${AETHER_ROUTING_TIMEOUTS_BATCH_TRANSFER:30m}
+    # How a provider that fails or is busy is treated, for every provider.
+    # The Spring Boot starter has the same properties and defaults
+    # (ResilienceSetting). Durations are written as the timeouts are.
+    retries:
+      per-provider: ${AETHER_ROUTING_RETRIES_PER_PROVIDER:1}
+      backoff-base: ${AETHER_ROUTING_RETRIES_BACKOFF_BASE:30ms}
+      backoff-max: ${AETHER_ROUTING_RETRIES_BACKOFF_MAX:2s}
+    circuit-breaker:
+      window: ${AETHER_ROUTING_CIRCUIT_BREAKER_WINDOW:5}
+      minimum-calls: ${AETHER_ROUTING_CIRCUIT_BREAKER_MINIMUM_CALLS:3}
+      failure-rate: ${AETHER_ROUTING_CIRCUIT_BREAKER_FAILURE_RATE:50}
+      open-time: ${AETHER_ROUTING_CIRCUIT_BREAKER_OPEN_TIME:5s}
+      half-open-calls: ${AETHER_ROUTING_CIRCUIT_BREAKER_HALF_OPEN_CALLS:2}
+    bulkhead:
+      max-concurrent-calls: ${AETHER_ROUTING_BULKHEAD_MAX_CONCURRENT_CALLS:50}
     # The longest wait a provider may ask for (Retry-After) and have it
     # honoured. A request waits only when no other provider can be called;
     # other requests try the provider last meanwhile. One that asks for

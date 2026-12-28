@@ -67,9 +67,9 @@ import java.util.function.LongSupplier;
  * moves on at once. Only when none can, it is asked again after that
  * wait, if {@link RetryRules} and the request's budget allow it. Other
  * requests prefer another provider until the wait is over; see
- * {@link ChainWalk}. When every provider has failed and
- * the last was rate limited or unavailable, the error carries the
- * shortest of the waits they asked for.
+ * {@link ChainWalk}. When every provider has failed, the
+ * error carries the shortest of the waits they asked for, unless one of
+ * them failed in a passing way without asking for any.
  */
 public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase {
 
@@ -86,6 +86,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     private final UpstreamCalls calls;
     private final LongSupplier nanoClock;
     private final LeftAlone leftAlone;
+    private final OpenCircuits openCircuits;
     private final Consumer<String> onPassedOver;
     private final RouteResolver routeResolver = new RouteResolver();
     private final Random random = new Random();
@@ -288,6 +289,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         this.calls = calls;
         this.nanoClock = calls.nanoClock();
         this.leftAlone = new LeftAlone(nanoClock, rules.maxRetryAfterWait());
+        this.openCircuits = new OpenCircuits(breakerRegistry);
         this.onPassedOver = onPassedOver;
     }
 
@@ -433,7 +435,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 context.leaveAlone().askedToWait(member, error.retryAfter());
                 attempt++;
                 Optional<Duration> wait = context.walk().waitBeforeAnotherTry(retries, member, attempt,
-                        FailureClassifier.retriesOnTheSameProvider(error), error.retryAfter(), budget, new Door(breaker, bulkhead));
+                        FailureClassifier.retriesOnTheSameProvider(error), error.retryAfter(), budget, new Door(breaker, openCircuits, bulkhead));
                 AttemptOutcome failed = wait.isEmpty()
                         ? context.movedOn(error.errorCode(), budget.isExhausted())
                         : AttemptOutcome.failedOver(error.errorCode());
@@ -539,7 +541,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
     /** The wait before this step, taken from the request's time; empty when it is not to be made and the walk goes on without the step. */
     private Optional<Duration> waitFor(ChainWalk.Step step, CircuitBreaker breaker, Bulkhead bulkhead, TimeoutBudget budget) {
         return Optional.of(step.waitFrom(nanoClock.getAsLong()))
-                .filter(new Door(breaker, bulkhead)::isOpenAfter)
+                .filter(new Door(breaker, openCircuits, bulkhead)::isOpenAfter)
                 .flatMap(wait -> Retries.spend(wait, budget));
     }
 
@@ -809,7 +811,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             leaveAlone.askedToWait(member, providerFailure.retryAfter());
             Optional<Duration> wait = walk.waitBeforeAnotherTry(retries, member, attemptNumber,
                     FailureClassifier.retriesOnTheSameProvider(providerFailure), providerFailure.retryAfter(), budget,
-                    new Door(breaker, bulkheadRegistry.bulkhead(member.provider())));
+                    new Door(breaker, openCircuits, bulkheadRegistry.bulkhead(member.provider())));
             AttemptOutcome failed = wait.isEmpty()
                     ? context().movedOn(providerFailure.errorCode(), budget.isExhausted())
                     : AttemptOutcome.failedOver(providerFailure.errorCode());

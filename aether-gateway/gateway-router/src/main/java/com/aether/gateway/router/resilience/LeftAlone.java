@@ -25,7 +25,8 @@ import java.util.stream.Collectors;
  * <p>A provider is left alone for a limited time only, but what it asked
  * for is remembered in full, because that is what a caller nobody could
  * serve is told. The last thing it asked for counts, also when that is
- * a shorter wait than before; a failure without a wait changes nothing.
+ * a shorter wait than before, and also when the request that heard it
+ * first gets to say so last; a failure without a wait changes nothing.
  *
  * <p>A caller that brings its own key to a provider has that key's
  * limits, not the gateway's: what a provider says to one is not held
@@ -33,7 +34,7 @@ import java.util.stream.Collectors;
  */
 final class LeftAlone {
 
-    private record Asked(long leftAloneUntilNanos, long readyAtNanos) {
+    private record Asked(long atNanos, long leftAloneUntilNanos, long readyAtNanos) {
     }
 
     private final LongSupplier nanoClock;
@@ -85,7 +86,8 @@ final class LeftAlone {
             Duration wait = retryAfter.get();
             long now = nanoClock.getAsLong();
             long leftAloneFor = (wait.compareTo(atMost) < 0 ? wait : atMost).toNanos();
-            asked.put(keyOf(member), new Asked(now + leftAloneFor, now + wait.toNanos()));
+            Asked latest = new Asked(now, now + leftAloneFor, now + wait.toNanos());
+            asked.compute(keyOf(member), (key, before) -> before != null && before.atNanos() - now > 0 ? before : latest);
         }
 
         /** While the provider is to be left alone: what is left of the wait it asked for. Empty when it may be called. */

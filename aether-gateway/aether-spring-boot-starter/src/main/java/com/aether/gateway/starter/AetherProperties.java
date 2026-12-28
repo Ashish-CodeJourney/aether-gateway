@@ -1,5 +1,7 @@
 package com.aether.gateway.starter;
 
+import com.aether.gateway.router.routing.ResilienceSetting;
+import com.aether.gateway.router.routing.ResilienceSettings;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -18,22 +20,31 @@ public record AetherProperties(
      * (a key variable that is unset or blank, a stored credential that
      * does not resolve); by default it starts, warns once per provider
      * and passes such a provider over at request time. {@code timeouts}
-     * are the limits on calls to providers, and {@code retryAfter} says
-     * how long a wait a provider asks for is honoured.
+     * are the limits on calls to providers; {@code retries},
+     * {@code circuitBreaker} and {@code bulkhead} say how a provider that
+     * fails or is busy is treated, and {@code retryAfter} how long a wait
+     * it asks for is honoured.
      */
     public record Routing(@DefaultValue("classpath:routing.yaml") String location,
                           @DefaultValue("false") boolean failOnMissingCredentials,
                           @DefaultValue Timeouts timeouts,
+                          @DefaultValue Retries retries,
+                          @DefaultValue CircuitBreaker circuitBreaker,
+                          @DefaultValue Bulkhead bulkhead,
                           @DefaultValue RetryAfter retryAfter) {
 
         @org.springframework.boot.context.properties.bind.ConstructorBinding
         public Routing {
             timeouts = timeouts == null ? Timeouts.DEFAULTS : timeouts;
+            retries = retries == null ? Retries.DEFAULTS : retries;
+            circuitBreaker = circuitBreaker == null ? CircuitBreaker.DEFAULTS : circuitBreaker;
+            bulkhead = bulkhead == null ? Bulkhead.DEFAULTS : bulkhead;
             retryAfter = retryAfter == null ? RetryAfter.DEFAULTS : retryAfter;
         }
 
         public Routing(String location, boolean failOnMissingCredentials, Timeouts timeouts) {
-            this(location, failOnMissingCredentials, timeouts, RetryAfter.DEFAULTS);
+            this(location, failOnMissingCredentials, timeouts, Retries.DEFAULTS, CircuitBreaker.DEFAULTS, Bulkhead.DEFAULTS,
+                    RetryAfter.DEFAULTS);
         }
 
         public Routing(String location, boolean failOnMissingCredentials) {
@@ -42,6 +53,29 @@ public record AetherProperties(
 
         public Routing(String location) {
             this(location, false, Timeouts.DEFAULTS);
+        }
+
+        /**
+         * The retries, circuit breaker, bulkhead and longest wait in
+         * force; throws naming the property when one cannot be used.
+         */
+        public ResilienceSettings resilience() {
+            return ResilienceSettings.of(this::written);
+        }
+
+        private String written(ResilienceSetting setting) {
+            return switch (setting) {
+                case RETRIES_PER_PROVIDER -> retries.perProvider();
+                case BACKOFF_BASE -> retries.backoffBase();
+                case BACKOFF_MAX -> retries.backoffMax();
+                case BREAKER_WINDOW -> circuitBreaker.window();
+                case BREAKER_MINIMUM_CALLS -> circuitBreaker.minimumCalls();
+                case BREAKER_FAILURE_RATE -> circuitBreaker.failureRate();
+                case BREAKER_OPEN_TIME -> circuitBreaker.openTime();
+                case BREAKER_HALF_OPEN_CALLS -> circuitBreaker.halfOpenCalls();
+                case MAX_CONCURRENT_CALLS -> bulkhead.maxConcurrentCalls();
+                case RETRY_AFTER_MAX_WAIT -> retryAfter.maxWait();
+            };
         }
     }
 
@@ -73,19 +107,39 @@ public record AetherProperties(
     }
 
     /**
-     * {@code maxWait} is the longest wait a provider may ask for
+     * How often a provider that failed is asked again before the router
+     * moves on: {@code per-provider} times (1), after a random wait of up
+     * to {@code backoff-base} (30ms) doubled for each retry and never more
+     * than {@code backoff-max} (2s). Like the timeouts, each value is kept
+     * as it was written, so that a bad one is reported by name.
+     */
+    public record Retries(String perProvider, String backoffBase, String backoffMax) {
+        static final Retries DEFAULTS = new Retries(null, null, null);
+    }
+
+    /**
+     * When a provider's model is given a rest: once {@code failure-rate}
+     * percent (50) of its latest {@code window} calls (5) have failed, and
+     * it has had at least {@code minimum-calls} (3), it is not called for
+     * {@code open-time} (5s), and then {@code half-open-calls} (2) decide
+     * whether it is back.
+     */
+    public record CircuitBreaker(String window, String minimumCalls, String failureRate, String openTime, String halfOpenCalls) {
+        static final CircuitBreaker DEFAULTS = new CircuitBreaker(null, null, null, null, null);
+    }
+
+    /** How many calls one provider may have in flight ({@code max-concurrent-calls}, 50); the next one goes to the next provider. */
+    public record Bulkhead(String maxConcurrentCalls) {
+        static final Bulkhead DEFAULTS = new Bulkhead(null);
+    }
+
+    /**
+     * {@code max-wait} is the longest wait a provider may ask for
      * ({@code Retry-After}) and have it honoured: 10s unless set, zero
-     * to turn waiting off, at most an hour. It is written as the
-     * {@link Timeouts} are.
+     * to turn waiting off.
      */
     public record RetryAfter(String maxWait) {
-
         static final RetryAfter DEFAULTS = new RetryAfter(null);
-
-        /** The wait in force; throws naming the property when it is not a duration with a unit or is out of range. */
-        public java.time.Duration longestWait() {
-            return com.aether.gateway.router.routing.LongestRetryAfterWait.of(maxWait);
-        }
     }
 
     public record CostModel(String location) {
