@@ -111,9 +111,8 @@ class ModelParameterRulesTest {
             gemini,vertex (publisher: google) | gemini-9-flash | no | temperature top_p top_k seed | frequency_penalty presence_penalty | as-before
             gemini | gemma-3-27b-it | no | temperature top_p top_k | frequency_penalty presence_penalty logit_bias | as-before
             vertex (publisher: google) | gemini-2.5-flash | no | seed temperature top_p | top_k frequency_penalty presence_penalty | vertex-2.5
-            vertex (publisher: google) | gemini-3.1-pro-preview | no | seed temperature top_p | top_k | vertex-3.1
-            vertex (publisher: google) | gemini-3.1-pro-preview | no | frequency_penalty presence_penalty | logit_bias | vertex-inference
-            vertex (publisher: google) | gemini-3.1-flash-lite | no | frequency_penalty presence_penalty | logit_bias | vertex-inference
+            vertex (publisher: google) | gemini-3.1-pro-preview | no | seed temperature top_p | top_k frequency_penalty presence_penalty | vertex-3.1
+            vertex (publisher: google) | gemini-3.1-flash-lite | no | temperature top_p | frequency_penalty presence_penalty | as-before
             vertex (publisher: google) | gemini-3.5-flash | no | seed temperature top_p | top_k frequency_penalty presence_penalty | vertex-3.5
             vertex (publisher: google) | gemini-3.5-flash-lite | no | seed max_tokens stop | temperature top_p top_k frequency_penalty presence_penalty | vertex-3.5-lite
             vertex (publisher: google) | gemini-3.6-flash | no | seed | temperature top_p top_k frequency_penalty presence_penalty | vertex-inference

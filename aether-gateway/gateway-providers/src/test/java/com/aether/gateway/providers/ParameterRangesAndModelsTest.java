@@ -68,15 +68,6 @@ class ParameterRangesAndModelsTest {
     }
 
     @Test
-    void aPenaltyOfTwoIsSentJustBelowGeminisOpenUpperBound() {
-        JsonNode config = sent("vertex (publisher: google)", request("gemini-3.1-pro-preview", null, NONE.withFrequencyPenalty(2.0).withPresencePenalty(-2.0)))
-                .path("generationConfig");
-
-        assertThat(config.path("frequencyPenalty").asDouble()).isEqualTo(1.99);
-        assertThat(config.path("presencePenalty").asDouble()).isEqualTo(-2.0);
-    }
-
-    @Test
     void coherePenaltiesAreCappedAtOneAndANegativeOneIsIgnored() {
         ChatCompletionRequest request = request("command-a", null, NONE.withFrequencyPenalty(1.5).withPresencePenalty(-0.5));
 
@@ -127,13 +118,11 @@ class ParameterRangesAndModelsTest {
     }
 
     @Test
-    void aStrictRequestCountsEveryValueCohereOrGeminiWouldChange() {
+    void aStrictRequestCountsEveryValueCohereWouldChange() {
         GenerationOptions options = NONE.withFrequencyPenalty(1.5).withPresencePenalty(0.5).withTopP(1.0).withStrict(true);
 
         assertThat(ignored("cohere", request("command-a", null, options))).containsExactlyInAnyOrder(FREQUENCY_PENALTY, TOP_P);
         assertThat(ignored("cohere", request("command-a", null, options.withStrict(false)))).isEmpty();
-        assertThat(ignored("vertex (publisher: google)", request("gemini-3.1-pro-preview", null, options.withFrequencyPenalty(2.0))))
-                .containsExactly(FREQUENCY_PENALTY);
     }
 
     @ParameterizedTest
@@ -151,20 +140,31 @@ class ParameterRangesAndModelsTest {
                 .withOptions(NONE.withFrequencyPenalty(0.0).withPresencePenalty(-0.0).withParallelToolCalls(true).withLogitBias(Map.of("42", 0)));
     }
 
-    /** The server's or the model's own default can be another one: a caller that writes the value down wants it. */
+    /** The model's own default can be another one: a caller that writes the value down wants it. */
     @ParameterizedTest
-    @CsvSource({"openai, gpt-4o", "azure-openai, gpt-4o", "openai-compatible, llama-3", "mock, m"})
-    void anExplicitDefaultIsSentToAModelThatTakesTheParameter(String type, String model) {
-        assertThat(WireCapture.leaves(sent(type, withExplicitDefaults(model)))).containsEntry("frequency_penalty", "0.0")
-                .containsEntry("presence_penalty", "-0.0").containsEntry("parallel_tool_calls", "true").containsEntry("logit_bias", "{\"42\":0}");
+    @CsvSource({"openai, gpt-4o", "azure-openai, gpt-4o-mini", "openrouter, any/model"})
+    void anExplicitDefaultIsSentToADocumentedModel(String type, String model) {
+        Map<String, String> sent = WireCapture.leaves(sent(type, withExplicitDefaults(model)));
+
+        assertThat(sent).containsEntry("frequency_penalty", "0.0").containsEntry("presence_penalty", "-0.0")
+                .containsEntry("parallel_tool_calls", "true").containsEntry("logit_bias", "{\"42\":0}");
         assertThat(ignored(type, withExplicitDefaults(model))).isEmpty();
     }
 
     @Test
-    void anExplicitDefaultIsSentUnderAProvidersOwnNameToo() {
-        assertThat(WireCapture.leaves(sent("ollama", withExplicitDefaults("llama3")))).containsEntry("options.frequency_penalty", "0.0");
+    void anExplicitDefaultIsSentToADocumentedClaude() {
         assertThat(WireCapture.leaves(sent("anthropic", withExplicitDefaults("claude-opus-5-6"))))
                 .containsEntry("tool_choice.disable_parallel_tool_use", "false").containsEntry("tool_choice.type", "\"auto\"");
+    }
+
+    /** Some SDKs write {@code parallel_tool_calls: true} on every request with tools, and the server may front a model that rejects it. */
+    @ParameterizedTest
+    @CsvSource({"openai-compatible, gpt-4o", "openai-compatible, o3", "ollama, llama3", "mock, m"})
+    void aServerTheOperatorChoseIsNotSentAnExplicitDefault(String type, String model) {
+        ChatCompletionRequest defaults = withExplicitDefaults(model);
+
+        assertThat(sent(type, defaults)).isEqualTo(sent(type, defaults.withOptions(NONE)));
+        assertThat(ignored(type, defaults.withOptions(defaults.options().withStrict(true)))).isEmpty();
     }
 
     @ParameterizedTest

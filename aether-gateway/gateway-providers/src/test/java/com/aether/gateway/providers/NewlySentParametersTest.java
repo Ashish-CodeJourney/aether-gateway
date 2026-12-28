@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -37,11 +36,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code logit_bias}, {@code parallel_tool_calls} and {@code top_k} must
  * not start failing because a provider now receives one of them. So on a
  * hosted provider type, whatever the model is called, only what was
- * always sent is sent, unless the name is on this list with a page that
- * says the model takes the parameter.
- *
- * <p>The list is written out here a second time on purpose: widening a
- * pattern in the adapter has to be a decision made in two places.
+ * always sent is sent, unless the name is in {@link DocumentedParameters}.
+ * {@link DocumentedParametersTest} holds what is in there.
  */
 class NewlySentParametersTest {
 
@@ -56,51 +52,6 @@ class NewlySentParametersTest {
             Map.entry("gemini", GEMINI), Map.entry("vertex (publisher: google)", GEMINI),
             Map.entry("anthropic", CLAUDE), Map.entry("bedrock", CLAUDE), Map.entry("vertex", CLAUDE),
             Map.entry("bedrock-converse", EnumSet.of(TEMPERATURE, TOP_P, MAX_TOKENS, STOP)));
-
-    private record Allowed(String type, Pattern models, Set<RequestParameter> parameters, String source) {
-    }
-
-    private static Allowed allow(String type, String models, String source, RequestParameter... parameters) {
-        return new Allowed(type, Pattern.compile(models), Set.of(parameters), source);
-    }
-
-    private static final String ANY = "(?s).*";
-    private static final String DATE = "(-20\\d\\d-\\d\\d-\\d\\d)?";
-    /** Spelled as any of the platforms does; a spelling of another platform still names the same model. */
-    private static final String CLAUDE_WITH_PARALLEL_TOOLS = "(([a-z]+\\.)?anthropic\\.)?claude-((fable|mythos)-5(-[12])?|mythos-preview"
-            + "|opus-(5(-[56])?|4-[5678])|sonnet-(5(-[56])?|4-6)|haiku-(5-5|4-5))([-@]\\d{8}|@default)?(-v\\d+(:\\d+)?)?";
-    private static final String CLAUDE_PARALLEL = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use";
-
-    private static final List<Allowed> ALLOWED = List.of(
-            allow("openai", "(ft:)?(gpt-4o(-mini)?|gpt-4\\.1(-mini|-nano)?|gpt-4(-turbo)?|gpt-3\\.5-turbo)" + DATE + "(-\\d{4})?(:.*)?",
-                    "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create",
-                    FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS),
-            allow("openai", "(ft:)?(gpt-4o(-mini)?|gpt-4\\.1(-mini|-nano)?)" + DATE + "(:.*)?",
-                    "https://developers.openai.com/cookbook/examples/gpt4-1_prompting_guide", PARALLEL_TOOL_CALLS),
-            allow("openai", "gpt-5(-mini|-nano|\\.[1245]|\\.4-nano|\\.6-(sol|terra|luna))?" + DATE,
-                    "https://developers.openai.com/api/docs/guides/function-calling", PARALLEL_TOOL_CALLS),
-            allow("azure-openai", "(gpt-4o(-mini)?|gpt-4\\.1(-mini|-nano)?|gpt-4(-turbo)?|gpt-35-turbo)" + DATE + "(-\\d{4})?",
-                    "https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/chat",
-                    FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS),
-            allow("azure-openai", "(gpt-4o(-mini)?|gpt-5(-mini|-nano|\\.[1245]|\\.4-nano|\\.6-(sol|terra|luna))?)" + DATE,
-                    "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning", PARALLEL_TOOL_CALLS),
-            allow("vertex (publisher: google)", "gemini-3\\.1-(pro-preview|flash-lite)",
-                    "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference", FREQUENCY_PENALTY, PRESENCE_PENALTY),
-            allow("anthropic", CLAUDE_WITH_PARALLEL_TOOLS, CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
-            allow("vertex", CLAUDE_WITH_PARALLEL_TOOLS, CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
-            allow("bedrock", CLAUDE_WITH_PARALLEL_TOOLS, CLAUDE_PARALLEL, PARALLEL_TOOL_CALLS),
-            allow("xai", "grok-4\\.([3567](-latest)?|20-0309-(non-)?reasoning)", "https://docs.grok.com/docs/guides/function-calling",
-                    PARALLEL_TOOL_CALLS),
-            allow("groq", "qwen/qwen3\\.8-27b|minimaxai/minimax-m2\\.7|meta-models/muse-spark-open|llama-3\\.3-70b-versatile|llama-3\\.1-8b-instant",
-                    "https://console.groq.com/docs/tool-use/overview", PARALLEL_TOOL_CALLS),
-            allow("openrouter", ANY, "https://openrouter.ai/docs/api/reference/overview: a parameter the model does not support is ignored",
-                    TOP_K, FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS, PARALLEL_TOOL_CALLS),
-            allow("mistral", ANY, "https://docs.mistral.ai/api/endpoint/chat: listed for the endpoint, without a limit to some models",
-                    TOP_K, FREQUENCY_PENALTY, PRESENCE_PENALTY, PARALLEL_TOOL_CALLS),
-            allow("together", ANY, "https://docs.together.ai/reference/chat-completions-1: listed for the endpoint, without a limit to some models",
-                    TOP_K, FREQUENCY_PENALTY, PRESENCE_PENALTY, LOGIT_BIAS),
-            allow("cohere", ANY, "https://docs.cohere.com/reference/chat: listed for the endpoint, without a limit to some models",
-                    FREQUENCY_PENALTY, PRESENCE_PENALTY));
 
     static Stream<String> hostedTypes() {
         return ALWAYS_SENT.keySet().stream().sorted();
@@ -163,8 +114,7 @@ class NewlySentParametersTest {
 
     private static Set<RequestParameter> permitted(String type, String model) {
         Set<RequestParameter> permitted = EnumSet.copyOf(ALWAYS_SENT.get(type));
-        ALLOWED.stream().filter(row -> row.type().equals(type) && row.models().matcher(model).matches())
-                .forEach(row -> permitted.addAll(row.parameters()));
+        permitted.addAll(DocumentedParameters.takenBy(type, model));
         return permitted;
     }
 

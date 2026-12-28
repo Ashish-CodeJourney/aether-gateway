@@ -59,7 +59,7 @@ class ParameterContractTest {
             cohere                     | temperature | top_p | ignored | max_tokens | stop | seed | frequency_penalty | presence_penalty | ignored | ignored | reasoning_effort
             ollama                     | options.temperature | options.top_p | options.top_k | options.num_predict | options.stop | options.seed | options.frequency_penalty | options.presence_penalty | ignored | ignored | ignored
             gemini                     | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | ignored | ignored | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
-            vertex (publisher: google) | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | generationConfig.frequencyPenalty | generationConfig.presencePenalty | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
+            vertex (publisher: google) | generationConfig.temperature | generationConfig.topP | generationConfig.topK | generationConfig.maxOutputTokens | generationConfig.stopSequences | generationConfig.seed | ignored | ignored | ignored | ignored | generationConfig.thinkingConfig.includeThoughts generationConfig.thinkingConfig.thinkingBudget
             anthropic                  | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
             vertex                     | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
             bedrock                    | temperature | top_p | top_k | max_tokens | stop_sequences | ignored | ignored | ignored | ignored | tool_choice.disable_parallel_tool_use tool_choice.type | max_tokens thinking.budget_tokens thinking.type
@@ -70,7 +70,7 @@ class ParameterContractTest {
 
     /** Where a parameter only goes to models documented as taking it: one that takes all the type's models can. */
     private static final Map<String, String> DOCUMENTED_MODELS = Map.of(
-            "openai", "gpt-4o", "azure-openai", "gpt-4o", "vertex (publisher: google)", "gemini-3.1-pro-preview",
+            "openai", "gpt-4o", "azure-openai", "gpt-4o",
             "anthropic", "claude-opus-5-6", "bedrock", "claude-opus-5-6", "vertex", "claude-opus-5-6", "xai", "grok-4.7",
             "groq", "llama-3.3-70b-versatile");
 
@@ -164,7 +164,7 @@ class ParameterContractTest {
         return cells(plain.substring(1, plain.lastIndexOf('|')));
     }
 
-    private static Path guide() {
+    static Path guide() {
         return Stream.iterate(Path.of("").toAbsolutePath(), directory -> directory != null, Path::getParent)
                 .map(directory -> directory.resolve("docs/guides/api.md")).filter(Files::exists).findFirst().orElseThrow();
     }

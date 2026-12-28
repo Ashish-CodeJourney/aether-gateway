@@ -220,7 +220,6 @@ class MalformedRequestTest {
             "/v1/responses | \"temperature\":\"0.5\" | temperature", "/v1/responses | \"top_p\":\"0.5\" | top_p",
             "/v1/responses | \"max_output_tokens\":100.5 | max_output_tokens", "/v1/responses | \"max_output_tokens\":\"100\" | max_output_tokens",
             "/v1/responses | \"parallel_tool_calls\":\"no\" | parallel_tool_calls", "/v1/responses | \"reasoning\":{\"effort\":3} | reasoning.effort",
-            "/v1/chat/completions | \"top_k\":5.5 | top_k", "/v1/chat/completions | \"seed\":7.5 | seed", "/v1/chat/completions | \"max_completion_tokens\":9.5 | max_completion_tokens",
             "/v1/chat/completions | \"temperature\":{} | temperature"})
     void aParameterOfTheWrongTypeIsNamedRatherThanLeftOut(String uri, String parameter, String field) {
         isABadRequestNaming(field, send(uri, minimal(uri).replaceFirst("}$", "," + parameter + "}")));
@@ -242,6 +241,22 @@ class MalformedRequestTest {
         verify(chat).complete(routed.capture());
         assertThat(routed.getValue().options().maxTokens()).isEqualTo(100);
         assertThat(routed.getValue().options().topK()).isEqualTo(parameters.contains("top_k") ? 5 : null);
+    }
+
+    /** The values are what the release before this check routed for the same bodies. A client that computes a budget can send a fraction. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "\"max_tokens\":100.7 | 100 | | ", "\"max_tokens\":7.5e0 | 7 | | ", "\"max_completion_tokens\":100.7 | 100 | | ",
+            "\"top_k\":5.5 | | 5 | ", "\"top_k\":100.7 | | 100 | ",
+            "\"seed\":7.5 | | | 7", "\"seed\":0.5 | | | 0", "\"seed\":2147483648.5 | | | 2147483648"})
+    void chatStillCutsAFractionOffAnInteger(String parameter, Integer maxTokens, Integer topK, Long seed) {
+        send("/v1/chat/completions", minimal("/v1/chat/completions").replaceFirst("}$", "," + parameter + "}")).expectStatus().isOk();
+
+        ArgumentCaptor<ChatCompletionRequest> routed = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(chat).complete(routed.capture());
+        assertThat(routed.getValue().options().maxTokens()).isEqualTo(maxTokens);
+        assertThat(routed.getValue().options().topK()).isEqualTo(topK);
+        assertThat(routed.getValue().options().seed()).isEqualTo(seed);
     }
 
     private static final String MESSAGES = """
