@@ -176,6 +176,23 @@ class ChatCompletionRequestBuilderTest {
     }
 
     @Test
+    void everyToolCallOfAnAnswerIsRunAndAnsweredInOneStep() {
+        ToolCall other = new ToolCall("call_2", "function", "list_orders", "{}");
+        ChatMessage answer = ChatMessage.assistant("One moment.", List.of(CALL, other));
+
+        ChatCompletionRequest next = asking().toolResults(answer, call -> "result of " + call.functionName()).build();
+
+        assertThat(next.messages()).containsExactly(ChatMessage.user("Where is my order?"), answer,
+                ChatMessage.toolResult(CALL, "result of lookup_order"), ChatMessage.toolResult(other, "result of list_orders"));
+    }
+
+    @Test
+    void anAnswerThatCalledNoToolHasNoResultsToAdd() {
+        assertThatIllegalArgumentException().isThrownBy(() -> asking().toolResults(ChatMessage.assistant("Done"), call -> ""))
+                .withMessage("The answer called no tool, so there are no results to add");
+    }
+
+    @Test
     void aRequestTakenApartAndPutTogetherIsTheSameRequest() {
         ChatCompletionRequest request = asking().tool(LOOKUP).toolChoice(ToolChoice.AUTO).streamed().topK(3).build()
                 .withToolResultFlags(List.of("a-rule")).withCacheTemplate(CacheTemplate.SYSTEM_PROMPT);
