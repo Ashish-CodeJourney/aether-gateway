@@ -3,12 +3,14 @@ package com.aether.gateway.springai;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.Reply;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -18,10 +20,12 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 
 import java.util.List;
+import java.util.Map;
 
 import static com.aether.gateway.springai.Gateways.ROUTE;
 import static com.aether.gateway.springai.Gateways.chatModelOn;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class AetherChatModelCallTest {
@@ -168,16 +172,51 @@ class AetherChatModelCallTest {
     }
 
     @Test
-    void optionsAetherCannotCarryAreRefusedInsteadOfDropped() {
+    void thePenaltiesOfSpringAisPortableOptionsReachTheProvider() {
         MockLlm primary = MockLlm.named("primary").alwaysReplies("ok");
         AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
 
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> model.call(new Prompt("hello", ChatOptions.builder().frequencyPenalty(0.5).build())))
-                .withMessageContaining("frequencyPenalty");
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> model.call(new Prompt("hello", ChatOptions.builder().presencePenalty(0.5).build())))
-                .withMessageContaining("presencePenalty");
+        ChatResponse response = model.call(new Prompt("hello", ChatOptions.builder().frequencyPenalty(0.5).presencePenalty(-0.5).build()));
+
+        assertThat(primary.lastRequest().options()).isEqualTo(GenerationOptions.NONE.withFrequencyPenalty(0.5).withPresencePenalty(-0.5));
+        assertThat(response.getMetadata().<List<String>>get(AetherMetadata.IGNORED_PARAMETERS)).isEmpty();
+    }
+
+    @Test
+    void logitBiasAndParallelToolCallsAreOptionsOfAether() {
+        MockLlm primary = MockLlm.named("primary").alwaysReplies("ok");
+        AetherChatOptions options = AetherChatOptions.builder().model("smart").logitBias(Map.of("50256", -100)).parallelToolCalls(false).build();
+
+        chatModelOn(AetherTestGateway.of(primary)).call(new Prompt("hello", options));
+
+        assertThat(primary.lastRequest().options())
+                .isEqualTo(GenerationOptions.NONE.withLogitBias(Map.of("50256", -100)).withParallelToolCalls(false));
+        assertThat(options.mutate().build()).isEqualTo(options).hasSameHashCodeAs(options);
+        assertThat(options.mutate().parallelToolCalls(true).build()).isNotEqualTo(options);
+        assertThat(options.mutate().logitBias(null).build()).isNotEqualTo(options);
+        assertThat(options.mutate().strictParameters(true).build()).isNotEqualTo(options);
+    }
+
+    @Test
+    void theResponseNamesTheParametersTheProviderIgnored() {
+        MockLlm primary = MockLlm.named("primary").ignores(RequestParameter.SEED, RequestParameter.FREQUENCY_PENALTY).alwaysReplies("ok");
+        AetherChatOptions options = AetherChatOptions.builder().model("smart").seed(7L).frequencyPenalty(0.5).temperature(0.2).build();
+
+        ChatResponse response = chatModelOn(AetherTestGateway.of(primary)).call(new Prompt("hello", options));
+
+        assertThat(response.getMetadata().<List<String>>get(AetherMetadata.IGNORED_PARAMETERS)).containsExactly("seed", "frequency_penalty");
+    }
+
+    @Test
+    void strictParametersRefuseACallInsteadOfIgnoringAnOption() {
+        MockLlm primary = MockLlm.named("primary").ignores(RequestParameter.SEED).alwaysReplies("ok");
+        AetherChatModel model = AetherChatModel.builder().chat(AetherTestGateway.of(primary)).stream(AetherTestGateway.of(primary))
+                .defaultOptions(AetherChatOptions.builder().model("smart").strictParameters(true).build()).build();
+
+        assertThatExceptionOfType(AetherNonTransientAiException.class)
+                .isThrownBy(() -> ChatClient.create(model).prompt().user("hello").options(AetherChatOptions.builder().seed(7L)).call().content())
+                .withMessageContaining("seed")
+                .satisfies(refused -> assertThat(refused.errorCode()).isEqualTo("unsupported_parameter"));
         assertThat(primary.callCount()).isZero();
     }
 

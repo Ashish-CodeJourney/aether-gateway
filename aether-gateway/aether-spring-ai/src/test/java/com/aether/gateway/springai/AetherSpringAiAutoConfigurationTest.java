@@ -65,6 +65,18 @@ class AetherSpringAiAutoConfigurationTest {
     }
 
     @Test
+    void thePropertiesAreTheModelsDefaultOptions() {
+        withTheStarter.withPropertyValues(
+                "aether.spring-ai.chat.options.model=support",
+                "aether.spring-ai.chat.options.frequency-penalty=0.5",
+                "aether.spring-ai.chat.options.presence-penalty=-0.5",
+                "aether.spring-ai.chat.options.parallel-tool-calls=false",
+                "aether.spring-ai.chat.options.strict-parameters=true").run(context ->
+                assertThat(context.getBean(AetherChatModel.class).getOptions()).isEqualTo(AetherChatOptions.builder().model("support")
+                        .frequencyPenalty(0.5).presencePenalty(-0.5).parallelToolCalls(false).strictParameters(true).build()));
+    }
+
+    @Test
     void staysOutWhenNoAetherUseCasesAreDefined() {
         withoutTheStarter.run(context -> {
             assertThat(context).hasNotFailed();
