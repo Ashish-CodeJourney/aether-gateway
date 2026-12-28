@@ -215,10 +215,10 @@ public final class OpenAiWireMapping {
                 .concatWith(Mono.defer(() -> block.get() == null ? Mono.empty() : Mono.error(blocked.get())))
                 .onErrorMap(failure -> block.get() != null, failure -> blocked.get())
                 .concatWith(Mono.fromSupplier(() -> withUsage(
-                heldFinish.get() == null && saidDone.getAsBoolean() && index.get() > 0
-                        ? new ProviderResponse.StreamChunk(responseId, index.get(), "", true)
-                        : heldFinish.get(),
-                usage.get())));
+                        heldFinish.get() == null && saidDone.getAsBoolean() && index.get() > 0
+                                ? new ProviderResponse.StreamChunk(responseId, index.get(), "", true)
+                                : heldFinish.get(),
+                        usage.get())));
     }
 
     private static ProviderResponse.StreamChunk withUsage(ProviderResponse.StreamChunk chunk, Usage usage) {
