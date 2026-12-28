@@ -7,6 +7,7 @@ import com.aether.gateway.core.domain.CacheDecision;
 import com.aether.gateway.core.domain.CacheMatching;
 import com.aether.gateway.core.domain.CacheThresholdGate;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
+import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
@@ -23,6 +24,7 @@ import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.InvalidAttributionException;
 import com.aether.gateway.core.domain.RequestAttribution;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestMetrics;
 import com.aether.gateway.core.domain.RouteCacheConfig;
@@ -469,6 +471,7 @@ public class ChatCompletionController {
         AtomicReference<String> receiptKeyId = new AtomicReference<>(ANONYMOUS_NAMESPACE);
         AtomicReference<SessionGate.Check> sessionCheck = new AtomicReference<>();
         AtomicReference<CacheVerification> cacheVerification = new AtomicReference<>();
+        AtomicReference<List<String>> ignoredFields = new AtomicReference<>(List.of());
         OptimizationsApplied optimizations = new OptimizationsApplied();
         return Mono.fromCallable(() -> resolveMessages(
                         promptArmReference(promptReferenceHeader, requestDto, authorization, sessionIdHeader, clientIp),
@@ -479,7 +482,8 @@ public class ChatCompletionController {
                     Optional<SessionId> sessionId = parseSessionId(sessionIdHeader);
                     RunLimits runLimits = parseRunLimits(httpRequest, sessionId);
                     Optional<ApiKeyContext> resolvedKey = resolveKey(authorization);
-                    ChatCompletionRequest requested = mapper.toDomain(effectiveDto)
+                    boolean strict = RequestFields.strict(httpRequest.getHeaders().getFirst(RequestFields.STRICT_HEADER));
+                    ChatCompletionRequest requested = withStrictParameters(mapper.toDomain(effectiveDto), strict)
                             .withAttribution(attribution.forApiKey(resolvedKey.map(ApiKeyContext::keyId).orElse(null)));
                     if (resolvedKey.isPresent() && !ipAllowlist.find(resolvedKey.get().keyId()).permits(clientIp)) {
                         return Mono.just(ipNotAllowedResponse(resolvedKey.get(), clientIp, requested, requestStartNanos));
@@ -508,6 +512,14 @@ public class ChatCompletionController {
                             : routedRequest;
                     if (policy instanceof PolicyDecision.Allowed allowed && !allowed.forcedBy().isEmpty()) {
                         policyForcedRules.set(String.join(",", allowed.forcedBy()));
+                    }
+                    // An unauthenticated caller is refused below, and not told what the route's providers are.
+                    if (resolvedKey.isPresent() || allowAnonymous) {
+                        Optional<ResponseEntity<Object>> refusal = refusalOf(effectiveDto, routedRequest.model(), strict);
+                        if (refusal.isPresent()) {
+                            return Mono.just(refusal.get());
+                        }
+                        ignoredFields.set(ignoredFieldsOf(effectiveDto));
                     }
                     PayloadOutcome payload = payloadLimitsPort.limitsFor(resolvedKey.map(ApiKeyContext::keyId).orElse(null)).apply(mappedRequest);
                     if (payload instanceof PayloadOutcome.Exceeded exceeded) {
@@ -578,6 +590,7 @@ public class ChatCompletionController {
                 .map(response -> attachHeader(response, POLICY_FORCED_HEADER, policyForcedRules.get()))
                 .map(response -> attachHeader(response, OPTIMISATIONS_HEADER,
                         Optional.ofNullable(optimisations.get()).flatMap(OptimisedRequest::headerValue).orElse(null)))
+                .map(response -> attachIgnoredFields(response, ignoredFields.get()))
                 .map(response -> attachRunHeaders(response, sessionCheck.get()))
                 .map(response -> attachCacheVerificationHeaders(response, cacheVerification.get()))
                 .map(response -> attachReceipt(response, requestedModel.get(), resolvedSelection.get(), receiptKeyId.get(), optimizations, trimmedBytes.get()))
@@ -602,6 +615,65 @@ public class ChatCompletionController {
                 // a client error all along.
                 .onErrorResume(IllegalArgumentException.class,
                         e -> Mono.just(promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_request", e.getMessage())));
+    }
+
+    /** A body that is not this API's JSON: says which field, where the reader got that far. */
+    @org.springframework.web.bind.annotation.ExceptionHandler(org.springframework.web.server.ServerWebInputException.class)
+    public ResponseEntity<Object> unreadableRequest(org.springframework.web.server.ServerWebInputException e) {
+        return promptErrorResponse(HttpStatus.BAD_REQUEST, "invalid_request", RequestValues.whyUnreadable(e));
+    }
+
+    private static ChatCompletionRequest withStrictParameters(ChatCompletionRequest request, boolean strict) {
+        return strict ? request.withOptions(request.options().withStrict(true)) : request;
+    }
+
+    /** Fields the gateway cannot carry and may not leave out: decided before any quota is reserved. */
+    private Optional<ResponseEntity<Object>> refusalOf(ChatCompletionRequestDto dto, String routeAlias, boolean strict) {
+        List<String> refused = RequestFields.refused(dto);
+        if (!refused.isEmpty()) {
+            List<String> providers = routingSource.routeFor(routeAlias).stream()
+                    .flatMap(route -> route.chain().stream()).map(ChainMember::provider).distinct().toList();
+            return Optional.of(promptErrorResponse(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED,
+                    RequestFields.refusal(refused, dto.model(), providers)));
+        }
+        List<String> ignored = RequestFields.ignored(dto);
+        return strict && !ignored.isEmpty()
+                ? Optional.of(promptErrorResponse(HttpStatus.BAD_REQUEST, RequestFields.UNSUPPORTED, RequestFields.strictRefusal(ignored)))
+                : Optional.empty();
+    }
+
+    private static List<String> ignoredFieldsOf(ChatCompletionRequestDto dto) {
+        List<String> ignored = RequestFields.ignored(dto);
+        if (!ignored.isEmpty() && log.isDebugEnabled()) {
+            log.debug("Request fields sent to no provider for model {}: {}", dto.model(), RequestFields.header(List.of(), ignored));
+        }
+        return ignored;
+    }
+
+    /** Adds the fields the gateway left out to the parameters the provider ignored, if any. */
+    private static ResponseEntity<Object> attachIgnoredFields(ResponseEntity<Object> response, List<String> fields) {
+        if (fields.isEmpty() || !response.getStatusCode().is2xxSuccessful()) {
+            return response;
+        }
+        String byTheProvider = response.getHeaders().getFirst(RequestFields.IGNORED_HEADER);
+        List<String> parameters = byTheProvider == null ? List.of() : List.of(byTheProvider.split(","));
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .headers(headers -> headers.set(RequestFields.IGNORED_HEADER, RequestFields.header(parameters, fields)))
+                .body(response.getBody());
+    }
+
+    private static void ignoredParametersHeader(ResponseEntity.BodyBuilder builder, java.util.Set<RequestParameter> ignored) {
+        if (!ignored.isEmpty()) {
+            builder.header(RequestFields.IGNORED_HEADER, RequestFields.header(RequestParameter.wireNames(ignored), List.of()));
+        }
+    }
+
+    /** What a cached answer was generated without, of the parameters this request sets. */
+    private java.util.Set<RequestParameter> ignoredByTheCachedAnswer(String responseBodyJson, ChatCompletionRequest request) {
+        java.util.Set<RequestParameter> asked = RequestParameter.askedForBy(request);
+        return mapper.ignoredParametersFromJson(responseBodyJson).stream()
+                .filter(asked::contains).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private static final class InvalidSessionIdException extends RuntimeException {
@@ -1556,6 +1628,7 @@ public class ChatCompletionController {
             customerBudgets.release(allowed.requestId());
         }
         ChatCompletionResponseDto dto = PiiResponseRestorer.restore(mapper.responseFromJson(responseBodyJson), vault);
+        java.util.Set<RequestParameter> ignored = ignoredByTheCachedAnswer(responseBodyJson, domainRequest);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long inputTokens = dto.usage() != null ? dto.usage().promptTokens() : 0;
         long outputTokens = dto.usage() != null ? dto.usage().completionTokens() : 0;
@@ -1572,6 +1645,7 @@ public class ChatCompletionController {
             if (similarity != null) {
                 builder.header(SIMILARITY_HEADER, String.valueOf(similarity));
             }
+            ignoredParametersHeader(builder, ignored);
             quotaHeader(builder, allowed);
             sessionCostHeader(builder, cost);
             return Mono.just(builder.body((Object) dto));
@@ -1595,6 +1669,7 @@ public class ChatCompletionController {
         if (similarity != null) {
             builder.header(SIMILARITY_HEADER, String.valueOf(similarity));
         }
+        ignoredParametersHeader(builder, ignored);
         quotaHeader(builder, allowed);
         sessionCostHeader(builder, cost);
         return Mono.just(builder.body((Object) body));
@@ -1678,7 +1753,7 @@ public class ChatCompletionController {
             return;
         }
         if (response instanceof ProviderResponse.Completion completion && !containsToolCalls(completion.response())) {
-            String responseJson = mapper.toJson(mapper.toDto(completion.response()));
+            String responseJson = mapper.toCachedJson(mapper.toDto(completion.response()), completion.ignoredParameters());
             cachePort.store(cacheLookup.namespace(), domainRequest, responseJson, cacheLookup.routeCache().ttl(), cacheLookup.matching());
         }
     }
@@ -1743,6 +1818,7 @@ public class ChatCompletionController {
                     builder.header(CANARY_LEAK_HEADER, "true");
                 }
                 cost.tierSavingsUsd().ifPresent(saved -> builder.header(TIER_SAVINGS_HEADER, saved.toPlainString()));
+                ignoredParametersHeader(builder, completion.ignoredParameters());
                 if (completion.servedByProvider() != null) {
                     builder.header(PROVIDER_HEADER, completion.servedByProvider());
                 }
@@ -1949,7 +2025,8 @@ public class ChatCompletionController {
                     releaseStreamQuota(key, allowed, tokens.total());
                     // F4.6: never cache a cancelled stream or one that errored.
                     if (CacheDecision.storesResponse(cacheLookup.decision()) && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
-                        storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get());
+                        storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get(),
+                                attribution.ignoredParameters());
                     }
                     if (settled.get() == null) {
                         settle.apply(cancelled.get() ? "CANCELLED" : canaryLeaked.get() && canaryBlocks ? "BLOCKED" : sawError.get() ? "FAILED" : "OK");
@@ -1961,6 +2038,7 @@ public class ChatCompletionController {
                 .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(attribution)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(attribution.failoverChain()))
                 .contentType(MediaType.TEXT_EVENT_STREAM);
+        ignoredParametersHeader(builder, attribution.ignoredParameters());
         if (attribution.servedByProvider() != null) {
             builder.header(PROVIDER_HEADER, attribution.servedByProvider());
         }
@@ -1984,7 +2062,8 @@ public class ChatCompletionController {
     }
 
     private void storeStreamedResponse(
-            CacheLookup cacheLookup, ChatCompletionRequest domainRequest, String streamId, String fullContent, Usage reportedUsage) {
+            CacheLookup cacheLookup, ChatCompletionRequest domainRequest, String streamId, String fullContent, Usage reportedUsage,
+            java.util.Set<RequestParameter> ignoredParameters) {
         var message = new ChatMessageDto("assistant", fullContent);
         var choice = new ChoiceDto(0, message, "stop");
         // A later hit's savings are valued at this usage, so a provider
@@ -1994,7 +2073,7 @@ public class ChatCompletionController {
                 : new UsageDto(0, 0, 0);
         var dto = new ChatCompletionResponseDto(
                 streamId, "chat.completion", Instant.now().getEpochSecond(), domainRequest.model(), List.of(choice), usage);
-        cachePort.store(cacheLookup.namespace(), domainRequest, mapper.toJson(dto), cacheLookup.routeCache().ttl(), cacheLookup.matching());
+        cachePort.store(cacheLookup.namespace(), domainRequest, mapper.toCachedJson(dto, ignoredParameters), cacheLookup.routeCache().ttl(), cacheLookup.matching());
     }
 
     private ServerSentEvent<String> costSummaryEvent(String streamId, String model, CostOutcome cost, Usage reportedUsage) {

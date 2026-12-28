@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.StreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -25,6 +26,7 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Flow;
 
 /**
@@ -48,6 +50,11 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
     private final OpenAiBatchClient batchClient;
     private final OpenAiCompatiblePreset preset;
 
+    /**
+     * For a server that takes every parameter of OpenAI's API. For OpenAI
+     * itself use {@link OpenAiCompatiblePreset#OPENAI}: some of its models
+     * answer with an error to a parameter that others take.
+     */
     public OpenAiCompatibleAdapter(
             String providerName, String baseUrl, String apiKey, RestClient.Builder restBuilder, WebClient.Builder webBuilder) {
         this(providerName, baseUrl, apiKey, OpenAiCompatiblePreset.GENERIC, restBuilder, webBuilder);
@@ -93,13 +100,18 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
     }
 
     @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return preset.parameters().ignoredIn(request);
+    }
+
+    @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
         java.util.Optional<ProviderResponse.ProviderError> refusedContent = preset.refusal(request)
                 .map(content -> com.aether.gateway.core.domain.ContentNotSupported.asProviderError(providerName(), content));
         if (refusedContent.isPresent()) {
             return refusedContent.get();
         }
-        var wireRequest = OpenAiWireMapping.toWireRequest(request, false);
+        var wireRequest = preset.toWireRequest(request, false);
         try {
             // "/chat/completions", not "/v1/chat/completions": unlike
             // mock-provider's fixed baseUrl (bare host, no version
@@ -135,7 +147,7 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
         Flux<WireStreamChunkResponse> wireChunks = webClient.post()
                 .uri("/chat/completions")
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(OpenAiWireMapping.toWireRequest(request, true))
+                .bodyValue(preset.toWireRequest(request, true))
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
                 })

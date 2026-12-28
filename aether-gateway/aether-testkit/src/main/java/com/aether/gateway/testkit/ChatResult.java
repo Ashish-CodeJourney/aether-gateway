@@ -2,11 +2,13 @@ package com.aether.gateway.testkit;
 
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.Usage;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The outcome of a chat call, with shortcuts for what a test usually
@@ -54,6 +56,11 @@ public record ChatResult(ProviderResponse response) {
     /** The error the call ended in, if it did. */
     public Optional<ProviderResponse.ProviderError> error() {
         return response instanceof ProviderResponse.ProviderError failure ? Optional.of(failure) : Optional.empty();
+    }
+
+    /** The parameters the request set and the provider that answered has no equivalent for. Empty for a call that failed. */
+    public Set<RequestParameter> ignoredParameters() {
+        return response instanceof ProviderResponse.Completion completion ? completion.ignoredParameters() : Set.of();
     }
 
     /** The provider that served the call, when it came through a gateway and one did. */

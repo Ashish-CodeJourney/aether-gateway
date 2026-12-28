@@ -303,6 +303,21 @@ class CacheAdapterIntegrationTest {
         assertThat(hit.similarity()).isGreaterThanOrEqualTo(0.5);
     }
 
+    @Test
+    void aParaphraseAskedWithOtherPenaltiesOrBiasesIsNeverASemanticHit() {
+        String namespace = "ns-" + UUID.randomUUID();
+        var penalised = com.aether.gateway.core.domain.GenerationOptions.NONE.withFrequencyPenalty(0.5);
+        cacheAdapter.store(namespace, requestFor("What's the capital of France?").withOptions(penalised), "{\"answer\":\"Paris\"}",
+                Duration.ofMinutes(10), SEMANTIC);
+        var paraphrase = requestFor("Can you tell me France's capital city?");
+
+        assertThat(cacheAdapter.lookup(namespace, paraphrase, SEMANTIC, false)).isInstanceOf(CacheDecision.Miss.class);
+        assertThat(cacheAdapter.lookup(namespace, paraphrase.withOptions(penalised.withFrequencyPenalty(1.0)), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.Miss.class);
+        assertThat(cacheAdapter.lookup(namespace, paraphrase.withOptions(penalised), SEMANTIC, false))
+                .isInstanceOf(CacheDecision.SemanticHit.class);
+    }
+
     private ChatCompletionRequest templatedRequest(int version, String question) {
         return new ChatCompletionRequest("mock", List.of(
                 new ChatMessage("system", "You are the Acme support assistant. Be concise, polite and accurate. " + question),

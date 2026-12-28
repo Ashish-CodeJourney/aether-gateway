@@ -4,6 +4,7 @@ import com.aether.gateway.proxy.web.ChatCompletionController;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatCompletionResponseDto;
 import com.aether.gateway.proxy.web.ErrorEnvelopeDto;
+import com.aether.gateway.proxy.web.RequestFields;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +19,7 @@ import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.JsonNodeException;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -45,6 +47,8 @@ public class ResponsesController {
             request = ResponsesRequestTranslation.toChatRequest(body);
         } catch (IllegalArgumentException e) {
             return Mono.just(invalidRequest(e.getMessage()));
+        } catch (JsonNodeException e) {
+            return Mono.just(invalidRequest(RequestFields.WRONG_TYPE));
         }
         return chatCompletionController
                 .complete(authorization, noCacheHeader, thresholdHeader, null, sessionIdHeader, tierHeader, request, httpRequest)

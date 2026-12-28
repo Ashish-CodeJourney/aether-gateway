@@ -129,15 +129,26 @@ A call with no model anywhere is refused with an `IllegalArgumentException` befo
 | Option | Notes |
 |---|---|
 | `model` | An Aether route alias |
-| `temperature`, `topP`, `topK`, `maxTokens`, `stopSequences` | |
-| `seed` | `AetherChatOptions` only |
+| `temperature`, `topP`, `topK`, `maxTokens`, `stopSequences`, `frequencyPenalty`, `presencePenalty` | |
+| `seed`, `logitBias`, `parallelToolCalls` | `AetherChatOptions` only |
+| `strictParameters` | `AetherChatOptions` only: `true` refuses a call rather than have a provider ignore one of its options (below) |
 | `toolCallbacks`, and tools given to `ChatClient` | Sent as function definitions: name, description and input schema |
 | `toolChoice` | `AetherChatOptions` only: `AetherToolChoice.AUTO`, `NONE`, `REQUIRED` or `AetherToolChoice.function("name")` |
 | `outputSchema` (Spring AI's `StructuredOutputChatOptions`) | A strict JSON schema response format |
 | `responseFormat` | `AetherChatOptions` only: text, JSON object or JSON schema |
 | `toolContext` | Used by Spring AI when it runs a tool; not sent to the provider |
 
-Whether a provider honours an option is that provider's business: Aether's adapters translate each one to the provider's API where it has an equivalent.
+Aether's adapters translate each option to the provider's API where it has an equivalent ([the table](api.md#sampling-and-output-length)). An option the provider that answered has no equivalent for is left out and named in the response's metadata:
+
+```java
+ChatResponse response = chat.prompt().user(question)
+        .options(AetherChatOptions.builder().seed(7L).frequencyPenalty(0.5))
+        .call().chatResponse();
+
+List<String> ignored = response.getMetadata().get(AetherMetadata.IGNORED_PARAMETERS); // [seed, frequency_penalty] when Claude answered
+```
+
+With `strictParameters(true)` the router passes over providers that would ignore an option. When none on the route supports them all, the call fails with an `AetherNonTransientAiException` (`unsupported_parameter`) before any provider is called.
 
 ### Responses
 
@@ -153,6 +164,7 @@ Whether a provider honours an option is that provider's business: Aether's adapt
 | the model that provider was called with, as `routing.yaml` names it | `AetherMetadata.MODEL` |
 | whether the answer came from a cache; always `false` on the starter's own router, which has none (chat only) | `AetherMetadata.CACHE_HIT` |
 | calls made to providers for the request (retries and failovers included), and the providers tried in order | `AetherMetadata.ATTEMPTS`, `AetherMetadata.FAILOVER_CHAIN` |
+| options the provider that answered has no equivalent for | `AetherMetadata.IGNORED_PARAMETERS`, a `List<String>` of chat completions API names; empty when there are none |
 
 ### What a response cost
 
@@ -277,6 +289,10 @@ The model does not retry. By the time it throws, the router has already retried 
 | `aether.spring-ai.chat.options.max-tokens` | *(none)* | Default output token limit |
 | `aether.spring-ai.chat.options.stop-sequences` | *(none)* | Default stop sequences, comma-separated |
 | `aether.spring-ai.chat.options.seed` | *(none)* | Default seed |
+| `aether.spring-ai.chat.options.frequency-penalty` | *(none)* | Default frequency penalty, -2 to 2 |
+| `aether.spring-ai.chat.options.presence-penalty` | *(none)* | Default presence penalty, -2 to 2 |
+| `aether.spring-ai.chat.options.parallel-tool-calls` | *(none)* | `false` asks for at most one tool call per answer |
+| `aether.spring-ai.chat.options.strict-parameters` | *(none)* | `true` refuses a call rather than have a provider ignore one of its options or change its value |
 | `aether.spring-ai.embedding.options.model` | *(none)* | Route alias for embedding requests that name no model |
 | `aether.spring-ai.embedding.options.dimensions` | *(none)* | Default embedding size; also what `dimensions()` returns |
 | `spring.ai.model.chat` | *(unset)* | Spring AI's own selector between chat models. Unset or `aether` keeps `AetherChatModel`; any other value turns it off |
@@ -339,11 +355,10 @@ In a Spring Boot test, declare the gateway as a bean in place of the starter, or
 
 ## What it does not carry
 
-Nothing is dropped silently: an option or content that cannot be sent is refused with an `IllegalArgumentException` before any provider is called.
+Nothing is dropped silently. Content that cannot be sent is refused with an `IllegalArgumentException` before any provider is called; an option the provider has no equivalent for is [named in the metadata](#options), or refused when the call is strict.
 
 **Refused**
 
-- `frequencyPenalty` and `presencePenalty`. Aether's provider-neutral request has no such fields yet; adding them is tracked in [#208](https://github.com/Ashish-CodeJourney/aether-gateway/issues/208).
 - Media that is neither an image nor a PDF (audio, video, other files).
 - Media on an `AssistantMessage`.
 - A call with no model.

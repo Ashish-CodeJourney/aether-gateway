@@ -13,6 +13,7 @@ import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ThinkingConfig;
@@ -21,6 +22,8 @@ import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.testkit.AetherTestGateway;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -29,12 +32,15 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The compatibility rule of ADR-036, held by a fixture that must never
+ * The compatibility rule of ADR-036, held by fixtures that must never
  * change: a newer TestKit reads every older format version, and an older
  * TestKit refuses a newer one with a message naming both versions.
  *
@@ -50,13 +56,25 @@ class CassetteFormatCompatibilityTest {
     private static final String FROZEN_V1 = "frozen/v1-every-field";
     private static final String FROZEN_V1_SHA_256 = "bbf2c35412a7aa734bbc8a91069a36ab352a89ba65bcbddb45aca8403a2c00d2";
 
-    @Test
-    void theFrozenVersion1CassetteHasNotBeenEdited() throws NoSuchAlgorithmException {
-        byte[] file = Recorded.resource(FROZEN_V1).getBytes(StandardCharsets.UTF_8);
+    /** The same for version 2, which has everything version 1 has and the four request parameters and ignored parameters. */
+    private static final String FROZEN_V2 = "frozen/v2-every-field";
+    private static final String FROZEN_V2_SHA_256 = "bb46e24f0dafd84dbf1857687ff8bfb81f6fce593d76f3596fe68313cc8dd06f";
+
+    @ParameterizedTest
+    @CsvSource({FROZEN_V1 + "," + FROZEN_V1_SHA_256, FROZEN_V2 + "," + FROZEN_V2_SHA_256})
+    void aFrozenCassetteHasNotBeenEdited(String cassette, String checksum) throws NoSuchAlgorithmException {
+        byte[] file = Recorded.resource(cassette).getBytes(StandardCharsets.UTF_8);
 
         assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file)))
-                .as("frozen/v1-every-field.json must never change; add a new frozen file for a new format version instead")
-                .isEqualTo(FROZEN_V1_SHA_256);
+                .as(cassette + ".json must never change; add a new frozen file for a new format version instead")
+                .isEqualTo(checksum);
+    }
+
+    @Test
+    void aVersion2CassetteIsReadCompletelyByThisTestKit() {
+        assertThat(Recorded.resource(FROZEN_V2)).startsWith("{\n  \"version\": 2,\n");
+
+        assertThat(Cassette.parse(Recorded.resource(FROZEN_V2)).interactions()).isEqualTo(everyVersion2Field());
     }
 
     @Test
@@ -120,6 +138,17 @@ class CassetteFormatCompatibilityTest {
                         List.of(new ChatCompletionChoice(0, message, "tool_calls"), new ChatCompletionChoice(1, new ChatMessage("assistant", "a cat"), "stop")),
                         Usage.withCache(10, 5, 100, 900)),
                 "openai", 2, List.of("fallback"));
+    }
+
+    private static List<RecordedInteraction> everyVersion2Field() {
+        GenerationOptions options = GenerationOptions.NONE.withFrequencyPenalty(0.5).withPresencePenalty(-0.25)
+                .withLogitBias(Map.of("42", 5, "50256", -100)).withParallelToolCalls(false);
+        List<RecordedInteraction> added = List.of(
+                new RecordedInteraction.Chat("gemini", Recorded.ask("Hello").withOptions(options), Recorded.answer("hi"), Duration.ZERO,
+                        Set.of(RequestParameter.LOGIT_BIAS, RequestParameter.PARALLEL_TOOL_CALLS)),
+                new RecordedInteraction.Stream("anthropic", Recorded.askStreaming("Hello").withOptions(options), Recorded.chunks("hi"),
+                        new StreamEnd.Completed(), List.of(), Set.of(RequestParameter.FREQUENCY_PENALTY)));
+        return Stream.concat(everyVersion1Field().stream(), added.stream()).toList();
     }
 
     private static List<RecordedInteraction> everyVersion1Field() {

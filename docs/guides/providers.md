@@ -32,8 +32,8 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 | `echo`, `mock` | [Stable](feature-status.md#stable) | yes | yes | no | no | no | no | no | no | no | no | `mock` only | `mock` only | no | no | test models | none | `echo` answers in-process; `mock` calls the `mock-provider` test server |
 | `azure-openai` | [Beta](feature-status.md#beta) | yes | yes | yes | yes | yes | yes (`reasoning_effort`)[^effort] | yes | yes | yes | 400 | yes | no[^azure-batch] | no (gateway estimate) | reads `cached_tokens` | yes[^azure-pricing] | API key, Entra ID client secret or managed identity | stub server only |
 
-[^aliases]: `openai` is the same adapter under another name; OpenAI, LiteLLM, vLLM, TGI and any other OpenAI-compatible host can use it. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
-[^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Everything else (for example `seed`, documents, image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
+[^aliases]: `openai` is the same adapter with the rules of OpenAI's own models for [sampling parameters](api.md#sampling-and-output-length). To call OpenAI itself, use `type: openai`; `openai-compatible` is for LiteLLM, vLLM, TGI and any other OpenAI-compatible host, and applies no model rules. The named presets below it (`openrouter`, `mistral`, `deepseek`, `xai`, `together`, `groq`, `cohere`) are the same adapter with the provider's base URL, API key variable and known limits filled in; see [OpenAI-compatible presets](#openai-compatible-presets).
+[^preset-quirks]: A preset refuses only what the provider's docs explicitly rule out: DeepSeek documents `response_format` as `text` or `json_object` only, so `json_schema` is refused (use `json_object`), and Cohere documents only `reasoning_effort` `none` and `high`. Sampling parameters a provider does not document are left out and [reported](api.md#sampling-and-output-length). Everything else (for example documents and image URLs) is sent and left to the provider. DeepSeek itself refuses a forced tool choice in thinking mode.
 [^per-route-pricing]: OpenRouter, Together and Cohere publish no per-model price list the catalogue can cite (OpenRouter prices vary by upstream). Add your models to `cost-model.yaml`.
 [^vertex-default]: `anthropic` is the default publisher when `cloud.publisher` is not set.
 [^bedrock-models]: `bedrock` speaks Anthropic's Messages format through InvokeModel, so it serves Anthropic models; `bedrock-converse` serves any model through the Converse API.
@@ -42,13 +42,14 @@ Every provider in `routing.yaml` has a `type:`. This page shows what each type s
 [^gemini-schema]: The JSON Schema is converted to Gemini's schema subset.
 [^anthropic-json]: Sent as a forced output tool. Combined with `tools` or with thinking it is refused with `400 response_format_not_supported`.
 [^platform-ids]: Bedrock and Vertex model IDs (for example `claude-sonnet-4-5@20250929`) are not in the built-in catalogue. Add them to `cost-model.yaml`.
-[^converse-none]: `tool_choice: "none"` is refused with `400 tool_choice_not_supported`; omit the tools instead. Converse also refuses `top_k` and `seed` with `400 unsupported_parameter`.
+[^converse-none]: `tool_choice: "none"` is refused with `400 tool_choice_not_supported`; omit the tools instead.
 [^azure-batch]: Azure's Global Batch API needs a dedicated batch deployment and its own file upload flow; the gateway does not offer it for `azure-openai` yet. Use an `openai` provider for `/v1/batches`.
 [^azure-pricing]: Name the chain member's `model` by its OpenAI model ID and map it to your deployment with `deployments`; the built-in catalogue then prices it. `cost-model.yaml` also carries Azure entries for a provider named `azure-openai`.
 [^ollama-tools]: Ollama cannot force a tool call, so `tool_choice: "required"` or a named function is refused with `400 tool_choice_not_supported`. `auto` and `none` work.
 
 - **Token counting** is the provider's own count, used by `/v1/messages/count_tokens` and the quota estimate; otherwise the gateway estimates.
 - **Embeddings:** providers without an embeddings API are skipped in the chain.
+- **Sampling parameters** (`seed`, penalties, `top_k` and the like) have [their own table](api.md#sampling-and-output-length): what each provider type is sent, and what is reported as ignored.
 - **Maturity:** a type is Stable only when a live test against the real API covers plain chat, streaming, errors and tool calling. A type tested against a stub server, or with a live test for one feature only, is Beta. [Feature status](feature-status.md#provider-types) lists the evidence and what is not yet verified for each type.
 - **Verified against:** every adapter has a contract test against a stub server replaying the provider's wire format. "opt-in live test" means a real-API test runs when its key or local server is available; nothing else hits a live provider in CI.
 - **Keeping it true:** `ProviderSupportMatrixTest` checks this table and the README's against the adapters (every `400` refused before any upstream call, embeddings and token counting reachable as stated), and that the maturity labels here, in the README and on the feature status page agree. A PR changing provider support must update both (see [CONTRIBUTING](https://github.com/Ashish-CodeJourney/aether-gateway/blob/trunk/CONTRIBUTING.md)).
@@ -193,7 +194,7 @@ Sources: [OpenRouter](https://openrouter.ai/docs/api-reference/overview), [Mistr
 
 ## Self-hosted models (Ollama, vLLM and others)
 
-Use `type: ollama` for Ollama's own API and `type: openai-compatible` for vLLM, TGI, LiteLLM or anything else that serves `/v1/chat/completions`.
+Use `type: ollama` for Ollama's own API and `type: openai-compatible` for vLLM, TGI, LiteLLM or anything else that serves `/v1/chat/completions`. To call OpenAI itself, use `type: openai`, which knows which [sampling parameters](api.md#sampling-and-output-length) its models take; `openai-compatible` applies no model rules.
 
 A self-hosted model usually sits on a private address: `localhost`, `host.docker.internal`, a Compose or Kubernetes service name. The gateway refuses those by default, at startup and on reload, so that a change to `routing.yaml` cannot point it at your internal network (SSRF). To use one, list its host in `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` (property `aether.security.allowed-provider-hosts`), comma-separated:
 

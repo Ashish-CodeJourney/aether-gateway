@@ -153,8 +153,8 @@ final class UpstreamFailureFixtures {
         return List.of(
                 new Fixture("mock", Wire.OPENAI_SSE, true, MockProviderAdapter.class,
                         (url, rest, web) -> new MockProviderAdapter("p", url, rest, web)),
-                openAi("openai"),
-                openAi("openai-compatible"),
+                openAi("openai", OpenAiCompatiblePreset.OPENAI),
+                openAi("openai-compatible", OpenAiCompatiblePreset.GENERIC),
                 preset("openrouter"),
                 preset("mistral"),
                 preset("deepseek"),
@@ -187,9 +187,9 @@ final class UpstreamFailureFixtures {
                                 () -> "ya29.token", rest, web)));
     }
 
-    private static Fixture openAi(String type) {
+    private static Fixture openAi(String type, OpenAiCompatiblePreset preset) {
         return new Fixture(type, Wire.OPENAI_SSE, true, OpenAiCompatibleAdapter.class,
-                (url, rest, web) -> new OpenAiCompatibleAdapter("p", url, "test-api-key", rest, web));
+                (url, rest, web) -> new OpenAiCompatibleAdapter("p", url, "test-api-key", preset, rest, web));
     }
 
     private static Fixture preset(String type) {

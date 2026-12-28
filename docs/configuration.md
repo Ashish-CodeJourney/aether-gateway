@@ -274,6 +274,10 @@ Read by the optional [`aether-spring-ai`](/docs/guides/spring-ai/) module inside
 | `aether.spring-ai.chat.options.max-tokens` | *(none)* | Output token limit |
 | `aether.spring-ai.chat.options.stop-sequences` | *(none)* | Stop sequences, comma-separated |
 | `aether.spring-ai.chat.options.seed` | *(none)* | Seed |
+| `aether.spring-ai.chat.options.frequency-penalty` | *(none)* | Frequency penalty |
+| `aether.spring-ai.chat.options.presence-penalty` | *(none)* | Presence penalty |
+| `aether.spring-ai.chat.options.parallel-tool-calls` | *(none)* | Whether an answer may hold several tool calls |
+| `aether.spring-ai.chat.options.strict-parameters` | *(none)* | `true` refuses a call rather than have a provider ignore one of its options or change its value |
 | `aether.spring-ai.embedding.options.model` | *(none)* | Route alias used by an `EmbeddingModel` request that names no model |
 | `aether.spring-ai.embedding.options.dimensions` | *(none)* | Embedding size requested from the provider |
 

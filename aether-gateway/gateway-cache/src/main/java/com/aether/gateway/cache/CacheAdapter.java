@@ -180,11 +180,12 @@ public class CacheAdapter implements CachePort {
         return CacheKey.semanticText(request);
     }
 
-    /** A templated entry's fingerprint also names its template and version, so no semantic hit crosses them. */
+    /** A templated entry's fingerprint also names its template and version, and any entry's the penalties and the like it was asked with, so no semantic hit crosses them. */
     private static Set<String> fingerprint(ChatCompletionRequest request, String candidateText) {
         Set<String> fingerprint = new HashSet<>(EntityNumericGuard.fingerprint(candidateText));
         CacheKey.templateToken(request).ifPresent(fingerprint::add);
         fingerprint.addAll(CacheKey.slotTokens(request));
+        CacheKey.parametersToken(request).ifPresent(fingerprint::add);
         return fingerprint;
     }
 

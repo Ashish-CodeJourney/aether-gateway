@@ -5,13 +5,16 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.providers.ParameterSupport;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Flow;
 import java.util.regex.Pattern;
@@ -37,6 +40,11 @@ public class EchoProviderAdapter implements ProviderAdapter {
     @Override
     public String providerName() {
         return providerName;
+    }
+
+    @Override
+    public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+        return ParameterSupport.NONE.ignoredIn(request);
     }
 
     @Override

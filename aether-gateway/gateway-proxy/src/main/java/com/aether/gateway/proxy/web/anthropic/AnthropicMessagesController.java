@@ -11,6 +11,7 @@ import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatCompletionResponseDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.ErrorEnvelopeDto;
+import com.aether.gateway.proxy.web.RequestFields;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,6 +28,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.JsonNodeException;
 
 import java.util.Map;
 import java.util.Optional;
@@ -113,7 +115,9 @@ public class AnthropicMessagesController {
                     "permission_error", "ip_not_allowed: this API key may not be used from address " + clientIp)));
         }
         ChatCompletionRequestDto request = AnthropicRequestTranslation.toChatRequest(body);
-        return Mono.fromCallable(() -> countWithinRateLimit(key, request)).subscribeOn(Schedulers.boundedElastic());
+        return Mono.fromCallable(() -> countWithinRateLimit(key, request)).subscribeOn(Schedulers.boundedElastic())
+                .onErrorResume(IllegalArgumentException.class, e -> Mono.just(
+                        ResponseEntity.badRequest().body(AnthropicErrorDto.of("invalid_request_error", e.getMessage()))));
     }
 
     private ResponseEntity<Object> countWithinRateLimit(Optional<ApiKeyContext> key, ChatCompletionRequestDto request) {
@@ -149,6 +153,16 @@ public class AnthropicMessagesController {
     public ResponseEntity<AnthropicErrorDto> unreadableRequest(ServerWebInputException e) {
         return ResponseEntity.badRequest()
                 .body(AnthropicErrorDto.of("invalid_request_error", "The request body is not valid JSON or is missing."));
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<AnthropicErrorDto> malformedRequest(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(AnthropicErrorDto.of("invalid_request_error", e.getMessage()));
+    }
+
+    @ExceptionHandler(JsonNodeException.class)
+    public ResponseEntity<AnthropicErrorDto> valueOfTheWrongType(JsonNodeException e) {
+        return ResponseEntity.badRequest().body(AnthropicErrorDto.of("invalid_request_error", RequestFields.WRONG_TYPE));
     }
 
     private static int estimatedTokens(ChatCompletionRequestDto request) {

@@ -106,7 +106,7 @@ public final class ShadowMirror {
 
     private static ChatCompletionRequest nonStreaming(ChatCompletionRequest r, String route) {
         return new ChatCompletionRequest(route, r.messages(), false, r.temperature(), r.tools(), r.toolChoice(), r.thinking(),
-                r.options(), r.responseFormat(), r.attribution());
+                r.options().withStrict(false), r.responseFormat(), r.attribution());
     }
 
     private static String latestUserMessage(ChatCompletionRequest request) {

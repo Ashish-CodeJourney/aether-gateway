@@ -4,18 +4,24 @@ import com.aether.gateway.proxy.web.ContentParts;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.FunctionCallDto;
+import com.aether.gateway.proxy.web.RequestValues;
 import com.aether.gateway.proxy.web.ToolCallDto;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public final class ResponsesRequestTranslation {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private static final Set<String> TRANSLATED = Set.of("model", "instructions", "input", "stream", "temperature", "tools", "tool_choice",
+            "reasoning", "max_output_tokens", "top_p", "text", "parallel_tool_calls", "store", "previous_response_id");
 
     private ResponsesRequestTranslation() {
     }
@@ -30,19 +36,41 @@ public final class ResponsesRequestTranslation {
                 request.path("model").asString(null),
                 messages,
                 request.path("stream").asBoolean(false),
-                number(request.path("temperature")),
+                RequestValues.number(request, "temperature"),
                 request.path("tools").valueStream().map(ResponsesRequestTranslation::toChatTool).toList(),
                 null,
                 toolChoice(request.path("tool_choice")),
                 null,
-                request.path("reasoning").path("effort").asString(null),
-                request.path("max_output_tokens").isInt() ? request.path("max_output_tokens").asInt() : null,
+                effort(request.path("reasoning").path("effort")),
+                RequestValues.wholeNumber(request, "max_output_tokens"),
                 null,
                 null,
-                number(request.path("top_p")),
+                RequestValues.number(request, "top_p"),
                 null,
                 null,
-                responseFormat(request.path("text").path("format")));
+                responseFormat(request.path("text").path("format")))
+                .withParallelToolCalls(RequestValues.flag(request, "parallel_tool_calls"))
+                .withOtherFields(otherFields(request));
+    }
+
+    /** Fields the translation has no use for, those inside {@code reasoning} and {@code text} under their full path. */
+    private static Map<String, JsonNode> otherFields(JsonNode request) {
+        return Stream.of(
+                        request.propertyStream().filter(field -> !TRANSLATED.contains(field.getKey())),
+                        nested(request, "reasoning", "effort"),
+                        nested(request, "text", "format"))
+                .flatMap(fields -> fields)
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (first, second) -> first.isNull() || first.isEmpty() ? second : first));
+    }
+
+    private static Stream<Map.Entry<String, JsonNode>> nested(JsonNode request, String parent, String translated) {
+        JsonNode value = request.path(parent);
+        if (!value.isMissingNode() && !value.isObject()) {
+            return Stream.of(Map.entry(parent, value));
+        }
+        return value.propertyStream()
+                .filter(field -> !translated.equals(field.getKey()))
+                .map(field -> Map.entry(parent + "." + field.getKey(), field.getValue()));
     }
 
     private static JsonNode responseFormat(JsonNode format) {
@@ -79,8 +107,14 @@ public final class ResponsesRequestTranslation {
                 });
     }
 
-    private static Double number(JsonNode node) {
-        return node.isNumber() ? node.asDouble() : null;
+    private static String effort(JsonNode effort) {
+        if (effort.isMissingNode() || effort.isNull()) {
+            return null;
+        }
+        if (!effort.isString()) {
+            throw new IllegalArgumentException("reasoning.effort must be a string");
+        }
+        return effort.asString();
     }
 
     private static Stream<ChatMessageDto> instructions(JsonNode instructions) {

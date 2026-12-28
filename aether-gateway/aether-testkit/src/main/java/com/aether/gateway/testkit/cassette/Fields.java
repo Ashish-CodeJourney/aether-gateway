@@ -18,30 +18,37 @@ final class Fields {
     private final Map<String, Object> members;
     private final String path;
     private final Map<String, Json.Position> positions;
+    private final int version;
     private final Set<String> read = new HashSet<>();
 
-    private Fields(Map<String, Object> members, String path, Map<String, Json.Position> positions) {
+    private Fields(Map<String, Object> members, String path, Map<String, Json.Position> positions, int version) {
         this.members = members;
         this.path = path;
         this.positions = positions;
+        this.version = version;
     }
 
     /** The fields of a value that was not read from a file, so that an error can name a path but no position. */
     static Fields of(Object value, String path) {
-        return of(value, path, Map.of());
+        return of(value, path, Map.of(), Cassette.FORMAT_VERSION);
     }
 
     @SuppressWarnings("unchecked")
-    static Fields of(Object value, String path, Map<String, Json.Position> positions) {
+    static Fields of(Object value, String path, Map<String, Json.Position> positions, int version) {
         if (!(value instanceof Map<?, ?> map)) {
             throw new CassetteFormatException("Expected an object" + at(path, path, positions) + ", but found " + Json.compact(value) + ".");
         }
-        return new Fields((Map<String, Object>) map, path, positions);
+        return new Fields((Map<String, Object>) map, path, positions, version);
     }
 
     /** The fields of a value inside this one, such as an element of one of its arrays. */
     Fields within(Object value, String valuePath) {
-        return of(value, valuePath, positions);
+        return of(value, valuePath, positions, version);
+    }
+
+    /** Whether the format version being read has what version {@code introduced} added. */
+    boolean reads(int introduced) {
+        return version >= introduced;
     }
 
     String path() {
@@ -100,6 +107,11 @@ final class Fields {
         });
     }
 
+    /** Every member of this object, which must all be whole numbers. */
+    Map<String, Integer> smallIntegers() {
+        return members.keySet().stream().collect(Collectors.toMap(key -> key, this::smallInteger));
+    }
+
     Optional<Double> optionalDecimal(String key) {
         return optional(key, Json.Num.class, "a number").map(Json.Num::doubleValue);
     }
@@ -151,7 +163,7 @@ final class Fields {
         List<String> unknown = members.keySet().stream().filter(key -> !read.contains(key)).toList();
         if (!unknown.isEmpty()) {
             throw new CassetteFormatException("Unknown field " + unknown.stream().map(Json::quote).collect(Collectors.joining(", "))
-                    + at(path, pathOf(unknown.get(0)), positions) + ". Cassette format version " + Cassette.FORMAT_VERSION
+                    + at(path, pathOf(unknown.get(0)), positions) + ". Cassette format version " + version
                     + " has no such field; a format that adds one carries a higher version.");
         }
     }

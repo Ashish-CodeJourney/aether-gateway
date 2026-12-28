@@ -18,10 +18,11 @@ import java.util.Objects;
  * model id: the route decides which providers are tried and which
  * upstream model each one is sent.
  *
- * <p>{@code frequencyPenalty} and {@code presencePenalty} exist because
- * Spring AI's portable options have them, but Aether's provider-neutral
- * request does not carry them; {@link AetherChatModel} refuses a call that
- * sets either instead of dropping it.
+ * <p>An option the provider that answers has no equivalent for is left
+ * out and named in the response's metadata, under
+ * {@link AetherMetadata#IGNORED_PARAMETERS}. With
+ * {@code strictParameters} such a provider is passed over instead, and a
+ * call no provider of the route supports whole is refused.
  */
 public final class AetherChatOptions implements ToolCallingChatOptions, StructuredOutputChatOptions {
 
@@ -36,12 +37,17 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
     private final ResponseFormat responseFormat;
     private final Double frequencyPenalty;
     private final Double presencePenalty;
+    private final Map<String, Integer> logitBias;
+    private final Boolean parallelToolCalls;
+    private final Boolean strictParameters;
     private final List<ToolCallback> toolCallbacks;
     private final Map<String, Object> toolContext;
 
     private AetherChatOptions(
             String model, Double temperature, Double topP, Integer topK, Integer maxTokens, List<String> stopSequences, Long seed,
-            AetherToolChoice toolChoice, ResponseFormat responseFormat, Double frequencyPenalty, Double presencePenalty, List<ToolCallback> toolCallbacks, Map<String, Object> toolContext) {
+            AetherToolChoice toolChoice, ResponseFormat responseFormat, Double frequencyPenalty, Double presencePenalty,
+            Map<String, Integer> logitBias, Boolean parallelToolCalls, Boolean strictParameters, List<ToolCallback> toolCallbacks,
+            Map<String, Object> toolContext) {
         this.model = model;
         this.temperature = temperature;
         this.topP = topP;
@@ -53,6 +59,9 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
         this.responseFormat = responseFormat;
         this.frequencyPenalty = frequencyPenalty;
         this.presencePenalty = presencePenalty;
+        this.logitBias = logitBias == null ? null : Map.copyOf(logitBias);
+        this.parallelToolCalls = parallelToolCalls;
+        this.strictParameters = strictParameters;
         this.toolCallbacks = toolCallbacks == null ? null : List.copyOf(toolCallbacks);
         this.toolContext = toolContext == null ? null : Map.copyOf(toolContext);
     }
@@ -122,6 +131,21 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
         return presencePenalty;
     }
 
+    /** Token ids, as the provider's tokenizer numbers them, and how much likelier (up to 100) or less likely (down to -100) each becomes. */
+    public Map<String, Integer> getLogitBias() {
+        return logitBias;
+    }
+
+    /** False asks for at most one tool call per answer; null leaves it to the provider. */
+    public Boolean getParallelToolCalls() {
+        return parallelToolCalls;
+    }
+
+    /** True refuses a call rather than have a provider ignore one of its options or change its value. */
+    public Boolean getStrictParameters() {
+        return strictParameters;
+    }
+
     @Override
     public List<ToolCallback> getToolCallbacks() {
         return toolCallbacks;
@@ -146,6 +170,9 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
                 .responseFormat(responseFormat)
                 .frequencyPenalty(frequencyPenalty)
                 .presencePenalty(presencePenalty)
+                .logitBias(logitBias)
+                .parallelToolCalls(parallelToolCalls)
+                .strictParameters(strictParameters)
                 .toolCallbacks(toolCallbacks)
                 .toolContext(toolContext);
     }
@@ -164,6 +191,9 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
                 && Objects.equals(responseFormat, that.responseFormat)
                 && Objects.equals(frequencyPenalty, that.frequencyPenalty)
                 && Objects.equals(presencePenalty, that.presencePenalty)
+                && Objects.equals(logitBias, that.logitBias)
+                && Objects.equals(parallelToolCalls, that.parallelToolCalls)
+                && Objects.equals(strictParameters, that.strictParameters)
                 && Objects.equals(toolCallbacks, that.toolCallbacks)
                 && Objects.equals(toolContext, that.toolContext);
     }
@@ -171,14 +201,15 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
     @Override
     public int hashCode() {
         return Objects.hash(model, temperature, topP, topK, maxTokens, stopSequences, seed, toolChoice, responseFormat, frequencyPenalty,
-                presencePenalty, toolCallbacks, toolContext);
+                presencePenalty, logitBias, parallelToolCalls, strictParameters, toolCallbacks, toolContext);
     }
 
     @Override
     public String toString() {
         return "AetherChatOptions[model=" + model + ", temperature=" + temperature + ", topP=" + topP + ", topK=" + topK
                 + ", maxTokens=" + maxTokens + ", stopSequences=" + stopSequences + ", seed=" + seed + ", toolChoice=" + toolChoice
-                + ", responseFormat=" + responseFormat + "]";
+                + ", responseFormat=" + responseFormat + ", frequencyPenalty=" + frequencyPenalty + ", presencePenalty=" + presencePenalty
+                + ", logitBias=" + logitBias + ", parallelToolCalls=" + parallelToolCalls + ", strictParameters=" + strictParameters + "]";
     }
 
     /**
@@ -195,6 +226,9 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
         private Long seed;
         private AetherToolChoice toolChoice;
         private ResponseFormat responseFormat;
+        private Map<String, Integer> logitBias;
+        private Boolean parallelToolCalls;
+        private Boolean strictParameters;
 
         private Builder() {
         }
@@ -214,6 +248,21 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
             return this;
         }
 
+        public Builder logitBias(Map<String, Integer> logitBias) {
+            this.logitBias = logitBias;
+            return this;
+        }
+
+        public Builder parallelToolCalls(Boolean parallelToolCalls) {
+            this.parallelToolCalls = parallelToolCalls;
+            return this;
+        }
+
+        public Builder strictParameters(Boolean strictParameters) {
+            this.strictParameters = strictParameters;
+            return this;
+        }
+
         /** Asks for JSON that follows this schema, strictly where the provider can enforce it; null asks for text again. */
         @Override
         public Builder outputSchema(String outputSchema) {
@@ -228,6 +277,9 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
                 this.seed = that.seed != null ? that.seed : seed;
                 this.toolChoice = that.toolChoice != null ? that.toolChoice : toolChoice;
                 this.responseFormat = that.responseFormat != null ? that.responseFormat : responseFormat;
+                this.logitBias = that.logitBias != null ? that.logitBias : logitBias;
+                this.parallelToolCalls = that.parallelToolCalls != null ? that.parallelToolCalls : parallelToolCalls;
+                this.strictParameters = that.strictParameters != null ? that.strictParameters : strictParameters;
             }
             if (other instanceof DefaultStructuredOutputChatOptions.Builder<?> portable && portable.build().getOutputSchema() != null) {
                 outputSchema(portable.build().getOutputSchema());
@@ -238,7 +290,7 @@ public final class AetherChatOptions implements ToolCallingChatOptions, Structur
         @Override
         public AetherChatOptions build() {
             return new AetherChatOptions(model, temperature, topP, topK, maxTokens, stopSequences, seed, toolChoice, responseFormat, frequencyPenalty,
-                    presencePenalty, toolCallbacks, toolContext);
+                    presencePenalty, logitBias, parallelToolCalls, strictParameters, toolCallbacks, toolContext);
         }
     }
 }

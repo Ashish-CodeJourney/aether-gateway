@@ -435,12 +435,6 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void refusesTopKAndSeedWhichConverseCannotCarryForEveryModel() {
-        assertRefusedWithoutCallingAws(withOptions(new GenerationOptions(null, List.of(), null, 40, null)), "unsupported_parameter", "top_k");
-        assertRefusedWithoutCallingAws(withOptions(new GenerationOptions(null, List.of(), null, null, 7L)), "unsupported_parameter", "seed");
-    }
-
-    @Test
     void refusesAToolChoiceOfNoneWhichConverseCannotExpress() {
         assertRefusedWithoutCallingAws(new ChatCompletionRequest(MODEL_ID, List.of(new ChatMessage("user", "hi")), false, null,
                 List.of(TIME_TOOL), "\"none\""), "tool_choice_not_supported", "tool_choice");
