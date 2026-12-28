@@ -86,7 +86,7 @@ public final class CacheKey {
 
     /**
      * A comma-free token for the penalties, token biases, tool-call setting and strictness of a request,
-     * empty when it sets none. Added to the semantic fingerprint so a similar prompt sent with other
+     * empty when it sets none or only the API's defaults. Added to the semantic fingerprint so a similar prompt sent with other
      * settings is not answered from the cache.
      */
     public static Optional<String> parametersToken(ChatCompletionRequest request) {
@@ -141,14 +141,21 @@ public final class CacheKey {
                 + ";topP=" + options.topP() + ";topK=" + options.topK() + ";seed=" + options.seed();
     }
 
-    /** Empty unless one of these is set, so that a request without them keeps the key it always had. */
+    /**
+     * Empty unless one of these asks for something other than the API's
+     * default, so that every other request keeps the key it always had.
+     */
     private static String parametersPart(ChatCompletionRequest request) {
         GenerationOptions options = request.options();
-        return part("frequencyPenalty", options.frequencyPenalty())
-                + part("presencePenalty", options.presencePenalty())
-                + part("logitBias", options.logitBias().isEmpty() ? null : canonicalBiases(options.logitBias()))
-                + part("parallelToolCalls", options.parallelToolCalls())
+        return part("frequencyPenalty", ifAsked(request, RequestParameter.FREQUENCY_PENALTY, options.frequencyPenalty()))
+                + part("presencePenalty", ifAsked(request, RequestParameter.PRESENCE_PENALTY, options.presencePenalty()))
+                + part("logitBias", ifAsked(request, RequestParameter.LOGIT_BIAS, canonicalBiases(options.logitBias())))
+                + part("parallelToolCalls", ifAsked(request, RequestParameter.PARALLEL_TOOL_CALLS, options.parallelToolCalls()))
                 + part("strict", isStrict(request) ? true : null);
+    }
+
+    private static Object ifAsked(ChatCompletionRequest request, RequestParameter parameter, Object value) {
+        return parameter.isAskedForBy(request) ? value : null;
     }
 
     private static boolean isStrict(ChatCompletionRequest request) {
@@ -161,6 +168,7 @@ public final class CacheKey {
 
     private static String canonicalBiases(Map<String, Integer> biases) {
         return new TreeMap<>(biases).entrySet().stream()
+                .filter(e -> e.getValue() != 0)
                 .map(e -> lengthPrefixed(e.getKey()) + "=" + e.getValue())
                 .collect(Collectors.joining(","));
     }
