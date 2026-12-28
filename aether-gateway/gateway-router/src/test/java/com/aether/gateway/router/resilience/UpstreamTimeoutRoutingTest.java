@@ -178,6 +178,51 @@ class UpstreamTimeoutRoutingTest {
         }
     }
 
+    /**
+     * A stream that answers its cancellation with a failure of its own,
+     * before the cancel has even returned: the worst moment at which an
+     * HTTP client's report of a call it was told to give up can arrive.
+     */
+    private static final class FailingWhenCancelled implements ProviderAdapter {
+        private final List<ProviderResponse.StreamChunk> chunks;
+        private final AtomicInteger cancelled = new AtomicInteger();
+
+        private FailingWhenCancelled(ProviderResponse.StreamChunk... chunks) {
+            this.chunks = List.of(chunks);
+        }
+
+        @Override
+        public String providerName() {
+            return PRIMARY;
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            throw new UnsupportedOperationException("streaming-only fake");
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            return subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                private final AtomicBoolean asked = new AtomicBoolean();
+
+                @Override
+                public void request(long items) {
+                    if (asked.compareAndSet(false, true)) {
+                        chunks.forEach(subscriber::onNext);
+                    }
+                }
+
+                @Override
+                public void cancel() {
+                    if (cancelled.incrementAndGet() == 1) {
+                        subscriber.onError(new ProviderStreamException(502, "provider_invalid_response", "the call was cancelled", true));
+                    }
+                }
+            });
+        }
+    }
+
     private static class Healthy implements ProviderAdapter {
         private final String name;
         private final AtomicInteger calls = new AtomicInteger();
@@ -856,6 +901,108 @@ class UpstreamTimeoutRoutingTest {
         await("the upstream stream is cancelled", () -> primary.cancelled.get() == 1);
         assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
         await("the provider's bulkhead slot is back", () -> resilience.freeSlotsOf(PRIMARY) == BULKHEAD_SLOTS);
+    }
+
+    // ---- a stream whose cancellation is answered with a failure ----
+
+    @Test
+    void aStreamCutBeforeItsFirstChunkIsATimeoutWhateverItsCancellationIsAnsweredWith() {
+        FailingWhenCancelled primary = new FailingWhenCancelled();
+        Resilience resilience = new Resilience();
+        RecordingAttemptObserver attempts = new RecordingAttemptObserver();
+        ResilientRouter router = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), limits(Map.of(UpstreamLimit.FIRST_CHUNK, SHORT)), 1);
+
+        Streamed streamed = drain(router.stream(chat(true), attempts));
+
+        assertThat(streamed.contents()).containsExactly("from ", FALLBACK);
+        assertThat(attempts.events()).containsExactly(
+                "start primary#1", "end primary#1 failed_over provider_timeout", "start fallback#2", "end fallback#2 served");
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void aStreamCutWhenItsRequestRanOutOfTimeIsATimeoutWhateverItsCancellationIsAnsweredWith() {
+        FailingWhenCancelled primary = new FailingWhenCancelled();
+        Resilience resilience = new Resilience();
+        RecordingAttemptObserver attempts = new RecordingAttemptObserver();
+        ResilientRouter router = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), limits(Map.of(UpstreamLimit.REQUEST, SHORT)), 1);
+
+        Streamed streamed = drain(router.stream(chat(true), attempts));
+
+        assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
+            assertThat(failure.errorCode()).isEqualTo("provider_timeout");
+            assertThat(failure.httpStatus()).isEqualTo(504);
+        });
+        assertThat(attempts.events()).containsExactly("start primary#1", "end primary#1 failed provider_timeout");
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void aStreamCutWhenItWentSilentIsATimeoutWhateverItsCancellationIsAnsweredWith() {
+        FailingWhenCancelled primary = new FailingWhenCancelled(chunk("Hel"));
+        Resilience resilience = new Resilience();
+        RecordingAttemptObserver attempts = new RecordingAttemptObserver();
+        ResilientRouter router = resilience.chat(Routing.of(primary, new Healthy(FALLBACK)), limits(Map.of(UpstreamLimit.STREAM_IDLE, SHORT)), 1);
+
+        Streamed streamed = drain(router.stream(chat(true), attempts));
+
+        assertThat(streamed.contents()).containsExactly("Hel");
+        assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class,
+                failure -> assertThat(failure.errorCode()).isEqualTo("provider_timeout"));
+        assertThat(attempts.events()).containsExactly("start primary#1", "end primary#1 failed provider_timeout");
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    private static void assertAClientGoingAwayIsOnlyACancellation(ResilientRouter router, FailingWhenCancelled primary, Healthy fallback,
+                                                                  Resilience resilience) {
+        RecordingAttemptObserver attempts = new RecordingAttemptObserver();
+        SlowReader client = new SlowReader();
+        router.stream(chat(true), attempts).subscribe(client);
+        client.subscription.request(1);
+
+        client.subscription.cancel();
+
+        assertThat(primary.cancelled).hasValue(1);
+        assertThat(client.error.get()).isNull();
+        assertThat(attempts.events()).containsExactly("start primary#1", "end primary#1 failed cancelled");
+        assertThat(fallback.calls).as("calls to another provider").hasValue(0);
+        assertThat(resilience.breakerOf(PRIMARY).getNumberOfFailedCalls()).isZero();
+        assertThat(resilience.freeSlotsOf(PRIMARY)).isEqualTo(BULKHEAD_SLOTS);
+    }
+
+    @Test
+    void aClientThatGoesAwayIsACancellationWhateverTheProvidersStreamAnswersItWith() {
+        FailingWhenCancelled primary = new FailingWhenCancelled();
+        Healthy fallback = new Healthy(FALLBACK);
+        Resilience resilience = new Resilience();
+
+        assertAClientGoingAwayIsOnlyACancellation(
+                resilience.chat(Routing.of(primary, fallback), UpstreamTimeouts.DEFAULTS, 0), primary, fallback, resilience);
+    }
+
+    @Test
+    void onAnInjectedClockAClientThatGoesAwayIsACancellationWhateverTheProvidersStreamAnswersItWith() {
+        FailingWhenCancelled primary = new FailingWhenCancelled();
+        Healthy fallback = new Healthy(FALLBACK);
+        Resilience resilience = new Resilience();
+
+        assertAClientGoingAwayIsOnlyACancellation(
+                resilience.chatOn(new AtomicLong(), Routing.of(primary, fallback), UpstreamTimeouts.DEFAULTS, 0), primary, fallback, resilience);
+    }
+
+    @Test
+    void onAnInjectedClockAStreamJudgedTooSlowIsATimeoutWhateverItsCancellationIsAnsweredWith() {
+        AtomicLong clockNanos = new AtomicLong();
+        FailingWhenCancelled primary = new FailingWhenCancelled(chunk("late"));
+        ResilientRouter router = new Resilience().chatOn(clockNanos, Routing.of(primary), UpstreamTimeouts.DEFAULTS, 0);
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = router.stream(chat(true));
+        clockNanos.addAndGet(Duration.ofMinutes(6).toNanos());
+
+        Streamed streamed = drain(stream);
+
+        assertThat(streamed.contents()).isEmpty();
+        assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class,
+                failure -> assertThat(failure.errorCode()).isEqualTo("provider_timeout"));
     }
 
     // ---- embeddings ----
