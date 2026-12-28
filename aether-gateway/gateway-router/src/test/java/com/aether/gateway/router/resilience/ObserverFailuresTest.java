@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ObserverFailuresTest {
 
-    private static final ProviderAttempt ATTEMPT = new ProviderAttempt(1, "primary", "m");
+    private static final ProviderAttempt ATTEMPT = new ProviderAttempt("primary", "m", 1);
 
     private record Line(String text, Throwable stackTrace) {
     }

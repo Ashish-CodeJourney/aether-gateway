@@ -31,6 +31,11 @@ public final class BuiltInPrices implements CostModelPort {
     }
 
     @Override
+    public Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+        return prices.inputOnlyPricingFor(provider, model);
+    }
+
+    @Override
     public boolean hasUnusableEntryFor(String provider, String model) {
         return prices.hasUnusableEntryFor(provider, model);
     }

@@ -9,8 +9,17 @@ public interface CostModelPort {
     Optional<ModelPricing> pricingFor(String provider, String model);
 
     /**
+     * The price for a call that has no output, such as an embedding, where
+     * only the input price counts. An entry that has no usable output price,
+     * and so gives {@link #pricingFor} nothing, can still have one.
+     */
+    default Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+        return pricingFor(provider, model);
+    }
+
+    /**
      * Whether the price list has an entry for the pair that cannot be used,
-     * because a price is missing from it or negative. {@link #pricingFor} is
+     * for a call that has output, because a price is missing from it or negative. {@link #pricingFor} is
      * empty then, and no other price may stand in for it: someone meant to
      * price this model, and the cost is unknown until the entry is put right.
      */
@@ -26,6 +35,12 @@ public interface CostModelPort {
             public Optional<ModelPricing> pricingFor(String provider, String model) {
                 return first.pricingFor(provider, model)
                         .or(() -> first.hasUnusableEntryFor(provider, model) ? Optional.empty() : fallback.pricingFor(provider, model));
+            }
+
+            @Override
+            public Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+                return first.inputOnlyPricingFor(provider, model)
+                        .or(() -> first.hasUnusableEntryFor(provider, model) ? Optional.empty() : fallback.inputOnlyPricingFor(provider, model));
             }
 
             @Override

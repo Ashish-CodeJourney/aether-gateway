@@ -3,6 +3,7 @@ package com.aether.gateway.core.domain.cost;
 import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.CostCalculator;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
+import com.aether.gateway.core.domain.ModelPricing;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.StreamAttribution;
@@ -10,7 +11,9 @@ import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.CostModelPort;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Flow;
+import java.util.function.BiFunction;
 
 /**
  * Prices an answer from what the answer itself says: the provider that
@@ -57,9 +60,10 @@ public final class CostEstimator {
                 : estimate(stream.servedByProvider(), stream.servedModel(), stream.usage().orElse(null));
     }
 
-    /** The cost of an embeddings call. */
+    /** The cost of an embeddings call, which needs only the input price. */
     public CostEstimate estimate(EmbeddingOutcome.Success embeddings) {
-        return estimate(embeddings.servedByProvider(), embeddings.servedModel(), Usage.of(embeddings.response().promptTokens(), 0));
+        return estimate(embeddings.servedByProvider(), embeddings.servedModel(), Usage.of(embeddings.response().promptTokens(), 0),
+                prices::inputOnlyPricingFor);
     }
 
     /**
@@ -70,13 +74,17 @@ public final class CostEstimator {
      * @param usage null when the provider reported none
      */
     public CostEstimate estimate(String provider, String model, Usage usage) {
+        return estimate(provider, model, usage, prices::pricingFor);
+    }
+
+    private CostEstimate estimate(String provider, String model, Usage usage, BiFunction<String, String, Optional<ModelPricing>> priceOf) {
         if (provider == null || model == null) {
             return new CostEstimate.Unknown("The answer does not say which provider and model served it");
         }
         if (usage == null || (usage.promptTokens() == 0 && usage.completionTokens() == 0)) {
             return new CostEstimate.Unknown("Provider '" + provider + "' reported no usage for model '" + model + "'");
         }
-        return prices.pricingFor(provider, model)
+        return priceOf.apply(provider, model)
                 .<CostEstimate>map(pricing -> new CostEstimate.Estimated(CostCalculator.costUsd(pricing, usage)))
                 .orElseGet(() -> new CostEstimate.Unknown(whyUnpriced(provider, model)));
     }

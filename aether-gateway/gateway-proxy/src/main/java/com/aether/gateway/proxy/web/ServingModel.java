@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.port.CostModelPort;
 
 import java.util.Optional;
+import java.util.function.BiFunction;
 
 /**
  * The provider and upstream model whose price applies to a request. For an
@@ -48,23 +49,36 @@ record ServingModel(String provider, String model) {
      * Prices are configured per (provider, upstream model), and an entry may
      * instead name the route alias, which prices whatever the route serves.
      * An alias entry does not apply when the model's own entry is unusable,
-     * nor when the alias is also the name of another model on the route:
-     * then it is that model's price.
+     * nor when the alias is also another model that this same provider has on
+     * the route: then it is that model's price. With another provider the
+     * alias is only this model's common name, as in a route that fails over
+     * from {@code claude-sonnet-4-5} to the same model under Bedrock's id.
      */
     Optional<ModelPricing> pricing(CostModelPort prices, String routeAlias, Optional<RouteConfig> route) {
+        return pricing(prices::pricingFor, prices, routeAlias, route);
+    }
+
+    /** The same for a call without output, such as an embedding. */
+    Optional<ModelPricing> inputOnlyPricing(CostModelPort prices, String routeAlias, Optional<RouteConfig> route) {
+        return pricing(prices::inputOnlyPricingFor, prices, routeAlias, route);
+    }
+
+    private Optional<ModelPricing> pricing(BiFunction<String, String, Optional<ModelPricing>> priceOf, CostModelPort prices,
+                                           String routeAlias, Optional<RouteConfig> route) {
         if (provider == null) {
             return Optional.empty();
         }
         if (model == null) {
-            return prices.pricingFor(provider, routeAlias);
+            return priceOf.apply(provider, routeAlias);
         }
-        return prices.pricingFor(provider, model)
-                .or(() -> prices.hasUnusableEntryFor(provider, model) || namesAModelOf(route, routeAlias)
+        return priceOf.apply(provider, model)
+                .or(() -> prices.hasUnusableEntryFor(provider, model) || isAnotherModelOfThisProvider(routeAlias, route)
                         ? Optional.empty()
-                        : prices.pricingFor(provider, routeAlias));
+                        : priceOf.apply(provider, routeAlias));
     }
 
-    private static boolean namesAModelOf(Optional<RouteConfig> route, String alias) {
-        return route.stream().flatMap(known -> known.chain().stream()).map(ChainMember::model).anyMatch(alias::equals);
+    private boolean isAnotherModelOfThisProvider(String alias, Optional<RouteConfig> route) {
+        return !alias.equals(model) && route.stream().flatMap(known -> known.chain().stream())
+                .anyMatch(member -> member.provider().equals(provider) && member.model().equals(alias));
     }
 }

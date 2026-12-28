@@ -36,6 +36,7 @@ import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
@@ -185,8 +186,10 @@ public class AetherAutoConfiguration {
                 : new CostModelRepository(ResourcePaths.resolve(resourceLoader, location), new CostModelYamlParser()).withFallback(builtIn);
     }
 
+    /** An application with several price lists says which one prices its answers: by a primary one, or by its own estimator. */
     @Bean
     @ConditionalOnMissingBean
+    @ConditionalOnSingleCandidate(CostModelPort.class)
     public CostEstimator aetherCostEstimator(CostModelPort prices) {
         return new CostEstimator(prices);
     }

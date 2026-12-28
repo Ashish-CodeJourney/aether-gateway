@@ -10,13 +10,22 @@ import org.apache.commons.logging.LogFactory;
  * logged instead of ending the request, which would also leave the
  * attempt it was told about unfinished.
  */
-record ContainedAttemptObserver(ProviderAttemptObserver observer) implements ProviderAttemptObserver {
+public record ContainedAttemptObserver(ProviderAttemptObserver observer) implements ProviderAttemptObserver {
 
     private static final Log log = LogFactory.getLog(ProviderAttemptObserver.class);
     private static final InFlightAttempt UNWATCHED = outcome -> { };
 
-    static ProviderAttemptObserver around(ProviderAttemptObserver observer) {
-        return observer == NOOP ? observer : new ContainedAttemptObserver(observer);
+    /** By class, because applications pass a new lambda with every call, and it is the same code that fails. */
+    private static final ClassValue<ObserverFailures> FAILURES = new ClassValue<>() {
+        @Override
+        protected ObserverFailures computeValue(Class<?> observer) {
+            return new ObserverFailures(observer.getName(), log::warn, System::nanoTime);
+        }
+    };
+
+    /** This observer, contained; one that already is, or that does nothing, is returned as it is. */
+    public static ProviderAttemptObserver around(ProviderAttemptObserver observer) {
+        return observer == NOOP || observer instanceof ContainedAttemptObserver ? observer : new ContainedAttemptObserver(observer);
     }
 
     @Override
@@ -37,8 +46,7 @@ record ContainedAttemptObserver(ProviderAttemptObserver observer) implements Pro
         };
     }
 
-    private static void logFailure(ProviderAttempt attempt, RuntimeException failure) {
-        log.warn("An attempt observer failed on attempt " + attempt.number() + " at provider '" + attempt.provider()
-                + "'; the request is not affected", failure);
+    private void logFailure(ProviderAttempt attempt, RuntimeException failure) {
+        FAILURES.get(observer.getClass()).failed(attempt, failure);
     }
 }

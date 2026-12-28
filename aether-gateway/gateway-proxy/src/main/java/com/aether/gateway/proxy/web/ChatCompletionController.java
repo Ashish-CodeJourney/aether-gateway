@@ -141,7 +141,7 @@ import java.util.function.Function;
 public class ChatCompletionController {
 
     private static final Logger log = LoggerFactory.getLogger(ChatCompletionController.class);
-    private final java.util.Set<String> warnedUnpriced = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final UnpricedModels unpricedModels;
     private static final String QUOTA_REMAINING_HEADER = "X-Aether-Quota-Remaining";
     private static final String CACHE_HEADER = "X-Aether-Cache";
     private static final String SIMILARITY_HEADER = "X-Aether-Similarity";
@@ -150,7 +150,6 @@ public class ChatCompletionController {
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
     private static final String COST_HEADER = "X-Aether-Cost-USD";
     private static final String TIER_SAVINGS_HEADER = "X-Aether-Tier-Savings-USD";
-    private static final String COST_UNPRICED_HEADER = "X-Aether-Cost-Unpriced";
     private static final String PROVIDER_CACHE_READ_HEADER = "X-Aether-Provider-Cache-Read-Tokens";
     private static final String PROVIDER_CACHE_WRITE_HEADER = "X-Aether-Provider-Cache-Write-Tokens";
     private static final String SESSION_COST_HEADER = "X-Aether-Session-Cost-USD";
@@ -320,6 +319,7 @@ public class ChatCompletionController {
         this.cachePort = cachePort;
         this.routingSource = routingSource;
         this.metricsPort = metricsPort;
+        this.unpricedModels = new UnpricedModels(metricsPort);
         this.requestLogPort = requestLogPort;
         this.costModelPort = costModelPort;
         this.promptRegistryPort = promptRegistryPort;
@@ -1737,7 +1737,7 @@ public class ChatCompletionController {
                         .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(completion)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(completion.failoverChain()));
                 if (cost.unpriced()) {
-                    builder.header(COST_UNPRICED_HEADER, "true");
+                    builder.header(UnpricedModels.HEADER, "true");
                 }
                 if (canaryLeak != null) {
                     builder.header(CANARY_LEAK_HEADER, "true");
@@ -2067,8 +2067,7 @@ public class ChatCompletionController {
         String attributedProvider = servedByProvider != null ? servedByProvider : (pricing != null ? pricing.provider() : null);
         boolean unpriced = servedByProvider != null && pricing == null && !isCacheHit;
         if (unpriced) {
-            metricsPort.unpricedRequest(servedByProvider, upstreamModel);
-            warnOnceUnpriced(servedByProvider, upstreamModel);
+            unpricedModels.served(servedByProvider, upstreamModel);
         }
 
         UUID apiKeyId = key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID;
@@ -2127,13 +2126,6 @@ public class ChatCompletionController {
             metricsPort.recordTierSavings(selection.routeAlias(), saved.doubleValue());
             return saved;
         }));
-    }
-
-    private void warnOnceUnpriced(String provider, String model) {
-        if (warnedUnpriced.add(provider + "|" + model)) {
-            log.warn("No usable price for provider '{}' model '{}' in the cost model; its requests are recorded at $0. "
-                    + "Add or complete its entry in cost-model.yaml and POST /admin/cost-model/reload.", provider, model);
-        }
     }
 
     /**

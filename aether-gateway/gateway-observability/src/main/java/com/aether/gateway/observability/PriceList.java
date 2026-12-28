@@ -2,6 +2,7 @@ package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.ModelPricing;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,13 @@ record PriceList(Map<String, Entry> entries) {
         boolean usable() {
             return problems.isEmpty();
         }
+
+        /** What prices a call without output; empty when the input price itself is missing or negative. */
+        Optional<ModelPricing> inputOnly() {
+            return usable() ? Optional.of(pricing) : Optional.ofNullable(pricing.inputPricePerMillion())
+                    .filter(price -> price.signum() >= 0)
+                    .map(price -> new ModelPricing(provider, model, price, BigDecimal.ZERO));
+        }
     }
 
     static final PriceList EMPTY = new PriceList(Map.of());
@@ -34,6 +42,10 @@ record PriceList(Map<String, Entry> entries) {
 
     Optional<ModelPricing> pricingFor(String provider, String model) {
         return entryFor(provider, model).filter(Entry::usable).map(Entry::pricing);
+    }
+
+    Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+        return entryFor(provider, model).flatMap(Entry::inputOnly);
     }
 
     boolean hasUnusableEntryFor(String provider, String model) {

@@ -19,7 +19,7 @@ import java.util.function.Consumer;
  * {@link #reload()} re-reads the file (POST /admin/cost-model/reload),
  * the same pattern as the routing policy's hot reload. An entry with a
  * missing or negative price does not stop the load: its model has no
- * price, and each load logs one warning for it.
+ * price for the calls that need it, and each load logs one warning for it.
  */
 public class CostModelRepository implements CostModelPort, CostModelReloadUseCase {
 
@@ -63,12 +63,18 @@ public class CostModelRepository implements CostModelPort, CostModelReloadUseCas
     }
 
     @Override
+    public Optional<ModelPricing> inputOnlyPricingFor(String provider, String model) {
+        return prices.get().inputOnlyPricingFor(provider, model);
+    }
+
+    @Override
     public boolean hasUnusableEntryFor(String provider, String model) {
         return prices.get().hasUnusableEntryFor(provider, model);
     }
 
     private String warningFor(PriceList.Entry entry) {
-        return "The price of provider '" + entry.provider() + "' model '" + entry.model() + "' in " + configPath + " cannot be used: "
-                + String.join(", ", entry.problems()) + ". The cost of its answers is unknown until the entry has every price; write 0 for a price of nothing.";
+        return "The price of provider '" + entry.provider() + "' model '" + entry.model() + "' in " + configPath + " is incomplete: "
+                + String.join(", ", entry.problems()) + ". The cost of its answers is unknown until the entry has every price; write 0 for a price of nothing."
+                + (entry.inputOnly().isPresent() ? " Embeddings need no output price and are priced." : "");
     }
 }
