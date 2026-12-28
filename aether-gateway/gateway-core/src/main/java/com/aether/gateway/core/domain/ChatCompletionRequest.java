@@ -10,6 +10,8 @@ import java.util.List;
  * library and an adapter that passes them through can do so verbatim.
  * Adapters that must translate them (e.g. Anthropic) parse them at the
  * edge.
+ *
+ * <p>{@link #builder(String)} writes a request one named setting at a time.
  */
 public record ChatCompletionRequest(
         String model, List<ChatMessage> messages, boolean stream, Double temperature, List<String> tools, String toolChoice,
@@ -75,6 +77,21 @@ public record ChatCompletionRequest(
         this(model, messages, stream, null, null, null);
     }
 
+    /** A builder for a request to this route alias or model; {@code build()} says what is still missing. */
+    public static ChatCompletionRequestBuilder builder(String model) {
+        return ChatCompletionRequestBuilder.forModel(model);
+    }
+
+    /** A builder for a request whose model is set later. */
+    public static ChatCompletionRequestBuilder builder() {
+        return ChatCompletionRequestBuilder.forModel(null);
+    }
+
+    /** A builder that starts with everything this request has, for the next turn of its conversation. */
+    public ChatCompletionRequestBuilder toBuilder() {
+        return ChatCompletionRequestBuilder.startingWith(this);
+    }
+
     public ChatCompletionRequest withModel(String upstreamModel) {
         return new ChatCompletionRequest(upstreamModel, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution,
                 toolResultFlags, cacheTemplate);
@@ -126,6 +143,26 @@ public record ChatCompletionRequest(
     /** The same request, cached on (template, variable part) instead of its full rendered text; null clears it. */
     public ChatCompletionRequest withCacheTemplate(CacheTemplate template) {
         return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution, toolResultFlags, template);
+    }
+
+    ChatCompletionRequest withStream(boolean streamed) {
+        return new ChatCompletionRequest(model, messages, streamed, temperature, tools, toolChoice, thinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    ChatCompletionRequest withTools(List<String> definitions) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, definitions, toolChoice, thinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    ChatCompletionRequest withToolChoice(String choice) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, choice, thinking, options, responseFormat, attribution,
+                toolResultFlags, cacheTemplate);
+    }
+
+    ChatCompletionRequest withResponseFormat(ResponseFormat format) {
+        return new ChatCompletionRequest(model, messages, stream, temperature, tools, toolChoice, thinking, options, format, attribution,
+                toolResultFlags, cacheTemplate);
     }
 
     public boolean usesTools() {
