@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import tools.jackson.databind.JsonNode;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -124,6 +127,34 @@ class ParameterContractTest {
         assertThat(expected().keySet()).containsAll(BuiltInProviderTypes.ALL);
         assertThat(cells(EXPECTED.lines().findFirst().orElseThrow()).stream().skip(1))
                 .containsExactlyElementsOf(Arrays.stream(RequestParameter.values()).map(RequestParameter::wireName).toList());
+    }
+
+    @Test
+    void theTableInTheApiGuideSaysTheSame() throws IOException {
+        List<String> guide = Files.readString(guide()).lines()
+                .dropWhile(line -> !line.equals("<!-- request-parameters -->")).skip(1)
+                .takeWhile(line -> line.startsWith("|")).toList();
+        Map<String, List<String>> published = guide.stream().skip(2).map(ParameterContractTest::guideCells)
+                .collect(Collectors.toMap(List::getFirst, cells -> cells.subList(1, cells.size())));
+
+        assertThat(guideCells(guide.getFirst()).stream().skip(1))
+                .containsExactlyElementsOf(Arrays.stream(RequestParameter.values()).map(RequestParameter::wireName).toList());
+        assertThat(published.keySet()).isEqualTo(expected().keySet());
+        expected().forEach((type, cells) -> assertThat(published.get(type)).as(type).hasSameSizeAs(cells)
+                .zipSatisfy(cells, (documented, actual) -> assertThat(actual.split(" ")).contains(documented)));
+    }
+
+    /** A row of the guide with its footnotes and code marks removed, and Vertex's publishers named as in the table above. */
+    private static List<String> guideCells(String line) {
+        String plain = line.replaceAll("\\[\\^[^]]+]", "").replace("`", "")
+                .replace("vertex (publisher google)", "vertex (publisher: google)")
+                .replace("vertex (publisher anthropic)", "vertex");
+        return cells(plain.substring(1, plain.lastIndexOf('|')));
+    }
+
+    private static Path guide() {
+        return Stream.iterate(Path.of("").toAbsolutePath(), directory -> directory != null, Path::getParent)
+                .map(directory -> directory.resolve("docs/guides/api.md")).filter(Files::exists).findFirst().orElseThrow();
     }
 
     private static List<String> row(Fixture fixture, BiFunction<Fixture, ChatCompletionRequest, JsonNode> send) {
