@@ -254,7 +254,8 @@ class ChatCompletionControllerParametersTest {
     void aCacheHitStillSaysWhatItsAnswerWasGeneratedWithout() {
         providerIgnores(RequestParameter.SEED);
         post(",\"seed\":7").expectStatus().isOk();
-        when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.ExactHit("entry-1", stored()));
+        String body = stored();
+        when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.ExactHit("entry-1", body));
 
         post(",\"seed\":7,\"user\":\"u-1\"").expectStatus().isOk()
                 .expectHeader().valueEquals("X-Aether-Cache", "EXACT_HIT")
@@ -266,7 +267,8 @@ class ChatCompletionControllerParametersTest {
     void aSemanticHitOnlyNamesParametersThisRequestSet() {
         providerIgnores(RequestParameter.SEED);
         post(",\"seed\":7").expectStatus().isOk();
-        when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.SemanticHit("entry-1", stored(), 0.97));
+        String body = stored();
+        when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(new CacheDecision.SemanticHit("entry-1", body, 0.97));
 
         post("").expectStatus().isOk().expectHeader().doesNotExist(IGNORED);
     }
