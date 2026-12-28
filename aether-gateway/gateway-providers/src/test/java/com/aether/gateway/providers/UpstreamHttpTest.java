@@ -276,6 +276,11 @@ class UpstreamHttpTest {
         }
     }
 
+    /**
+     * {@code take(Duration)} cancels the call before it completes, so now
+     * and then the reader is told of the cancellation first. That one
+     * signal is expected here; any other failure fails the test.
+     */
     @Test
     void noConnectionStaysOpenWhenAResponseStartsJustAsItsCallerGoesAway() throws InterruptedException {
         Duration goesAwayAfter = Duration.ofMillis(100);
@@ -285,7 +290,8 @@ class UpstreamHttpTest {
 
             Flux.range(0, calls)
                     .flatMap(call -> client.post().uri("/v1/chat/completions").bodyValue("{}").retrieve().bodyToFlux(String.class)
-                            .take(goesAwayAfter).then(), 40)
+                            .take(goesAwayAfter).then()
+                            .onErrorResume(CancellableJdkConnectorTest::isWhatALateReaderIsTold, late -> Mono.empty()), 40)
                     .blockLast(Duration.ofMinutes(2));
 
             awaitEveryAcceptedConnectionClosedByTheCaller(racing);

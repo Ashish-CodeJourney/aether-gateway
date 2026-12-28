@@ -397,8 +397,8 @@ public final class CassetteSession implements AutoCloseable {
 
                 @Override
                 public void cancel() {
-                    subscription.cancel();
                     ended(new StreamEnd.Cancelled());
+                    subscription.cancel();
                 }
             });
         }
