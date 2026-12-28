@@ -32,10 +32,9 @@ import com.aether.gateway.router.resilience.BreakerHintGateway;
 import com.aether.gateway.router.resilience.ChainTokenCounter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.routing.ResilienceSettings;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
-import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
@@ -124,20 +123,21 @@ public class GatewayConfig {
         return Schedulers.fromExecutor(Executors.newVirtualThreadPerTaskExecutor());
     }
 
+    /**
+     * Retries, circuit breakers and bulkheads, from the properties the
+     * Spring Boot starter reads too. The default waits between retries
+     * are short because every retry of a failing provider delays the
+     * healthy fallback, which has to answer within 500ms.
+     */
     @Bean
-    public CircuitBreakerRegistry circuitBreakerRegistry() {
-        // Modest defaults suited to the mock provider's fast failure
-        // injection: few calls needed before the breaker has enough
-        // signal to open (ADR-004's local-state breaker, per (provider,
-        // model) per F3.1).
-        var config = CircuitBreakerConfig.custom()
-                .slidingWindowSize(5)
-                .minimumNumberOfCalls(3)
-                .failureRateThreshold(50)
-                .waitDurationInOpenState(Duration.ofSeconds(5))
-                .permittedNumberOfCallsInHalfOpenState(2)
-                .build();
-        return CircuitBreakerRegistry.of(config);
+    public ResilienceSettings resilienceSettings(Environment environment) {
+        return ResilienceSettings.of(setting -> environment.getProperty(setting.property()));
+    }
+
+    // One breaker per provider and model, local to this replica (ADR-004).
+    @Bean
+    public CircuitBreakerRegistry circuitBreakerRegistry(ResilienceSettings resilience) {
+        return resilience.circuitBreakers();
     }
 
     @Bean
@@ -150,20 +150,13 @@ public class GatewayConfig {
     }
 
     @Bean
-    public BulkheadRegistry bulkheadRegistry() {
-        var config = BulkheadConfig.custom()
-                .maxConcurrentCalls(50)
-                .build();
-        return BulkheadRegistry.of(config);
+    public BulkheadRegistry bulkheadRegistry(ResilienceSettings resilience) {
+        return resilience.bulkheads();
     }
 
     @Bean
-    public RetryBackoff retryBackoff() {
-        // Base kept small deliberately: AC6 / the M2 exit criterion
-        // requires failover to a healthy fallback within 500ms total,
-        // and every retry against an already-failing provider eats into
-        // that budget before the fallback is even tried.
-        return new RetryBackoff(30, 2000);
+    public RetryBackoff retryBackoff(ResilienceSettings resilience) {
+        return resilience.backoff();
     }
 
     // Anthropic's Messages API requires max_tokens on every request and
@@ -252,6 +245,7 @@ public class GatewayConfig {
             CircuitBreakerRegistry circuitBreakerRegistry,
             BulkheadRegistry bulkheadRegistry,
             RetryBackoff retryBackoff,
+            ResilienceSettings resilience,
             UpstreamTimeouts upstreamTimeouts,
             ObjectProvider<BreakerHintGateway> breakerHintGateway) {
         return new ResilientRouter(
@@ -259,7 +253,7 @@ public class GatewayConfig {
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 retryBackoff,
-                1,
+                resilience.retriesPerProvider(),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
     }
@@ -282,6 +276,7 @@ public class GatewayConfig {
             CircuitBreakerRegistry circuitBreakerRegistry,
             BulkheadRegistry bulkheadRegistry,
             RetryBackoff retryBackoff,
+            ResilienceSettings resilience,
             UpstreamTimeouts upstreamTimeouts,
             ObjectProvider<BreakerHintGateway> breakerHintGateway) {
         return new ResilientEmbeddingRouter(
@@ -289,7 +284,7 @@ public class GatewayConfig {
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 retryBackoff,
-                1,
+                resilience.retriesPerProvider(),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable());
     }

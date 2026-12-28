@@ -63,6 +63,9 @@ tasks.withType<Test>().matching { it.name == "test" || it.name == "testJava21" }
     // holds the list and the classpath to each other.
     val guide = rootProject.file("../docs/spring-boot-starter.md")
     inputs.file(guide).withPropertyName("starterGuide").withPathSensitivity(PathSensitivity.RELATIVE)
+    // ResilienceSettingsTest compares the starter's settings with the gateway's.
+    inputs.files(rootProject.file("../docs/configuration.md"), rootProject.file("gateway-proxy/src/main/resources/application.yml"))
+        .withPropertyName("gatewaySettings").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("aether.starter.guide", guide.absolutePath)
     systemProperty("aether.starter.runtimeClasspath", runtimeClasspathReport.get().asFile.absolutePath)
 }
