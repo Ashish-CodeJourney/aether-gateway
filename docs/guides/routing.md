@@ -57,7 +57,7 @@ One rule decides whether a failed provider call is retried and then handed to th
 | What the provider did | Recorded as | Retried and failed over |
 |---|---|---|
 | Answered `408`, `429` or any `5xx` (`500`, `502`, `503`, `504`, `529`, `520` to `527` and the rest) | `provider_error` with that status | Yes |
-| Refused the credentials the gateway called it with: `401` or `403` | `provider_auth_failed` with that status | [Failed over at once](#when-a-provider-refuses-the-gateways-key), without a second try on the same provider |
+| Refused the credentials the gateway called it with: `401`, `403`, or a `400` that [says so](#when-a-provider-refuses-the-gateways-key) | `provider_auth_failed` with that status, `401` for a `400` | [Failed over at once](#when-a-provider-refuses-the-gateways-key), without a second try on the same provider |
 | Blocked the request or its answer with its own content filter | `400 content_filtered` | [No](#when-a-provider-blocks-content). The request ends, whatever other providers the route has |
 | Answered any other `4xx`, one HTTP has no name for (`499`) included | `provider_error` with that status | No. The request would fail everywhere, so the error goes back to the client |
 | Could not be reached: DNS, connect or TLS failure, or the connection closed before any response. Also a provider the gateway does not call because its host [has not passed the address check](providers.md#when-a-provider-host-does-not-resolve) | `502 provider_unreachable` | Yes |
@@ -69,23 +69,36 @@ One rule decides whether a failed provider call is retried and then handed to th
 | Asked an earlier request to [come back later](#when-a-provider-says-how-long-to-wait) | Tried last instead of in its place (`waiting_retry_after`) | Yes |
 | Has [no credentials](providers.md#missing-credentials) on the gateway: its key variable is unset or blank, its stored credential does not resolve, or its cloud credential source finds none | `401 provider_credentials_missing`, not called | Not retried; the next provider is tried |
 
-A failure that fails over counts against that provider's circuit breaker, a timeout included; a `500` counts exactly like a `503`. A terminal `4xx` or blocked content does not, because the provider is healthy and the request is at fault. A provider with no credentials counts neither way: nothing was called, so its breaker stays as it was and the cause stays visible as `provider_credentials_missing` instead of turning into `circuit_open`.
+A failure that fails over counts against that provider's circuit breaker, a timeout included; a `500` counts exactly like a `503`. A terminal `4xx` or blocked content does not, because the provider is healthy and the request is at fault. A provider with no credentials counts neither way: nothing was called, so its breaker stays as it was and the cause stays visible as `provider_credentials_missing` instead of turning into `circuit_open`. A `403` fails over and counts neither way too: it can be about one caller's request (a firewall rule, a region, a model that is not enabled), and one caller must not be able to take a provider away from the others.
 
 When the provider with no credentials is the last one in the chain, the client gets `401 provider_credentials_missing` naming the provider.
 
-A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure still counts against the provider's circuit breaker.
+A stream follows the table until its first chunk. After that the client already has part of an answer, so the gateway cannot switch providers: the stream ends with a final `error` event carrying the status and code from the table, and the failure counts for the provider's circuit breaker by the same rule as before the first chunk.
 
 When every provider in the chain has failed, the client gets `502 no_healthy_provider`, and `X-Aether-Failover-Chain` lists what was tried. There are two exceptions, both `504 provider_timeout`: the last provider called did not answer in time, or the request ran out of its [time budget](#timeouts). The message names the provider and the limit. The per-provider codes above appear as `error.type` on the [attempt spans](observability.md), in the audit log, and in the `error` event of a stream that broke part-way.
 
 ### When a provider refuses the gateway's key
 
-A `401` or `403` from a provider is about the gateway's credentials, not about the request, so the next provider in the chain is tried. The refusing provider is not asked again for that request, and the refusal counts against its circuit breaker. So that a fallback does not hide an expired key:
+A `401` or `403` from a provider is about the gateway's credentials, so the next provider in the chain is tried. The refusing provider is not asked again for that request, and a `Retry-After` on the refusal is ignored: waiting does not make a key valid. A `401` counts against the circuit breaker, a `403` does not.
 
-- the attempt is recorded as `provider_auth_failed` with the provider's status;
-- every refusal is logged at `ERROR`, naming the provider;
+Some providers answer a bad key with `400`. The gateway recognises these and reports them as `401`:
+
+| Provider | Its answer to a bad key |
+|---|---|
+| Gemini | `400` with the reason `API_KEY_INVALID`; `403` for a blocked or leaked key |
+| xAI | `400` whose message starts with `Incorrect API key provided`; `401` or `403` in other cases |
+| Bedrock, Bedrock Converse | `403` with `UnrecognizedClientException` and similar; `400` with `IncompleteSignature` or `NotAuthorized` |
+| Every other provider | `401` |
+
+A `400` that carries another provider's name for a refused key, such as `invalid_api_key`, is read the same way. Any other `400` is the request's fault and is returned.
+
+So that a fallback does not hide an expired key:
+
+- the attempt is recorded as `provider_auth_failed` with the status;
+- every refusal is logged at `ERROR` with the provider, the status and the provider's own error code when it sends one, for example `(status 401, invalid_api_key)` or `(status 403, permission_error)`. The code tells a bad key from a key without access to that model;
 - [`aether_gateway_provider_auth_failures_total`](observability.md#metrics-reference) counts them. Alert on it.
 
-If no other provider can answer, the client gets the usual `502 no_healthy_provider`. What the provider said about the key is not passed on, logged or put in the audit log, because such messages can quote part of it.
+If no other provider can answer, the client gets the usual `502 no_healthy_provider`. What the provider said about the key is not passed on, logged or put in the audit log, because such messages can quote part of it. The error code appears in the log only.
 
 A caller that brings [its own provider key](security.md#bring-your-own-provider-key) is the exception. When that key is refused, the request ends with the provider's `401` or `403` as `provider_auth_failed`: it is not served, and billed, with somebody else's key, and it does not count against the provider.
 
@@ -99,21 +112,42 @@ A request or answer that a provider's safety filter blocks ends with `400 conten
 |---|---|
 | OpenAI-compatible, presets, Azure OpenAI | `finish_reason: "content_filter"`, or an error with the code `content_filter`; for OpenRouter also its `403` for flagged input and its `content_policy_violation` and `refusal` errors |
 | Gemini, Vertex AI (Google) | `promptFeedback.blockReason`, or a `finishReason` such as `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT` or `SPII` |
-| Anthropic, Vertex AI (Anthropic), Bedrock | `stop_reason: "refusal"`; on Bedrock also a guardrail that intervened |
-| Bedrock Converse | `stopReason` `guardrail_intervened` or `content_filtered` |
+| Anthropic, Vertex AI (Anthropic), Bedrock | `stop_reason: "refusal"`; on Bedrock also a guardrail [whose trace shows a block](#bedrock-guardrails) |
+| Bedrock Converse | `stopReason` `content_filtered`, or `guardrail_intervened` when the trace shows a block |
 | Ollama | Has no such signal |
 
-An answer cut off by the filter is an error even if part of it was produced: the gateway does not return the part, and does not record its usage. A Bedrock guardrail that only masks text also reports that it intervened, so such an answer is reported as blocked.
+An answer cut off by the filter is an error even if part of it was produced, and a non-streamed call does not return the part.
+
+What a blocked answer costs depends on what the provider reports:
+
+| | The provider reports usage | It reports none |
+|---|---|---|
+| Not streamed, or a stream blocked before its first chunk | That usage is recorded and charged | Nothing is recorded or charged |
+| A stream blocked after its first chunk | That usage is recorded and charged | The estimate made before the request is recorded and charged, as for any stream that breaks |
+
+#### Bedrock guardrails
+
+The gateway sends no guardrail settings of its own, but AWS applies the guardrails [enforced for your account or organization](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-enforcements.html) to its calls. Bedrock says that a guardrail intervened both when it blocked an answer and when it only masked some text in it. Only the guardrail's trace in the response tells the two apart:
+
+| Trace | Result |
+|---|---|
+| Shows something with the action `BLOCKED` | `400 content_filtered` |
+| Present, nothing blocked | The answer, with the masked text, as any other |
+| Absent | The text Bedrock returned, which may be the guardrail's own message, with `finish_reason: "content_filter"` |
+
+It is the same for Bedrock and Bedrock Converse, streamed or not. In a stream the trace comes last, so text sent before it has already reached the client. The trace quotes the original text; the gateway does not log it or pass it on.
 
 ### Errors inside a 200 answer
 
 | Provider | Form |
 |---|---|
 | OpenAI-compatible, presets, Azure OpenAI | An `error` object in place of a chunk or of the answer |
-| Anthropic, Vertex AI (Anthropic) | The `error` event |
-| Bedrock, Bedrock Converse | An exception frame |
-| Gemini, Vertex AI (Google) | An `error` object in place of a chunk |
-| Ollama | An `{"error": "..."}` line |
+| Anthropic, Vertex AI (Anthropic) | The `error` event, or an `error` object in place of the answer |
+| Bedrock, Bedrock Converse | An exception frame, or an error object in place of the answer |
+| Gemini, Vertex AI (Google) | An `error` object in place of a chunk or of the answer |
+| Ollama | An `{"error": "..."}` line, or that object in place of the answer |
+
+Embeddings are read the same way. An `error` field that says nothing (`null`, `""`, `{}`, `false`) next to a good answer is ignored.
 
 A stream is complete once the provider has given a finish reason or its closing event. One that ends before that is `provider_connection_lost`, not a short answer.
 
@@ -125,8 +159,8 @@ Up to 1.6.0 each provider adapter had its own list. If you are upgrading:
 - **A timeout has its own code.** A provider that does not answer in time is recorded as `504 provider_timeout`; it used to be `502 provider_unreachable`.
 - **Two new codes.** `502 provider_invalid_response` replaces what was a `502 provider_unreachable` (malformed body) or an unhandled exception (empty body, malformed stream chunk). `502 provider_connection_lost` replaces the `provider_error` with status `200` that a stream lost part-way used to report.
 - **Embeddings fail over on connection failures and timeouts.** They used to fail over on `429`, `503` and `504` only.
-- **A refused gateway key fails over.** A provider's `401` or `403` used to end the request as `provider_error`, with the provider's message. It is now `provider_auth_failed` and the next provider is tried. If you relied on seeing it in the response, alert on `aether_gateway_provider_auth_failures_total` instead.
-- **Blocked content has one code.** `400 content_filtered` replaces a completion with `finish_reason: "content_filter"`, or, for some providers, a `provider_invalid_response` that failed over.
+- **A refused gateway key fails over.** A provider's `401` or `403`, or its `400` for a bad key, used to end the request as `provider_error`, with the provider's message. It is now `provider_auth_failed` and the next provider is tried. If you relied on seeing it in the response, alert on `aether_gateway_provider_auth_failures_total` instead.
+- **Blocked content has one code.** `400 content_filtered` replaces a completion with `finish_reason: "content_filter"`, or, for some providers, a `provider_invalid_response` that failed over. The completion remains for a Bedrock guardrail without a trace.
 - **A failure under a `200` is no longer a success.** Streams that ended early and `error` objects inside a stream used to pass for complete answers with some providers.
 
 A dashboard or alert keyed on `provider_unreachable` now counts only providers that could not be reached. Add `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` to keep the coverage it had.

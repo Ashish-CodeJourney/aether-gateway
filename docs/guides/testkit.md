@@ -109,12 +109,13 @@ A `Failure` produces the same outcome a real adapter produces for that failure, 
 | `credentialsRefused()`, `status(401)`, `status(403)` | `provider_auth_failed` with that status, fails over without a second try | cannot happen |
 | `errorInStream(status)` | as `status(...)` | as `status(...)`, ends the stream |
 | `contentFiltered()`, `contentFiltered("violence")` | `content_filtered` (400), returned to the caller | `content_filtered` (400), ends the stream |
+| `contentFiltered().reportingUsage(80, 40)` | As above; the call is charged those tokens | As above; the call is charged those tokens instead of the estimate |
 | `status(400)` and other 4xx | `provider_error` with that status, returned to the caller | cannot happen |
 | `timeout(duration)` | `provider_timeout` (504), fails over | `provider_timeout` (504), ends the stream |
 | `connectionReset()` | `provider_unreachable` (502), fails over | `provider_connection_lost` (502), ends the stream |
 | `malformedResponse()` | `provider_invalid_response` (502), fails over | `provider_invalid_response` (502), ends the stream |
 
-This is the gateway's [one failover rule](routing.md#which-failures-fail-over), the same for every provider type. A failure after the first chunk cannot fail over, so the caller gets the error, and it counts against the provider's circuit breaker.
+This is the gateway's [one failover rule](routing.md#which-failures-fail-over), the same for every provider type. A failure after the first chunk cannot fail over, so the caller gets the error, and it counts against the provider's circuit breaker. A `403` and blocked content never count against it.
 
 Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)` for the wait a provider asks for with its `Retry-After` header; `rateLimited(duration)` is short for `rateLimited().retryAfter(duration)`. The gateway [honours it](routing.md#when-a-provider-says-how-long-to-wait) as it does in production: the call moves on to the next provider at once, or waits that long on the [virtual clock](#time) if there is none, later calls try the others first until then, and the error of a call nobody could serve carries it.
 
