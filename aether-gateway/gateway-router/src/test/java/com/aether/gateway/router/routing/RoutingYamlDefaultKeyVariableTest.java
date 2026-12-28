@@ -1,7 +1,16 @@
 package com.aether.gateway.router.routing;
 
+import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.net.URI;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.BiFunction;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -48,6 +57,66 @@ class RoutingYamlDefaultKeyVariableTest {
     @CsvSource(textBlock = DEFAULTS)
     void aBlankBaseUrlIsNotAnExplicitOne(String type, String variable) {
         assertThat(provider("type: " + type + "\nbaseUrl: \"\"").apiKeyEnvVar()).isEqualTo(variable);
+    }
+
+    static Stream<Arguments> theDefaultAddressSpeltOtherWays() {
+        return spellingsPerType((host, path) -> List.of(
+                "https://" + host + path,
+                "https://" + host + path + "/",
+                "https://" + host.toUpperCase(Locale.ROOT) + path,
+                "HTTPS://" + host + path,
+                "https://" + host + ":443" + path));
+    }
+
+    static Stream<Arguments> addressesThatOnlyResembleTheDefault() {
+        return spellingsPerType((host, path) -> List.of(
+                "http://" + host + path,
+                "http://" + host + ":443" + path,
+                "https://" + host + ":8443" + path,
+                "https://" + host + ".evil.example" + path,
+                "https://evil" + host + path,
+                "https://eu." + host + path,
+                "https://" + host + "@evil.example" + path,
+                "https://user@" + host + path,
+                "https://evil.example/" + host + path,
+                "https://" + host + path + "/other",
+                "https://" + host + path + "?to=evil.example",
+                "https://" + host + path + "#fragment",
+                "https://" + host + "." + path,
+                host + path,
+                "https://" + host + path + " x"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("theDefaultAddressSpeltOtherWays")
+    void aBaseUrlThatIsTheTypesDefaultAddressKeepsTheDefaultVariable(String type, String baseUrl, String variable) {
+        assertThat(provider("type: " + type + "\nbaseUrl: \"" + baseUrl + "\"").apiKeyEnvVar()).isEqualTo(variable);
+    }
+
+    @ParameterizedTest
+    @MethodSource("addressesThatOnlyResembleTheDefault")
+    void anAddressThatOnlyResemblesTheDefaultGetsNoDefaultVariable(String type, String baseUrl, String variable) {
+        assertThat(provider("type: " + type + "\nbaseUrl: \"" + baseUrl + "\"").apiKeyEnvVar()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "deepseek, https://api.deep\u017feek.com",
+            "openai,   https://api.openai.com/V1",
+            "openai,   https://api.openai.com/v1%2F",
+            "openai,   https://api.openai.com"})
+    void aDifferentPathOrALookAlikeLetterIsNotTheDefaultAddress(String type, String baseUrl) {
+        assertThat(provider("type: " + type + "\nbaseUrl: \"" + baseUrl + "\"").apiKeyEnvVar()).isNull();
+    }
+
+    private static Stream<Arguments> spellingsPerType(BiFunction<String, String, List<String>> spellings) {
+        return BuiltInProviderTypes.settings().stream()
+                .filter(row -> row.defaultBaseUrl().isPresent())
+                .flatMap(row -> {
+                    URI address = URI.create(row.defaultBaseUrl().orElseThrow());
+                    return spellings.apply(address.getHost(), address.getPath()).stream()
+                            .map(baseUrl -> Arguments.of(row.type(), baseUrl, row.defaultApiKeyEnvVar().orElseThrow()));
+                });
     }
 
     private static ProviderConfig provider(String settings) {

@@ -2,6 +2,7 @@ package com.aether.gateway.starter;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.ProviderConfig;
 import com.aether.gateway.router.routing.RoutingYamlParser;
@@ -85,6 +86,23 @@ class DefaultKeyVariableWiringTest {
 
             wiring(Map.of(variable, SECRET))
                     .apply(new ProviderConfig("p", baseUrl(server), type, hosted.apiKeyEnvVar()))
+                    .invoke(chat());
+
+            RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
+            assertThat(request.getHeaders().toMultimap().toString() + request.getPath()).contains(SECRET);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = TYPES)
+    void theKeyIsSentWhenTheTypedBaseUrlIsTheDefaultAddress(String type, String variable) throws IOException, InterruptedException {
+        String address = BuiltInProviderTypes.settingsOf(type).orElseThrow().defaultBaseUrl().orElseThrow();
+        ProviderConfig copied = parsed("type: " + type + "\nbaseUrl: " + address);
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(401));
+
+            wiring(Map.of(variable, SECRET))
+                    .apply(new ProviderConfig("p", baseUrl(server), type, copied.apiKeyEnvVar()))
                     .invoke(chat());
 
             RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);

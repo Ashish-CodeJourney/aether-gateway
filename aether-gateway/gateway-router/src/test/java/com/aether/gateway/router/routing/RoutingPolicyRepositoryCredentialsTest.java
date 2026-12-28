@@ -211,6 +211,25 @@ class RoutingPolicyRepositoryCredentialsTest {
 
         assertThat(warnings).singleElement().asString()
                 .isEqualTo("Provider 'fast' of type 'groq' sets 'baseUrl' and names no apiKeyEnvVar or credentialsRef, so it is"
-                        + " called without a key: GROQ_API_KEY is used only with the default base URL.");
+                        + " called without a key: GROQ_API_KEY is used only with the default base URL. Name it with apiKeyEnvVar to send it,"
+                        + " or ignore this for a server that needs no key.");
+    }
+
+    @Test
+    void aBaseUrlThatIsTheDefaultAddressOrAnEmptyKeySettingAtItIsNotWarnedAsATypedOne() throws IOException {
+        Path routing = routing("""
+                providers:
+                  copied:
+                    type: groq
+                    baseUrl: https://api.groq.com/openai/v1
+                  emptied:
+                    type: groq
+                    apiKeyEnvVar:
+                routes: []
+                """);
+
+        new RoutingPolicyRepository(routing, provider -> STUB_ADAPTER, options());
+
+        assertThat(warnings).noneMatch(warning -> warning.contains("names no apiKeyEnvVar"));
     }
 }
