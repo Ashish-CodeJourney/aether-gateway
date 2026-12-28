@@ -256,6 +256,15 @@ record Assistant(ChatCompletionUseCase chat) {
 
 A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
 
+**Parameters a provider lacks.** `GenerationOptions` holds the optional parameters (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, and the call refused with `unsupported_parameter` when none is left, make the request strict:
+
+```java
+var options = GenerationOptions.NONE.withSeed(7L).withFrequencyPenalty(0.5).withStrict(true);
+var response = chat.complete(request.withOptions(options));
+```
+
+[What each provider type supports](guides/api.md#sampling-and-output-length) is in the API guide. A `ProviderAdapter` of your own overrides `ignoredParameters(request)` to say what it leaves out; by default it reports the penalties, `logitBias` and `parallelToolCalls`, which adapters written before those existed cannot know.
+
 The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
 
 The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back, reading a stream, and pricing a call.
