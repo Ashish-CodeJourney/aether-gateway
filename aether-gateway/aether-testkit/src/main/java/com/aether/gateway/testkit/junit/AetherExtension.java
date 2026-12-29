@@ -233,7 +233,8 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
                 .redaction(Redaction.defaults()
                         .excludeFields(replay.excludeFields())
                         .secrets(live.map(providers -> providers.secrets().toArray(String[]::new)).orElse(new String[0])))
-                .environment(environment);
+                .environment(environment)
+                .answeringAsReplayed();
         CassetteSession session = (replay.timings() ? builder.recordTimings().replayTimings(clock) : builder).open();
         context.getStore(NAMESPACE).put(SESSION, session);
         if (!session.recording()) {
