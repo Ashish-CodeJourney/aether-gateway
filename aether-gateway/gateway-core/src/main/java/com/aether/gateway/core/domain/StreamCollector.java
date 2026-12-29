@@ -133,12 +133,17 @@ public final class StreamCollector {
                         return afterAFailure(failure, answer, stream);
                     }
                     case Signal.OutOfTime() -> {
-                        return answer.hasEnded() ? whole(answer, stream) : outOfTime(stream);
+                        if (answer.hasEnded()) {
+                            return whole(answer, stream);
+                        }
+                        mailbox.cancelUnlessEnded();
+                        return outOfTime(stream);
                     }
                 }
             }
         } catch (InterruptedException callerGone) {
             Thread.currentThread().interrupt();
+            mailbox.cancelUnlessEnded();
             return error("request_cancelled", "The stream was cancelled: the thread reading it was interrupted",
                     CLIENT_CLOSED_REQUEST, false, stream);
         } finally {
@@ -176,6 +181,7 @@ public final class StreamCollector {
         }
     }
 
+    /** Only for a stream that has been cancelled: which providers were tried is not settled before. */
     private ProviderError outOfTime(Flow.Publisher<StreamChunk> stream) {
         return error("stream_timeout", "The stream had not ended after " + limit.orElseThrow() + " and was cancelled",
                 GATEWAY_TIMEOUT, true, stream);
@@ -303,6 +309,7 @@ public final class StreamCollector {
         private final StreamedAnswer answer = new StreamedAnswer();
         private volatile boolean answerHasEnded;
         private volatile ProviderResponse inHand;
+        private volatile boolean givenUp;
 
         private Reader(Flow.Publisher<StreamChunk> stream, CompletableFuture<ProviderResponse> result, long startedAt) {
             this.stream = stream;
@@ -313,6 +320,8 @@ public final class StreamCollector {
         /** An answer that has ended is no timeout. The listener may still be busy with its end; onNext then settles it afterwards. */
         private void timeIsUp() {
             if (!answerHasEnded) {
+                givenUp = true;
+                cancelUnlessEnded();
                 result.complete(outOfTime(stream));
             } else if (inHand != null) {
                 result.complete(inHand);
@@ -352,14 +361,21 @@ public final class StreamCollector {
             requestNext();
         }
 
+        /** A connection may answer the cancel with a failure of its own, which is not how this stream ended. */
         @Override
         public void onError(Throwable failure) {
+            if (givenUp) {
+                return;
+            }
             markEnded();
             settle(() -> afterAFailure(failure, answer, stream));
         }
 
         @Override
         public void onComplete() {
+            if (givenUp) {
+                return;
+            }
             markEnded();
             settle(() -> whole(answer, stream));
         }
