@@ -74,7 +74,13 @@ There is no routing to copy into the test. The slice reads the file `aether.rout
 In production the starter looks up each provider's host and refuses one that leads to a private address, unless `aether.security.allowed-provider-hosts` allows it. A test does not look it up. So a routing file can pass its tests and be refused in production. An address written as a number is checked in both.
 :::
 
-No provider is called, whichever way your application takes. A bean that asks `RoutingPolicyRepository` for a provider's adapter and calls it past the router gets the error `No provider is called under @AetherSpringTest`. An application that defines an `AetherRouter` bean of its own cannot be tested this way, and its context does not start; beans that wrap the `AetherRouter` or the use cases they are given are fine. A [recording run](#record-and-replay) does call the providers.
+Aether calls no provider in such a test, whichever way your application takes to it. A bean that asks `RoutingPolicyRepository` for a provider's adapter and calls it past the router gets the error `No provider is called under @AetherSpringTest`. An application that defines an `AetherRouter` bean of its own cannot be tested this way, and its context does not start; beans that wrap the `AetherRouter` or the use cases they are given are fine. A [recording run](#record-and-replay) does call the providers.
+
+:::caution[Only calls through Aether are answered]
+- **A Spring AI model of your own**, such as the `OpenAiChatModel` of a Spring AI starter, calls its provider past Aether. A context with a `ChatModel` or `EmbeddingModel` that is not Aether's does not start, and the message names the bean. Leave it out with `spring.ai.model.chat=none` or `spring.ai.model.embedding=none`. If the test mocks it, or it wraps Aether's, allow it: `@AetherSpringTest(allowOwnSpringAiModels = true)`. The check runs when the beans exist, so it does not stop a call made while one is created.
+- **Any other HTTP client** in your application is not seen. It reaches the network as in production: point its address at a local stub.
+- **In a recording run** calls that bypass Aether's router, by such a model or client, reach the real provider and are not in the cassette. The replay will not answer them.
+:::
 
 ### What a test can take
 
@@ -269,7 +275,7 @@ The recorder cannot know that a customer's name is confidential, so read a new c
 
 Spring starts one application context for all test classes with the same configuration. These annotations keep that working:
 
-- **`@AetherSpringTest` classes share a context** when everything else Spring compares is the same: configuration classes, active profiles, properties, bean overrides, and slice annotations such as `@AutoConfigureMockMvc`. Which mocks you use and `@AetherCassette` make no difference.
+- **`@AetherSpringTest` classes share a context** when everything else Spring compares is the same: configuration classes, active profiles, properties, bean overrides, and slice annotations such as `@AutoConfigureMockMvc`. Which mocks you use and `@AetherCassette` make no difference, except that classes with `allowOwnSpringAiModels = true` or `mode = RECORD` in an annotation share only with their like.
 - **`@SpringAiCassettes` classes share one too**, in a replay run. A class with `mode = RECORD` in its annotation gets a context of its own, because that one needs the real key.
 - **A class with one of these annotations and a class without never share one.**
 
@@ -284,7 +290,8 @@ Calls your application makes on other threads belong to the test that is running
 | `No cassette "OrderAssistantTest/cancelsAnOrder"` | The test has not been recorded. Run it in [record mode](#record-and-replay) and commit the file |
 | A `CassetteMismatchError`, or `A request matched no recording in the cassette, and the test did not fail on it` | The application now asks something else than when it was recorded. The message lists what was asked and what is recorded. Record again, or `ignore` a field that changes on every run, such as a date in the system prompt |
 | `The cassette was not written: a live model call failed` | The provider refused or was not reachable; its error follows. `This context was started to replay` means the mode was set in a place Spring cannot see: use the system property or the environment variable |
-| `Cassette "..." was not written: provider "..." refused the key` | The key is wrong or has no access to the model. Set one the provider accepts and record again |
+| `Cassette "..." was not written: provider "..." refused the key or denied access` | With status 401 the key is wrong. With 403 it may be right and have no access to the model, or the provider's policy or your region forbids the call. Nothing is recorded in either case |
+| `The application has Spring AI models that do not go through Aether` | [Leave them out, or allow them](#an-application-on-aethers-starter) |
 | `line 12: part of a configured secret value` | A name or another place that cannot be masked holds 12 or more characters of a secret. Take it out of what your application sends |
 | `While recording, the values of these settings were masked as secrets: cache.key` | The setting has another value on this machine, or its value is an ordinary word. If it is no secret, name it in [`notSecret`](#keys-and-personal-data-in-cassettes) and record again |
 | `No provider is called under @AetherSpringTest` | The application calls a provider's adapter itself. Call the use cases, or replace that bean in the test |

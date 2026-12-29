@@ -292,7 +292,7 @@ public final class CassetteSession implements AutoCloseable {
             return;
         }
         if (status == 401 || status == 403 || UpstreamFailure.AUTH_FAILED.equals(code)) {
-            refusals.add("provider \"" + provider + "\" refused the key it was called with (status " + status + ")");
+            refusals.add("provider \"" + provider + "\" refused the key or denied access (status " + status + ")");
         }
     }
 

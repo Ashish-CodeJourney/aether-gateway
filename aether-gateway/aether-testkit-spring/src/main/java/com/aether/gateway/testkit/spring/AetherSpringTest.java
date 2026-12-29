@@ -16,8 +16,8 @@ import java.lang.annotation.Target;
  * own routing file names, in a test of an application that uses
  * {@code aether-spring-boot-starter}. The routes, the failover order, the
  * upstream models, the retries, the circuit breaker settings, the
- * timeouts and the prices are the application's; no provider is called,
- * no host is looked up and no key is needed. Because of that a routing
+ * timeouts and the prices are the application's; Aether calls no
+ * provider, looks up no host and needs no key. Because of that a routing
  * file whose host leads to a private address passes here and is refused
  * in production.
  *
@@ -62,6 +62,13 @@ import java.lang.annotation.Target;
  * <p>With {@link AetherCassette} the providers answer from a recording
  * instead of a script.
  *
+ * <p>Only calls through Aether are answered. An HTTP client of the
+ * application's own reaches the network as it does in production. A
+ * Spring AI model that does not go through Aether would too, so a context
+ * with one does not start: see {@link #allowOwnSpringAiModels()}. A
+ * recording run has such models; what they are asked is not in the
+ * cassette.
+ *
  * <p>Tests that share a context share its beans, so in parallel execution
  * they take turns; tests on different contexts run at the same time.
  */
@@ -73,4 +80,12 @@ import java.lang.annotation.Target;
 @ExtendWith(AetherSpringExtension.class)
 @ResourceLock(providers = SharedContextLocks.class)
 public @interface AetherSpringTest {
+
+    /**
+     * Start the context although it has a Spring AI {@code ChatModel} or
+     * {@code EmbeddingModel} that is not Aether's. For a test that mocks
+     * such a model, or whose application wraps Aether's in its own.
+     * Otherwise calling the model reaches its provider.
+     */
+    boolean allowOwnSpringAiModels() default false;
 }

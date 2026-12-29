@@ -12,6 +12,7 @@ import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -100,8 +101,8 @@ class OwnSpringAiModelsTest {
     @TestPropertySource(properties = "spring.ai.model.chat=none")
     static class LeavesItsOwnModelOut extends WithItsOwnModel {
         @Test
-        void hasNone(@Autowired Map<String, ChatModel> models) {
-            assertThat(models).doesNotContainKey("openAiChatModel");
+        void hasNone(@Autowired ApplicationContext context) {
+            assertThat(context.getBeansOfType(ChatModel.class)).isEmpty();
         }
     }
 
