@@ -16,33 +16,61 @@ import java.util.TreeMap;
  */
 final class StreamedAnswer {
 
+    private static final int BAD_GATEWAY = 502;
     private static final Usage NOT_REPORTED = new Usage(0, 0, 0);
 
     private final StringBuilder text = new StringBuilder();
+    private final ToolCallNumbering numbering = new ToolCallNumbering();
     private final SortedMap<Integer, ToolCallParts> toolCalls = new TreeMap<>();
     private final List<ThinkingBlock> thinking = new ArrayList<>();
     private final StringBuilder openThought = new StringBuilder();
     private String id;
     private String finishReason;
     private Usage usage;
+    private boolean complete;
 
     void add(StreamChunk chunk) {
+        complete = complete || chunk.last() || chunk.finishReason() != null;
         id = chunk.id() == null ? id : chunk.id();
         finishReason = chunk.finishReason() == null ? finishReason : chunk.finishReason();
         usage = chunk.usage() == null ? usage : chunk.usage();
         text.append(chunk.deltaContent() == null ? "" : chunk.deltaContent());
-        chunk.toolCallDeltas().forEach(delta -> toolCalls.computeIfAbsent(delta.index(), index -> new ToolCallParts()).add(delta));
+        chunk.toolCallDeltas().stream().map(numbering::numbered).forEach(delta -> toolCalls.computeIfAbsent(delta.index(), index -> new ToolCallParts()).add(delta));
         if (chunk.thinkingDelta() != null) {
             think(chunk.thinkingDelta());
         }
     }
 
+    /** Whether the provider has said that there is no more to come. A stream that merely stops has not said so. */
+    boolean isComplete() {
+        return complete;
+    }
+
     /** What the call would have returned had it not been streamed. */
-    @SuppressWarnings("deprecation")
     ProviderResponse whole(Optional<StreamAttribution> attribution) {
-        if (toolCalls.values().stream().anyMatch(ToolCallParts::isNameless)) {
-            return error("provider_invalid_response", "The stream held a tool call that does not name its tool", 502, true, attribution);
+        return whatIsWrong().<ProviderResponse>map(failure -> error(failure, attribution)).orElseGet(() -> completion(attribution));
+    }
+
+    private Optional<UpstreamFailure> whatIsWrong() {
+        if (!complete) {
+            return Optional.of(UpstreamFailure.connectionLost("The provider's stream ended before the answer was complete"));
         }
+        if (toolCalls.values().stream().anyMatch(ToolCallParts::isNameless)) {
+            return Optional.of(UpstreamFailure.invalidResponse("The stream held a tool call that does not name its tool"));
+        }
+        return toolCalls.values().stream().filter(ToolCallParts::isCutShort).findFirst().map(call -> cutShort(call.functionName));
+    }
+
+    /** The same request would reach the same token limit, so that failure is not worth a retry. */
+    private UpstreamFailure cutShort(String tool) {
+        String message = "The arguments of the call to tool '" + tool + "' are not complete JSON";
+        return "length".equals(finishReason)
+                ? new UpstreamFailure(BAD_GATEWAY, UpstreamFailure.INVALID_RESPONSE, message + ": the answer reached its token limit", false)
+                : UpstreamFailure.invalidResponse(message);
+    }
+
+    @SuppressWarnings("deprecation")
+    private Completion completion(Optional<StreamAttribution> attribution) {
         closeThought(null);
         ChatMessage message = new ChatMessage("assistant", text.toString(),
                 toolCalls.values().stream().map(ToolCallParts::whole).toList(), null, null, thinking);
@@ -55,14 +83,16 @@ final class StreamedAnswer {
                 .orElseGet(() -> new Completion(response));
     }
 
-    @SuppressWarnings("deprecation")
-    static ProviderError error(String code, String message, int httpStatus, boolean retryable, Optional<StreamAttribution> attribution) {
+    /** The failure as the call would have returned it had it not been streamed, with the route it took. */
+    static ProviderError error(UpstreamFailure failure, Optional<StreamAttribution> attribution) {
+        ProviderError error = failure.asProviderError();
         return attribution
-                .map(served -> new ProviderError(code, message, httpStatus, retryable, served.attemptCount(), served.failoverChain(),
-                        served.upstreamAttempts()))
-                .orElseGet(() -> new ProviderError(code, message, httpStatus, retryable));
+                .map(route -> new ProviderError(error.errorCode(), error.message(), error.httpStatus(), error.retryable(), route.attemptCount(),
+                        route.failoverChain(), route.upstreamAttempts(), error.retryAfter(), error.usage(), error.providerCode(), route.endedBy()))
+                .orElse(error);
     }
 
+    /** An adapter may leave the reason out of its last chunk. */
     private String finishReasonOrImplied() {
         if (finishReason != null) {
             return finishReason;
@@ -109,8 +139,16 @@ final class StreamedAnswer {
             return isAbsent(functionName);
         }
 
+        private boolean isCutShort() {
+            return !hasNoArguments() && !JsonText.isJson(arguments.toString());
+        }
+
+        private boolean hasNoArguments() {
+            return arguments.toString().isBlank();
+        }
+
         private ToolCall whole() {
-            return new ToolCall(callId, "function", functionName, arguments.isEmpty() ? null : arguments.toString());
+            return new ToolCall(callId, "function", functionName, hasNoArguments() ? null : arguments.toString());
         }
 
         private static boolean isAbsent(String value) {

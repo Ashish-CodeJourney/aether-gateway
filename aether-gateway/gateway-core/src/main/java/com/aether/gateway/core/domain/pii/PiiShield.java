@@ -56,7 +56,7 @@ public final class PiiShield {
         List<ChatMessage> messages = original.messages().stream()
                 .map(message -> rebuildMessage(message, redacted))
                 .toList();
-        return original.withMessages(messages).withCacheTemplate(null);
+        return original.withMessages(messages).withCacheTemplate(null).withToolResultFlags(original.toolResultFlags());
     }
 
     private static ChatMessage rebuildMessage(ChatMessage message, Iterator<String> redacted) {

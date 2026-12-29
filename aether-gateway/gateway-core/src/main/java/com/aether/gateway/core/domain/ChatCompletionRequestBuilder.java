@@ -1,9 +1,12 @@
 package com.aether.gateway.core.domain;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -130,7 +133,7 @@ public final class ChatCompletionRequestBuilder {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("A tool must have a name");
         }
-        if (!JsonText.looksLikeAnObject(parametersSchemaJson)) {
+        if (!JsonText.isObject(parametersSchemaJson)) {
             throw new IllegalArgumentException(
                     "The parameters of tool '" + name + "' must be a JSON Schema object (got: " + parametersSchemaJson + ")");
         }
@@ -141,7 +144,7 @@ public final class ChatCompletionRequestBuilder {
 
     /** Offers the model a tool whose definition is already written in the chat completions format. */
     public ChatCompletionRequestBuilder tool(String definitionJson) {
-        if (!JsonText.looksLikeAnObject(definitionJson)) {
+        if (!JsonText.isObject(definitionJson)) {
             throw new IllegalArgumentException(
                     "A tool definition must be a JSON object in the chat completions format (got: " + definitionJson + ")");
         }
@@ -254,11 +257,13 @@ public final class ChatCompletionRequestBuilder {
     /**
      * The request.
      *
-     * @throws IllegalStateException when the model or the messages are missing, or a tool choice was set
-     *     and no tool; the message names everything that is
+     * @throws IllegalStateException when the model or the messages are missing, a tool choice was set and
+     *     no tool, two tools have the same name, or a tool result answers no call of an earlier message;
+     *     the message names everything that is wrong
      */
     public ChatCompletionRequest build() {
-        List<String> problems = Stream.of(missingModel(), missingMessages(), toolChoiceWithoutTools()).flatMap(problem -> problem).toList();
+        List<String> problems = Stream.of(missingModel(), missingMessages(), toolChoiceWithoutTools(), toolsOfTheSameName(), resultsWithoutACall())
+                .flatMap(problem -> problem).toList();
         if (!problems.isEmpty()) {
             throw new IllegalStateException(String.join(". ", problems));
         }
@@ -282,6 +287,31 @@ public final class ChatCompletionRequestBuilder {
         return settings.toolChoice() != null && settings.tools().isEmpty()
                 ? Stream.of("The request has a tool choice but no tools. Add one with tool(...) or leave the choice out")
                 : Stream.empty();
+    }
+
+    private Stream<String> toolsOfTheSameName() {
+        List<String> names = settings.tools().stream().flatMap(definition -> toolName(definition).stream()).toList();
+        return names.stream().distinct().filter(name -> Collections.frequency(names, name) > 1)
+                .map(name -> "The request offers more than one tool named '" + name + "'. A model calls a tool by its name, so each needs its own");
+    }
+
+    /** A tool of the provider's own, such as a web search, is no function and has no name here. */
+    private static Optional<String> toolName(String definitionJson) {
+        return JsonText.parse(definitionJson)
+                .flatMap(definition -> definition instanceof Map<?, ?> tool ? Optional.ofNullable(tool.get("function")) : Optional.empty())
+                .flatMap(function -> function instanceof Map<?, ?> described ? Optional.ofNullable(described.get("name")) : Optional.empty())
+                .map(String::valueOf);
+    }
+
+    private Stream<String> resultsWithoutACall() {
+        return IntStream.range(0, messages.size())
+                .filter(at -> messages.get(at).toolCallId() != null && !isCalledBefore(at, messages.get(at).toolCallId()))
+                .mapToObj(at -> "The request has a result for the tool call '" + messages.get(at).toolCallId() + "' but no earlier message made that"
+                        + " call. Add the answer that did first, or both at once with toolResults(...)");
+    }
+
+    private boolean isCalledBefore(int position, String callId) {
+        return messages.subList(0, position).stream().flatMap(message -> message.toolCalls().stream()).anyMatch(call -> callId.equals(call.id()));
     }
 
     private boolean hasModel() {

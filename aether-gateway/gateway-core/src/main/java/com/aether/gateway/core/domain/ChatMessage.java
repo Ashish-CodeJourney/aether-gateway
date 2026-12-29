@@ -65,6 +65,10 @@ public record ChatMessage(
 
     /** What the tool the model asked for with {@code call} returned, usually as JSON. */
     public static ChatMessage toolResult(ToolCall call, String result) {
+        if (result == null) {
+            throw new IllegalArgumentException("The tool '" + call.functionName() + "' returned null for call '" + call.id()
+                    + "'. Return a text, such as {} for nothing to say");
+        }
         return new ChatMessage("tool", result, List.of(), call.id());
     }
 

@@ -97,10 +97,18 @@ public record ChatCompletionRequest(
                 toolResultFlags, cacheTemplate);
     }
 
-    /** The same request with other messages, as a step that rewrites the prompt leaves it. */
+    /**
+     * The same request with other messages, as a step that rewrites the
+     * prompt leaves it. What was found out about the old messages does not
+     * hold for the new ones and is cleared: the flags on their tool
+     * results, and the registered prompt they were rendered from, which
+     * would otherwise have the answer to the old ones come from the cache.
+     */
     public ChatCompletionRequest withMessages(List<ChatMessage> rewritten) {
+        boolean unchanged = messages.equals(rewritten);
         return new ChatCompletionRequest(model, rewritten, stream, temperature, tools, toolChoice, thinking, options, responseFormat, attribution,
-                toolResultFlags, cacheTemplate);
+                unchanged ? toolResultFlags : List.of(),
+                unchanged || !(cacheTemplate instanceof CacheTemplate.Registered) ? cacheTemplate : null);
     }
 
     public ChatCompletionRequest withTemperature(Double newTemperature) {
