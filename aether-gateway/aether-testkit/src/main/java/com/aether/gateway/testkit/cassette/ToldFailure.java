@@ -3,6 +3,7 @@ package com.aether.gateway.testkit.cassette;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
@@ -38,6 +39,8 @@ final class ToldFailure {
         }
     }
 
+    private static final String ABORTED = "org.opentest4j.TestAbortedException";
+
     private ToldFailure() {
     }
 
@@ -59,11 +62,29 @@ final class ToldFailure {
         }
         String type = failure instanceof Failed || failure instanceof FailedAssertion ? failure.toString().split(": ", 2)[0] : failure.getClass().getName();
         String message = failure.getMessage() == null ? null : masking.apply(failure.getMessage());
-        Throwable standIn = failure instanceof AssertionError ? new FailedAssertion(type, message) : new Failed(type, message);
+        Throwable standIn = aborted(failure, message)
+                .orElseGet(() -> failure instanceof AssertionError ? new FailedAssertion(type, message) : new Failed(type, message));
         standIn.setStackTrace(failure.getStackTrace());
         standIn.initCause(standIn(failure.getCause(), masking, seen));
         Stream.of(failure.getSuppressed()).map(suppressed -> standIn(suppressed, masking, seen)).filter(Objects::nonNull).forEach(standIn::addSuppressed);
         return standIn;
+    }
+
+    /**
+     * A test that was given up, not failed, which is told by the type of
+     * its exception. That type is found by name, because a cassette can be
+     * used without JUnit.
+     */
+    private static Optional<Throwable> aborted(Throwable failure, String message) {
+        return Stream.<Class<?>>iterate(failure.getClass(), Objects::nonNull, Class::getSuperclass)
+                .filter(type -> type.getName().equals(ABORTED)).findFirst()
+                .map(type -> {
+                    try {
+                        return (Throwable) type.getConstructor(String.class).newInstance(message);
+                    } catch (ReflectiveOperationException another) {
+                        return null;
+                    }
+                });
     }
 
     private static Set<Throwable> seen() {

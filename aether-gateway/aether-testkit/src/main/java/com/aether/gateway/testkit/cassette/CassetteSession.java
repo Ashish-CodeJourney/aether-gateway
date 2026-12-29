@@ -533,10 +533,13 @@ public final class CassetteSession implements AutoCloseable {
         private final List<Duration> delays = new CopyOnWriteArrayList<>();
         private final AtomicLong lastEventAt;
         private final AtomicBoolean filed = new AtomicBoolean();
+        private final boolean heldBack;
+        private volatile CassetteSecretException unfiled;
 
         private RecordingSubscriber(Flow.Subscriber<? super StreamChunk> downstream, int slot, String provider, AskedRequest asked,
                                     long startedAt, Set<RequestParameter> ignored) {
             this.downstream = downstream;
+            this.heldBack = downstream instanceof HeldBack;
             this.slot = slot;
             this.provider = provider;
             this.asked = asked;
@@ -567,7 +570,8 @@ public final class CassetteSession implements AutoCloseable {
                 long at = now();
                 delays.add(Duration.ofMillis((at - lastEventAt.getAndSet(at)) / 1_000_000));
             }
-            downstream.onNext(chunk);
+            Optional<CassetteSecretException> unmaskable = heldBack && chunk.last() ? ended(new StreamEnd.Completed()) : Optional.empty();
+            unmaskable.ifPresentOrElse(downstream::onError, () -> downstream.onNext(chunk));
         }
 
         @Override
@@ -577,32 +581,40 @@ public final class CassetteSession implements AutoCloseable {
             }
             ended(failure instanceof ProviderStreamException upstream
                     ? new StreamEnd.ProviderFailure(upstream.httpStatus(), upstream.errorCode(), upstream.getMessage(), upstream.retryable())
-                    : new StreamEnd.OtherFailure(failure.getClass().getName(), failure.getMessage()));
-            downstream.onError(failure);
+                    : new StreamEnd.OtherFailure(failure.getClass().getName(), failure.getMessage()))
+                    .ifPresentOrElse(downstream::onError, () -> downstream.onError(failure));
         }
 
         @Override
         public void onComplete() {
-            ended(new StreamEnd.Completed());
-            downstream.onComplete();
+            ended(new StreamEnd.Completed()).ifPresentOrElse(downstream::onError, downstream::onComplete);
         }
 
-        private void ended(StreamEnd end) {
+        /** Files the exchange. Gives why it cannot be, which the session also keeps for when it closes. */
+        private Optional<CassetteSecretException> ended(StreamEnd end) {
             if (filed.compareAndSet(false, true)) {
-                file(slot, new RecordedInteraction.Stream(provider, asked.request(), chunks, end, delays, ignored, asked.uncheckedOptions()));
+                try {
+                    file(slot, new RecordedInteraction.Stream(provider, asked.request(), chunks, end, delays, ignored, asked.uncheckedOptions()));
+                } catch (CassetteSecretException unmaskable) {
+                    unfiled = unmaskable;
+                }
             }
+            return Optional.ofNullable(unfiled);
         }
     }
 
     /**
      * Takes in a whole live stream and passes on the recording of it. A
      * value to mask can be spread over many chunks, so nothing can be
-     * passed on before the last one.
+     * passed on before the last one. The connection is not waited for
+     * after that: a provider can leave it open, or reset it.
      */
     private final class HeldBack implements Flow.Subscriber<StreamChunk> {
         private final Flow.Subscriber<? super StreamChunk> downstream;
         private final int slot;
         private final List<StreamChunk> chunks = new CopyOnWriteArrayList<>();
+        private final AtomicBoolean passedOn = new AtomicBoolean();
+        private volatile Flow.Subscription upstream;
 
         private HeldBack(Flow.Subscriber<? super StreamChunk> downstream, int slot) {
             this.downstream = downstream;
@@ -611,12 +623,20 @@ public final class CassetteSession implements AutoCloseable {
 
         @Override
         public void onSubscribe(Flow.Subscription subscription) {
+            upstream = subscription;
             subscription.request(Long.MAX_VALUE);
         }
 
         @Override
         public void onNext(StreamChunk chunk) {
+            if (passedOn.get()) {
+                return;
+            }
             chunks.add(chunk);
+            if (chunk.last()) {
+                upstream.cancel();
+                passOn(Optional.empty());
+            }
         }
 
         @Override
@@ -630,14 +650,22 @@ public final class CassetteSession implements AutoCloseable {
         }
 
         private void passOn(Optional<Throwable> failure) {
-            RecordedInteraction.Stream stored = storedStream(slot);
-            replies.remember(chunks, stored.chunks());
-            new ReplayedStream(stored, Optional.empty(), failure.map(live -> AsReplayed.failure(live, stored.end()))).subscribe(downstream);
+            if (!passedOn.compareAndSet(false, true)) {
+                return;
+            }
+            recordedStream(slot).ifPresentOrElse(stored -> {
+                replies.remember(chunks, stored.chunks());
+                new ReplayedStream(stored, Optional.empty(), failure.map(live -> AsReplayed.failure(live, stored.end()))).subscribe(downstream);
+            }, () -> {
+                downstream.onSubscribe(upstream);
+                failure.ifPresent(downstream::onError);
+            });
         }
     }
 
-    private synchronized RecordedInteraction.Stream storedStream(int slot) {
-        return (RecordedInteraction.Stream) recorded.get(slot);
+    /** Empty when it could not be masked. */
+    private synchronized Optional<RecordedInteraction.Stream> recordedStream(int slot) {
+        return Optional.ofNullable((RecordedInteraction.Stream) recorded.get(slot));
     }
 
     /** Configures a {@link CassetteSession}. A store and a name are required. */
