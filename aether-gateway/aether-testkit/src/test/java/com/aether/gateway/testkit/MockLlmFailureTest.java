@@ -51,11 +51,21 @@ class MockLlmFailureTest {
     }
 
     @Test
-    void retryAfterIsOnlyVisibleInTheMessageBecauseTheDomainErrorHasNoFieldForIt() {
-        ProviderResponse.ProviderError error = chatError(Failure.rateLimited().retryAfter(Duration.ofSeconds(7)));
+    void aFailureCarriesTheWaitTheProviderAskedForAndShowsItInTheMessage() {
+        ProviderResponse.ProviderError error = chatError(Failure.rateLimited(Duration.ofSeconds(7)));
 
         assertThat(error.httpStatus()).isEqualTo(429);
+        assertThat(error.retryAfter()).contains(Duration.ofSeconds(7));
         assertThat(error.message()).isEqualTo("429 Too Many Requests: simulated by MockLlm \"primary\" (Retry-After: 7s)");
+        assertThat(chatError(Failure.serviceUnavailable().retryAfter(Duration.ofSeconds(3))).retryAfter()).contains(Duration.ofSeconds(3));
+        assertThat(streamError(Failure.rateLimited(Duration.ofSeconds(7)))).isInstanceOfSatisfying(ProviderStreamException.class,
+                failure -> assertThat(failure.retryAfter()).contains(Duration.ofSeconds(7)));
+    }
+
+    @Test
+    void aFailureThatIsNotRetriedCarriesNoWaitAsWithARealAdapter() {
+        assertThat(chatError(Failure.status(400).retryAfter(Duration.ofSeconds(7))).retryAfter()).isEmpty();
+        assertThat(chatError(Failure.status(409).retryable(true).retryAfter(Duration.ofSeconds(7))).retryAfter()).contains(Duration.ofSeconds(7));
     }
 
     @Test

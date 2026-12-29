@@ -43,32 +43,33 @@ class ResilienceSettingsTest {
         ResilienceSettings defaults = ResilienceSettings.of(setting -> null);
 
         assertThat(defaults).isEqualTo(new ResilienceSettings(1, Duration.ofMillis(30), Duration.ofSeconds(2),
-                5, 3, 50, Duration.ofSeconds(5), 2, 50));
+                5, 3, 50, Duration.ofSeconds(5), 2, 50, Duration.ofSeconds(10)));
         assertThat(ResilienceSettings.of(setting -> " ")).isEqualTo(defaults);
         assertThat(ResilienceSettings.DEFAULTS).isEqualTo(defaults);
     }
 
     @Test
     void everySettingIsReadFromItsProperty() {
-        ResilienceSettings settings = with(Map.of(
-                "aether.routing.retries.per-provider", "3",
-                "aether.routing.retries.backoff-base", "200ms",
-                "aether.routing.retries.backoff-max", "PT10S",
-                "aether.routing.circuit-breaker.window", "20",
-                "aether.routing.circuit-breaker.minimum-calls", "10",
-                "aether.routing.circuit-breaker.failure-rate", "75",
-                "aether.routing.circuit-breaker.open-time", "1m",
-                "aether.routing.circuit-breaker.half-open-calls", "4",
-                "aether.routing.bulkhead.max-concurrent-calls", "200"));
+        ResilienceSettings settings = with(Map.ofEntries(
+                Map.entry("aether.routing.retries.per-provider", "3"),
+                Map.entry("aether.routing.retries.backoff-base", "200ms"),
+                Map.entry("aether.routing.retries.backoff-max", "PT10S"),
+                Map.entry("aether.routing.circuit-breaker.window", "20"),
+                Map.entry("aether.routing.circuit-breaker.minimum-calls", "10"),
+                Map.entry("aether.routing.circuit-breaker.failure-rate", "75"),
+                Map.entry("aether.routing.circuit-breaker.open-time", "1m"),
+                Map.entry("aether.routing.circuit-breaker.half-open-calls", "4"),
+                Map.entry("aether.routing.bulkhead.max-concurrent-calls", "200"),
+                Map.entry("aether.routing.retry-after.max-wait", "30s")));
 
         assertThat(settings).isEqualTo(new ResilienceSettings(3, Duration.ofMillis(200), Duration.ofSeconds(10),
-                20, 10, 75, Duration.ofMinutes(1), 4, 200));
+                20, 10, 75, Duration.ofMinutes(1), 4, 200, Duration.ofSeconds(30)));
     }
 
     @Test
     void theSettingsReachTheBreakersBulkheadsAndWaits() {
         ResilienceSettings settings = new ResilienceSettings(3, Duration.ofMillis(200), Duration.ofSeconds(1),
-                20, 10, 75, Duration.ofMinutes(1), 4, 200);
+                20, 10, 75, Duration.ofMinutes(1), 4, 200, Duration.ZERO);
 
         CircuitBreakerConfig breaker = settings.circuitBreakers().circuitBreaker("p:m").getCircuitBreakerConfig();
         assertThat(breaker.getSlidingWindowSize()).isEqualTo(20);
@@ -108,7 +109,7 @@ class ResilienceSettingsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"retries.backoff-base,30", "retries.backoff-max,2000", "circuit-breaker.open-time,5", "circuit-breaker.open-time,soon"})
+    @CsvSource({"retries.backoff-base,30", "retries.backoff-max,2000", "circuit-breaker.open-time,5", "circuit-breaker.open-time,soon", "retry-after.max-wait,10"})
     void aDurationWithoutAUnitIsRefusedAsTheTimeoutsRefuseIt(String setting, String value) {
         assertThatThrownBy(() -> with("aether.routing." + setting, value))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -123,6 +124,8 @@ class ResilienceSettingsTest {
             "retries.backoff-base,0.4ms,'0s, or from 1ms to 1h'",
             "retries.backoff-max,PT0.0009S,'0s, or from 1ms to 1h'",
             "retries.backoff-max,2h,'0s, or from 1ms to 1h'",
+            "retry-after.max-wait,-1s,'0s, or from 1ms to 1h'",
+            "retry-after.max-wait,61m,'0s, or from 1ms to 1h'",
             "circuit-breaker.open-time,0s,from 1ms to 1h",
             "circuit-breaker.open-time,0.0001ms,from 1ms to 1h",
             "circuit-breaker.open-time,2h,from 1ms to 1h"})
@@ -149,6 +152,11 @@ class ResilienceSettingsTest {
     }
 
     @Test
+    void waitingForAProviderThatAsksForItCanBeTurnedOff() {
+        assertThat(with("aether.routing.retry-after.max-wait", "0s").maxRetryAfterWait()).isZero();
+    }
+
+    @Test
     void aBreakerThatCouldNeverSeeEnoughCallsIsRefused() {
         assertThatThrownBy(() -> with("aether.routing.circuit-breaker.minimum-calls", "6"))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -162,5 +170,14 @@ class ResilienceSettingsTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("aether.routing.retries.backoff-base (3s)")
                 .hasMessageContaining("aether.routing.retries.backoff-max (2s)");
+    }
+
+    @Test
+    void settingsMadeWithoutALongestWaitHaveTheDefaultOne() {
+        ResilienceSettings defaults = ResilienceSettings.DEFAULTS;
+
+        assertThat(new ResilienceSettings(defaults.retriesPerProvider(), defaults.backoffBase(), defaults.backoffMax(), defaults.breakerWindow(),
+                defaults.breakerMinimumCalls(), defaults.breakerFailureRate(), defaults.breakerOpenTime(), defaults.breakerHalfOpenCalls(),
+                defaults.maxConcurrentCalls())).isEqualTo(defaults);
     }
 }

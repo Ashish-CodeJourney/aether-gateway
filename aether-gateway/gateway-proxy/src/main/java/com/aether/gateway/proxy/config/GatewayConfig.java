@@ -32,6 +32,7 @@ import com.aether.gateway.router.resilience.BreakerHintGateway;
 import com.aether.gateway.router.resilience.ChainTokenCounter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.resilience.RetryRules;
 import com.aether.gateway.router.routing.ResilienceSettings;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
@@ -247,15 +248,16 @@ public class GatewayConfig {
             RetryBackoff retryBackoff,
             ResilienceSettings resilience,
             UpstreamTimeouts upstreamTimeouts,
-            ObjectProvider<BreakerHintGateway> breakerHintGateway) {
+            ObjectProvider<BreakerHintGateway> breakerHintGateway,
+            MetricsPort metrics) {
         return new ResilientRouter(
                 routingPolicyRepository,
                 circuitBreakerRegistry,
                 bulkheadRegistry,
-                retryBackoff,
-                resilience.retriesPerProvider(),
+                new RetryRules(retryBackoff, resilience.retriesPerProvider(), resilience.maxRetryAfterWait()),
                 upstreamTimeouts,
-                breakerHintGateway.getIfAvailable());
+                breakerHintGateway.getIfAvailable(),
+                metrics::recordProviderPassedOver);
     }
 
     @Bean
@@ -278,15 +280,16 @@ public class GatewayConfig {
             RetryBackoff retryBackoff,
             ResilienceSettings resilience,
             UpstreamTimeouts upstreamTimeouts,
-            ObjectProvider<BreakerHintGateway> breakerHintGateway) {
+            ObjectProvider<BreakerHintGateway> breakerHintGateway,
+            MetricsPort metrics) {
         return new ResilientEmbeddingRouter(
                 routingPolicyRepository,
                 circuitBreakerRegistry,
                 bulkheadRegistry,
-                retryBackoff,
-                resilience.retriesPerProvider(),
+                new RetryRules(retryBackoff, resilience.retriesPerProvider(), resilience.maxRetryAfterWait()),
                 upstreamTimeouts,
-                breakerHintGateway.getIfAvailable());
+                breakerHintGateway.getIfAvailable(),
+                metrics::recordProviderPassedOver);
     }
 
     @Bean

@@ -7,6 +7,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.core.exception.AcquirePermissionCancelledException;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.Optional;
@@ -60,18 +61,25 @@ final class UpstreamCalls {
 
     private final LongSupplier nanoClock;
     private final boolean cutsOnTime;
+    private final Optional<SimulatedTime> simulated;
 
-    private UpstreamCalls(LongSupplier nanoClock, boolean cutsOnTime) {
+    private UpstreamCalls(LongSupplier nanoClock, boolean cutsOnTime, Optional<SimulatedTime> simulated) {
         this.nanoClock = nanoClock;
         this.cutsOnTime = cutsOnTime;
+        this.simulated = simulated;
     }
 
     static UpstreamCalls cutOnTime() {
-        return new UpstreamCalls(System::nanoTime, true);
+        return new UpstreamCalls(System::nanoTime, true, Optional.empty());
     }
 
     static UpstreamCalls judgedOn(LongSupplier nanoClock) {
-        return new UpstreamCalls(nanoClock, false);
+        return new UpstreamCalls(nanoClock, false, Optional.empty());
+    }
+
+    /** As {@link #judgedOn}, on a clock the waits before a retry can be spent on. */
+    static UpstreamCalls simulatedOn(SimulatedTime time) {
+        return new UpstreamCalls(time, false, Optional.of(time));
     }
 
     LongSupplier nanoClock() {
@@ -202,18 +210,35 @@ final class UpstreamCalls {
         }
     }
 
+    /** Whether waits are made on simulated time, where requests do not run at once and nothing has to be spread out. */
+    boolean isSimulated() {
+        return simulated.isPresent();
+    }
+
     /**
-     * Waits before a retry.
+     * Waits before a retry. On simulated time the clock is moved on
+     * instead.
      *
      * @throws Cancelled when the caller is interrupted before or during the wait; it stays interrupted
      */
     void waitBeforeARetry(Duration wait) {
+        if (simulated.isPresent()) {
+            simulated.get().pass(wait);
+            return;
+        }
         try {
             Thread.sleep(wait);
         } catch (InterruptedException callerGone) {
             Thread.currentThread().interrupt();
             throw new Cancelled(false);
         }
+    }
+
+    /** The streaming counterpart of {@link #waitBeforeARetry}: completes when the wait is over. */
+    Mono<Long> waitedBeforeARetry(Duration wait) {
+        return simulated
+                .map(time -> Mono.<Long>fromRunnable(() -> time.pass(wait)))
+                .orElseGet(() -> Mono.delay(wait));
     }
 
     private static RuntimeException rethrown(Throwable cause) {

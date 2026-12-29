@@ -23,6 +23,8 @@ import com.aether.gateway.observability.inmemory.InMemoryRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.resilience.RetryRules;
+import com.aether.gateway.router.routing.ResilienceSettings;
 import com.aether.gateway.router.routing.AllowedProviderHosts;
 import com.aether.gateway.router.routing.ProviderAdapterResolver;
 import com.aether.gateway.router.routing.RoutingLoadOptions;
@@ -123,10 +125,11 @@ public class AetherAutoConfiguration {
             AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
             BulkheadRegistry bulkheads, RetryBackoff backoff) {
         UpstreamTimeouts limits = properties.routing().timeouts().limits();
-        int retries = properties.routing().resilience().retriesPerProvider();
+        ResilienceSettings resilience = properties.routing().resilience();
+        RetryRules rules = new RetryRules(backoff, resilience.retriesPerProvider(), resilience.maxRetryAfterWait());
         return new AetherRouter(
-                new ResilientRouter(routing, breakers, bulkheads, backoff, retries, limits, null),
-                new ResilientEmbeddingRouter(routing, breakers, bulkheads, backoff, retries, limits, null));
+                new ResilientRouter(routing, breakers, bulkheads, rules, limits, null),
+                new ResilientEmbeddingRouter(routing, breakers, bulkheads, rules, limits, null));
     }
 
     @Bean
