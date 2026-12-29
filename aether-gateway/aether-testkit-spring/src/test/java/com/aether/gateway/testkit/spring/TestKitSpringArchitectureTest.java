@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TestKitSpringArchitectureTest {
 
     private static final String SPRING_AI_CLASSES = ".*\\.(ChatModelCassettes.*|CassetteChatModel.*|RecordedPrompts.*|RecordedAnswers.*|LiveMessages.*)";
-    private static final String STARTER_CLASSES = ".*\\.(GatewaySlice.*|ApplicationRouting.*|TestRouting.*|RoutingBeans.*)";
+    private static final String STARTER_CLASSES = ".*\\.(GatewaySlice.*|ApplicationRouting.*|TestRouting.*|OutOfReachProvider.*|RoutingBeans.*)";
 
     private static final JavaClasses MODULE = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
