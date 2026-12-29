@@ -55,12 +55,14 @@ public final class CassetteLlm implements ProviderAdapter, SimulatedProvider {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        return session.chat(providerName, request, () -> live.orElseThrow().invoke(request), () -> live.orElseThrow().ignoredParameters(request));
+        return session.chat(providerName, AskedRequest.of(request), () -> live.orElseThrow().invoke(session.asTheProviderKnowsIt(request)),
+                () -> live.orElseThrow().ignoredParameters(request));
     }
 
     @Override
     public Flow.Publisher<StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        return session.stream(providerName, request, () -> live.orElseThrow().invokeStreaming(request),
+        return session.stream(providerName, AskedRequest.of(request),
+                () -> live.orElseThrow().invokeStreaming(session.asTheProviderKnowsIt(request)),
                 () -> live.orElseThrow().ignoredParameters(request));
     }
 

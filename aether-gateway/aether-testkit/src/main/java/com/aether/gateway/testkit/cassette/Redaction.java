@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -20,7 +19,8 @@ import java.util.stream.Stream;
  * What a recording masks before a cassette is written. A masked value is
  * replaced by a placeholder such as {@code [EMAIL_1]} or
  * {@code [SECRET_2]}; within one interaction the same value always gets
- * the same placeholder. Replay masks the request it receives the same
+ * the same placeholder, and a placeholder already in a request keeps its
+ * number to itself. Replay masks the request it receives the same
  * way before comparing, so a request still finds its recording, and
  * answers with the masked text.
  *
@@ -39,8 +39,13 @@ import java.util.stream.Stream;
  * <p>Masking rewrites text values, including a value a provider streamed
  * in pieces. It cannot rewrite a field name or a number. When the
  * session closes, the finished cassette is searched once more for
- * configured secrets and key-shaped text, and if any is left nothing is
- * written ({@link CassetteSecretException}).
+ * configured secrets, long parts of them and key-shaped text, and if any
+ * is left nothing is written ({@link CassetteSecretException}).
+ *
+ * <p>A configured secret is also found where it is written inside JSON.
+ * In the text of a provider's error, any run of six or more characters
+ * that begins or ends a configured secret is masked as well, because a
+ * provider that refuses a key often repeats part of it.
  *
  * <p>HTTP headers are never part of a cassette: it holds the gateway's
  * request and response types, which have none.
@@ -53,7 +58,10 @@ public final class Redaction {
     private static final String SECRET = "SECRET";
     private static final int SHORTEST_SECRET = 6;
     private static final List<String> INTERACTION_PARTS = List.of("request", "response", "error", "chunks");
+    private static final List<String> ANSWER_PARTS = List.of("response", "error", "chunks");
     private static final Pattern LABEL = Pattern.compile("[A-Z][A-Z0-9_]*");
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\[([A-Z][A-Z0-9_]*)_(\\d{1,8})]");
+    private static final Pattern ERROR_MESSAGE_LINE = Pattern.compile("\\s*\"message\": \".*");
     private static final String NOT_INSIDE_A_WORD = "(?<![A-Za-z0-9_-])";
     private static final List<Pattern> KEY_SHAPES = Stream.of(
                     "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]{16,}=*",
@@ -68,25 +76,41 @@ public final class Redaction {
     private record Labelled(String label, Pattern pattern) {
     }
 
-    private record Finding(int start, int end, String label) {
+    /** {@code value} is what gets a placeholder: for a secret, the secret itself, however the text spells it. */
+    private record Finding(int start, int end, String label, String value) {
     }
 
-    /** Hands out placeholders for one interaction: the same value gets the same placeholder, numbered per label in order of appearance. */
+    /**
+     * Hands out placeholders for one interaction: the same value gets the
+     * same placeholder, numbered per label in order of appearance. A
+     * placeholder that is already in the text stands for a value masked
+     * earlier in the conversation, so its number is not given out again.
+     */
     private static final class Placeholders {
         private final Map<String, String> byValue = new HashMap<>();
         private final Map<String, Integer> lastNumber = new HashMap<>();
+
+        void keep(Object node) {
+            if (node instanceof String text) {
+                PLACEHOLDER.matcher(text).results().forEach(held -> lastNumber.merge(held.group(1), Integer.parseInt(held.group(2)), Math::max));
+            } else if (node instanceof Map<?, ?> map) {
+                map.values().forEach(this::keep);
+            } else if (node instanceof List<?> list) {
+                list.forEach(this::keep);
+            }
+        }
 
         String forValue(String label, String value) {
             return byValue.computeIfAbsent(value, unseen -> "[" + label + "_" + lastNumber.merge(label, 1, Integer::sum) + "]");
         }
     }
 
-    private final List<String> secrets;
+    private final List<KnownSecret> secrets;
     private final List<FieldPath> excluded;
     private final Set<PiiCategory> categories;
     private final List<Labelled> patterns;
 
-    private Redaction(List<String> secrets, List<FieldPath> excluded, Set<PiiCategory> categories, List<Labelled> patterns) {
+    private Redaction(List<KnownSecret> secrets, List<FieldPath> excluded, Set<PiiCategory> categories, List<Labelled> patterns) {
         this.secrets = secrets;
         this.excluded = excluded;
         this.categories = categories;
@@ -106,7 +130,7 @@ public final class Redaction {
      * as it is.
      */
     public Redaction secrets(String... values) {
-        List<String> all = new ArrayList<>(secrets);
+        List<KnownSecret> all = new ArrayList<>(secrets);
         Stream.of(values == null ? new String[0] : values)
                 .filter(value -> value != null && !value.isBlank())
                 .forEach(value -> {
@@ -114,7 +138,7 @@ public final class Redaction {
                         throw new IllegalArgumentException("A secret of " + value.length() + " characters is too short to mask: "
                                 + "it would match ordinary text. Secrets need at least " + SHORTEST_SECRET + " characters.");
                     }
-                    all.add(value);
+                    all.add(new KnownSecret(value));
                 });
         return new Redaction(List.copyOf(all), excluded, categories, patterns);
     }
@@ -165,13 +189,16 @@ public final class Redaction {
     void mask(Map<String, Object> interaction) {
         excluded.forEach(path -> path.forEach(interaction, Redaction::exclude));
         Placeholders placeholders = new Placeholders();
+        placeholders.keep(interaction.get("request"));
         maskEach(interaction.get("request"), placeholders);
+        ANSWER_PARTS.forEach(part -> placeholders.keep(interaction.get(part)));
+        maskErrorMessage(interaction.get("error"), placeholders);
         if (interaction.get("chunks") instanceof List<?> chunks) {
             maskAcross(chunks, FieldPath.parse("content"), placeholders);
             toolCallIndexes(chunks).forEach(index -> maskAcross(toolCallsOf(chunks, index), FieldPath.parse("arguments"), placeholders));
             maskAcross(chunks, FieldPath.parse("thinking.thinking"), placeholders);
         }
-        Stream.of("response", "error", "chunks").forEach(part -> maskEach(interaction.get(part), placeholders));
+        ANSWER_PARTS.forEach(part -> maskEach(interaction.get(part), placeholders));
     }
 
     /** A request's JSON as a recording of it would hold it. */
@@ -181,25 +208,32 @@ public final class Redaction {
         excluded.stream()
                 .filter(path -> path.root().equals("request"))
                 .forEach(path -> path.belowRoot().orElseThrow().forEach(copy, Redaction::exclude));
-        maskEach(copy, new Placeholders());
+        Placeholders placeholders = new Placeholders();
+        placeholders.keep(copy);
+        maskEach(copy, placeholders);
         return copy;
     }
 
     /** What is left in a finished cassette that must not be there, one entry per line of the file. */
     List<String> leaksIn(String cassetteJson) {
-        List<String> escapedSecrets = secrets.stream().map(secret -> Json.quote(secret).substring(1, Json.quote(secret).length() - 1)).toList();
         List<String> leaks = new ArrayList<>();
         String[] lines = cassetteJson.split("\n", -1);
         for (int index = 0; index < lines.length; index++) {
-            String line = lines[index];
-            if (Stream.concat(secrets.stream(), escapedSecrets.stream()).anyMatch(line::contains)) {
+            String line = PLACEHOLDER.matcher(lines[index]).replaceAll("");
+            if (secrets.stream().anyMatch(secret -> secret.isInALineOfAFile(line))) {
                 leaks.add("line " + (index + 1) + ": a configured secret value");
+            } else if (secrets.stream().anyMatch(secret -> holdsPartOf(secret, line))) {
+                leaks.add("line " + (index + 1) + ": part of a configured secret value");
             }
             if (KEY_SHAPES.stream().anyMatch(shape -> shape.matcher(line).find()) || !PiiDetector.detect(line, Set.of(PiiCategory.SECRET)).isEmpty()) {
                 leaks.add("line " + (index + 1) + ": text shaped like an API key or token");
             }
         }
         return leaks;
+    }
+
+    private static boolean holdsPartOf(KnownSecret secret, String line) {
+        return !(ERROR_MESSAGE_LINE.matcher(line).matches() ? secret.partsIn(line) : secret.tellingPartsIn(line)).isEmpty();
     }
 
     private static void exclude(FieldPath.Location location) {
@@ -221,8 +255,19 @@ public final class Redaction {
         }
     }
 
+    /** A provider that refuses a key often repeats its beginning or end, so an error's text loses those too. */
+    @SuppressWarnings("unchecked")
+    private void maskErrorMessage(Object error, Placeholders placeholders) {
+        if (error instanceof Map<?, ?> map && map.get("message") instanceof String message) {
+            Stream<Finding> parts = secrets.stream().flatMap(secret -> secret.partsIn(message).stream()
+                    .map(part -> new Finding(part.start(), part.end(), SECRET, secret.value())));
+            List<Finding> findings = withoutOverlaps(Stream.concat(everyFindingIn(message).stream(), parts));
+            ((Map<String, Object>) map).put("message", spread(List.of(message), findings, placeholders).get(0));
+        }
+    }
+
     private String mask(String text, Placeholders placeholders) {
-        return spread(List.of(text), placeholders).get(0);
+        return spread(List.of(text), withoutOverlaps(everyFindingIn(text).stream()), placeholders).get(0);
     }
 
     /** Masks one text that arrived as the same field of several list elements, such as the content of a stream's chunks. */
@@ -233,7 +278,8 @@ public final class Redaction {
                 pieces.add(location);
             }
         }));
-        List<String> masked = spread(pieces.stream().map(piece -> (String) piece.value()).toList(), placeholders);
+        List<String> texts = pieces.stream().map(piece -> (String) piece.value()).toList();
+        List<String> masked = spread(texts, withoutOverlaps(everyFindingIn(String.join("", texts)).stream()), placeholders);
         for (int index = 0; index < pieces.size(); index++) {
             pieces.get(index).set(masked.get(index));
         }
@@ -245,9 +291,8 @@ public final class Redaction {
      * the masked value began; the rest of the value is dropped from the
      * pieces it ran into.
      */
-    private List<String> spread(List<String> pieces, Placeholders placeholders) {
+    private static List<String> spread(List<String> pieces, List<Finding> findings, Placeholders placeholders) {
         String whole = String.join("", pieces);
-        List<Finding> findings = findingsIn(whole);
         if (findings.isEmpty()) {
             return pieces;
         }
@@ -263,7 +308,7 @@ public final class Redaction {
                 }
                 if (finding.start() >= pieceStart) {
                     out.append(whole, cursor, finding.start())
-                            .append(placeholders.forValue(finding.label(), whole.substring(finding.start(), finding.end())));
+                            .append(placeholders.forValue(finding.label(), finding.value()));
                 }
                 cursor = Math.min(pieceEnd, finding.end());
             }
@@ -273,19 +318,20 @@ public final class Redaction {
         return masked;
     }
 
-    private List<Finding> findingsIn(String text) {
-        List<Finding> found = new ArrayList<>();
-        secrets.forEach(secret -> {
-            for (int at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length())) {
-                found.add(new Finding(at, at + secret.length(), SECRET));
-            }
-        });
-        KEY_SHAPES.forEach(shape -> addMatches(found, SECRET, shape, text));
-        PiiDetector.detect(text, categories).forEach(match -> found.add(new Finding(match.start(), match.end(), match.category().name())));
-        patterns.forEach(labelled -> addMatches(found, labelled.label(), labelled.pattern(), text));
+    private List<Finding> everyFindingIn(String text) {
+        Stream<Finding> known = secrets.stream().flatMap(secret -> secret.wholeIn(text).stream()
+                .map(place -> new Finding(place.start(), place.end(), SECRET, secret.value())));
+        Stream<Finding> keys = KEY_SHAPES.stream().flatMap(shape -> matches(SECRET, shape, text));
+        Stream<Finding> personal = PiiDetector.detect(text, categories).stream()
+                .map(match -> found(match.start(), match.end(), match.category().name(), text));
+        Stream<Finding> labelled = patterns.stream().flatMap(pattern -> matches(pattern.label(), pattern.pattern(), text));
+        return Stream.of(known, keys, personal, labelled).flatMap(found -> found).toList();
+    }
+
+    /** The findings to replace, first to last: of two that overlap, the one that starts first, then the longer one. */
+    private static List<Finding> withoutOverlaps(Stream<Finding> found) {
         List<Finding> kept = new ArrayList<>();
-        found.stream()
-                .sorted(Comparator.comparingInt(Finding::start).thenComparing(Comparator.comparingInt(Finding::end).reversed()))
+        found.sorted(Comparator.comparingInt(Finding::start).thenComparing(Comparator.comparingInt(Finding::end).reversed()))
                 .filter(finding -> finding.end() > finding.start())
                 .forEachOrdered(finding -> {
                     if (kept.isEmpty() || finding.start() >= kept.get(kept.size() - 1).end()) {
@@ -295,11 +341,12 @@ public final class Redaction {
         return kept;
     }
 
-    private static void addMatches(List<Finding> found, String label, Pattern pattern, String text) {
-        Matcher matcher = pattern.matcher(text);
-        while (matcher.find()) {
-            found.add(new Finding(matcher.start(), matcher.end(), label));
-        }
+    private static Stream<Finding> matches(String label, Pattern pattern, String text) {
+        return pattern.matcher(text).results().map(match -> found(match.start(), match.end(), label, text));
+    }
+
+    private static Finding found(int start, int end, String label, String text) {
+        return new Finding(start, end, label, text.substring(start, end));
     }
 
     private static List<Integer> toolCallIndexes(List<?> chunks) {

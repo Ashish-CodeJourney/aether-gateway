@@ -2,6 +2,7 @@ package com.aether.gateway.testkit.cassette;
 
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,7 +20,7 @@ import java.util.function.UnaryOperator;
  *   <tr><td>{@code aether.testkit.mode}</td><td>{@code AETHER_TESTKIT_MODE}</td>
  *       <td>{@code replay}, {@code record} or {@code record-missing}</td></tr>
  *   <tr><td>{@code aether.testkit.record-in-ci}</td><td>{@code AETHER_TESTKIT_RECORD_IN_CI}</td>
- *       <td>{@code true} to allow recording when {@code CI} is set</td></tr>
+ *       <td>{@code true} to allow recording on a CI service</td></tr>
  *   <tr><td>{@code aether.testkit.cassettes.dir}</td><td>{@code AETHER_TESTKIT_CASSETTES_DIR}</td>
  *       <td>the directory cassettes are kept in</td></tr>
  * </table>
@@ -33,7 +34,8 @@ public final class RecordingEnvironment {
     public static final String CASSETTES_DIRECTORY_PROPERTY = "aether.testkit.cassettes.dir";
     public static final String CASSETTES_DIRECTORY_VARIABLE = "AETHER_TESTKIT_CASSETTES_DIR";
 
-    private static final String CI_VARIABLE = "CI";
+    private static final List<String> CI_VARIABLES = List.of(
+            "CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "TF_BUILD", "BUILDKITE", "CIRCLECI", "TEAMCITY_VERSION");
 
     private record Setting(String source, String value) {
     }
@@ -72,10 +74,22 @@ public final class RecordingEnvironment {
         return setting(CASSETTES_DIRECTORY_PROPERTY, CASSETTES_DIRECTORY_VARIABLE).map(named -> Path.of(named.value().trim()));
     }
 
-    /** True when the {@code CI} environment variable is set to anything but {@code false} or {@code 0}, as CI services set it. */
+    /**
+     * True when an environment variable a CI service sets has any value
+     * but {@code false} or {@code 0}: {@code CI}, {@code GITHUB_ACTIONS},
+     * {@code GITLAB_CI}, {@code JENKINS_URL}, {@code TF_BUILD},
+     * {@code BUILDKITE}, {@code CIRCLECI} or {@code TEAMCITY_VERSION}.
+     */
     public boolean continuousIntegration() {
-        String ci = variables.apply(CI_VARIABLE);
-        return ci != null && !ci.isBlank() && !ci.equalsIgnoreCase("false") && !ci.equals("0");
+        return ciVariable().isPresent();
+    }
+
+    /** The variable that says this is a CI run. */
+    Optional<String> ciVariable() {
+        return CI_VARIABLES.stream().filter(variable -> {
+            String value = variables.apply(variable);
+            return value != null && !value.isBlank() && !value.equalsIgnoreCase("false") && !value.equals("0");
+        }).findFirst();
     }
 
     /** True when recording on CI was asked for explicitly. */
