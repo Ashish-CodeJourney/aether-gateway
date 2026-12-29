@@ -353,13 +353,22 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             return parameters.refusal(request, members);
         }
         TimeoutBudget budget = new TimeoutBudget(limits.requestBudgetOf(route));
+        EndInDoubt endInDoubt = new EndInDoubt(nanoClock);
+        try {
+            return walk(request, route, members, order, budget, attempts, endInDoubt);
+        } finally {
+            endInDoubt.theRequestMovedOn();
+        }
+    }
+
+    private ProviderResponse walk(ChatCompletionRequest request, RouteConfig route, List<ChainMember> members, List<ChainMember> order,
+                                  TimeoutBudget budget, ProviderAttemptObserver attempts, EndInDoubt endInDoubt) {
         AtomicInteger attemptNumbers = new AtomicInteger();
         AtomicReference<ProviderResponse.ProviderError> lastCallTimedOut = new AtomicReference<>();
         AtomicInteger upstreamCalls = new AtomicInteger();
         WaitsAskedFor waits = new WaitsAskedFor(nanoClock);
         LeftAlone.ForOneRequest leaveAlone = leftAlone.forRequest(order, routingSource, request.attribution().apiKeyId());
         ChainWalk walk = new ChainWalk(order, nanoClock, onPassedOver);
-        EndInDoubt endInDoubt = new EndInDoubt();
 
         while (!budget.isExhausted()) {
             ChainWalk.Step step = walk.next().orElse(null);
@@ -409,7 +418,6 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             // breaker rejected the call, or bulkhead was full); move to the next member.
         }
 
-        endInDoubt.theRequestMovedOn();
         return limits.chainExhausted(request.model(), walk, walk.membersTried(), upstreamCalls.get(), route, budget,
                 Optional.ofNullable(lastCallTimedOut.get()), waits.shortest());
     }
@@ -477,7 +485,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 context.moveOn(inFlight, "bulkhead_full", budget.isExhausted());
                 budget.spend(elapsedSince(start));
                 return null;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 inFlight.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
                 throw e;
             }
@@ -627,11 +635,19 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         ProviderAttemptObserver.InFlightAttempt start(ChainMember member) {
             ProviderAttemptObserver.InFlightAttempt started =
                     attempts.started(new ProviderAttempt(member.provider(), member.model(), numbers.incrementAndGet(), ignoredParameters()));
-            return outcome -> {
-                if (!isPassedOverForAParameter(outcome)) {
-                    endInDoubt.theRequestMovedOn();
+            return new ProviderAttemptObserver.InFlightAttempt() {
+                @Override
+                public void ended(AttemptOutcome outcome) {
+                    if (!isPassedOverForAParameter(outcome)) {
+                        endInDoubt.theRequestMovedOn();
+                    }
+                    started.ended(outcome);
                 }
-                started.ended(outcome);
+
+                @Override
+                public void endedEarlier(AttemptOutcome outcome, Duration ago) {
+                    started.endedEarlier(outcome, ago);
+                }
             };
         }
 
@@ -664,13 +680,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
         /** After a provider was taken out of the walk: the answer of the one tried before it, if that turns out to have been the last. */
         Optional<NoCredentials> answerOfTheLastOne() {
-            if (walk.isAtItsEnd()) {
-                return endInDoubt.theRequestWasOver();
-            }
-            if (walk.goesOnAfterThis(knownToBeEligible)) {
-                endInDoubt.theRequestMovedOn();
-            }
-            return Optional.empty();
+            return walk.isAtItsEnd() ? endInDoubt.theRequestWasOver() : Optional.empty();
         }
     }
 
@@ -753,7 +763,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             return Flux.error(new ProviderStreamException(refusal.httpStatus(), refusal.errorCode(), refusal.message(), false));
         }
         StreamWalk walk = new StreamWalk(request, route, members, order, attribution, attempts);
-        return walk.nextStep().doOnCancel(walk::givenUp);
+        return Flux.defer(walk::nextStep).doOnTerminate(walk.endInDoubt::theRequestMovedOn).doOnCancel(walk::givenUp);
     }
 
     private Flux<ProviderResponse.StreamChunk> unknownRouteStream(String model, AtomicReference<StreamAttribution> attribution) {
@@ -798,7 +808,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         private final AtomicInteger attemptNumbers = new AtomicInteger();
         private final AtomicInteger upstreamCalls = new AtomicInteger();
         private final WaitsAskedFor waits = new WaitsAskedFor(nanoClock);
-        private final EndInDoubt endInDoubt = new EndInDoubt();
+        private final EndInDoubt endInDoubt = new EndInDoubt(nanoClock);
         // Of the thread that subscribed. A retry or a failover runs on the
         // thread the failure or the end of a wait came on.
         private final CallerContext caller = CallerContext.capture();
@@ -974,7 +984,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 // complete().
                 boolean lastMember = walk.isAtItsEnd();
                 upstreamCalls.decrementAndGet();
-                context(NOTHING_IGNORED).moveOn(streamAttempt::ended, providerFailure.errorCode(), Optional.empty(), false,
+                context(NOTHING_IGNORED).moveOn(streamAttempt, providerFailure.errorCode(), Optional.empty(), false,
                         Optional.of(new NoCredentials(member, UpstreamFailure.from(providerFailure), attemptNumber)));
                 streamAttempt.abandon();
                 if (lastMember) {
@@ -1010,7 +1020,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     FailureClassifier.retriesOnTheSameProvider(providerFailure), providerFailure.retryAfter(), budget,
                     new Door(breaker, openCircuits, bulkheadRegistry.bulkhead(member.provider())));
             if (wait.isEmpty()) {
-                context(NOTHING_IGNORED).moveOn(streamAttempt::ended, providerFailure.errorCode(), providerFailure.retryAfter(),
+                context(NOTHING_IGNORED).moveOn(streamAttempt, providerFailure.errorCode(), providerFailure.retryAfter(),
                         budget.isExhausted(), Optional.empty());
                 if (breaker.getState() == CircuitBreaker.State.OPEN) {
                     breakerJustOpened(member);
@@ -1070,7 +1080,6 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         }
 
         private Flux<ProviderResponse.StreamChunk> allMembersFailed() {
-            endInDoubt.theRequestMovedOn();
             ProviderResponse.ProviderError error = limits.chainExhausted(request.model(), walk, walk.membersTried(), upstreamCalls.get(),
                     route, budget, Optional.ofNullable(lastCallTimedOut.get()), waits.shortest());
             attribution.set(new StreamAttribution(null, walk.membersTried(), error.failoverChain(), error.upstreamAttempts(), error.endedBy()));
@@ -1089,7 +1098,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
      * attempt. Each is given back exactly once, whichever of first chunk,
      * completion, failure or cancellation comes first.
      */
-    private static final class StreamAttempt {
+    private static final class StreamAttempt implements ProviderAttemptObserver.InFlightAttempt {
         private final CircuitBreaker breaker;
         private final Bulkhead bulkhead;
         private final ProviderAttemptObserver.InFlightAttempt inFlight;
@@ -1112,9 +1121,17 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             this.startNanos = nanoClock.getAsLong();
         }
 
-        void ended(AttemptOutcome outcome) {
+        @Override
+        public void ended(AttemptOutcome outcome) {
             if (attemptEnded.compareAndSet(false, true)) {
                 inFlight.ended(outcome);
+            }
+        }
+
+        @Override
+        public void endedEarlier(AttemptOutcome outcome, Duration ago) {
+            if (attemptEnded.compareAndSet(false, true)) {
+                inFlight.endedEarlier(outcome, ago);
             }
         }
 

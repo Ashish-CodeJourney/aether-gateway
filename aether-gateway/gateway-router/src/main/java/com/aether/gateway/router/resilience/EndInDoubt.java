@@ -8,6 +8,7 @@ import com.aether.gateway.core.port.ProviderAttemptObserver.InFlightAttempt;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
 /**
  * The end of an attempt after which only providers were left that are
@@ -26,25 +27,34 @@ final class EndInDoubt {
     record NoCredentials(ChainMember member, UpstreamFailure failure, int tries) {
     }
 
-    private record Kept(InFlightAttempt attempt, String errorType, Optional<Duration> retryAfter, Optional<NoCredentials> answer) {
+    private record Kept(InFlightAttempt attempt, long endedAtNanos, String errorType, Optional<Duration> retryAfter, Optional<NoCredentials> answer) {
     }
 
     private final AtomicReference<Kept> kept = new AtomicReference<>();
+    private final LongSupplier nanoClock;
+
+    EndInDoubt(LongSupplier nanoClock) {
+        this.nanoClock = nanoClock;
+    }
 
     void keep(InFlightAttempt attempt, String errorType, Optional<Duration> retryAfter, Optional<NoCredentials> answer) {
         theRequestMovedOn();
-        kept.set(new Kept(attempt, errorType, retryAfter, answer));
+        kept.set(new Kept(attempt, nanoClock.getAsLong(), errorType, retryAfter, answer));
     }
 
     void theRequestMovedOn() {
-        take().ifPresent(end -> end.attempt().ended(AttemptOutcome.failedOver(end.errorType()).withRetryAfter(end.retryAfter())));
+        take().ifPresent(end -> report(end, AttemptOutcome.failedOver(end.errorType())));
     }
 
     /** @return what the request is answered with, when that is for the provider of this attempt to say */
     Optional<NoCredentials> theRequestWasOver() {
         Optional<Kept> last = take();
-        last.ifPresent(end -> end.attempt().ended(AttemptOutcome.failed(end.errorType()).withRetryAfter(end.retryAfter())));
+        last.ifPresent(end -> report(end, AttemptOutcome.failed(end.errorType())));
         return last.flatMap(Kept::answer);
+    }
+
+    private void report(Kept end, AttemptOutcome outcome) {
+        end.attempt().endedEarlier(outcome.withRetryAfter(end.retryAfter()), Duration.ofNanos(nanoClock.getAsLong() - end.endedAtNanos()));
     }
 
     private Optional<Kept> take() {

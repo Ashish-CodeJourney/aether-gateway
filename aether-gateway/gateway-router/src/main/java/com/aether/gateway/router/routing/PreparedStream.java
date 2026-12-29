@@ -36,7 +36,9 @@ final class PreparedStream {
      * A failure is handed on inside a stream, never thrown and never as a
      * bare error: Reactor cancels the task for either, and a cancellation
      * that comes late interrupts whatever the thread does next, which is
-     * to call the next provider.
+     * to call the next provider. An error such as a missing class is
+     * wrapped, because Reactor rethrows one on the spot and the reader
+     * would never hear of it.
      */
     private static <T> Flux<StreamChunk> prepared(CallerContext caller, Callable<T> preparation, Function<T, Flow.Publisher<StreamChunk>> call) {
         try {
@@ -44,6 +46,8 @@ final class PreparedStream {
             return Flux.defer(() -> JdkFlowAdapter.flowPublisherToFlux(caller.around(caller.get(() -> call.apply(prepared)))));
         } catch (Exception failure) {
             return Flux.defer(() -> Flux.error(failure));
+        } catch (Error failure) {
+            return Flux.defer(() -> Flux.error(new IllegalStateException("The provider could not be called: " + failure, failure)));
         }
     }
 }

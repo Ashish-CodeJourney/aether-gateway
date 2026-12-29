@@ -87,15 +87,23 @@ final class ParameterSupport {
                 : order;
     }
 
-    /** Whether it is certain that the request may be sent to this member. For a strict one it is not while the provider is yet to be built. */
+    /**
+     * Whether it is certain that the request may be sent to this member.
+     * For a strict one it is not while the provider is yet to be built. A
+     * lookup that fails is met again when the member's turn comes.
+     */
     boolean isKnownToBeEligible(ChatCompletionRequest request, ChainMember member) {
         if (!request.options().strict() || RequestParameter.askedForBy(request).isEmpty()) {
             return true;
         }
-        return routingSource.adapterFor(member.provider())
-                .map(adapter -> asFarAsKnown(adapter, member, request))
-                .map(ignored -> !ignored.guessed() && ignored.parameters().isEmpty())
-                .orElse(true);
+        try {
+            return routingSource.adapterFor(member.provider())
+                    .map(adapter -> asFarAsKnown(adapter, member, request))
+                    .map(ignored -> !ignored.guessed() && ignored.parameters().isEmpty())
+                    .orElse(true);
+        } catch (RuntimeException unknown) {
+            return true;
+        }
     }
 
     ProviderResponse.ProviderError refusal(ChatCompletionRequest request, List<ChainMember> order) {
@@ -108,8 +116,12 @@ final class ParameterSupport {
                         + ignored + ")", 400, false, 0, List.of(), 0);
     }
 
+    /** A provider that cannot be looked up is taken to ignore nothing: the request fails with the real reason when its turn comes. */
     private Set<RequestParameter> ignoredBy(ChainMember member, ChatCompletionRequest request) {
-        Optional<ProviderAdapter> adapter = routingSource.adapterFor(member.provider());
-        return adapter.map(found -> ignoredBy(found, member, request)).orElseGet(Set::of);
+        try {
+            return routingSource.adapterFor(member.provider()).map(found -> ignoredBy(found, member, request)).orElseGet(Set::of);
+        } catch (RuntimeException unknown) {
+            return Set.of();
+        }
     }
 }
