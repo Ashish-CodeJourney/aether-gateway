@@ -83,6 +83,13 @@ class LiteModeContextTest {
     }
 
     @Test
+    void theEndOfEveryExchangeIsWatchedForAnswersNobodyReads() {
+        assertThat(context.getBeansOfType(org.springframework.web.server.WebFilter.class).values())
+                .extracting(filter -> filter.getClass().getName())
+                .contains("com.aether.gateway.proxy.web.ExchangeEnd$Filter");
+    }
+
+    @Test
     void budgetForecastingRunsWithInMemoryAlertDedupe() {
         assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(InMemoryBudgetAlertDedupe.class);
         assertThat(context.getBean(BudgetForecastUseCase.class)).isInstanceOf(BudgetForecastService.class);

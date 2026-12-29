@@ -437,15 +437,26 @@ final class SettlementBench {
     }
 
     static void eventually(String what, BooleanSupplier holds) {
+        eventuallyFor(Duration.ZERO, what, holds);
+    }
+
+    /** Waits until {@code holds} has been true for {@code longEnough} without a break. */
+    static void eventuallyFor(Duration longEnough, String what, BooleanSupplier holds) {
         long deadline = System.nanoTime() + SOON.toNanos();
-        while (!holds.getAsBoolean() && System.nanoTime() < deadline) {
+        long since = System.nanoTime();
+        while (System.nanoTime() < deadline) {
+            if (!holds.getAsBoolean()) {
+                since = System.nanoTime();
+            } else if (System.nanoTime() - since >= longEnough.toNanos()) {
+                return;
+            }
             try {
                 Thread.sleep(2);
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             }
         }
-        assertThat(holds.getAsBoolean()).as(what).isTrue();
+        throw new AssertionError("Not in " + SOON + ": " + what);
     }
 
     static void await(CountDownLatch latch) {

@@ -141,6 +141,8 @@ class AbandonedRequestTest {
 
     @Test
     void oneThatTheProviderAnsweredAllTheSameIsChargedForWhatItUsed() {
+        List<Boolean> interruptedWhileLogging = new CopyOnWriteArrayList<>();
+        bench.logWriter = entry -> interruptedWhileLogging.add(Thread.currentThread().isInterrupted());
         CountDownLatch called = new CountDownLatch(1);
         bench.chatUseCase = Optional.of(new ChatCompletionUseCase() {
             @Override
@@ -149,6 +151,7 @@ class AbandonedRequestTest {
                 try {
                     Thread.sleep(SettlementBench.SOON);
                 } catch (InterruptedException answeredAtTheLastMoment) {
+                    Thread.currentThread().interrupt();
                     return SettlementBench.completion();
                 }
                 throw new AssertionError("was not interrupted");
@@ -164,6 +167,7 @@ class AbandonedRequestTest {
         RequestLogEntry row = logged();
         assertThat(row.status()).isEqualTo("CANCELLED");
         assertThat(row.costUsd()).isPositive();
+        assertThat(interruptedWhileLogging).as("only the call is interrupted, not what follows it").containsExactly(false);
     }
 
     @Test
@@ -275,7 +279,8 @@ class AbandonedRequestTest {
             }
         });
 
-        eventually("everything is given back: " + bench.quota.open.size(), () -> bench.quota.open.isEmpty() && bench.quota.slots.isEmpty()
+        // For good: a client may be gone while its reservation is still being made, to be given back right after.
+        SettlementBench.eventuallyFor(Duration.ofMillis(500), "everything is given back", () -> bench.quota.open.isEmpty() && bench.quota.slots.isEmpty()
                 && bench.spend.calls.stream().filter("hold"::equals).count() == bench.spend.calls.stream().filter("release"::equals).count());
         assertThat(bench.quota.wrong).isEmpty();
         assertThat(bench.quota.freeSlots(requests)).isEqualTo(requests);
