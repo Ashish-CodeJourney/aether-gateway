@@ -9,9 +9,12 @@ import java.util.Map;
  * out, or send 0 for every call, and tell calls apart by id alone. Read
  * by index only, the arguments of two such calls run into one.
  *
- * <p>The rule: an id at an index that another id is using starts a new
- * call, and fragments without an id belong to the call that last used
- * their index. Calls that are numbered well keep their numbers.
+ * <p>The rule: a fragment with another id at an index in use starts a
+ * new call only if it also names a function, as the first fragment of a
+ * call does. An id seen before returns to its own call. Every other
+ * fragment belongs to the call that last used its index, also under a
+ * new id, because some servers make one up for each fragment. Calls that
+ * are numbered well keep their numbers.
  *
  * <p>One instance serves one stream, whose fragments arrive one at a
  * time. It is not for use by several threads at once.
@@ -33,7 +36,7 @@ public final class ToolCallNumbering {
 
     private Call callOf(ToolCallDelta delta) {
         Call current = callAtIndex.get(delta.index());
-        String id = delta.id() == null || delta.id().isBlank() ? null : delta.id();
+        String id = isAbsent(delta.id()) ? null : delta.id();
         if (current != null && (id == null || id.equals(current.id()))) {
             return current;
         }
@@ -43,9 +46,17 @@ public final class ToolCallNumbering {
         if (current != null && callById.containsKey(id)) {
             return use(delta.index(), callById.get(id));
         }
+        if (current != null && isAbsent(delta.functionName())) {
+            callById.put(id, current);
+            return current;
+        }
         boolean free = callAtIndex.values().stream().noneMatch(call -> call.number() == delta.index())
                 && callById.values().stream().noneMatch(call -> call.number() == delta.index());
         return use(delta.index(), new Call(free ? delta.index() : next, id));
+    }
+
+    private static boolean isAbsent(String value) {
+        return value == null || value.isBlank();
     }
 
     private Call use(int index, Call call) {
