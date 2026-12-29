@@ -14,12 +14,14 @@ import org.springframework.web.reactive.function.client.WebClient;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The HTTP clients the built-in adapters call their providers with, bounded by an {@link UpstreamTimeouts}. They are
@@ -57,22 +59,51 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class UpstreamHttp {
 
-    /**
-     * One client per connect limit, shared by every adapter: a client owns
-     * a selector thread and a connection pool, and adapters are rebuilt on
-     * every routing reload and for every stored credential.
-     */
-    private static final ConcurrentMap<Duration, HttpClient> CLIENTS = new ConcurrentHashMap<>();
+    private static final SharedClients CLIENTS = new SharedClients();
 
     private final UpstreamTimeouts timeouts;
     private final HttpClient client;
 
     private UpstreamHttp(UpstreamTimeouts timeouts) {
         this.timeouts = timeouts;
-        this.client = CLIENTS.computeIfAbsent(timeouts.connect(), connect -> HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(connect)
-                .build());
+        this.client = CLIENTS.connectingWithin(timeouts.connect());
+    }
+
+    /**
+     * One client per connect limit, shared by every adapter: a client owns
+     * a selector thread and a connection pool, and adapters are rebuilt on
+     * every routing reload and for every stored credential.
+     *
+     * <p>Only the adapters keep a client alive. An adapter is never told
+     * that a reload has replaced it, and it may still have calls in
+     * flight, so nobody could say when closing its client is safe. The
+     * JDK can: once nothing refers to a client and its last call has
+     * ended, it ends the client's thread and closes its connections. The
+     * clients are therefore held here by weak references.
+     */
+    private static final class SharedClients {
+        private final Map<Duration, WeakReference<HttpClient>> byConnectLimit = new HashMap<>();
+        private final ReentrantLock lock = new ReentrantLock();
+
+        HttpClient connectingWithin(Duration connect) {
+            lock.lock();
+            try {
+                byConnectLimit.values().removeIf(client -> client.refersTo(null));
+                WeakReference<HttpClient> shared = byConnectLimit.get(connect);
+                HttpClient inUse = shared == null ? null : shared.get();
+                if (inUse != null) {
+                    return inUse;
+                }
+                HttpClient fresh = HttpClient.newBuilder()
+                        .version(HttpClient.Version.HTTP_1_1)
+                        .connectTimeout(connect)
+                        .build();
+                byConnectLimit.put(connect, new WeakReference<>(fresh));
+                return fresh;
+            } finally {
+                lock.unlock();
+            }
+        }
     }
 
     public static UpstreamHttp of(UpstreamTimeouts timeouts) {
