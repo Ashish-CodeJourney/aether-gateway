@@ -524,7 +524,7 @@ class OrderAssistant {
 
 ### What an answer says
 
-A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor.
+A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor, and the gateway reports the same number ([attempt counts](guides/routing.md#attempt-counts)).
 
 `servedModel()` is the model that provider was called with, as your `routing.yaml` names it; `response().model()` is what the provider calls it, often a dated snapshot.
 
@@ -554,7 +554,7 @@ record StrictAssistant(ChatCompletionUseCase chat) {
 
 [What each provider type supports](guides/api.md#sampling-and-output-length) is in the API guide. A `ProviderAdapter` of your own overrides `ignoredParameters(request)` to say what it leaves out; by default it reports the penalties, `logitBias` and `parallelToolCalls`, which adapters written before those existed cannot know.
 
-The older `attemptCount()` is deprecated. For a chat completion it holds only the tries on the provider that answered (1 in the example above), which is the number the gateway sends as `X-Aether-Attempts`; for embeddings it is the same number as `upstreamAttempts()`.
+The older `attemptCount()` is deprecated and will be removed in 2.0. For a chat completion it holds only the tries on the provider that answered (1 in the example above), or the number of providers tried when none did; for embeddings it is the same number as `upstreamAttempts()`.
 
 ### What an answer cost
 
@@ -667,7 +667,7 @@ class WatchedAssistant {
 }
 ```
 
-The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
+A provider that is passed over, for an open circuit say, is reported too, streamed or not; `outcome.reachedAProvider()` is `false` for it. The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
 
 - **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call never overlap. One observer passed to several calls hears them all, possibly at once.
 - **Do not block.** The router waits for the observer to return.

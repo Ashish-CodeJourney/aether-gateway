@@ -201,6 +201,59 @@ Three settings decide how much a provider in trouble is asked for. They are [pro
 
 The defaults suit many short calls. Calls that take minutes hold a bulkhead place for minutes, so size it as calls per minute times minutes per call; the [starter guide](../spring-boot-starter.md#resilience-and-timeouts) works through an example that applies to the gateway too.
 
+## Attempt counts
+
+One number says how often providers were called for a request: **every call that reached a provider, retries and failovers included, and zero when nothing was called**. It is the same number, for the same request, everywhere it appears:
+
+| Where | Name |
+|---|---|
+| Response header, chat and embeddings | `X-Aether-Attempts` |
+| Request log, and the admin views of it | `attempt_count` |
+| Audit export | `attemptCount` |
+| Traces | `aether.failover.attempt_count` on the `chat` and `embeddings` spans |
+| The answer in Java (starter) | `upstreamAttempts()` on `Completion`, `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` |
+| Spring AI | `AetherMetadata.ATTEMPTS`, and `error().upstreamAttempts()` on a failure |
+| TestKit | `GatewayCall.upstreamAttempts()` |
+
+**Not attempts**, because nothing is sent to the provider: one passed over for missing credentials, an open circuit, a full bulkhead, no embeddings API, a parameter it would ignore on a [strict](api.md#sampling-and-output-length) request, or a wait it had asked an earlier request for. An answer from the cache made no attempt either. A call that was cut at its time limit, or cancelled while the provider was working on it, did. So did one that a provider's adapter turned down because that provider cannot take the request's content, and one the gateway's address check refused (`provider_unreachable`: a host that does not resolve or is not allowed), although nothing was sent in either case.
+
+`X-Aether-Failover-Chain` (`failover_chain`, `failoverChain()`) lists the providers that were **tried**, in the order they were: a retry does not repeat the name, a provider the request came back to after a wait appears twice, and one turned away by its circuit, bulkhead, credentials or missing API is listed although it was not called. So the chain can name two providers while the count is 1, or 0. A provider left out for strictness, or for a wait asked of an earlier request and never called for this one, is not in it.
+
+The header is absent on a request refused before it was routed (authentication, quota, rate limit, budget, policy, PII); its log row says 0. A batch is one log row with 1, and so is an MCP tool call, a denied one included. The calls the gateway makes for itself on a request's behalf, to a tier or injection classifier or a cache judge, are not in that request's count: a classifier or judge call that completes, or that fails after the provider reported usage, is logged in a row of its own. One that fails without reported usage writes no row, and neither does one the key's quota or its customer's budget refuses, so those calls to a provider appear in no row.
+
+A [`ProviderAttemptObserver`](../spring-boot-starter.md#watching-attempts), the attempt spans and the TestKit's `attempts()` report one more thing than the count: the providers that were passed over for an open circuit, a full bulkhead, missing credentials, no embeddings API or an earlier wait, each with the reason, on streamed calls as on any other. `AttemptOutcome.reachedAProvider()` tells them apart.
+
+### Counts before and after 1.6.0
+
+Up to 1.6.0 the header and the log meant something different on each endpoint. **Rows already in the request log keep the old number**; nothing rewrites them, so a chart over `attempt_count` changes meaning at the upgrade. No database migration is involved.
+
+Examples for a route of two providers with one retry each. Chat completions (streamed or not, and the Messages and Responses endpoints):
+
+| Request | Up to 1.6.0 | Now |
+|---|---|---|
+| Served at once, or on a retry | 1, 2 | 1, 2 |
+| Primary tried twice, fallback served | 1 (tries on the fallback) | 3 |
+| Every provider failed | 2 (providers tried) | 4 |
+| Primary tried twice, fallback refused the request | 1 | 3 |
+| Every circuit open | 2 | 0 |
+| No route for the model | 1 | 0 |
+| Answered from the cache | no header; log and traces 1 | header, log and traces 0 |
+
+`POST /v1/embeddings` already counted every call, except for providers with no embeddings API:
+
+| Request | Up to 1.6.0 | Now |
+|---|---|---|
+| Primary has no embeddings API, fallback served | 2 | 1 |
+| No provider on the route has one (`400 embeddings_not_supported`) | 2 | 0 |
+
+A streamed call now also tells its observer about a provider passed over for an open circuit or a full bulkhead, as a call that is not streamed always did. That adds an `attempt` span, and an entry to the TestKit's `attempts()` and `attemptedProviders()`. A stream given up on before its first chunk now has a `StreamAttribution`.
+
+TestKit assertions on streamed calls may have to be updated. `attempted(...)` now lists every provider that was turned away, also a retry turned away because the circuit opened during the call, without any `openCircuit` in the test. With `maxRetriesPerProvider(2)` and the TestKit's default circuit, which opens after 2 failures, a stream whose primary `a` keeps failing and whose fallback is `b` listed `a, a, b` before and lists `a, a, a (circuit_open), b` now, so `attempted("a", "a", "b")` becomes `attempted("a", "a", "a", "b")`. Likewise a stream test with the primary's circuit open that said `attempted("fallback")` needs `attempted("primary", "fallback")`. Assert `upstreamAttempts()` or `failoverChain()` on `lastCall()` to speak about calls.
+
+`madeNoProviderCalls()` keeps passing where it did, and `failedOverFrom(a).to(b)` mostly does. It speaks of the first time the router moved on from `a`, which can now be a turn that was passed over: on a streamed route `a:m1`, `b`, `a:m2`, `c` with the circuit of `a:m1` open, `b` and `a:m2` failing and `c` serving, `failedOverFrom("a").to("c")` passed before and fails now, while `failedOverFrom("a").to("b")` passes.
+
+`attemptCount()` still returns what it did. It is deprecated and will be removed in 2.0: use `upstreamAttempts()`.
+
 ## Timeouts
 
 No call to a provider is unbounded. A provider that accepts a request and then says nothing is cut off, recorded as `504 provider_timeout`, counted against its circuit breaker, and the request moves on to the next provider in the chain. The same limits apply to every provider type and to chat completions, streams and embeddings.

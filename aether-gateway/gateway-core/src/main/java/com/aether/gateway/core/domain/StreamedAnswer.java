@@ -94,11 +94,7 @@ final class StreamedAnswer {
 
     /** The failure as the call would have returned it had it not been streamed, with the route it took. */
     static ProviderError error(UpstreamFailure failure, Optional<StreamAttribution> attribution) {
-        ProviderError error = failure.asProviderError();
-        return attribution
-                .map(route -> new ProviderError(error.errorCode(), error.message(), error.httpStatus(), error.retryable(), route.attemptCount(),
-                        route.failoverChain(), route.upstreamAttempts(), error.retryAfter(), error.usage(), error.providerCode(), route.endedBy()))
-                .orElse(error);
+        return attribution.map(route -> route.errorOf(failure.asStreamException())).orElseGet(failure::asProviderError);
     }
 
     /** An adapter may leave the reason out of its last chunk. */

@@ -237,7 +237,7 @@ A breaker is kept per provider and upstream model. An application under test kee
 
 ### The call log
 
-Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall` has the model, the attempts in order (provider, upstream model, `SERVED`, `FAILED_OVER` or `FAILED`, error type), the provider that served it and the upstream model it was called with (`servedModel()`), the error code, token usage, the duration on the virtual clock and, when a price is known, the estimated cost. `gateway.providerInteractions()` lists every exchange with a provider adapter, request and response included.
+Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall` has the model, the attempts in order (provider, upstream model, `SERVED`, `FAILED_OVER` or `FAILED`, error type), the provider that served it and the upstream model it was called with (`servedModel()`), `upstreamAttempts()` and `failoverChain()` as [the gateway reports them](routing.md#attempt-counts) (`attempts()` also lists providers passed over), the error code, token usage, the duration on the virtual clock and, when a price is known, the estimated cost. `gateway.providerInteractions()` lists every exchange with a provider adapter, request and response included.
 
 ### Budgets and quotas
 
@@ -253,11 +253,11 @@ This is a simulation at the port level. In the gateway, quota is enforced by the
 |---|---|
 | `succeeded()`, `failedWith(code)` | the call ended that way |
 | `usedProvider(name)` | that provider's answer was returned |
-| `attempted(names...)` | exactly those providers were tried, in order; a retry repeats the name |
-| `failedOverFrom(a)`, `.to(b)` | an attempt on `a` failed and the router moved to another provider (`b`) |
+| `attempted(names...)` | the router turned to exactly those providers, in order; a retry repeats the name, and a provider passed over (open circuit, full bulkhead, missing credentials, earlier wait) is listed although nothing was sent to it |
+| `failedOverFrom(a)`, `.to(b)` | an attempt on `a` failed, or `a` was passed over, and the router moved to another provider: `b` is the one it turned to next or, if that one was passed over, the one it then called |
 | `skippedOpenCircuit(name)` | the provider was not called because its circuit was open |
 | `askedToWait(name, duration)` | the provider asked to be left alone for that long, or had that much left of an earlier wait |
-| `madeNoProviderCalls()` | no provider was attempted, as when a quota rejects the call |
+| `madeNoProviderCalls()` | nothing was sent to any provider (`upstreamAttempts()` is 0), as when a quota rejects the call or every circuit is open |
 | `madeNoExternalProviderCalls()` | every adapter the gateway invoked, in any call, was a `MockLlm` or a cassette in replay |
 | `completedWithin(duration)` | the call succeeded within that time on the virtual clock |
 | `tokenUsage(prompt, completion)`, `totalTokens(n)`, `totalTokensAtMost(n)` | the serving provider reported that usage |
@@ -265,6 +265,8 @@ This is a simulation at the port level. In the gateway, quota is enforced by the
 | `hasCallCount(n)` | the gateway handled that many calls |
 
 `madeNoExternalProviderCalls()` is about this gateway: it fails if you registered an adapter that is neither a `MockLlm` nor a replaying cassette, and the router reached it. It cannot see network calls made by code that does not go through the gateway.
+
+`failedOverFrom(a).to(b)` says that the router moved on, not who answered or that any call was made: with the circuits of both `a` and `b` open, `failedOverFrom("a").to("b")` passes although no provider was called. To say who answered, add `usedProvider("b")`; to say that `a` was really called, check `gateway.lastCall().upstreamAttempts()` or `gateway.providerInteractions()`.
 
 Failures say what happened instead:
 

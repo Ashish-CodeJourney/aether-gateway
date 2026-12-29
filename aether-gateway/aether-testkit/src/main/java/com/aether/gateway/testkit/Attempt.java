@@ -1,5 +1,7 @@
 package com.aether.gateway.testkit;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
+
 import java.time.Duration;
 import java.util.Optional;
 
@@ -9,7 +11,7 @@ import java.util.Optional;
  * {@code errorType} is the provider error code, or {@code circuit_open},
  * {@code bulkhead_full} or {@code waiting_retry_after} when the router did
  * not call the provider at all, in which case {@code interaction} is
- * empty. {@code retryAfter} is the wait the provider asked for with its
+ * empty; {@link #reachedAProvider()} tells the two apart. {@code retryAfter} is the wait the provider asked for with its
  * failure or, for {@code waiting_retry_after}, what was left of the wait
  * it had asked an earlier call for.
  */
@@ -20,6 +22,11 @@ public record Attempt(int number, String provider, String model, Outcome outcome
     public Attempt(int number, String provider, String model, Outcome outcome, Optional<String> errorType,
                    Optional<ProviderInteraction> interaction) {
         this(number, provider, model, outcome, errorType, interaction, Optional.empty());
+    }
+
+    /** Whether a provider was called, which is what {@link GatewayCall#upstreamAttempts()} counts. */
+    public boolean reachedAProvider() {
+        return errorType.map(type -> AttemptOutcome.failed(type).reachedAProvider()).orElse(true);
     }
 
     public enum Outcome {

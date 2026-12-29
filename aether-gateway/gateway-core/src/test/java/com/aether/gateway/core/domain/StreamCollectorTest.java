@@ -244,7 +244,7 @@ class StreamCollectorTest {
 
         assertThat(cutShort).allSatisfy(source -> assertThat(errorOf(source)).isEqualTo(
                 new ProviderError("provider_connection_lost", "The provider's stream ended before the answer was complete", 502, true, 2,
-                        List.of("backup", "primary"), 3).withEndedBy(SERVED.endedBy())));
+                        List.of("backup", "primary"), 3).withUsage(SERVED.usage()).withEndedBy(SERVED.endedBy())));
         assertThat(((ProviderError) StreamCollector.ignoringText().collectAsync(Source.of(text("Hi"))).join()).errorCode())
                 .isEqualTo("provider_connection_lost");
     }
@@ -537,7 +537,7 @@ class StreamCollectorTest {
 
         assertThat(shown).hasToString("On its ");
         assertThat(response).isEqualTo(new ProviderError("provider_connection_lost", "gone", 502, true, 2, List.of("backup", "primary"), 3)
-                .withEndedBy(Optional.of(new EndedBy("primary", "gpt-5-mini"))));
+                .withUsage(SERVED.usage()).withEndedBy(Optional.of(new EndedBy("primary", "gpt-5-mini"))));
     }
 
     @Test

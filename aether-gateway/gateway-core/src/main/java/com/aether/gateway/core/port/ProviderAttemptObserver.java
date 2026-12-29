@@ -10,6 +10,12 @@ import com.aether.gateway.core.domain.ProviderAttempt;
  * or its streaming counterpart to log, count or trace attempts. It is not
  * needed to learn who answered: the answer says so itself.
  *
+ * <p>A provider that is passed over, for an open circuit or a full
+ * bulkhead say, is reported too, on a streamed call as on any other. To
+ * count only the calls that reached a provider, as
+ * {@code upstreamAttempts} does, ask
+ * {@link AttemptOutcome#reachedAProvider()}.
+ *
  * <p><b>Threads.</b> For a call that is not streamed, both methods run on
  * the thread that made the call. For a stream they run on whichever
  * thread carries the stream's signals at that moment, so an observer
