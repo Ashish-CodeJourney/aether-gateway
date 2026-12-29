@@ -9,7 +9,7 @@ import java.util.UUID;
  * One request as the audit export describes it.
  *
  * @param attemptCount calls made to providers for the request, retries and failovers included, zero
- *     when none was made
+ *     when none was made. The record of an MCP tool call says 1, whether or not the call was allowed
  */
 public record AuditRecord(
         UUID id,

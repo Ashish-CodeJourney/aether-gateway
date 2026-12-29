@@ -51,7 +51,7 @@ class PassedOverProviderAssertionsTest {
         send(gateway, "two", streamed);
 
         assertThatThrownBy(() -> assertThatAether(gateway).madeNoProviderCalls())
-                .hasMessageContaining("reach no provider, but it called [primary]");
+                .hasMessageContaining("reach no provider, but it attempted [primary]");
     }
 
     @ParameterizedTest

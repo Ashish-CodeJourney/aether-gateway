@@ -191,11 +191,11 @@ This is a simulation at the port level. In the gateway, quota is enforced by the
 |---|---|
 | `succeeded()`, `failedWith(code)` | the call ended that way |
 | `usedProvider(name)` | that provider's answer was returned |
-| `attempted(names...)` | exactly those providers were tried, in order; a retry repeats the name |
-| `failedOverFrom(a)`, `.to(b)` | an attempt on `a` failed and the router moved to another provider (`b`) |
+| `attempted(names...)` | the router turned to exactly those providers, in order; a retry repeats the name, and a provider passed over (open circuit, full bulkhead, missing credentials, earlier wait) is listed although nothing was sent to it |
+| `failedOverFrom(a)`, `.to(b)` | an attempt on `a` failed, or `a` was passed over, and the router moved to another provider: `b` is the one it turned to next or, if that one was passed over, the one it then called |
 | `skippedOpenCircuit(name)` | the provider was not called because its circuit was open |
 | `askedToWait(name, duration)` | the provider asked to be left alone for that long, or had that much left of an earlier wait |
-| `madeNoProviderCalls()` | no provider was attempted, as when a quota rejects the call |
+| `madeNoProviderCalls()` | nothing was sent to any provider (`upstreamAttempts()` is 0), as when a quota rejects the call or every circuit is open |
 | `madeNoExternalProviderCalls()` | every adapter the gateway invoked, in any call, was a `MockLlm` or a cassette in replay |
 | `completedWithin(duration)` | the call succeeded within that time on the virtual clock |
 | `tokenUsage(prompt, completion)`, `totalTokens(n)`, `totalTokensAtMost(n)` | the serving provider reported that usage |

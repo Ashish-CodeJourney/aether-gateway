@@ -1869,9 +1869,9 @@ public class ChatCompletionController {
     }
 
     /**
-     * Every provider tried, in order - unlike X-Aether-Attempts, which
-     * counts tries on the provider that finally answered. Spring drops a
-     * header whose values array is empty, so no chain sends no header.
+     * Every provider tried, in order, without the retries that
+     * X-Aether-Attempts counts. Spring drops a header whose values array is
+     * empty, so no chain sends no header.
      */
     private static String[] failoverChainHeader(List<String> failoverChain) {
         return failoverChain.isEmpty() ? new String[0] : new String[] {String.join(",", failoverChain)};

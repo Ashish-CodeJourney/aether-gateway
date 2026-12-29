@@ -214,11 +214,11 @@ One number says how often providers were called for a request: **every call that
 | Spring AI | `AetherMetadata.ATTEMPTS`, and `error().upstreamAttempts()` on a failure |
 | TestKit | `GatewayCall.upstreamAttempts()` |
 
-**Not attempts**, because nothing is sent to the provider: one passed over for missing credentials, an open circuit, a full bulkhead, no embeddings API, a parameter it would ignore on a [strict](api.md#sampling-and-output-length) request, or a wait it had asked an earlier request for. An answer from the cache made no attempt either. A call that was cut at its time limit, or cancelled while the provider was working on it, did. So did one that a provider's adapter turned down because that provider cannot take the request's content.
+**Not attempts**, because nothing is sent to the provider: one passed over for missing credentials, an open circuit, a full bulkhead, no embeddings API, a parameter it would ignore on a [strict](api.md#sampling-and-output-length) request, or a wait it had asked an earlier request for. An answer from the cache made no attempt either. A call that was cut at its time limit, or cancelled while the provider was working on it, did. So did one that a provider's adapter turned down because that provider cannot take the request's content, and one the gateway's address check refused (`provider_unreachable`: a host that does not resolve or is not allowed), although nothing was sent in either case.
 
 `X-Aether-Failover-Chain` (`failover_chain`, `failoverChain()`) lists the providers that were **tried**, in the order they were: a retry does not repeat the name, a provider the request came back to after a wait appears twice, and one turned away by its circuit, bulkhead, credentials or missing API is listed although it was not called. So the chain can name two providers while the count is 1, or 0. A provider left out for strictness, or for a wait asked of an earlier request and never called for this one, is not in it.
 
-The header is absent on a request refused before it was routed (authentication, quota, rate limit, budget, policy, PII); its log row says 0. A batch is one log row with 1, and so is an MCP tool call.
+The header is absent on a request refused before it was routed (authentication, quota, rate limit, budget, policy, PII); its log row says 0. A batch is one log row with 1, and so is an MCP tool call, a denied one included. The calls the gateway makes for itself on a request's behalf, to a tier or injection classifier or a cache judge, are not in that request's count: classifier and judge calls are logged in rows of their own.
 
 A [`ProviderAttemptObserver`](../spring-boot-starter.md#watching-attempts), the attempt spans and the TestKit's `attempts()` report one more thing than the count: the providers that were passed over for an open circuit, a full bulkhead, missing credentials, no embeddings API or an earlier wait, each with the reason, on streamed calls as on any other. `AttemptOutcome.reachedAProvider()` tells them apart.
 
@@ -245,7 +245,9 @@ Examples for a route of two providers with one retry each. Chat completions (str
 | Primary has no embeddings API, fallback served | 2 | 1 |
 | No provider on the route has one (`400 embeddings_not_supported`) | 2 | 0 |
 
-A streamed call now also tells its observer about a provider passed over for an open circuit or a full bulkhead, which adds an entry to the TestKit's `attempts()` and an `attempt` span. A stream given up on before its first chunk now has a `StreamAttribution`.
+A streamed call now also tells its observer about a provider passed over for an open circuit or a full bulkhead, as a call that is not streamed always did. That adds an `attempt` span, and an entry to the TestKit's `attempts()` and `attemptedProviders()`. A stream given up on before its first chunk now has a `StreamAttribution`.
+
+One TestKit assertion on streamed calls has to be updated: `attempted(...)` now lists the passed-over provider too. A stream test with the primary's circuit open that said `attempted("fallback")` needs `attempted("primary", "fallback")`; assert `upstreamAttempts()` or `failoverChain()` on `lastCall()` to speak about calls. `failedOverFrom(a).to(b)` and `madeNoProviderCalls()` keep passing where they did.
 
 `attemptCount()` still returns what it did. It is deprecated and will be removed in 2.0: use `upstreamAttempts()`.
 

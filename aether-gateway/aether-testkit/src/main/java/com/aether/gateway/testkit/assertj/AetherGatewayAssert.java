@@ -9,9 +9,9 @@ import org.assertj.core.api.AbstractAssert;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Assertions on a call that went through an {@link AetherTestGateway}:
@@ -81,11 +81,12 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
     }
 
     /**
-     * The router tried exactly these providers, one entry per attempt, in
-     * this order. A retry repeats the provider's name, and a provider that
-     * was passed over, for an open circuit say, is listed although nothing
-     * was sent to it; {@link GatewayCall#upstreamAttempts()} counts only
-     * the calls that were made.
+     * The router turned to exactly these providers, one entry per attempt,
+     * in this order, whether or not it then called them: a retry repeats
+     * the provider's name, and a provider that was passed over, for an open
+     * circuit say, is listed although nothing was sent to it. It is the
+     * same for a streamed call. {@link GatewayCall#upstreamAttempts()}
+     * counts only the calls that were made.
      */
     public AetherGatewayAssert attempted(String... providersInOrder) {
         GatewayCall call = call();
@@ -97,28 +98,33 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
         return this;
     }
 
-    /** No provider was attempted at all, as when a quota rejects the call first. */
+    /**
+     * Nothing was sent to any provider, as when a quota rejects the call
+     * first or every circuit on the route is open: the call's
+     * {@link GatewayCall#upstreamAttempts()} is zero, though providers may
+     * have been passed over.
+     */
     public AetherGatewayAssert madeNoProviderCalls() {
         GatewayCall call = call();
-        if (!call.attempts().isEmpty()) {
+        if (call.upstreamAttempts() != 0) {
             fail("Expected " + name(call) + " to reach no provider, but it attempted " + call.attemptedProviders() + ".", call);
         }
         return this;
     }
 
     /**
-     * An attempt on this provider failed and the router moved on to a
-     * different provider. Retrying the same provider is not a failover.
-     * Continue with {@link FailedOver#to(String)} to name the provider it
-     * moved to.
+     * An attempt on this provider failed, or it was passed over, and the
+     * router moved on to a different provider. Retrying the same provider
+     * is not a failover. Continue with {@link FailedOver#to(String)} to name
+     * the provider it moved to.
      */
     public FailedOver failedOverFrom(String provider) {
         GatewayCall call = call();
-        Optional<String> next = movedOnTo(call, provider);
+        List<String> next = movedOnTo(call, provider);
         if (next.isEmpty()) {
             fail("Expected " + name(call) + " to fail over from provider " + quoted(provider) + ", but it did not.", call);
         }
-        return new FailedOver(actual, callNumber, provider, next.get());
+        return new FailedOver(actual, callNumber, provider, next);
     }
 
     /** The router did not call this provider because its circuit breaker was open. */
@@ -229,21 +235,26 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
 
         private final int callNumber;
         private final String from;
-        private final String movedTo;
+        private final List<String> movedTo;
 
-        private FailedOver(AetherTestGateway gateway, int callNumber, String from, String movedTo) {
+        private FailedOver(AetherTestGateway gateway, int callNumber, String from, List<String> movedTo) {
             super(gateway, callNumber);
             this.callNumber = callNumber;
             this.from = from;
             this.movedTo = movedTo;
         }
 
-        /** The next provider the router tried after the failed one was this provider. */
+        /**
+         * After the failed provider the router moved to this one. That is
+         * the provider it turned to next or, when that one was passed over,
+         * the one it then called.
+         */
         public AetherGatewayAssert to(String provider) {
-            if (!movedTo.equals(provider)) {
+            if (!movedTo.contains(provider)) {
                 GatewayCall call = call();
                 fail("Expected " + name(call) + " to fail over from provider " + quoted(from) + " to " + quoted(provider)
-                        + ", but it failed over to " + quoted(movedTo) + ".", call);
+                        + ", but it failed over to " + movedTo.stream().map(AetherGatewayAssert::quoted).collect(Collectors.joining(", then "))
+                        + ".", call);
             }
             return new AetherGatewayAssert(actual, callNumber);
         }
@@ -274,13 +285,25 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
         return "\"" + text + "\"";
     }
 
-    private static Optional<String> movedOnTo(GatewayCall call, String provider) {
+    /**
+     * Where the router went from the first attempt on {@code provider} that
+     * it failed over from: the next other provider it turned to, followed,
+     * if it did not call that one, by the next other provider it did call.
+     */
+    private static List<String> movedOnTo(GatewayCall call, String provider) {
         List<Attempt> attempts = call.attempts();
         return IntStream.range(0, attempts.size())
                 .filter(index -> attempts.get(index).provider().equals(provider) && attempts.get(index).outcome() == Attempt.Outcome.FAILED_OVER)
-                .boxed()
-                .flatMap(index -> attempts.stream().skip(index + 1L).map(Attempt::provider).filter(next -> !next.equals(provider)).limit(1))
-                .findFirst();
+                .mapToObj(index -> attempts.subList(index + 1, attempts.size()).stream()
+                        .filter(next -> !next.provider().equals(provider))
+                        .toList())
+                .filter(later -> !later.isEmpty())
+                .map(later -> Stream.concat(Stream.of(later.getFirst()), later.stream().filter(Attempt::reachedAProvider).limit(1))
+                        .map(Attempt::provider)
+                        .distinct()
+                        .toList())
+                .findFirst()
+                .orElse(List.of());
     }
 
     private static String attemptsOf(GatewayCall call) {
