@@ -226,15 +226,154 @@ class StreamCollectorTest {
     }
 
     @Test
-    void aStreamThatEndsWithoutAFinishReasonGetsTheOneItsContentImplies() {
-        assertThat(completionOf(Source.of(text("Hi"))).response().choices().getFirst().finishReason()).isEqualTo("stop");
-        assertThat(completionOf(Source.of(tools(new ToolCallDelta(0, "call_1", "ping", "{}")))).response().choices().getFirst().finishReason())
-                .isEqualTo("tool_calls");
+    void aStreamThatStopsWithoutSayingItIsCompleteIsAnErrorAndNeverAnAnswer() {
+        List<Source> cutShort = List.of(
+                Source.of(),
+                Source.of(text("Hi")),
+                Source.of(tools(new ToolCallDelta(0, "call_1", "refund", ""))),
+                Source.of(tools(new ToolCallDelta(0, "call_1", "refund", "{\"id\":4"))),
+                Source.of(text("Hi"), tools(new ToolCallDelta(0, "call_1", "refund", "{\"id\":42}"))));
+
+        assertThat(cutShort).allSatisfy(source -> assertThat(errorOf(source)).isEqualTo(
+                new ProviderError("provider_connection_lost", "The provider's stream ended before the answer was complete", 502, true, 2,
+                        List.of("backup", "primary"), 3).withEndedBy(SERVED.endedBy())));
+        assertThat(((ProviderError) StreamCollector.ignoringText().collectAsync(Source.of(text("Hi"))).join()).errorCode())
+                .isEqualTo("provider_connection_lost");
+    }
+
+    @Test
+    void theListenerKeepsTheTextOfAStreamThatWasCutShort() {
+        StringBuilder shown = new StringBuilder();
+
+        ProviderResponse response = StreamCollector.onText(shown::append).collect(Source.of(text("On its ")));
+
+        assertThat(shown).hasToString("On its ");
+        assertThat(response).isInstanceOf(ProviderError.class);
+    }
+
+    @Test
+    void aLastChunkWithoutAReasonGetsTheOneItsContentImplies() {
+        assertThat(completionOf(Source.of(text("Hi"), last(null))).response().choices().getFirst().finishReason()).isEqualTo("stop");
+        assertThat(completionOf(Source.of(tools(new ToolCallDelta(0, "call_1", "ping", "{}")), last(null))).response().choices().getFirst()
+                .finishReason()).isEqualTo("tool_calls");
+    }
+
+    @Test
+    void aToolCallWhoseArgumentsAreNotCompleteJsonIsAnErrorAndNotACall() {
+        ProviderError garbled = errorOf(Source.of(tools(new ToolCallDelta(0, "call_1", "refund", "{\"id\":4")), last("tool_calls")));
+        ProviderError outOfTokens = errorOf(Source.of(tools(new ToolCallDelta(0, "call_1", "refund", "{\"id\":4")), last("length")));
+
+        assertThat(garbled.errorCode()).isEqualTo("provider_invalid_response");
+        assertThat(garbled.httpStatus()).isEqualTo(502);
+        assertThat(garbled.retryable()).isTrue();
+        assertThat(garbled.message()).isEqualTo("The arguments of the call to tool 'refund' are not complete JSON");
+        assertThat(outOfTokens.message()).isEqualTo(
+                "The arguments of the call to tool 'refund' are not complete JSON: the answer reached its token limit");
+        assertThat(outOfTokens.retryable()).isFalse();
+    }
+
+    @Test
+    void parallelCallsThatAProviderDoesNotNumberStayApart() {
+        Completion answer = completionOf(Source.of(
+                tools(new ToolCallDelta(0, "c_a", "lookup_order", "{\"id\":42}")),
+                tools(new ToolCallDelta(0, "c_b", "list_orders", "{\"pa")),
+                tools(new ToolCallDelta(0, null, null, "ge\":1}")),
+                last("tool_calls")));
+
+        assertThat(answer.message().toolCalls()).containsExactly(
+                new ToolCall("c_a", "function", "lookup_order", "{\"id\":42}"), new ToolCall("c_b", "function", "list_orders", "{\"page\":1}"));
+    }
+
+    /**
+     * A part of an error or an answer that is added later has to be
+     * carried here too, or reading a stream would lose it. Two failures,
+     * because only refused credentials have a provider code and they never
+     * have a wait.
+     */
+    @Test
+    void everyPartOfAnErrorIsCarried() throws Exception {
+        ProviderError limited = errorOf(failing(new ProviderStreamException(
+                429, "rate_limited", "slow down", true, Optional.of(Duration.ofSeconds(77)), Optional.of(USAGE), Optional.empty())));
+        ProviderError refused = errorOf(failing(new ProviderStreamException(
+                401, "provider_auth_failed", "refused", true, Optional.empty(), Optional.empty(), Optional.of("invalid_api_key"))));
+
+        assertEveryPartIsSet(ProviderError.class, List.of(limited, refused), new ProviderError("another_code", "another message", 500, false), Set.of());
+        assertThat(limited.retryAfter()).contains(Duration.ofSeconds(77));
+        assertThat(limited.usage()).contains(USAGE);
+        assertThat(limited.endedBy()).contains(new EndedBy("primary", "gpt-5-mini"));
+        assertThat(refused.providerCode()).contains("invalid_api_key");
+    }
+
+    private static Source failing(Throwable failure) {
+        return Source.of().endingWith(subscriber -> subscriber.onError(failure));
+    }
+
+    @Test
+    void everyPartOfAnAnswerIsCarried() throws Exception {
+        assertEveryPartIsSet(Completion.class, List.of(completionOf(Source.of(text("Hi"), last("stop")))),
+                new Completion(new ChatCompletionResponse("other", "chat.completion", 1, "m", List.of(), USAGE)), Set.of("cacheHit"));
+
+        StreamAttribution cached = StreamAttribution.fromCache(USAGE);
+        assertThat(completionOf(new Source(List.of(text("Hi"), last("stop")), Flow.Subscriber::onComplete, false, Optional.of(cached))).cacheHit())
+                .isTrue();
+    }
+
+    private static <R extends Record> void assertEveryPartIsSet(Class<R> type, List<R> carried, R bare, Set<String> checkedElsewhere) throws Exception {
+        for (var part : type.getRecordComponents()) {
+            if (!checkedElsewhere.contains(part.getName())) {
+                Object unset = part.getAccessor().invoke(bare);
+                List<Object> values = new ArrayList<>();
+                for (R one : carried) {
+                    values.add(part.getAccessor().invoke(one));
+                }
+                assertThat(values)
+                        .as("the collector must carry %s.%s; set it in this test's stream", type.getSimpleName(), part.getName())
+                        .anySatisfy(value -> assertThat(value).isNotEqualTo(unset));
+            }
+        }
+    }
+
+    @Test
+    void aStreamThatWasReadToItsEndIsNoTimeoutHoweverSlowTheListener() {
+        StreamCollector slow = StreamCollector.onText(piece -> pause(Duration.ofMillis(300))).within(Duration.ofMillis(100));
+        StreamChunk wholeAnswer = new StreamChunk("c1", 0, "Hi", true, List.of(), "stop", USAGE);
+
+        assertThat(slow.collect(Source.of(wholeAnswer))).isInstanceOf(Completion.class);
+        assertThat(slow.collect(Source.of(wholeAnswer).onItsOwnThread())).isInstanceOf(Completion.class);
+        assertThat(slow.collectAsync(Source.of(wholeAnswer).onItsOwnThread()).join()).isInstanceOf(Completion.class);
+    }
+
+    @Test
+    void aProviderThatSaysTheLastWordButDoesNotHangUpHasAnswered() {
+        StreamCollector limited = StreamCollector.ignoringText().within(Duration.ofMillis(100));
+        Source stillOpen = Source.of(text("Hi"), last("stop")).endingWith(subscriber -> { });
+        Source stillOpenToo = Source.of(text("Hi"), last("stop")).endingWith(subscriber -> { });
+
+        assertThat(limited.collect(stillOpen)).isInstanceOf(Completion.class);
+        assertThat(limited.collectAsync(stillOpenToo).join()).isInstanceOf(Completion.class);
+        assertThat(stillOpen.isCancelled()).isTrue();
+        assertThat(stillOpenToo.isCancelled()).isTrue();
+    }
+
+    @Test
+    void aSlowListenerBeforeTheEndOfTheStreamStillCountsAgainstTheTimeAllowed() {
+        StreamCollector slow = StreamCollector.onText(piece -> pause(Duration.ofMillis(300))).within(Duration.ofMillis(100));
+
+        assertThat(slow.collect(Source.of(text("one"), last("stop")))).isInstanceOfSatisfying(ProviderError.class,
+                error -> assertThat(error.errorCode()).isEqualTo("stream_timeout"));
+    }
+
+    private static void pause(Duration duration) {
+        try {
+            Thread.sleep(duration);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test
     void usageThatWasNotReportedIsZeroAsItIsWithoutStreaming() {
-        Source silent = new Source(List.of(text("Hi")), Flow.Subscriber::onComplete, false, Optional.empty());
+        Source silent = new Source(List.of(new StreamChunk("c1", 0, "Hi", true)), Flow.Subscriber::onComplete, false, Optional.empty());
 
         assertThat(completionOf(silent).response().usage()).isEqualTo(new Usage(0, 0, 0));
     }
@@ -262,7 +401,8 @@ class StreamCollectorTest {
         ProviderResponse response = StreamCollector.onText(shown::append).collect(broken);
 
         assertThat(shown).hasToString("On its ");
-        assertThat(response).isEqualTo(new ProviderError("provider_connection_lost", "gone", 502, true, 2, List.of("backup", "primary"), 3));
+        assertThat(response).isEqualTo(new ProviderError("provider_connection_lost", "gone", 502, true, 2, List.of("backup", "primary"), 3)
+                .withEndedBy(Optional.of(new EndedBy("primary", "gpt-5-mini"))));
     }
 
     @Test
@@ -310,7 +450,7 @@ class StreamCollectorTest {
 
     @Test
     void aVeryLongStreamDoesNotDeepenTheStack() {
-        StreamChunk[] chunks = IntStream.range(0, 100_000).mapToObj(i -> text("x")).toArray(StreamChunk[]::new);
+        StreamChunk[] chunks = IntStream.rangeClosed(1, 100_000).mapToObj(i -> new StreamChunk("c1", i, "x", i == 100_000)).toArray(StreamChunk[]::new);
 
         assertThat(completionOf(Source.of(chunks)).message().content()).hasSize(100_000);
     }
@@ -402,7 +542,7 @@ class StreamCollectorTest {
     void oneCollectorReadsSeveralStreams() {
         StreamCollector collector = StreamCollector.ignoringText();
 
-        assertThat(((Completion) collector.collect(Source.of(text("one")))).message().content()).isEqualTo("one");
-        assertThat(((Completion) collector.collect(Source.of(text("two")))).message().content()).isEqualTo("two");
+        assertThat(((Completion) collector.collect(Source.of(new StreamChunk("c1", 0, "one", true)))).message().content()).isEqualTo("one");
+        assertThat(((Completion) collector.collect(Source.of(new StreamChunk("c1", 0, "two", true)))).message().content()).isEqualTo("two");
     }
 }

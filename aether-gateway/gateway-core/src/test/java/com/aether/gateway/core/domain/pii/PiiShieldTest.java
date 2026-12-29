@@ -148,4 +148,13 @@ class PiiShieldTest {
         assertThat(passed.request().messages().getFirst().content()).isEqualTo("I am [EMAIL_1]");
         assertThat(passed.request().messages().getFirst().attachments()).containsExactly(image);
     }
+
+    @Test
+    void redactedMessagesKeepTheFlagsOfTheToolResultsTheyHeld() {
+        ChatCompletionRequest flagged = emailChat().withToolResultFlags(List.of("a-rule"));
+
+        PiiScreening<ChatCompletionRequest> screened = PiiShield.screen(flagged, PiiPolicy.of(PiiMode.REDACT));
+
+        assertThat(((PiiScreening.Passed<ChatCompletionRequest>) screened).request().toolResultFlags()).containsExactly("a-rule");
+    }
 }

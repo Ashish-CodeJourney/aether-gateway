@@ -230,4 +230,70 @@ class ChatCompletionRequestBuilderTest {
         assertThat(asking().maxTokens(3).options(options).build().options()).isEqualTo(options);
         assertThat(asking().options(options).maxTokens(3).build().options()).isEqualTo(options.withMaxTokens(3));
     }
+
+    @Test
+    void aToolWhoseParametersAreNotCompleteJsonIsRefusedByName() {
+        assertThatIllegalArgumentException().isThrownBy(() -> asking().tool("lookup_order", "Look up an order", "{\"type\": }").build())
+                .withMessage("The parameters of tool 'lookup_order' must be a JSON Schema object (got: {\"type\": })");
+        assertThatIllegalArgumentException().isThrownBy(() -> asking().tool("{\"type\":\"function\",}").build())
+                .withMessageContaining("must be a JSON object");
+    }
+
+    @Test
+    void twoToolsOfOneNameAreRefused() {
+        assertThatIllegalStateException().isThrownBy(() -> asking().tool("ping", null, "{}").tool("lookup_order", null, "{}")
+                        .tool("{\"type\":\"function\",\"function\":{\"name\":\"ping\"}}").build())
+                .withMessage("The request offers more than one tool named 'ping'. A model calls a tool by its name, so each needs its own");
+    }
+
+    @Test
+    void aToolThatIsNoFunctionHasNoNameToRepeat() {
+        String search = "{\"type\":\"web_search\"}";
+
+        assertThat(asking().tool(search).tool(search).build().tools()).containsExactly(search, search);
+    }
+
+    @Test
+    void aResultOfACallNobodyMadeIsRefused() {
+        assertThatIllegalStateException().isThrownBy(() -> asking().toolResult(CALL, "{}").build())
+                .withMessageContaining("result for the tool call 'call_1'").withMessageContaining("no earlier message made that call");
+        assertThatIllegalStateException().isThrownBy(() -> asking().toolResult(CALL, "{}").message(ChatMessage.assistant("", List.of(CALL))).build())
+                .withMessageContaining("'call_1'");
+    }
+
+    @Test
+    void aToolThatReturnsNothingIsNamed() {
+        ChatMessage answer = ChatMessage.assistant("", List.of(CALL));
+
+        assertThatIllegalArgumentException().isThrownBy(() -> asking().toolResults(answer, call -> null))
+                .withMessage("The tool 'lookup_order' returned null for call 'call_1'. Return a text, such as {} for nothing to say");
+        assertThatIllegalArgumentException().isThrownBy(() -> asking().toolResult(CALL, null)).withMessageContaining("'lookup_order'");
+    }
+
+    @Test
+    void otherMessagesAreNeverAnsweredWithWhatWasCachedForTheFirstOnes() {
+        ChatCompletionRequest first = asking().build()
+                .withCacheTemplate(CacheTemplate.registered("support", 3, Map.of("question", "Where is my order?")))
+                .withToolResultFlags(List.of("a-rule"));
+
+        ChatCompletionRequest next = first.toBuilder().user("And my refund?").build();
+        ChatCompletionRequest rewritten = first.withMessages(List.of(ChatMessage.user("Cancel it")));
+
+        assertThat(List.of(next, rewritten)).allSatisfy(changed -> {
+            assertThat(CacheKey.exactHash(changed)).isNotEqualTo(CacheKey.exactHash(first));
+            assertThat(changed.toolResultFlags()).isEmpty();
+        });
+        assertThat(CacheKey.exactHash(next)).isNotEqualTo(CacheKey.exactHash(rewritten));
+        assertThat(first.withMessages(first.messages())).isEqualTo(first);
+    }
+
+    @Test
+    void aRouteThatCachesByItsSystemPromptStillDoesAfterTheMessagesChange() {
+        ChatCompletionRequest first = asking().build().withCacheTemplate(CacheTemplate.SYSTEM_PROMPT);
+
+        ChatCompletionRequest next = first.toBuilder().user("And my refund?").build();
+
+        assertThat(next.cacheTemplate()).isEqualTo(CacheTemplate.SYSTEM_PROMPT);
+        assertThat(CacheKey.exactHash(next)).isNotEqualTo(CacheKey.exactHash(first));
+    }
 }
