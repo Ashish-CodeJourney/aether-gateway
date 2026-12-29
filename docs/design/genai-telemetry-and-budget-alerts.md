@@ -36,7 +36,7 @@ Each provider call becomes a child span `attempt {provider}` with its own start 
 Outcomes:
 
 - `served`: the provider answered (for a stream, it completed or the client cancelled after the first chunk).
-- `failed_over`: a retryable failure, a circuit breaker rejection (`circuit_open`), a full bulkhead (`bulkhead_full`) or a provider passed over because it had asked an earlier request to come back later (`waiting_retry_after`), with the gateway trying again.
+- `failed_over`: a retryable failure, a circuit breaker rejection (`circuit_open`), a full bulkhead (`bulkhead_full`), a provider passed over because it had asked an earlier request to come back later (`waiting_retry_after`), or one that was built for this strict request and turned out to ignore a parameter of it (`would_ignore_parameter`), with the gateway trying again.
 - `failed`: a terminal provider error, a failure after a stream's first chunk, or the last retryable failure of the last chain member or of an exhausted timeout budget.
 
 `error.type` carries the provider error code (or the exception's simple name) on every non-served attempt. For streams, an attempt span starts only once the breaker and bulkhead have let the call through; a member skipped by either has no span. One passed over as `waiting_retry_after` has a span, streamed or not.

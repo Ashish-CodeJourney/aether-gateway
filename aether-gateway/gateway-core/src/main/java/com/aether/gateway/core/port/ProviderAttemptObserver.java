@@ -21,7 +21,10 @@ import com.aether.gateway.core.domain.ProviderAttempt;
  * thread carries the stream's signals at that moment, so an observer
  * passed to a stream must not rely on thread-locals and must publish what
  * it collects safely. The attempts of one call are reported one after
- * another, never at the same time. The router waits for each method to
+ * another, never at the same time. In one case the end of an attempt is
+ * reported after the start of the next: on a strict request whose only
+ * providers left are yet to be built, it is not known before one of them
+ * is called whether the request moved on or was over. The router waits for each method to
  * return, so an observer must not block.
  *
  * <p><b>Failures.</b> An observer that throws a {@link RuntimeException},

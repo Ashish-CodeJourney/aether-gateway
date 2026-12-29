@@ -532,7 +532,7 @@ A `Completion` also says how the call was routed: `servedByProvider()`, `failove
 
 ### Parameters a provider lacks
 
-Not every provider has every optional parameter (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
+Not every provider has every optional parameter (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt but one: a provider that could not be built when the routing file was loaded is built by the first try that calls it, and that try is announced before anybody can say what the provider ignores, so it names none. The answer does name them. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
 
 ```java
 import com.aether.gateway.core.domain.ChatCompletionRequest;
