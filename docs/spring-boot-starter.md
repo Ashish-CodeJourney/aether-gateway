@@ -423,15 +423,17 @@ record StreamingAssistant(ChatStreamUseCase chatStream) {
 
         return StreamCollector.onText(onText)          // each piece of text, as it arrives
                 .within(Duration.ofMinutes(2))         // optional: a limit on the whole stream
-                .collect(chatStream.stream(request));  // waits for the end: a Completion or a ProviderError
+                .collect(chatStream.stream(request));  // waits for the answer: a Completion or a ProviderError
     }
 }
 ```
 
-- **Threads.** `collect` blocks until the stream has ended and calls the listener on the calling thread, so the listener may block and may use thread-locals. `collectAsync(stream)` returns a `CompletableFuture<ProviderResponse>` at once and calls the listener on the thread that carries the stream, where it must not block.
+- **Threads.** `collect` blocks until the last chunk has arrived, or the stream has failed, and calls the listener on the calling thread, so the listener may block and may use thread-locals. `collectAsync(stream)` returns a `CompletableFuture<ProviderResponse>` at once and calls the listener on the thread that carries the stream, where it must not block.
 - **Pace.** The next chunk is asked for when the listener returns. A slow listener slows the stream down; nothing piles up in memory, and its time does not count as the provider's silence.
 - **A failure part way.** Once text has arrived the router cannot fail over. The listener has the text so far, and the result is a `ProviderError`, for example `provider_connection_lost`. The error has all that `complete` would say about it, such as the `retryAfter()` a provider asked for and who it `endedBy()`.
-- **A whole answer is never lost.** The answer is returned as soon as its last chunk has arrived, usage included, and the stream is cancelled. A provider that then keeps the connection open, loses it or sends more changes nothing: that is no timeout and no error, with or without `within`.
+- **A whole answer stays an answer.** It is returned as soon as its last chunk has arrived, usage included, and the stream is cancelled. A provider that then keeps the connection open, loses it or sends more changes nothing: that is no timeout and no error, with or without `within`. Two limits:
+  - **A listener far behind.** Up to 256 chunks are read ahead of your listener. If the connection is lost while more than that are waiting, those beyond it are lost too, and the result is an error.
+  - **A server that never says it is done.** An OpenAI-compatible server that gives a finish reason but never sends `[DONE]` has not ended its answer, because the usage may still follow. If it closes the connection properly, the answer is complete. If it keeps the connection open, the result is `provider_timeout` once `stream-idle` is over; if the connection is lost, it is `provider_connection_lost`.
 - **Half an answer is never an answer.** A stream that stops without saying that it is complete is a `provider_connection_lost` error, whatever had arrived. A tool call whose arguments are not complete JSON, for example because the answer reached its token limit, is a `provider_invalid_response` error, so you never run a tool on half its arguments.
 - **Stopping early.** The provider call is cancelled, which also stops the tokens it would bill, when the listener throws (the exception reaches your code), when the time set with `within` is over before the last chunk has arrived (`stream_timeout`), when the thread in `collect` is interrupted (`request_cancelled`; the thread stays interrupted), and when the future of `collectAsync` is cancelled.
 - **The model's name.** Streams do not say what the provider calls its model, so `response().model()` is the same as `servedModel()`.

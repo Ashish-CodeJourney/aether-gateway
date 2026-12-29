@@ -17,6 +17,6 @@ record StreamingAssistant(ChatStreamUseCase chatStream) {
 
         return StreamCollector.onText(onText)          // each piece of text, as it arrives
                 .within(Duration.ofMinutes(2))         // optional: a limit on the whole stream
-                .collect(chatStream.stream(request));  // waits for the end: a Completion or a ProviderError
+                .collect(chatStream.stream(request));  // waits for the answer: a Completion or a ProviderError
     }
 }

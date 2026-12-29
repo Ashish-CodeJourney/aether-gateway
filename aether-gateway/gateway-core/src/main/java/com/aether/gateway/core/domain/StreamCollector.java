@@ -29,7 +29,7 @@ import java.util.function.Supplier;
  * failure. A failure that is not a provider's, such as a bug in an
  * observer, is thrown.
  *
- * <p><strong>A whole answer is never lost.</strong> The answer is complete
+ * <p><strong>A whole answer stays an answer.</strong> The answer is complete
  * with the chunk that is marked {@link StreamChunk#last() last}, which
  * also has the usage. It is returned at once and the stream is cancelled:
  * whether the provider then hangs up, keeps the connection open, loses it

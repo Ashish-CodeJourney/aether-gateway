@@ -44,7 +44,7 @@ version of their own.
    that arrived before it is with the listener. A test compares both forms,
    answers and errors, on every built-in provider type.
 
-4. **A whole answer is never lost, and half an answer is an error.** An answer
+4. **A whole answer stays an answer, and half an answer is an error.** An answer
    is complete with the chunk that is marked `last`. The collector returns it
    at once and cancels the stream, so what the provider's connection does
    afterwards cannot delay the answer, replace it with an error or add to it.
@@ -53,8 +53,13 @@ version of their own.
    the finish reason back until it has the usage or the stream ends. A
    publisher that gives a finish reason and marks nothing last is read to its
    end, and a failure or a timeout after the finish reason does not take the
-   answer away. An adapter passes a failure on only after every chunk that
-   arrived before it. A stream that merely stops is
+   answer away. The adapters read up to 256 chunks ahead of the reader and
+   pass a failure on after those, so a lost connection does not overtake them.
+   Of a reader that is further behind it still takes the rest: the bound is the
+   price of not letting memory grow with a slow reader. Content is never held
+   back with a Gemini finish reason, only the end of the answer is. An
+   OpenAI-compatible server that gives a finish reason, never sends `[DONE]` and
+   stays connected ends in a timeout. A stream that merely stops is
    `provider_connection_lost`, as the adapters report it, whatever adapter it
    came from. A tool call whose arguments are not complete JSON is
    `provider_invalid_response`. A guessed finish reason would let an
@@ -86,7 +91,9 @@ version of their own.
 - A half-received tool call is lost when a stream breaks. That is intended: it
   must not be run.
 - Tool calls are told apart by index and, where a server sends the same index
-  or none for all of them, by id (`ToolCallNumbering`). The adapters for the
+  or none for all of them, by id (`ToolCallNumbering`). Another id begins another
+  call only with another function name, or once the arguments of the call before
+  are whole, because some servers change the id with every fragment. The adapters for the
   OpenAI format use it too, so every reader of a stream gets numbered calls.
 - `aether-spring-ai` keeps its own assembly, because Spring AI wants a response
   per chunk. The TestKit's `StreamResult` stays as it is, as it shows a test
