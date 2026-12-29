@@ -18,7 +18,8 @@
 #      at all), up to timeout-per-shutdown-phase (30s,
 #      application.yml).
 #   4. terminationGracePeriodSeconds (50s) is preStop-sleep +
-#      timeout-per-shutdown-phase + a 10s buffer - if a stream is still
+#      timeout-per-shutdown-phase + up to 3s to give back the quota of
+#      cut requests (AETHER_QUOTA_SHUTDOWN_WAIT) + a 7s buffer - if a stream is still
 #      running past that, Kubernetes SIGKILLs the pod; this is the
 #      ceiling the proof test (500 concurrent streams, zero broken)
 #      needs to stay well under.

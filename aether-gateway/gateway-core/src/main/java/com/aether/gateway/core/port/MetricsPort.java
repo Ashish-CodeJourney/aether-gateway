@@ -113,10 +113,12 @@ public interface MetricsPort {
     }
 
     /**
-     * Something a finished request had reserved could not be given back
-     * because the quota's store failed, so it stays held until the
-     * reservation expires; {@code what} is {@code tokens},
-     * {@code concurrency_slot} or {@code customer_budget}.
+     * The quota of a finished request could not be settled as it should.
+     * When its store failed, {@code what} is {@code concurrency_slot} or
+     * {@code customer_budget}, which stay held until they expire, or
+     * {@code tokens}, which stay counted against the key's month. It is
+     * {@code late_usage} when the provider reported tokens after the
+     * reservation of an abandoned request had already been given back.
      */
     default void recordQuotaSettleFailure(String what) {
     }

@@ -146,8 +146,9 @@ class AbandonedRequestTest {
     @ParameterizedTest
     @EnumSource(value = Endpoint.class, names = {"CHAT_STREAMED", "MESSAGES_STREAMED", "RESPONSES_STREAMED"})
     void aStreamThatCannotBeWrittenEndsWithItsExchange(Endpoint endpoint) {
+        CountDownLatch providerCancelled = new CountDownLatch(1);
         bench.providerCallsAtOnce = 1;
-        bench.provider = streaming(Flux.just(chunk("a")).concatWith(Flux.never()));
+        bench.provider = streaming(Flux.just(chunk("a")).concatWith(Flux.never()).doOnCancel(providerCancelled::countDown));
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/"));
         exchange.getResponse().setWriteHandler(body -> Mono.error(new java.io.IOException("connection closed before the answer was sent")));
 
@@ -162,6 +163,7 @@ class AbandonedRequestTest {
         assertThat(logged().status()).isEqualTo("CANCELLED");
         verify(bench.metrics).streamStarted();
         verify(bench.metrics, timeout(SettlementBench.SOON.toMillis())).streamEnded();
+        await(providerCancelled);
         bench.provider = answers();
         assertThat(bench.response(Endpoint.CHAT).block(SettlementBench.SOON).getStatusCode().value())
                 .as("the provider's only bulkhead slot is free again").isEqualTo(200);

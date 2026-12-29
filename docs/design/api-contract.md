@@ -66,9 +66,10 @@ JSON fields on an ordinary chunk are kept as extras (Python) or passed
 through (JS), so the official SDKs keep working unchanged. A stream that
 fails or is cancelled has no summary chunk.
 
-A client that disconnects before any answer receives nothing, and its
-request is logged as `CANCELLED` with the code `request_cancelled` (the
-`499` of the [routing guide](../guides/routing.md#timeouts)). Its quota
+A client that disconnects, before any answer or in the middle of a
+stream, has its request logged as `CANCELLED` with the code
+`request_cancelled` (the `499` of the
+[routing guide](../guides/routing.md#timeouts)). Its quota
 reservation, concurrency slot and customer-budget hold are
 [given back](../guides/api.md#requests-that-end-early) at once.
 

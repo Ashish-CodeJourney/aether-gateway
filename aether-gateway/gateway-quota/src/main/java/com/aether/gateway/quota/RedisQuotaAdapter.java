@@ -96,8 +96,8 @@ public class RedisQuotaAdapter implements QuotaPort {
         try {
             monthlyBudget.reconcile(keyId, requestId, actualTokens);
         } catch (DataAccessException e) {
-            // Non-fatal: the reservation's own TTL (5 minutes) is the
-            // safety net if reconciliation cannot complete right now.
+            // Non-fatal, but nothing makes up for it: when the reservation's
+            // own TTL ends, its estimate stays in the monthly counter.
             settleFailed("tokens", keyId, requestId, e);
         }
     }
@@ -113,7 +113,8 @@ public class RedisQuotaAdapter implements QuotaPort {
     }
 
     private void settleFailed(String what, String keyId, String requestId, DataAccessException e) {
-        log.warn("Could not settle the {} that request {} of key {} had reserved; it is held until the reservation expires",
+        log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until it expires; "
+                        + "tokens stay counted against the key's month",
                 what, requestId, keyId, e);
         onSettleFailure.accept(what);
     }

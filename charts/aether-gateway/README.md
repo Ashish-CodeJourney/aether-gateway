@@ -308,7 +308,7 @@ networkPolicy:
 | `podDisruptionBudget.enabled` | `true` | Render a PodDisruptionBudget (full mode) |
 | `podDisruptionBudget.minAvailable` | `""` | Set this or `maxUnavailable`, not both |
 | `podDisruptionBudget.maxUnavailable` | `1` | Pods that may be down during a voluntary disruption |
-| `terminationGracePeriodSeconds` | `50` | Must cover `preStopSleepSeconds` + the gateway's 30s shutdown phase |
+| `terminationGracePeriodSeconds` | `50` | Must cover `preStopSleepSeconds` + the gateway's 30s shutdown phase + 3s to give back the quota of cut requests (`AETHER_QUOTA_SHUTDOWN_WAIT`), with a margin |
 | `preStopSleepSeconds` | `10` | Wait before SIGTERM, so the Service stops routing to the pod first |
 | `startupProbe`, `readinessProbe`, `livenessProbe` | see `values.yaml` | Probes on `/actuator/health/readiness` and `/actuator/health/liveness`. The startup probe allows 5 minutes: images after 1.6.0 start in seconds, images up to 1.6.0 download the embedding model first |
 | `topologySpreadConstraints`, `affinity`, `nodeSelector`, `tolerations`, `priorityClassName` | empty | Scheduling |

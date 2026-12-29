@@ -69,8 +69,16 @@ to be invisible to an in-flight stream (`k8s/10-gateway-deployment.yaml`):
    guarantee (F1.4) - a stream that outlives the shutdown window is
    cancelled cleanly rather than left dangling.
 
-4. **`terminationGracePeriodSeconds` (50s) is the hard ceiling.**
-   preStop sleep (10s) + shutdown timeout (30s) + a 10s buffer. Any
+4. **Cut requests give back their quota.** Once the web server has
+   stopped and before the connections to Redis and Postgres close, what
+   the cut requests had reserved is given back, in at most
+   `aether.quota.shutdown-wait` (3s, `AETHER_QUOTA_SHUTDOWN_WAIT`). It
+   takes milliseconds unless Redis is slow or down.
+
+5. **`terminationGracePeriodSeconds` (50s) is the hard ceiling.**
+   preStop sleep (10s) + shutdown timeout (30s) + quota (3s) = 43s,
+   which leaves 7s to close the stores and flush what is queued. Raise
+   the grace period when you raise any of the three. Any
    stream still running past this gets SIGKILLed - the proof test needs
    its streams to finish well inside this window, not right at the edge
    of it.
