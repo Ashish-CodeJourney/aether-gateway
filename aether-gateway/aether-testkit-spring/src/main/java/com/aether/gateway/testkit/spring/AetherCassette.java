@@ -82,10 +82,17 @@ public @interface AetherCassette {
     String[] notSecret() default {};
 
     /**
-     * More secrets to mask: the name of a property or an environment
-     * variable, such as {@code crm.pin}, or a text that must not be in the
-     * cassette, such as the name of a customer. An entry that is no
-     * setting's name is such a text. Each needs 6 characters or more.
+     * More settings whose values are secrets: the name of a property or an
+     * environment variable, such as {@code crm.pin}. Each value needs 6
+     * characters or more. A name that is not set stops a recording, as a
+     * typing error would leave the secret in the cassette.
      */
     String[] alsoSecret() default {};
+
+    /**
+     * Texts that must not be in the cassette, as they are, such as the
+     * name of a customer. Each needs 6 characters or more. Do not write a
+     * real key here: name its setting in {@link #alsoSecret()}.
+     */
+    String[] alsoSecretValues() default {};
 }

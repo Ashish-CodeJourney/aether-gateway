@@ -65,7 +65,7 @@ class SettingsThatAreSecretsTest {
     @ValueSource(strings = {"apikey", "api_key", "APIKEY", "secret", "credentials", "passphrase", "private-key", "client-secret", "bearer", "auth", "auth-token",
             "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "connection-string", "sas-token", "PGPASSWORD", "DBPASSWORD", "sslpassword", "keystorePassword",
             "SMTP_PASS", "GITHUB_PAT", "GITHUB_TOKEN", "app.tokens", "app.api-keys[0]", "ENCRYPTION_KEY_BASE64", "OPENAI_KEY_PROD", "openaikey", "jwt",
-            "app.accessToken", "x.credential", "signing.key.current", "crm.db-pwd", "connectionString", "db.passwd", "Authorization", "crm.key-2"})
+            "app.accessToken", "x.credential", "app.cert.pem", "SIGNING_PEM", "pem", "signing.key.current", "crm.db-pwd", "connectionString", "db.passwd", "Authorization", "crm.key-2"})
     void aNameWithAWordForACredentialIsASecret(String name) {
         assertThat(secretsIn(name, "a-value-to-keep")).containsExactly("a-value-to-keep");
     }
@@ -73,7 +73,7 @@ class SettingsThatAreSecretsTest {
     @ParameterizedTest
     @ValueSource(strings = {"app.secret-url", "app.password-prefix", "my.token-type", "server.ssl.key-alias", "app.max-tokens", "PWD", "OLDPWD", "tokenizer",
             "spring.kafka.producer.key-serializer", "SSH_AUTH_SOCK", "monkey", "keyboard", "app.author", "compass", "app.path", "tokens-per-minute",
-            "server.ssl.key-store", "PASSWORD_STORE_DIR", "app.token-directory", "app.auth-mode", "app.customer"})
+            "server.ssl.key-store", "PASSWORD_STORE_DIR", "app.token-directory", "app.auth-mode", "spring.ssl.bundle.pem.web.truststore.certificate", "app.customer"})
     void aNameThatOnlySoundsLikeOneOrSaysSomethingAboutOneIsNot(String name) {
         assertThat(secretsIn(name, "a-value-to-show")).isEmpty();
     }
@@ -89,7 +89,11 @@ class SettingsThatAreSecretsTest {
             "cache:6380,password=walrus-parade-9,ssl=True -> walrus-parade-9",
             "jdbc:oracle:thin:app/walrus-parade-9@db:1521:x -> walrus-parade-9",
             "DefaultEndpointsProtocol=https;AccountName=a;AccountKey=walrus-parade-9== -> walrus-parade-9==",
-            "https://blobs/x?sv=2024&sig=walrus-parade-9 -> walrus-parade-9"})
+            "https://blobs/x?sv=2024&sig=walrus-parade-9 -> walrus-parade-9",
+            "https://walrus-parade-9@errors.example/1 -> walrus-parade-9",
+            "https://walrus%2Fparade-9@github.example/x.git -> walrus/parade-9",
+            "https://walrus-parade-9:x-oauth-basic@github.example/x.git -> walrus-parade-9",
+            "https://walrus-parade-9:@api.example/v1 -> walrus-parade-9"})
     void aPasswordInsideAnAddressIsASecretWhateverTheSettingIsCalled(String value, String password) {
         assertThat(secretsIn("some.setting", value)).contains(password).doesNotContain(value);
     }
@@ -97,6 +101,9 @@ class SettingsThatAreSecretsTest {
     @Test
     void anAddressWithoutAPasswordHoldsNoSecret() {
         assertThat(secretsIn("some.setting", "https://support.example:8443/path?page=customer&size=1000000")).isEmpty();
+        assertThat(secretsIn("some.setting", "https://support.example/@customer/orders")).isEmpty();
+        assertThat(secretsIn("some.setting", "postgres://postgres@db/customer")).isEmpty();
+        assertThat(secretsIn("some.setting", "https://customer:walrus-parade-9@support.example")).containsExactly("walrus-parade-9");
     }
 
     static final class Echo implements ChatModel {
@@ -176,7 +183,7 @@ class SettingsThatAreSecretsTest {
     @SpringAiCassettes
     static class SaysWhatIsASecret {
         @Test
-        @AetherCassette(value = "chosen", notSecret = "CACHE_KEY", alsoSecret = {"crm.pin", "Project Bluebird"})
+        @AetherCassette(value = "chosen", notSecret = "CACHE_KEY", alsoSecret = "crm.pin", alsoSecretValues = "Project Bluebird")
         void asks(@Autowired ChatModel model) {
             assertThat(model.call("customer 998877665544 asks about project bluebird, kept-anyway"))
                     .isEqualTo("Dear customer, you said customer [SECRET_1] asks about [SECRET_2], [SECRET_3]");
@@ -206,6 +213,31 @@ class SettingsThatAreSecretsTest {
     void aSecretThatCannotBeMaskedStopsTheRecordingWithoutBeingTold() {
         assertThat(failureOf("record", NamesASecretThatIsTooShort.class)).hasMessageContaining("alsoSecret").hasMessageContaining("crm.pin")
                 .hasMessageContaining("6 characters").message().doesNotContain("9988");
+    }
+
+    @Fixture
+    @SpringBootTest(classes = {OrderAssistantApplication.class, EchoingModel.class})
+    @SpringAiCassettes
+    static class NamesASettingThatIsNotThere {
+        @Test
+        @AetherCassette(value = "misspelt", alsoSecret = "crm.pni")
+        void asks(@Autowired ChatModel model) {
+            model.call("hello");
+        }
+    }
+
+    /** A name with a typing error would leave the secret in the file. */
+    @Test
+    void aNameThatIsNoSettingStopsTheRecordingAndNotTheReplay() throws IOException {
+        assertThat(failureOf("record", NamesASettingThatIsNotThere.class)).hasMessageContaining("alsoSecret").hasMessageContaining("\"crm.pni\"")
+                .hasMessageContaining("alsoSecretValues");
+
+        Files.writeString(cassettes.resolve("misspelt.json"), """
+                {"version":2,"format":"aether-cassette","interactions":[{"provider":"echo","operation":"chat",
+                 "request":{"model":"","messages":[{"role":"user","content":"hello"}]},
+                 "response":{"id":"","object":"chat.completion","created":0,"model":"","choices":[
+                   {"index":0,"message":{"role":"assistant","content":"fine"},"finishReason":"stop"}]}}]}""");
+        assertThat(failuresOf("replay", NamesASettingThatIsNotThere.class)).allSatisfy(failure -> assertThat(failure).hasMessageNotContaining("alsoSecret"));
     }
 
     @Fixture

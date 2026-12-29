@@ -20,8 +20,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -87,13 +85,13 @@ class OwnSpringAiModelsTest {
     }
 
     @Test
-    void aRecordingRunReachesTheProviderPastTheRouterAndKeepsNothingOfIt() throws IOException {
+    void neitherDoesOneThatIsToRecord() {
         int before = PROVIDER.received().size();
 
-        assertThat(failures(Engine.run(Map.of("aether.testkit.cassettes.dir", cassettes.toString()), RecordsWithItsOwnModel.class))).isEmpty();
-
-        assertThat(PROVIDER.received()).hasSize(before + 1);
-        assertThat(Files.readString(cassettes.resolve("own-model.json"))).contains("\"interactions\": []");
+        assertThat(everythingSaidBy(onlyFailure(Engine.run(Map.of("aether.testkit.cassettes.dir", cassettes.toString()), RecordsWithItsOwnModel.class))))
+                .contains("openAiChatModel", "do not go through Aether");
+        assertThat(PROVIDER.received()).hasSize(before);
+        assertThat(cassettes.toFile().list()).isEmpty();
     }
 
     @Fixture

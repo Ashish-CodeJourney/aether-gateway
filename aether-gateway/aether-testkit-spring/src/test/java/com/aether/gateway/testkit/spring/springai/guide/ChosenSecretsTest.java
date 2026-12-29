@@ -15,7 +15,7 @@ class ChosenSecretsTest {
     @Autowired OrderAssistant assistant;
 
     @Test
-    @AetherCassette(notSecret = "cache.key", alsoSecret = {"crm.pin", "Project Bluebird"})
+    @AetherCassette(notSecret = "cache.key", alsoSecret = "crm.pin", alsoSecretValues = "Project Bluebird")
     void findsACustomer() {
         assertThat(assistant.ask("Which customer has the PIN 998877?")).isEqualTo("The customer behind [SECRET_2] has it.");
     }
