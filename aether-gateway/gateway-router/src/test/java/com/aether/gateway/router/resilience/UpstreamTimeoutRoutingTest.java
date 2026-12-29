@@ -187,7 +187,14 @@ class UpstreamTimeoutRoutingTest {
         private final List<ProviderResponse.StreamChunk> chunks;
         private final AtomicInteger cancelled = new AtomicInteger();
 
+        private final Runnable beforeItsChunks;
+
         private FailingWhenCancelled(ProviderResponse.StreamChunk... chunks) {
+            this(() -> { }, chunks);
+        }
+
+        private FailingWhenCancelled(Runnable beforeItsChunks, ProviderResponse.StreamChunk... chunks) {
+            this.beforeItsChunks = beforeItsChunks;
             this.chunks = List.of(chunks);
         }
 
@@ -209,6 +216,7 @@ class UpstreamTimeoutRoutingTest {
                 @Override
                 public void request(long items) {
                     if (asked.compareAndSet(false, true)) {
+                        beforeItsChunks.run();
                         chunks.forEach(subscriber::onNext);
                     }
                 }
@@ -993,16 +1001,28 @@ class UpstreamTimeoutRoutingTest {
     @Test
     void onAnInjectedClockAStreamJudgedTooSlowIsATimeoutWhateverItsCancellationIsAnsweredWith() {
         AtomicLong clockNanos = new AtomicLong();
-        FailingWhenCancelled primary = new FailingWhenCancelled(chunk("late"));
+        FailingWhenCancelled primary = new FailingWhenCancelled(() -> clockNanos.addAndGet(Duration.ofMinutes(6).toNanos()), chunk("late"));
         ResilientRouter router = new Resilience().chatOn(clockNanos, Routing.of(primary), UpstreamTimeouts.DEFAULTS, 0);
-        Flow.Publisher<ProviderResponse.StreamChunk> stream = router.stream(chat(true));
-        clockNanos.addAndGet(Duration.ofMinutes(6).toNanos());
 
-        Streamed streamed = drain(stream);
+        Streamed streamed = drain(router.stream(chat(true)));
 
         assertThat(streamed.contents()).isEmpty();
         assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class,
                 failure -> assertThat(failure.errorCode()).isEqualTo("provider_timeout"));
+    }
+
+    @Test
+    void theTimeBetweenAskingForAStreamAndSubscribingToItIsNotTheProviders() {
+        AtomicLong clockNanos = new AtomicLong();
+        Healthy primary = new Healthy(PRIMARY);
+        ResilientRouter router = new Resilience().chatOn(clockNanos, Routing.of(primary), UpstreamTimeouts.DEFAULTS, 0);
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = router.stream(chat(true));
+        clockNanos.addAndGet(Duration.ofHours(1).toNanos());
+
+        Streamed streamed = drain(stream);
+
+        assertThat(streamed.error()).isNull();
+        assertThat(streamed.contents()).containsExactly("from ", PRIMARY);
     }
 
     // ---- embeddings ----
@@ -1207,15 +1227,17 @@ class UpstreamTimeoutRoutingTest {
         RecordingAttemptObserver attempts = new RecordingAttemptObserver();
         ResilientRouter router = resilience.chat(new InterruptingTheCallerOnceItsWalkHasBegun(Routing.of(primary, fallback)),
                 UpstreamTimeouts.DEFAULTS, 1);
-        Flow.Publisher<ProviderResponse.StreamChunk> stream;
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = router.stream(chat(true), attempts);
+        java.util.concurrent.atomic.AtomicReference<Throwable> ended = new java.util.concurrent.atomic.AtomicReference<>();
+        List<String> contents = new CopyOnWriteArrayList<>();
         boolean stillInterrupted;
 
         try {
-            stream = router.stream(chat(true), attempts);
+            JdkFlowAdapter.flowPublisherToFlux(stream).subscribe(chunk -> contents.add(chunk.deltaContent()), ended::set);
         } finally {
             stillInterrupted = Thread.interrupted();
         }
-        Streamed streamed = drain(stream);
+        Streamed streamed = new Streamed(contents, ended.get());
 
         assertThat(streamed.contents()).isEmpty();
         assertThat(streamed.error()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {

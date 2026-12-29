@@ -449,4 +449,74 @@ class ResilientRouterStreamingTest {
 
         assertThat(attempts.events()).containsExactly("start mock-primary#1", "end mock-primary#1 failed provider_error");
     }
+
+    // ---- a stream is a call only once it is subscribed to ----
+
+    private static CircuitBreakerRegistry breakersWithOneProbe() {
+        return CircuitBreakerRegistry.of(io.github.resilience4j.circuitbreaker.CircuitBreakerConfig.custom()
+                .permittedNumberOfCallsInHalfOpenState(1).build());
+    }
+
+    @Test
+    void aStreamNobodySubscribesToTakesNothingAndCallsNoProvider() {
+        var primary = new StreamingAdapter("mock-primary", () -> serving("hi"));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("hi"));
+        var breakers = breakersWithOneProbe();
+        var bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(2).build());
+        var router = router(Map.of("mock-primary", primary, "mock-fallback", fallback), breakers, bulkheads);
+        breakers.circuitBreaker("mock-primary:mock").transitionToOpenState();
+        breakers.circuitBreaker("mock-primary:mock").transitionToHalfOpenState();
+        var attempts = new RecordingAttemptObserver();
+
+        var dropped = java.util.stream.Stream.generate(() -> router.stream(streamingRequest(), attempts)).limit(10).toList();
+
+        assertThat(dropped).allSatisfy(stream -> assertThat(((AttributedStream) stream).attribution()).isEmpty());
+        assertThat(bulkheads.bulkhead("mock-primary").getMetrics().getAvailableConcurrentCalls()).isEqualTo(2);
+        assertThat(primary.streamInvocations).hasValue(0);
+        assertThat(attempts.events()).isEmpty();
+        assertThat(drain(router.stream(streamingRequest())).contents()).as("the half-open breaker's one probe is still to be had").containsExactly("hi");
+        assertThat(primary.streamInvocations).hasValue(1);
+    }
+
+    @Test
+    void everySubscriptionIsACallOfItsOwnThatTakesASlotAndGivesItBack() {
+        var primary = new StreamingAdapter("mock-primary", () -> serving("hi"));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("hi"));
+        var bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(1).build());
+        var stream = router(Map.of("mock-primary", primary, "mock-fallback", fallback), CircuitBreakerRegistry.ofDefaults(), bulkheads)
+                .stream(streamingRequest());
+
+        for (int subscription = 1; subscription <= 3; subscription++) {
+            assertThat(drain(stream).contents()).containsExactly("hi");
+            assertThat(primary.streamInvocations).hasValue(subscription);
+            assertThat(attributionOf(stream).upstreamAttempts()).isEqualTo(1);
+            assertThat(bulkheads.bulkhead("mock-primary").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+        }
+        assertThat(fallback.streamInvocations).hasValue(0);
+    }
+
+    @Test
+    void anAdapterThatRefusesByThrowingFailsTheSubscriptionAndGivesItsSlotBack() {
+        for (Throwable refusal : List.of(new IllegalArgumentException("no tools"), new AssertionError("not scripted"))) {
+            var primary = new StreamingAdapter("mock-primary", () -> {
+                if (refusal instanceof Error error) {
+                    throw error;
+                }
+                throw (RuntimeException) refusal;
+            });
+            var fallback = new StreamingAdapter("mock-fallback", () -> serving("hi"));
+            var bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(1).build());
+            var attempts = new RecordingAttemptObserver();
+            var stream = router(Map.of("mock-primary", primary, "mock-fallback", fallback), CircuitBreakerRegistry.ofDefaults(), bulkheads)
+                    .stream(streamingRequest(), attempts);
+
+            Outcome outcome = drain(stream);
+
+            assertThat(outcome.error()).isSameAs(refusal);
+            assertThat(attributionOf(stream).upstreamAttempts()).isEqualTo(1);
+            assertThat(attempts.events()).hasSize(2);
+            assertThat(fallback.streamInvocations).hasValue(0);
+            assertThat(bulkheads.bulkhead("mock-primary").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+        }
+    }
 }
