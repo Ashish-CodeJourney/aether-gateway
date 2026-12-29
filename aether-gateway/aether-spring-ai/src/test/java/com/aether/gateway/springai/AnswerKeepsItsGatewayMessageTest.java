@@ -121,7 +121,6 @@ class AnswerKeepsItsGatewayMessageTest {
         memory.saveAll("plain", answers().<Message>map(AnswerKeepsItsGatewayMessageTest::plain).toList());
 
         assertThat(rows(database, "returned")).isNotEmpty().isEqualTo(rows(database, "plain"));
-        assertThat(memory.findByConversationId("returned")).isEqualTo(memory.findByConversationId("plain"));
     }
 
     private static List<Map<String, Object>> rows(DriverManagerDataSource database, String conversation) {

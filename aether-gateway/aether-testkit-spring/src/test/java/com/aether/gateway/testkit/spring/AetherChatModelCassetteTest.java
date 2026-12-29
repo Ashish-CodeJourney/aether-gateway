@@ -45,7 +45,7 @@ class AetherChatModelCassetteTest {
             if (body.contains("\"stream\":true")) {
                 return ProviderOnASocket.streamed("Mail ", address.substring(0, 5), address.substring(5) + " today");
             }
-            return body.contains("Look up") && !body.contains("tool_call_id")
+            return body.contains("Look up") && !body.contains("tool_call_id") && !body.contains("And again?")
                     ? ProviderOnASocket.toolCall("find", "{\"email\":\"" + address + "\"}")
                     : ProviderOnASocket.text("Mail " + address);
         });

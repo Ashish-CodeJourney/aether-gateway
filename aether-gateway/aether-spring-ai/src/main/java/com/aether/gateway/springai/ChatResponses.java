@@ -48,11 +48,7 @@ final class ChatResponses {
     }
 
     private static Generation generation(ChatCompletionChoice choice) {
-        AssistantMessage message = AssistantMessage.builder()
-                .content(choice.message().content())
-                .toolCalls(toolCalls(choice.message().toolCalls()))
-                .build();
-        return new Generation(message, ChatGenerationMetadata.builder().finishReason(choice.finishReason()).build());
+        return new Generation(new GatewayAnswer(choice.message()), ChatGenerationMetadata.builder().finishReason(choice.finishReason()).build());
     }
 
     private static String textOrEmpty(String text) {

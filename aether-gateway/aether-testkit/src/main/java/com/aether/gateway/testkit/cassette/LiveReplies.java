@@ -22,7 +22,7 @@ import java.util.stream.Stream;
  */
 final class LiveReplies {
 
-    private static final String HOW_TO_KEEP_ANSWERS = "Send back the message object you were given. A copy is not known, nor what a chat memory stored, "
+    private static final String HOW_TO_KEEP_ANSWERS = "Send back the message object you were given. A copy is not known, nor what a chat memory wrote down and read back, "
             + "nor an answer put together from a stream.";
 
     private final EarlierAnswers<ChatMessage> answers;
