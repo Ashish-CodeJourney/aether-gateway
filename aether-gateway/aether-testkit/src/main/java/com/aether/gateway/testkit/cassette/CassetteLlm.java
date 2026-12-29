@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.router.routing.BuiltByItsFirstCall;
 import com.aether.gateway.testkit.SimulatedProvider;
 
 import java.util.Optional;
@@ -22,7 +23,7 @@ import java.util.concurrent.Flow;
  * recording it passes every call to that adapter and records the
  * exchange. Get one from {@link CassetteSession#provider}.
  */
-public final class CassetteLlm implements ProviderAdapter, SimulatedProvider {
+public final class CassetteLlm implements ProviderAdapter, SimulatedProvider, BuiltByItsFirstCall {
 
     private final CassetteSession session;
     private final String providerName;
@@ -43,6 +44,12 @@ public final class CassetteLlm implements ProviderAdapter, SimulatedProvider {
     @Override
     public boolean simulated() {
         return !session.recording();
+    }
+
+    /** While recording, whether the live adapter's provider is yet to be built; never in replay. */
+    @Override
+    public boolean isYetToBeBuilt() {
+        return recordingFrom().filter(BuiltByItsFirstCall::isYetToBeBuilt).isPresent();
     }
 
     /** In replay, what the recorded provider ignored: nothing for a request that was not recorded. */
@@ -86,6 +93,11 @@ public final class CassetteLlm implements ProviderAdapter, SimulatedProvider {
     @Override
     public Optional<BatchCapability> batches(String apiKeyId) {
         return recordingFrom().flatMap(adapter -> adapter.batches(apiKeyId));
+    }
+
+    @Override
+    public boolean usesKeyOfCaller(String apiKeyId) {
+        return recordingFrom().filter(adapter -> adapter.usesKeyOfCaller(apiKeyId)).isPresent();
     }
 
     private Optional<ProviderAdapter> recordingFrom() {
