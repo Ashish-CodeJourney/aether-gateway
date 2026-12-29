@@ -44,7 +44,9 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -295,13 +297,15 @@ class RequestThatBuildsAProviderTest {
 
     /** What became of the first provider is known once the one built for the request answers, not when its stream is over. */
     @Test
-    void anObserverLearnsThatTheRequestMovedOnWithTheFirstChunkOfTheProviderBuiltForIt() {
+    void anObserverLearnsThatTheRequestMovedOnWithTheFirstChunkOfTheProviderBuiltForIt() throws InterruptedException {
         ProviderAdapter silentAfterOneChunk = streaming("p1", Flux.just(new ProviderResponse.StreamChunk("s", 0, "hi", false))
                 .concatWith(Flux.never()));
         List<String> events = new CopyOnWriteArrayList<>();
 
-        Disposable reading = readWithAFirstProviderThatIsDown(silentAfterOneChunk, events);
+        CountDownLatch firstChunk = new CountDownLatch(1);
+        Disposable reading = readWithAFirstProviderThatIsDown(silentAfterOneChunk, events, firstChunk);
 
+        assertThat(firstChunk.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(events).containsExactly("p0 failed_over provider_error ");
         reading.dispose();
         assertThat(events).containsExactly("p0 failed_over provider_error ", "p1 served  ");
@@ -311,17 +315,17 @@ class RequestThatBuildsAProviderTest {
     void anObserverIsToldHowEveryAttemptEndedWhenTheReaderGivesUp() {
         List<String> events = new CopyOnWriteArrayList<>();
 
-        readWithAFirstProviderThatIsDown(streaming("p1", Flux.never()), events).dispose();
+        readWithAFirstProviderThatIsDown(streaming("p1", Flux.never()), events, new CountDownLatch(1)).dispose();
 
         assertThat(events).containsExactlyInAnyOrder("p0 failed_over provider_error ", "p1 failed cancelled ");
     }
 
-    private static Disposable readWithAFirstProviderThatIsDown(ProviderAdapter late, List<String> events) {
+    private static Disposable readWithAFirstProviderThatIsDown(ProviderAdapter late, List<String> events, CountDownLatch read) {
         Provider down = new Provider(new Member("p0", Door.OPEN, List.of(), Kind.IS_DOWN, false));
         ResilientRouter router = new ResilientRouter(routing(Map.of("p0", down, "p1", BuiltLate.byItsFirstCall(late)), List.of("p0", "p1")),
                 CircuitBreakerRegistry.ofDefaults(), BulkheadRegistry.ofDefaults(), new RetryRules(new RetryBackoff(0, 0), 0),
                 Duration.ofMinutes(5), null, new Time());
-        return JdkFlowAdapter.flowPublisherToFlux(router.stream(request(true, true), into(events))).subscribe();
+        return JdkFlowAdapter.flowPublisherToFlux(router.stream(request(true, true), into(events))).subscribe(chunk -> read.countDown());
     }
 
     private static ProviderAdapter streaming(String name, Flux<ProviderResponse.StreamChunk> chunks) {
