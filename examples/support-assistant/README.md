@@ -131,7 +131,7 @@ None of the three is exercised by this repository's CI, which has no keys: the p
 ./gradlew test
 ```
 
-41 tests, no network and no key.
+40 tests, no network and no key.
 
 | Test class | How it is wired | What it covers |
 |---|---|---|
