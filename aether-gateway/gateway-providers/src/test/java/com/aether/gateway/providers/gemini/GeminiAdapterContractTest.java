@@ -12,6 +12,8 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.ProviderAdapterContractTest;
 import okhttp3.mockwebserver.MockResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
@@ -112,6 +114,42 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(recorded.getPath()).contains("key=test-api-key");
         assertThat(recorded.getPath()).contains("gemini-1.5-flash:generateContent");
         assertThat(recorded.getHeader("Authorization")).isNull();
+    }
+
+    @Test
+    void theLastChunkIsTheOneWithTheUsageAlsoWhenThatFollowsTheFinishReason() {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":1,"totalTokenCount":9}}
+
+                data: {"candidates":[{"content":{"parts":[{"text":" you"}],"role":"model"},"finishReason":"MAX_TOKENS","index":0}]}
+
+                data: {"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11}}
+
+                """));
+
+        var chunks = streamed(new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), true));
+
+        assertThat(chunks).extracting(ProviderResponse.StreamChunk::deltaContent).filteredOn(text -> !text.isEmpty()).containsExactly("Hi", " you");
+        assertThat(chunks).filteredOn(ProviderResponse.StreamChunk::last).containsExactly(chunks.getLast());
+        assertThat(chunks.getLast().finishReason()).isEqualTo("length");
+        assertThat(chunks.getLast().usage()).isEqualTo(Usage.of(8, 3));
+        assertThat(chunks).filteredOn(chunk -> !chunk.last()).allSatisfy(chunk -> assertThat(chunk.finishReason()).isNull());
+    }
+
+    @Test
+    void aFinishReasonIsNotTheEndWhenMoreOfTheAnswerFollows() {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"finishReason":"STOP","index":0}]}
+
+                data: {"candidates":[{"content":{"parts":[{"text":" you"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11}}
+
+                """));
+
+        var chunks = streamed(new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), true));
+
+        assertThat(chunks).containsExactly(
+                new ProviderResponse.StreamChunk(chunks.getFirst().id(), 0, "Hi", false),
+                new ProviderResponse.StreamChunk(chunks.getFirst().id(), 1, " you", true, List.of(), "stop", Usage.of(8, 3)));
     }
 
     @Test
@@ -509,13 +547,20 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(chunks.get(1).toolCallDeltas()).containsExactly(new ToolCallDelta(1, "call_1_get_time", "get_time", "{}"));
     }
 
-    @Test
-    void leavesTheFinishReasonToTheCallerWhenAStreamEndsWithoutAFunctionCall() {
-        server.enqueue(streamingResponse());
+    @ParameterizedTest
+    @CsvSource({"STOP, stop", "MAX_TOKENS, length", "MALFORMED_FUNCTION_CALL, stop", "LANGUAGE, stop", "OTHER, stop"})
+    void saysWhyAStreamedAnswerEnded(String geminiReason, String finishReason) {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"index":0}]}
+
+                data: {"candidates":[{"content":{"parts":[{"text":" you"}],"role":"model"},"finishReason":"%s","index":0}]}
+
+                """.formatted(geminiReason)));
 
         var chunks = streamed(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), true));
 
-        assertThat(chunks.getLast().finishReason()).isNull();
+        assertThat(chunks.getFirst().finishReason()).isNull();
+        assertThat(chunks.getLast().finishReason()).isEqualTo(finishReason);
     }
 
     @Test

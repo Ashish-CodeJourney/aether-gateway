@@ -98,6 +98,15 @@ public sealed interface ProviderResponse permits
         }
 
         /**
+         * What the model said: its text, and the tools it asks to have
+         * run. {@link ChatCompletionRequestBuilder#toolResults} sends the
+         * results back.
+         */
+        public ChatMessage message() {
+            return response.choices().getFirst().message();
+        }
+
+        /**
          * Tries made on the provider that answered, retries included; tries on
          * providers the router gave up on before it are not counted. A call that
          * tried the primary twice and was answered by the fallback at once

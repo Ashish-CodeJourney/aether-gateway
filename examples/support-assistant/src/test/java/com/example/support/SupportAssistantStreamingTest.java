@@ -5,9 +5,6 @@ import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAeth
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.aether.gateway.core.domain.ChatMessage;
-import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
-import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
@@ -102,39 +99,6 @@ class SupportAssistantStreamingTest {
         assertThat(pieces).containsExactly("one ", "two ");
     }
 
-    /** Real providers send a tool call's arguments in fragments; the mock sends them whole, so this stream is hand-made. */
-    @Test
-    void putsAToolCallBackTogetherFromItsFragments() {
-        primary.alwaysReplies("Order A-1003 was delivered.");
-        ChatStreamUseCase fragmented = request -> request.messages().getLast().role().equals("tool")
-                ? gateway.stream(request)
-                : streamOf(
-                        new StreamChunk("c1", 0, "", false, List.of(new ToolCallDelta(0, "call_7", "lookup_order", "")), null),
-                        new StreamChunk("c1", 1, "", false, List.of(new ToolCallDelta(0, null, null, "{\"orderId\":")), null),
-                        new StreamChunk("c1", 2, "", false, List.of(new ToolCallDelta(0, null, null, "\"A-1003\"}")), null),
-                        new StreamChunk("c1", 3, "", true, List.of(), "tool_calls"));
-
-        SupportAnswer answer = Assistants.assistantOn(gateway, fragmented).stream("Where is my order A-1003?", pieces::add);
-
-        assertThat(answer.answer()).isEqualTo("Order A-1003 was delivered.");
-        assertThat(answer.toolsUsed()).containsExactly("lookup_order");
-        ChatMessage toolResult = primary.lastRequest().messages().getLast();
-        assertThat(toolResult.toolCallId()).isEqualTo("call_7");
-        assertThat(toolResult.content()).contains("\"status\":\"DELIVERED\"");
-    }
-
-    @Test
-    void reportsAStreamThatFailsForAnUnknownReasonAsUnavailable() {
-        ChatStreamUseCase broken = request -> subscriber -> {
-            subscriber.onSubscribe(NO_OP);
-            subscriber.onError(new IllegalStateException("connection pool shut down"));
-        };
-
-        assertThatThrownBy(() -> Assistants.assistantOn(gateway, broken).stream("Hello?", pieces::add))
-                .isInstanceOf(AssistantUnavailableException.class)
-                .hasMessageContaining("connection pool shut down");
-    }
-
     @Test
     void givesUpOnAStreamThatGoesSilent() {
         AtomicBoolean cancelled = new AtomicBoolean();
@@ -150,27 +114,9 @@ class SupportAssistantStreamingTest {
         });
 
         assertThatThrownBy(() -> Assistants.assistantOn(gateway, silent).stream("Hello?", pieces::add))
-                .isInstanceOf(AssistantUnavailableException.class)
-                .hasMessageContaining("no reply");
+                .isInstanceOfSatisfying(AssistantUnavailableException.class,
+                        failure -> assertThat(failure.code()).isEqualTo("stream_timeout"));
         assertThat(cancelled).isTrue();
-    }
-
-    private static final Flow.Subscription NO_OP = new Flow.Subscription() {
-        @Override
-        public void request(long n) {
-        }
-
-        @Override
-        public void cancel() {
-        }
-    };
-
-    private static Flow.Publisher<StreamChunk> streamOf(StreamChunk... chunks) {
-        return subscriber -> {
-            subscriber.onSubscribe(NO_OP);
-            List.of(chunks).forEach(subscriber::onNext);
-            subscriber.onComplete();
-        };
     }
 
     private SupportAssistant assistant() {

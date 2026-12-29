@@ -43,6 +43,35 @@ public record ChatMessage(
         this(role, content, List.of(), null);
     }
 
+    /** Instructions for the model. */
+    public static ChatMessage system(String text) {
+        return new ChatMessage("system", text);
+    }
+
+    /** What the user says. */
+    public static ChatMessage user(String text) {
+        return new ChatMessage("user", text);
+    }
+
+    /** What the model answered. */
+    public static ChatMessage assistant(String text) {
+        return new ChatMessage("assistant", text);
+    }
+
+    /** An answer that asked for tools to be run; {@code text} is empty when that is all it did. */
+    public static ChatMessage assistant(String text, List<ToolCall> toolCalls) {
+        return new ChatMessage("assistant", text, toolCalls, null);
+    }
+
+    /** What the tool the model asked for with {@code call} returned, usually as JSON. */
+    public static ChatMessage toolResult(ToolCall call, String result) {
+        if (result == null) {
+            throw new IllegalArgumentException("The tool '" + call.functionName() + "' returned null for call '" + call.id()
+                    + "'. Return a text, such as {} for nothing to say");
+        }
+        return new ChatMessage("tool", result, List.of(), call.id());
+    }
+
     public ChatMessage withCacheControl(CacheControl marker) {
         return new ChatMessage(role, content, toolCalls, toolCallId, marker, thinkingBlocks, attachments);
     }

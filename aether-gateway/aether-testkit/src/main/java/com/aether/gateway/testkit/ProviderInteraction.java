@@ -34,7 +34,7 @@ public sealed interface ProviderInteraction
             implements ProviderInteraction {
     }
 
-    /** {@code error} is what ended the stream when it did not complete; {@code cancelled} is true when the subscriber stopped it. */
+    /** {@code error} is what ended the stream when it did not complete; {@code cancelled} is true when the subscriber stopped it before its last chunk. */
     record Stream(int id, String provider, ChatCompletionRequest request, List<StreamChunk> chunks, Optional<Throwable> error,
                   boolean cancelled, Duration latency, boolean simulated) implements ProviderInteraction {
         public Stream {

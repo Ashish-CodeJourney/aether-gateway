@@ -13,6 +13,7 @@ import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
+import com.aether.gateway.core.domain.ToolCallNumbering;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionRequest;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionResponse;
@@ -210,6 +211,7 @@ public final class OpenAiWireMapping {
         AtomicReference<ProviderResponse.StreamChunk> heldFinish = new AtomicReference<>();
         AtomicReference<Usage> usage = new AtomicReference<>();
         AtomicReference<UpstreamFailure> block = new AtomicReference<>();
+        ToolCallNumbering numbering = new ToolCallNumbering();
 
         Flux<ProviderResponse.StreamChunk> relayed = wireChunks.handle((wire, sink) -> {
             ReportedErrors.requireNone(wire.error());
@@ -225,7 +227,7 @@ public final class OpenAiWireMapping {
             if (block.get() != null) {
                 return;
             }
-            var chunk = toStreamChunk(choice, responseId, index.getAndIncrement());
+            var chunk = toStreamChunk(choice, responseId, index.getAndIncrement(), numbering);
             if (chunk.last()) {
                 heldFinish.set(chunk);
             } else {
@@ -251,16 +253,18 @@ public final class OpenAiWireMapping {
                 chunk.id(), chunk.index(), chunk.deltaContent(), chunk.last(), chunk.toolCallDeltas(), chunk.finishReason(), usage);
     }
 
-    private static ProviderResponse.StreamChunk toStreamChunk(WireStreamChoice choice, String responseId, int index) {
+    private static ProviderResponse.StreamChunk toStreamChunk(WireStreamChoice choice, String responseId, int index, ToolCallNumbering numbering) {
         var delta = choice.delta();
         String content = delta != null && delta.content() != null ? delta.content() : "";
         List<ToolCallDelta> toolCallDeltas = delta == null || delta.toolCalls() == null ? List.of() : delta.toolCalls().stream()
                 .map(OpenAiWireMapping::toToolCallDelta)
+                .map(numbering::numbered)
                 .toList();
         return new ProviderResponse.StreamChunk(
                 responseId, index, content, choice.finishReason() != null, toolCallDeltas, choice.finishReason());
     }
 
+    /** Some compatible servers send no index; {@link ToolCallNumbering} then tells the calls apart by their ids. */
     private static ToolCallDelta toToolCallDelta(WireToolCall fragment) {
         WireFunctionCall function = fragment.function();
         return new ToolCallDelta(

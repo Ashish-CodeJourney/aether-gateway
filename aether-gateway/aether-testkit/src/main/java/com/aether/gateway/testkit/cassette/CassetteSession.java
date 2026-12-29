@@ -430,7 +430,7 @@ public final class CassetteSession implements AutoCloseable {
 
                 @Override
                 public void cancel() {
-                    ended(new StreamEnd.Cancelled());
+                    ended(chunks.stream().anyMatch(StreamChunk::last) ? new StreamEnd.Completed() : new StreamEnd.Cancelled());
                     subscription.cancel();
                 }
             });

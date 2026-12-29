@@ -334,6 +334,87 @@ class OpenAiCompatibleAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void keepsParallelToolCallsApartWhenTheServerDoesNotNumberThem() {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("""
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"{\\"city\\":"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"\\"Paris\\"}"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"get_time","arguments":"{}"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+                        data:[DONE]
+
+                        """));
+
+        var chunks = reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(toolConversation(true)))
+                .collectList()
+                .block(java.time.Duration.ofSeconds(10));
+
+        assertThat(chunks).flatExtracting(ProviderResponse.StreamChunk::toolCallDeltas).containsExactly(
+                new ToolCallDelta(0, "call_a", "get_weather", "{\"city\":"), new ToolCallDelta(0, null, null, "\"Paris\"}"),
+                new ToolCallDelta(1, "call_b", "get_time", "{}"));
+    }
+
+    @Test
+    void aToolCallWhoseIdChangesWithEveryFragmentIsStillOneCall() {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("""
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r1","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r2","function":{"arguments":"{\\"x\\":"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r3","function":{"arguments":"1}"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+                        data:[DONE]
+
+                        """));
+
+        var chunks = reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(toolConversation(true)))
+                .collectList()
+                .block(java.time.Duration.ofSeconds(10));
+
+        assertThat(chunks).flatExtracting(ProviderResponse.StreamChunk::toolCallDeltas).containsExactly(
+                new ToolCallDelta(0, "r1", "get_weather", ""), new ToolCallDelta(0, "r2", null, "{\"x\":"),
+                new ToolCallDelta(0, "r3", null, "1}"));
+    }
+
+    @Test
+    void aToolCallThatRepeatsItsNameUnderAnotherIdWithEveryFragmentIsStillOneCall() {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("""
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r1","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r2","function":{"name":"get_weather","arguments":"{\\"x\\":"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r3","function":{"name":"get_weather","arguments":"1}"}}]},"finish_reason":null}]}
+
+                        data:{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+                        data:[DONE]
+
+                        """));
+
+        var chunks = reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(toolConversation(true)))
+                .collectList()
+                .block(java.time.Duration.ofSeconds(10));
+
+        assertThat(chunks).flatExtracting(ProviderResponse.StreamChunk::toolCallDeltas).containsExactly(
+                new ToolCallDelta(0, "r1", "get_weather", ""), new ToolCallDelta(0, "r2", "get_weather", "{\"x\":"),
+                new ToolCallDelta(0, "r3", "get_weather", "1}"));
+    }
+
+    @Test
     void relaysStreamedToolCallFragmentsAndTheFinishReason() {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)

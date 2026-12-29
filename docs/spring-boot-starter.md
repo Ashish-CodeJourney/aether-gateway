@@ -140,7 +140,16 @@ aether:
 ```
 
 ```java
-vault.create("team-a-openai", secretFromYourSecretManager);
+import com.aether.gateway.core.domain.credentials.ProviderCredentialVault;
+import org.springframework.stereotype.Service;
+
+@Service
+record TeamCredentials(ProviderCredentialVault vault) {
+
+    void store(String secretFromYourSecretManager) {
+        vault.create("team-a-openai", secretFromYourSecretManager);
+    }
+}
 ```
 
 The starter keeps the ciphertext in memory by default; define your own `ProviderCredentialStorePort` bean to persist it. There is no admin HTTP API, per-key "bring your own key" mapping or file/KMS master-key source in the starter: those live in the gateway's HTTP and admin layers.
@@ -178,6 +187,8 @@ An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBacko
 **In tests**, the router lives as long as the Spring context. Failures scripted in one test can open a breaker for the next, and a provider that asked for a wait (`Retry-After`) is passed over until it is over. Keep the breakers closed with settings no test reaches, and add `aether.routing.retry-after.max-wait=0s` if a test scripts such a wait:
 
 ```java
+import org.springframework.boot.test.context.SpringBootTest;
+
 @SpringBootTest(properties = {
         "aether.routing.circuit-breaker.window=1000",
         "aether.routing.circuit-breaker.minimum-calls=1000"})
@@ -214,11 +225,21 @@ A `type` that neither the built-in factory nor one of your own factories recogni
 To add a provider type of your own, register a `ProviderAdapterFactory` bean. It is given each provider from `routing.yaml` and returns an adapter for the types it knows, or an empty result to decline:
 
 ```java
-@Bean
-ProviderAdapterFactory inHouseModels() {
-    return (provider, context) -> "in-house".equals(provider.type())
-            ? Optional.of(new InHouseAdapter(provider.name(), provider.baseUrl(), context.apiKey()))
-            : Optional.empty();
+import com.aether.gateway.core.port.ProviderAdapterFactory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.Optional;
+
+@Configuration
+class InHouseModels {
+
+    @Bean
+    ProviderAdapterFactory inHouseModelFactory() {
+        return (provider, context) -> "in-house".equals(provider.type())
+                ? Optional.of(new InHouseAdapter(provider.name(), provider.baseUrl(), context.apiKey()))
+                : Optional.empty();
+    }
 }
 ```
 
@@ -243,6 +264,14 @@ How factories are consulted:
 `ProviderAdapterContext` is how a factory reads anything outside `routing.yaml`: `environmentVariable(name)`, `userHome()`, `clock()`, the already resolved `apiKey()`, the [`timeouts()`](/docs/guides/routing/#custom-provider-types) that hold for the provider being built, and `endpoints().validate(description, url)` for any extra URL (a token endpoint, say) that should pass the private-address check. That check is the strict one: `aether.security.allowed-provider-hosts` applies to provider base URLs only and never lets a token endpoint through. By default it reads the real process environment. Define your own `ProviderAdapterContext` bean to replace it, which keeps a test off the machine's environment variables and home directory:
 
 ```java
+import com.aether.gateway.core.domain.provider.ProviderAdapterContext;
+import com.aether.gateway.router.routing.ProviderAdapterResolver;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+
+import java.nio.file.Path;
+import java.util.Map;
+
 @TestConfiguration
 class HermeticProviders {
 
@@ -282,45 +311,247 @@ The three use cases back off one by one. A single bean that implements all three
 To wrap the starter's implementation rather than replace it, take it from `AetherRouter`, which holds the starter's three use cases and implements none of them:
 
 ```java
-@Bean
-ChatCompletionUseCase loggedChat(AetherRouter router) {
-    ChatCompletionUseCase delegate = router.chatCompletion();
-    return request -> {
-        log.info("Asking {}", request.model());
-        return delegate.complete(request);
-    };
-}
-```
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import com.aether.gateway.starter.AetherRouter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
-`AetherRouter` is in `com.aether.gateway.starter`, with `chatCompletion()`, `chatStream()` and `embedding()`. A lambda implements only `complete(request)`; if your callers also pass a `ProviderAttemptObserver`, write a class and override `complete(request, attempts)` too, or the observer is dropped.
+@Configuration
+class LoggedChat {
 
-### Calling a use case
+    private static final Logger log = LoggerFactory.getLogger(LoggedChat.class);
 
-The use cases and the other ports are in `com.aether.gateway.core.port`; the request and response types (`ChatCompletionRequest`, `ChatMessage`, `ProviderResponse`, `ToolCall`, `Usage`) are in `com.aether.gateway.core.domain`.
-
-```java
-@Service
-record Assistant(ChatCompletionUseCase chat) {
-    String ask(String question) {
-        var response = chat.complete(new ChatCompletionRequest("smart", List.of(new ChatMessage("user", question)), false));
-        return switch (response) {
-            case ProviderResponse.Completion c -> c.response().choices().getFirst().message().content();
-            case ProviderResponse.ProviderError e -> throw new IllegalStateException(e.message());
-            case ProviderResponse.StreamChunk s -> throw new IllegalStateException("unexpected chunk");
+    @Bean
+    ChatCompletionUseCase chat(AetherRouter router) {
+        ChatCompletionUseCase delegate = router.chatCompletion();
+        return request -> {
+            log.info("Asking {}", request.model());
+            return delegate.complete(request);
         };
     }
 }
 ```
 
+`AetherRouter` is in `com.aether.gateway.starter`, with `chatCompletion()`, `chatStream()` and `embedding()`. A lambda implements only `complete(request)`; if your callers also pass a `ProviderAttemptObserver`, write a class and override `complete(request, attempts)` too, or the observer is dropped.
+
+## Calling the model
+
+### The types you use
+
+The starter puts a few hundred types on your compile classpath. These are the ones an application calls the model with:
+
+| Package | Types |
+|---|---|
+| `com.aether.gateway.core.port` | the use cases you inject: `ChatCompletionUseCase`, `ChatStreamUseCase`, `EmbeddingUseCase`; and `ProviderAttemptObserver` |
+| `com.aether.gateway.core.domain` | the request: `ChatCompletionRequest` and its builder, `ChatMessage`, `Attachment`, `ToolChoice`, `ResponseFormat`; the answer: `ProviderResponse`, `StreamCollector`, `ToolCall`, `Usage`, `RequestParameter`; and `EmbeddingRequest`, `EmbeddingOutcome` |
+| `com.aether.gateway.core.domain.cost` | `CostEstimator`, `CostEstimate` |
+| `com.aether.gateway.starter` | `AetherRouter`, to [wrap a use case](#replacing-a-bean) |
+
+Every example on this page is compiled and run by the build; only the `package` line is left out. The builder, `ChatMessage`'s factory methods, `ToolChoice`, `StreamCollector` and `Completion.message()` are new after 1.6.0 and [Experimental](guides/feature-status.md#experimental).
+
+### Calling a use case
+
+```java
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import org.springframework.stereotype.Service;
+
+@Service
+record Assistant(ChatCompletionUseCase chat) {
+
+    String ask(String question) {
+        ChatCompletionRequest request = ChatCompletionRequest.builder("smart")   // a route alias in routing.yaml
+                .system("You are the assistant of an online shop. Answer briefly.")
+                .user(question)
+                .temperature(0.2)
+                .maxTokens(500)
+                .build();
+
+        return switch (chat.complete(request)) {
+            case ProviderResponse.Completion answer -> answer.message().content();
+            case ProviderResponse.ProviderError error -> throw new IllegalStateException(error.errorCode() + ": " + error.message());
+            case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("only a stream has chunks");
+        };
+    }
+}
+```
+
+`complete` returns what happened as a value: a `Completion`, or a `ProviderError` with an `errorCode()`, a `message()` and an `httpStatus()` when no provider on the route could answer. It throws only for a mistake in the program.
+
+`answer.message()` is what the model said: `content()` is its text and `toolCalls()` the tools it asks for. `answer.response()` has the rest of the provider's reply, such as the finish reason of `choices().getFirst()` and `usage()`.
+
+### Building a request
+
+A request needs a model and at least one message; `build()` throws an `IllegalStateException` that says what is missing, and refuses two tools of one name and a tool result that no earlier message asked for. A value out of range, and a tool or parameters schema that is not JSON, is refused by the method that sets it. What you leave out is not sent, and the provider's default applies.
+
+| To set | Call |
+|---|---|
+| The conversation, in order | `system(text)`, `user(text)`, `user(text, attachments...)`, `assistant(text)`, `message(chatMessage)`, `messages(history)` |
+| Tools | `tool(name, description, parametersSchemaJson)`, or `tool(definitionJson)` for a definition in the OpenAI format; `toolChoice(ToolChoice.REQUIRED)`; `parallelToolCalls(false)`; `toolResults(answer, runTool)` |
+| The form of the answer | `responseFormat(new ResponseFormat.JsonSchema(name, schemaJson, true))`, `maxTokens(n)`, `stop(texts...)` |
+| Sampling | `temperature(t)`, `topP(p)`, `topK(k)`, `seed(n)`, `frequencyPenalty(p)`, `presencePenalty(p)`, `logitBias(map)` |
+| Reasoning | `reasoningEffort("low")` or `reasoningBudget(tokens)` |
+| What to do about a parameter the provider lacks | `strictParameters()` ([below](#parameters-a-provider-lacks)) |
+| Cost reporting | `attribution(new RequestAttribution(customerId, featureId))` |
+
+The builder is immutable: every method returns a new one. Keep the common part of your requests in a constant and start each request from it, but do not ignore a returned builder. `request.toBuilder()` starts from a request you already have. The record's constructors still work.
+
+An image or a document goes with the question: `user("What is broken here?", Attachment.fromUrl(Attachment.Kind.IMAGE, url))`, or `Attachment.inline(kind, mediaType, base64)` for data of your own.
+
+### Streaming
+
+`ChatStreamUseCase` returns a `java.util.concurrent.Flow.Publisher` of chunks. `StreamCollector` reads it: it hands you the text as it arrives, and with the last chunk returns what `complete` would have returned for the same request, tool calls put back together from their fragments included.
+
+```java
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.StreamCollector;
+import com.aether.gateway.core.port.ChatStreamUseCase;
+import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.util.function.Consumer;
+
+@Service
+record StreamingAssistant(ChatStreamUseCase chatStream) {
+
+    ProviderResponse ask(String question, Consumer<String> onText) {
+        ChatCompletionRequest request = ChatCompletionRequest.builder("smart").user(question).streamed().build();
+
+        return StreamCollector.onText(onText)          // each piece of text, as it arrives
+                .within(Duration.ofMinutes(2))         // optional: a limit on the whole stream
+                .collect(chatStream.stream(request));  // waits for the answer: a Completion or a ProviderError
+    }
+}
+```
+
+- **Threads.** `collect` blocks until the last chunk has arrived, or the stream has failed, and calls the listener on the calling thread, so the listener may block and may use thread-locals. `collectAsync(stream)` returns a `CompletableFuture<ProviderResponse>` at once and calls the listener on the thread that carries the stream, where it must not block.
+- **Pace.** The next chunk is asked for when the listener returns. A slow listener slows the stream down; nothing piles up in memory, and its time does not count as the provider's silence.
+- **A failure part way.** Once text has arrived the router cannot fail over. The listener has the text so far, and the result is a `ProviderError`, for example `provider_connection_lost`. The error has all that `complete` would say about it, such as the `retryAfter()` a provider asked for and who it `endedBy()`.
+- **A whole answer stays an answer.** It is returned as soon as its last chunk has arrived, usage included, and the stream is cancelled. A provider that then keeps the connection open, loses it or sends more changes nothing: that is no timeout and no error, with or without `within`. Two limits:
+  - **A listener far behind.** Up to 256 chunks are read ahead of your listener. If the connection is lost while more than that are waiting, those beyond it are lost too, and the result is an error.
+  - **A server that never says it is done.** An OpenAI-compatible server that gives a finish reason but never sends `[DONE]` has not ended its answer, because the usage may still follow. If it closes the connection properly, the answer is complete. If it keeps the connection open, the result is `provider_timeout` once `stream-idle` is over; if the connection is lost, it is `provider_connection_lost`.
+- **Half an answer is never an answer.** A stream that stops without saying that it is complete is a `provider_connection_lost` error, whatever had arrived. A tool call whose arguments are not complete JSON, for example because the answer reached its token limit, is a `provider_invalid_response` error, so you never run a tool on half its arguments.
+- **Stopping early.** The provider call is cancelled, which also stops the tokens it would bill, when the listener throws (the exception reaches your code), when the time set with `within` is over before the last chunk has arrived (`stream_timeout`), when the thread in `collect` is interrupted (`request_cancelled`; the thread stays interrupted), and when the future of `collectAsync` is cancelled.
+- **The model's name.** Streams do not say what the provider calls its model, so `response().model()` is the same as `servedModel()`.
+- **Reactor.** The starter has Reactor at run time only. To compose streams with it, add `io.projectreactor:reactor-core` to your own dependencies and use `JdkFlowAdapter.flowPublisherToFlux(stream)`.
+
+To send the text on as server-sent events from Spring MVC, call `collect` on a task executor thread and send each piece from the listener; the [support assistant sample](../examples/support-assistant/README.md) does.
+
+### Tools
+
+Describe a tool with its name, what it does and a JSON Schema for its arguments. Aether translates the description, the calls and the results for each provider, so the same code works on all that support tools. The model does not run the tool: it answers with `toolCalls()`, you run them and send the results back, and it goes on from there.
+
+```java
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.StreamCollector;
+import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import com.aether.gateway.core.port.ChatStreamUseCase;
+import org.springframework.stereotype.Service;
+
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+@Service
+class OrderAssistant {
+
+    private static final int MAX_TOOL_ROUNDS = 5;
+
+    private final ChatCompletionUseCase chat;
+    private final ChatStreamUseCase chatStream;
+    private final Orders orders;
+
+    OrderAssistant(ChatCompletionUseCase chat, ChatStreamUseCase chatStream, Orders orders) {
+        this.chat = chat;
+        this.chatStream = chatStream;
+        this.orders = orders;
+    }
+
+    String ask(String question) {
+        return converse(requestFor(question), chat::complete, MAX_TOOL_ROUNDS);
+    }
+
+    String askStreamed(String question, Consumer<String> onText) {
+        StreamCollector collector = StreamCollector.onText(onText);
+        return converse(requestFor(question), request -> collector.collect(chatStream.stream(request)), MAX_TOOL_ROUNDS);
+    }
+
+    private static ChatCompletionRequest requestFor(String question) {
+        return ChatCompletionRequest.builder("smart")
+                .system("Answer questions about orders. Look the order up, never guess.")
+                .user(question)
+                .tool("lookup_order", "Look up the status of an order by its id", """
+                        {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}""")
+                .build();
+    }
+
+    private String converse(ChatCompletionRequest request, Function<ChatCompletionRequest, ProviderResponse> model, int roundsLeft) {
+        ProviderResponse.Completion answer = switch (model.apply(request)) {
+            case ProviderResponse.Completion completion -> completion;
+            case ProviderResponse.ProviderError error -> throw new IllegalStateException(error.errorCode() + ": " + error.message());
+            case ProviderResponse.StreamChunk chunk -> throw new IllegalStateException("only a stream has chunks");
+        };
+        if (answer.message().toolCalls().isEmpty()) {
+            return answer.message().content();
+        }
+        if (roundsLeft == 0) {
+            throw new IllegalStateException("The model keeps asking for tools");
+        }
+        ChatCompletionRequest withResults = request.toBuilder().toolResults(answer.message(), this::run).build();
+        return converse(withResults, model, roundsLeft - 1);
+    }
+
+    /** The result goes back to the model as JSON; so does a problem, which the model can explain or correct. */
+    private String run(ToolCall call) {
+        return switch (call.functionName()) {
+            case "lookup_order" -> orders.lookUp(call.argumentsJson());
+            default -> "{\"error\": \"unknown tool\"}";
+        };
+    }
+}
+```
+
+`Orders` is your own code. A `ToolCall` has the `functionName()` and the arguments as JSON text, `argumentsJson()`; read them with your JSON library and expect them to be wrong now and then, as a model wrote them.
+
+- **Every call needs a result.** An answer can hold several calls, and providers refuse a conversation in which one is left without a result. `toolResults` adds the answer and one result for each of its calls. If you gather results in another way, add the answer with `message(answer.message())` and then one `toolResult(call, json)` per call.
+- **Pass the answer's message on as it is.** It can hold signed reasoning that the provider wants back.
+- **A failed tool is a result too.** Send the problem back, and the model can explain it or try again. A tool function that returns null is refused by name.
+- **Limit the rounds**, as above. `toolChoice(ToolChoice.REQUIRED)` on a request that is repeated in a loop never lets the model finish.
+- **Both forms give the same answer.** `ask` and `askStreamed` differ only in how one request is made.
+
+### What an answer says
+
 A `Completion` also says how the call was routed: `servedByProvider()`, `failoverChain()` (the providers tried, in order) and `upstreamAttempts()`, the number of calls made to providers for the request on every provider tried, retries and failovers included. A call that was retried once on the primary and then answered by the fallback has `upstreamAttempts() == 3`. A provider skipped because its circuit was open was not called and is not counted. `ProviderError`, `EmbeddingOutcome.Success` and a stream's `StreamAttribution` have the same accessor, and the gateway reports the same number ([attempt counts](guides/routing.md#attempt-counts)).
 
 `servedModel()` is the model that provider was called with, as your `routing.yaml` names it; `response().model()` is what the provider calls it, often a dated snapshot.
 
-**Parameters a provider lacks.** `GenerationOptions` holds the optional parameters (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
+### Parameters a provider lacks
+
+Not every provider has every optional parameter (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
 
 ```java
-var options = GenerationOptions.NONE.withSeed(7L).withFrequencyPenalty(0.5).withStrict(true);
-var response = chat.complete(request.withOptions(options));
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import org.springframework.stereotype.Service;
+
+@Service
+record StrictAssistant(ChatCompletionUseCase chat) {
+
+    ProviderResponse sameAnswerEveryTime(String question) {
+        return chat.complete(ChatCompletionRequest.builder("smart")
+                .user(question)
+                .seed(7)
+                .frequencyPenalty(0.5)
+                .strictParameters()
+                .build());
+    }
+}
 ```
 
 [What each provider type supports](guides/api.md#sampling-and-output-length) is in the API guide. A `ProviderAdapter` of your own overrides `ignoredParameters(request)` to say what it leaves out; by default it reports the penalties, `logitBias` and `parallelToolCalls`, which adapters written before those existed cannot know.
@@ -329,30 +560,48 @@ The older `attemptCount()` is deprecated and will be removed in 2.0. For a chat 
 
 ### What an answer cost
 
-An answer carries everything its price depends on, and the `CostEstimator` bean does the sum:
+An answer carries everything its price depends on, and the `CostEstimator` bean does the sum. This logs who answered, the tokens, the cost and any parameter that was left out:
 
 ```java
-@Service
-record PricedAssistant(ChatCompletionUseCase chat, CostEstimator costs) {
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.core.domain.cost.CostEstimator;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
 
-    void ask(ChatCompletionRequest request) {
-        if (chat.complete(request) instanceof ProviderResponse.Completion answer) {
+import java.math.BigDecimal;
+import java.util.Optional;
+
+@Service
+class PricedAssistant {
+
+    private static final Logger log = LoggerFactory.getLogger(PricedAssistant.class);
+
+    private final ChatCompletionUseCase chat;
+    private final CostEstimator costs;
+
+    PricedAssistant(ChatCompletionUseCase chat, CostEstimator costs) {
+        this.chat = chat;
+        this.costs = costs;
+    }
+
+    ProviderResponse ask(ChatCompletionRequest request) {
+        ProviderResponse response = chat.complete(request);
+        if (response instanceof ProviderResponse.Completion answer) {
+            Usage usage = answer.response().usage();
             Optional<BigDecimal> usd = costs.estimate(answer).amountUsd();
-            log.info("{}/{} used {} tokens, {}", answer.servedByProvider(), answer.servedModel(),
-                    answer.response().usage().totalTokens(), usd.map(cost -> cost + " USD").orElse("cost unknown"));
+            log.info("{}/{} used {} tokens, cost {}, ignored {}", answer.servedByProvider(), answer.servedModel(),
+                    usage.totalTokens(), usd.map(cost -> cost + " USD").orElse("unknown"), answer.ignoredParameters());
         }
+        return response;
     }
 }
 ```
 
-A stream is priced once it has ended, because providers report usage with the last chunk:
-
-```java
-Flow.Publisher<StreamChunk> stream = chatStream.stream(request);
-// ... read it to the end ...
-costs.estimate(stream).amountUsd();
-AttributedStream.attributionOf(stream).ifPresent(served -> served.servedModel());   // also the provider, usage and attempts
-```
+A stream that a [`StreamCollector`](#streaming) has read is priced the same way: the answer it returns is a `Completion` like any other. If you read the `Flow.Publisher` yourself, `costs.estimate(stream)` prices it once it has ended, because providers report usage with the last chunk, and `AttributedStream.attributionOf(stream)` has the provider, the model, the usage and the attempts.
 
 `CostEstimator` and `CostEstimate` are in `com.aether.gateway.core.domain.cost`. An estimate is one of three things, and `amountUsd()` reads all of them:
 
@@ -393,13 +642,37 @@ Calls to providers run on threads of their own. The span or observation that is 
 To log or count every attempt at a provider, retries and failovers included, pass a `ProviderAttemptObserver`. You do not need one to learn who answered or what it cost.
 
 ```java
-ProviderAttemptObserver logFailures = attempt -> outcome -> {
-    if (!AttemptOutcome.served().equals(outcome)) {
-        log.warn("Attempt {} on {}/{} {}: {}", attempt.number(), attempt.provider(), attempt.model(),
-                outcome.outcome(), outcome.errorType().orElse("unknown"));
+import com.aether.gateway.core.domain.AttemptOutcome;
+import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
+import com.aether.gateway.core.port.ProviderAttemptObserver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+@Service
+class WatchedAssistant {
+
+    private static final Logger log = LoggerFactory.getLogger(WatchedAssistant.class);
+
+    private static final ProviderAttemptObserver LOG_FAILURES = attempt -> outcome -> {
+        if (!AttemptOutcome.served().equals(outcome)) {
+            log.warn("Attempt {} on {}/{} {}: {}", attempt.number(), attempt.provider(), attempt.model(),
+                    outcome.outcome(), outcome.errorType().orElse("unknown"));
+        }
+    };
+
+    private final ChatCompletionUseCase chat;
+
+    WatchedAssistant(ChatCompletionUseCase chat) {
+        this.chat = chat;
     }
-};
-chat.complete(request, logFailures);
+
+    ProviderResponse ask(ChatCompletionRequest request) {
+        return chat.complete(request, LOG_FAILURES);
+    }
+}
 ```
 
 A provider that is passed over, for an open circuit say, is reported too, streamed or not; `outcome.reachedAProvider()` is `false` for it. The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
@@ -408,7 +681,7 @@ A provider that is passed over, for an open circuit say, is reported too, stream
 - **Do not block.** The router waits for the observer to return.
 - **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. The first failure of an observer class is logged with its stack trace; after that there is at most one line a minute, with the number of failures since the last. Up to 1.6.0 the exception reached the caller.
 
-The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21. It is also where to look for what this page does not show yet: offering tools, sending tool results back and reading a stream.
+The [support assistant sample](../examples/support-assistant/README.md) is a complete application on the starter: a REST endpoint and a streaming one, a primary and a fallback provider, a tool the model can call with the tool loop in the application, token usage and estimated cost per answer, and tests written with the [TestKit](guides/testkit.md). It runs with no provider key and is built and started in CI on Java 21.
 
 A smaller one, `SampleApplication`, lives in the starter's tests (`aether-spring-boot-starter/src/test/java/com/aether/gateway/starter/sample`). Its test starts two stub providers, takes the first one down, and checks that the answer comes from the second, configured only through `application.yml` and `routing.yaml`.
 
@@ -421,7 +694,16 @@ implementation("io.github.ashish-codejourney:aether-spring-ai:<version>")
 ```
 
 ```java
-String answer = chatClientBuilder.build().prompt().user(question).call().content();
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.stereotype.Service;
+
+@Service
+record ChatClientAssistant(ChatClient.Builder chatClientBuilder) {
+
+    String ask(String question) {
+        return chatClientBuilder.build().prompt().user(question).call().content();
+    }
+}
 ```
 
 See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with the release after 1.6.0.

@@ -8,29 +8,25 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The one tool the model may call. Aether carries tool definitions and
- * arguments as OpenAI-format JSON text and translates them for providers
- * that use another format, so the definition is written once.
+ * The one tool the model may call. Aether carries its parameters and
+ * arguments as JSON text and translates them for each provider, so the
+ * tool is described once.
  */
 @Component
 class OrderLookupTool {
 
     static final String NAME = "lookup_order";
 
-    private static final String DEFINITION = """
+    static final String DESCRIPTION = "Look up the status, carrier and estimated delivery date of a customer's order.";
+
+    /** A JSON Schema for the arguments. */
+    static final String PARAMETERS = """
             {
-              "type": "function",
-              "function": {
-                "name": "lookup_order",
-                "description": "Look up the status, carrier and estimated delivery date of a customer's order.",
-                "parameters": {
-                  "type": "object",
-                  "properties": {
-                    "orderId": {"type": "string", "description": "The order id, for example A-1001"}
-                  },
-                  "required": ["orderId"]
-                }
-              }
+              "type": "object",
+              "properties": {
+                "orderId": {"type": "string", "description": "The order id, for example A-1001"}
+              },
+              "required": ["orderId"]
             }
             """;
 
@@ -40,10 +36,6 @@ class OrderLookupTool {
     OrderLookupTool(OrderRepository orders, JsonMapper json) {
         this.orders = orders;
         this.json = json;
-    }
-
-    String definition() {
-        return DEFINITION;
     }
 
     /** The tool result to send back to the model. A problem is a result too, so the model can react to it. */

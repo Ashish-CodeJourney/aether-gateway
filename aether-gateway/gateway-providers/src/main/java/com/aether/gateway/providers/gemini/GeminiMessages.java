@@ -27,6 +27,7 @@ import com.aether.gateway.providers.gemini.wire.WireGeminiThinkingConfig;
 import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.gemini.wire.WireGeminiUsageMetadata;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -36,8 +37,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 public final class GeminiMessages {
 
@@ -137,32 +140,47 @@ public final class GeminiMessages {
                 model, List.of(choice), usage);
     }
 
+    /**
+     * The last chunk is the one with both the finish reason and the usage.
+     * Gemini sends them together. Should the finish reason come without,
+     * its content is passed on at once and only the end of the answer
+     * waits: an empty last chunk follows with the usage, when the stream
+     * ends or before the failure that ends it. It has the latest usage
+     * reported, as Gemini repeats a running count.
+     */
     public static Flux<ProviderResponse.StreamChunk> chunks(Flux<WireGeminiResponse> responses, String responseId) {
         return Flux.defer(() -> {
             AtomicInteger index = new AtomicInteger(0);
             AtomicInteger toolCallOrdinal = new AtomicInteger(0);
             AtomicReference<WireGeminiUsageMetadata> latestUsage = new AtomicReference<>();
+            AtomicReference<String> reasonToTell = new AtomicReference<>();
+            Supplier<Usage> usage = () -> latestUsage.get() == null ? null : toUsage(latestUsage.get());
+            Supplier<ProviderResponse.StreamChunk> ending = () -> reasonToTell.get() == null ? null : new ProviderResponse.StreamChunk(
+                    responseId, index.getAndIncrement(), "", true, List.of(), reasonToTell.getAndSet(null), usage.get());
             return responses.mapNotNull(chunk -> {
-                if (chunk.usageMetadata() != null) {
+                boolean hasUsage = chunk.usageMetadata() != null;
+                if (hasUsage) {
                     latestUsage.set(chunk.usageMetadata());
                 }
                 requireAnAnswer(chunk, latestUsage.get());
                 if (!hasCandidates(chunk)) {
-                    return null;
+                    return hasUsage ? ending.get() : null;
                 }
                 var candidate = chunk.candidates().get(0);
-                boolean last = candidate.finishReason() != null;
                 List<WireGeminiPart> parts = partsOf(candidate);
                 List<ToolCallDelta> toolCallDeltas = parts.stream()
                         .filter(part -> part.functionCall() != null)
                         .map(part -> toToolCallDelta(toolCallOrdinal.getAndIncrement(), part.functionCall()))
                         .toList();
-                Usage usage = last && latestUsage.get() != null ? toUsage(latestUsage.get()) : null;
-                String finishReason = last && toolCallOrdinal.get() > 0 ? "tool_calls" : null;
+                if (candidate.finishReason() != null) {
+                    reasonToTell.set(toolCallOrdinal.get() > 0 ? "tool_calls" : mapFinishReason(candidate.finishReason()));
+                }
+                boolean last = hasUsage && reasonToTell.get() != null;
                 return new ProviderResponse.StreamChunk(
-                        responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas, finishReason, usage,
+                        responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas,
+                        last ? reasonToTell.getAndSet(null) : null, last ? usage.get() : null,
                         thoughtText(parts).map(text -> ThinkingBlock.thinking(text, null)).orElse(null));
-            });
+            }).concatWith(Mono.fromSupplier(ending)).onErrorResume(failure -> Mono.fromSupplier(ending).concatWith(Mono.error(failure)));
         });
     }
 
