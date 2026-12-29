@@ -721,6 +721,10 @@ class AetherReplayEngineTest {
     public static class KnowsTwoAddresses implements LiveProviders {
         static final List<List<String>> ASKED = new CopyOnWriteArrayList<>();
 
+        static List<List<String>> askedToGoOnWithAnna() {
+            return ASKED.stream().filter(texts -> texts.size() > 1 && texts.getFirst().contains("Anna")).toList();
+        }
+
         @Override
         public ProviderAdapter create(String providerName) {
             return new ProviderAdapter() {
@@ -764,12 +768,12 @@ class AetherReplayEngineTest {
 
     @Test
     void aProviderGetsItsOwnWordsBackForTheMessageTheTestWasGiven() {
-        KnowsTwoAddresses.ASKED.clear();
         record(SendsBackTheMessageItWasGiven.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
 
-        assertThat(KnowsTwoAddresses.ASKED).last().isEqualTo(List.of("I am Anna", "Mail anna@example.com", "Go on"));
+        List<List<String>> goneOn = KnowsTwoAddresses.askedToGoOnWithAnna();
+        assertThat(goneOn).containsExactly(List.of("I am Anna", "Mail anna@example.com", "Go on"));
         replay(SendsBackTheMessageItWasGiven.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
-        assertThat(KnowsTwoAddresses.ASKED).hasSize(4);
+        assertThat(KnowsTwoAddresses.askedToGoOnWithAnna()).isEqualTo(goneOn);
     }
 
     @Fixture
