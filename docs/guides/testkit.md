@@ -138,6 +138,14 @@ This is the gateway's [one failover rule](routing.md#which-failures-fail-over), 
 Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)` for the wait a provider asks for with its `Retry-After` header; `rateLimited(duration)` is short for `rateLimited().retryAfter(duration)`. The gateway [honours it](routing.md#when-a-provider-says-how-long-to-wait) as it does in production: the call moves on to the next provider at once, or waits that long on the [virtual clock](#time) if there is none, later calls try the others first until then, and the error of a call nobody could serve carries it.
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+
+import java.time.Duration;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+
 MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7)));
 AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").alwaysReplies("hi"));
 

@@ -47,6 +47,22 @@ class GuideExamplesTest {
     }
 
     @Test
+    void aProviderThatSaysHowLongToWait() {
+        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7)));
+        AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").alwaysReplies("hi"));
+
+        gateway.chat("gpt-4o", "hello");
+        assertThatAether(gateway).askedToWait("primary", Duration.ofSeconds(7)).usedProvider("fallback");
+
+        gateway.chat("gpt-4o", "again");                 // tries "fallback" first: waiting_retry_after
+        gateway.clock().advance(Duration.ofSeconds(7));  // now it may be called again
+
+        assertThat(primary.callCount()).isEqualTo(1);
+        gateway.chat("gpt-4o", "once more");
+        assertThat(primary.callCount()).isEqualTo(2);
+    }
+
+    @Test
     void theUnmatchedRequestMessageShownInTheGuide() {
         MockLlm llm = MockLlm.named("primary");
         llm.when(request().lastUserMessageContains("refund")).thenReply("Refund approved");
