@@ -1,6 +1,7 @@
 package com.aether.gateway.testkit.cassette;
 
 import org.junit.jupiter.api.Test;
+import org.opentest4j.TestAbortedException;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -63,5 +64,15 @@ class FailureWithoutSecretsTest {
 
         assertThat(redaction.withoutSecrets(failure)).isInstanceOf(AssertionError.class).hasMessage("expected [SECRET_1]");
         assertThat(printed(redaction.withoutSecrets(failure))).doesNotContain("zebra");
+    }
+
+    /** JUnit tells a test that was given up from one that failed by the type of what it threw. */
+    @Test
+    void aFailedAssumptionStaysOne() {
+        TestAbortedException abort = new TestAbortedException("Assumption failed: no " + KEY);
+
+        assertThat(redaction.withoutSecrets(abort)).isInstanceOf(TestAbortedException.class).hasMessage("Assumption failed: no [SECRET_1]")
+                .hasToString("org.opentest4j.TestAbortedException: Assumption failed: no [SECRET_1]");
+        assertThat(redaction.withoutSecrets(new IllegalStateException("call failed", abort)).getCause()).isInstanceOf(TestAbortedException.class);
     }
 }
