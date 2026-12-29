@@ -303,6 +303,31 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         this.onPassedOver = onPassedOver;
     }
 
+    /**
+     * Forgets what earlier calls taught this router about the providers,
+     * so that the next one starts with each in its place: every circuit
+     * breaker of the registry is closed with nothing counted, and no
+     * provider is left alone for a wait it asked for. Meant for tests that
+     * share a router.
+     *
+     * <p>Bulkheads are left as they are: they hold no history, only the
+     * calls in flight, and each gives its slot back when it ends. A call
+     * still in flight can also teach the router something new when it
+     * fails after this.
+     */
+    public void forgetFailures() {
+        breakerRegistry.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
+        leftAlone.forget();
+    }
+
+    /** {@link #forgetFailures()} for one provider, with every model it is called with. */
+    public void forgetFailures(String provider) {
+        breakerRegistry.getAllCircuitBreakers().stream()
+                .filter(breaker -> breaker.getName().startsWith(provider + ":"))
+                .forEach(CircuitBreaker::reset);
+        leftAlone.forget(provider);
+    }
+
     @Override
     public ProviderResponse complete(ChatCompletionRequest request) {
         return complete(request, ProviderAttemptObserver.NOOP);
