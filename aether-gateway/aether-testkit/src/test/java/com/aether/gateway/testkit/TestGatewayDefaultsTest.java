@@ -1,6 +1,8 @@
 package com.aether.gateway.testkit;
 
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
+import com.aether.gateway.router.routing.GlobalTimeouts;
+import com.aether.gateway.router.routing.ResilienceSettings;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -56,26 +58,47 @@ class TestGatewayDefaultsTest {
         assertThat(primary.callCount()).isEqualTo(2);
     }
 
+    /** The starter's column is read from the settings the starter and the gateway run on, so the guide cannot fall behind them. */
     @Test
-    void theGuidesTableStatesTheseDefaults() throws IOException {
+    void theGuidesTableStatesTheseDefaultsAndTheStarters() throws IOException {
         CircuitSettings circuit = CircuitSettings.forTests();
-        CircuitSettings starter = CircuitSettings.starterDefaults();
+        ResilienceSettings starter = ResilienceSettings.DEFAULTS;
+        UpstreamTimeouts limits = GlobalTimeouts.of(null, null, null, null, null, null);
 
         assertThat(circuit).isEqualTo(new CircuitSettings(2, 2, 100, Duration.ofSeconds(5), 1));
-        assertThat(guideRow("Timeout budget of one call"))
-                .containsExactly(minutes(UpstreamTimeouts.DEFAULTS.request()), minutes(UpstreamTimeouts.DEFAULTS.request()));
-        assertThat(guideRow("Limit on one attempt"))
-                .containsExactly(minutes(UpstreamTimeouts.DEFAULTS.response()), minutes(UpstreamTimeouts.DEFAULTS.response()));
-        assertThat(guideRow("Retries per provider")).containsExactly("0", "1");
-        assertThat(guideRow("Wait before a retry")).containsExactly("none", "random, up to 60 ms before the first");
+        assertThat(guideRow("Timeout budget of one call")).containsExactly(minutes(UpstreamTimeouts.DEFAULTS.request()), minutes(limits.request()));
+        assertThat(guideRow("Limit on one attempt")).containsExactly(minutes(UpstreamTimeouts.DEFAULTS.response()), minutes(limits.response()));
+        assertThat(guideRow("Retries per provider")).containsExactly("0", "" + starter.retriesPerProvider());
+        assertThat(guideRow("Backoff before a retry")).containsExactly(
+                "none", "random, up to " + starter.backoffBase().multipliedBy(2).toMillis() + " ms before the first");
+        assertThat(guideRow("Longest `Retry-After` wait honoured")).containsExactly(
+                longestWaitHonoured().toSeconds() + " seconds on the virtual clock", starter.maxRetryAfterWait().toSeconds() + " seconds");
         assertThat(guideRow("Circuit opens")).containsExactly(
                 "after " + circuit.minimumNumberOfCalls() + " failures in a row",
-                "at " + starter.failureRatePercent() + "% failures over the last " + starter.slidingWindowSize()
-                        + " calls, once there were " + starter.minimumNumberOfCalls());
+                "at " + starter.breakerFailureRate() + "% failures over the last " + starter.breakerWindow()
+                        + " calls, once there were " + starter.breakerMinimumCalls());
         assertThat(guideRow("Circuit stays open")).containsExactly(
-                circuit.openFor().toSeconds() + " seconds on the virtual clock", starter.openFor().toSeconds() + " seconds");
-        assertThat(guideRow("Calls that close it again")).containsExactly(
-                "" + circuit.halfOpenProbes(), "" + starter.halfOpenProbes());
+                circuit.openFor().toSeconds() + " seconds on the virtual clock", starter.breakerOpenTime().toSeconds() + " seconds");
+        assertThat(guideRow("Calls that close it again")).containsExactly("" + circuit.halfOpenProbes(), "" + starter.breakerHalfOpenCalls());
+    }
+
+    /** The longest wait after which a gateway on which nothing was set asks the only provider again. */
+    private static Duration longestWaitHonoured() {
+        return Stream.iterate(Duration.ofSeconds(1), wait -> wait.compareTo(Duration.ofSeconds(60)) <= 0, wait -> wait.plusSeconds(1))
+                .filter(wait -> {
+                    MockLlm busy = MockLlm.named("busy");
+                    busy.when(RequestMatchers.anyRequest()).thenFail(Failure.rateLimited(wait)).thenReply("back again");
+                    return AetherTestGateway.builder().provider(busy).maxRetriesPerProvider(1).build().chat("gpt-4o", "hello").succeeded();
+                })
+                .reduce(Duration.ZERO, (shorter, longer) -> longer);
+    }
+
+    @Test
+    void theCircuitSettingsNamedAfterTheStarterAreTheStarters() {
+        ResilienceSettings starter = ResilienceSettings.DEFAULTS;
+
+        assertThat(CircuitSettings.starterDefaults()).isEqualTo(new CircuitSettings(starter.breakerWindow(), starter.breakerMinimumCalls(),
+                starter.breakerFailureRate(), starter.breakerOpenTime(), starter.breakerHalfOpenCalls()));
     }
 
     private static String minutes(Duration duration) {

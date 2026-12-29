@@ -136,8 +136,9 @@ class AetherExtensionEngineTest {
     @Test
     void askingForAMockTheGatewayDoesNotHaveNamesTheOnesItHas() {
         run(AsksForAnUnknownMock.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
-                message(text -> text.contains("@AetherMock(\"backup\") names a provider this test's gateway does not have. "
-                        + "Declared providers: [primary, fallback]. Add it with @AetherTest(providers = {...})."))));
+                message(text -> text.contains("@AetherMock(\"backup\") names no mock provider of this test's gateway. "
+                        + "No mock provider named \"backup\" in this gateway. Mock providers: [fallback, primary]. "
+                        + "Add it with @AetherTest(providers = {...}) or in an @AetherConfigure method."))));
     }
 
     @Fixture

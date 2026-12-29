@@ -1,10 +1,12 @@
 package com.aether.gateway.testkit.junit;
 
 import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
 import com.aether.gateway.testkit.UnmatchedRequestError;
 import com.aether.gateway.testkit.VirtualClock;
 import com.aether.gateway.testkit.cassette.CassetteMode;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
@@ -150,5 +152,91 @@ class ConfiguredGatewayEngineTest {
         run(ConfiguresARecordedGateway.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
         run(ReplacesTheClockOfACassette.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(message(text -> text.contains(
                 "@AetherConfigure cannot set the clock of a test with @AetherReplay: its cassette's timings run on the gateway's own clock."))));
+    }
+
+    @Fixture
+    @AetherTest
+    static class MisspellsAProviderItAdded {
+
+        @AetherConfigure
+        void setUp(AetherTestGateway.Builder gateway) {
+            gateway.provider(MockLlm.named("spare"));
+        }
+
+        @Test
+        void neverRuns(@AetherMock("spar") MockLlm spare) {
+        }
+    }
+
+    @Test
+    void anUnknownMockIsToldEveryNameTheGatewayHasAddedOnesToo() {
+        run(MisspellsAProviderItAdded.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(message(text -> text.contains(
+                "@AetherMock(\"spar\") names no mock provider of this test's gateway. No mock provider named \"spar\" in this gateway. "
+                        + "Mock providers: [fallback, primary, spare]. Add it with @AetherTest(providers = {...}) or in an @AetherConfigure method."))));
+    }
+
+    @Fixture
+    @AetherTest
+    static class AddsAProviderThatIsThere {
+
+        @AetherConfigure
+        void setUp(AetherTestGateway.Builder gateway) {
+            gateway.providers(MockLlm.named("primary"));
+        }
+
+        @Test
+        void neverRuns(AetherTestGateway gateway) {
+        }
+    }
+
+    @Test
+    void aProviderIsAddedToThoseTheAnnotationNamesAndNeverReplacesOne() {
+        run(AddsAProviderThatIsThere.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(message(text -> text.contains(
+                "Two providers are named \"primary\"; provider names must be unique"))));
+    }
+
+    @Fixture
+    @AetherTest
+    static class HasANestedClassWithOtherProviders {
+
+        @AetherConfigure
+        void setUp(AetherTestGateway.Builder gateway) {
+            gateway.maxRetriesPerProvider(1);
+        }
+
+        @Nested
+        @AetherTest(providers = "only")
+        class OnOneProvider {
+
+            @Test
+            void isSetUpByTheEnclosingClassToo(AetherTestGateway gateway, @AetherMock("only") MockLlm only) {
+                only.alwaysFails(Failure.serviceUnavailable());
+                gateway.chat("gpt-4o", "hello");
+                org.assertj.core.api.Assertions.assertThat(only.callCount()).isEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    void theConfigureMethodOfTheEnclosingClassRunsForANestedClassWithProvidersOfItsOwn() {
+        run(HasANestedClassWithOtherProviders.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
+    }
+
+    @Fixture
+    @AetherTest
+    static class ExpectsOneAndGetsTwo {
+
+        @Test
+        void sendsTwo(AetherTestGateway gateway) {
+            gateway.expectUnmatchedRequests();
+
+            assertThatThrownBy(() -> gateway.chat("gpt-4o", "one")).isInstanceOf(UnmatchedRequestError.class);
+            assertThatThrownBy(() -> gateway.chat("gpt-4o", "another")).isInstanceOf(UnmatchedRequestError.class);
+        }
+    }
+
+    @Test
+    void everyUnmatchedRequestOfATestThatExpectsThemIsAccepted() {
+        run(ExpectsOneAndGetsTwo.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
     }
 }

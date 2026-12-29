@@ -102,4 +102,34 @@ class RetryAfterTest {
         assertThatThrownBy(() -> AetherTestGateway.builder().maxRetryAfterWait(Duration.ofSeconds(-1)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void closingACircuitAlsoForgetsTheWaitItsProviderAskedFor() {
+        MockLlm primary = busyOnce(THREE_SECONDS);
+        AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").alwaysReplies("from the fallback"));
+        gateway.chat("gpt-4o", "first");
+
+        gateway.closeCircuit("primary");
+
+        assertThat(gateway.chat("gpt-4o", "second").text()).isEqualTo("back again");
+        assertThat(gateway.clock().elapsed()).isZero();
+    }
+
+    @Test
+    void aGatewaySharedByTestsCanForgetAllThatEarlierCallsLeftBehind() {
+        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(THREE_SECONDS)).embeddingsFail(Failure.rateLimited(THREE_SECONDS));
+        MockLlm fallback = MockLlm.named("fallback").alwaysReplies("from the fallback").embeds(4);
+        AetherTestGateway gateway = AetherTestGateway.of(primary, fallback);
+        gateway.chat("gpt-4o", "first");
+        gateway.embed("text-embedding-3-small", "first");
+        gateway.openCircuit("fallback");
+
+        gateway.forgetFailures();
+        gateway.chat("gpt-4o", "second");
+        gateway.embed("text-embedding-3-small", "second");
+
+        assertThat(primary.callCount()).isEqualTo(2);
+        assertThat(primary.embeddingRequests()).hasSize(2);
+        assertThat(fallback.callCount()).isEqualTo(2);
+    }
 }
