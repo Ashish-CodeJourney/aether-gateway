@@ -199,7 +199,7 @@ class ApplicationUseCaseBeansTest {
         AetherTestGateway gateway = AetherTestGateway.of(MockLlm.named("primary").alwaysReplies("scripted answer").embeds(3));
 
         runner.withUserConfiguration(DecoratedRouter.class)
-                .withBean(AetherRouter.class, () -> AetherRouter.of(gateway, gateway, gateway))
+                .withBean(AetherRouter.class, () -> AetherRouter.of(gateway, gateway, gateway, gateway::forgetFailures))
                 .withPropertyValues(NO_ROUTING_FILE)
                 .run(context -> {
                     Assistant assistant = context.getBean(Assistant.class);

@@ -102,6 +102,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
     private final Set<String> forcedOpen = ConcurrentHashMap.newKeySet();
     private final AtomicInteger reservations = new AtomicInteger();
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean unmatchedExpected = new AtomicBoolean();
 
     private AetherTestGateway(Builder builder) {
         this.providers = Map.copyOf(builder.providers);
@@ -324,6 +325,44 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                 .toList();
     }
 
+    /**
+     * Says that this test sends requests no rule matches, on purpose. A
+     * test under {@code @AetherTest} then does not fail for them when it
+     * ends, and fails if none came. It accepts every unmatched request of
+     * the test, not only the next one: to be sure which ones came, assert
+     * on {@link #unmatchedRequests()}. Each such request still throws
+     * {@link UnmatchedRequestError}.
+     */
+    public void expectUnmatchedRequests() {
+        unmatchedExpected.set(true);
+    }
+
+    /**
+     * Why a test on this gateway should fail when it ends, because of
+     * requests no rule matched: one came that the test did not expect, or
+     * {@link #expectUnmatchedRequests()} was called and none came. The
+     * JUnit extension checks this after each test; without it, a test can
+     * check it itself.
+     */
+    public Optional<AssertionError> unmatchedRequestFailure() {
+        List<UnmatchedRequestError> unmatched = unmatchedRequests();
+        if (unmatchedExpected.get()) {
+            return unmatched.isEmpty()
+                    ? Optional.of(new AssertionError(
+                            "The test called expectUnmatchedRequests(), but every request a MockLlm received matched a scripted rule."))
+                    : Optional.empty();
+        }
+        if (unmatched.isEmpty()) {
+            return Optional.empty();
+        }
+        AssertionError failure = new AssertionError(
+                "A MockLlm received a request that no scripted rule matches, and the test did not fail on it. "
+                        + "Was the error caught? A test that means to send one calls expectUnmatchedRequests() on its gateway.\n\n"
+                        + unmatched.getFirst().getMessage(), unmatched.getFirst());
+        unmatched.stream().skip(1).forEach(failure::addSuppressed);
+        return Optional.of(failure);
+    }
+
     /** The state of the breaker for this provider and upstream model; {@code CLOSED} if it has not been used yet. */
     public BreakerState circuitState(String provider, String model) {
         return breakers.find(provider + ":" + model)
@@ -343,11 +382,27 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         breakersOf(provider).forEach(CircuitBreaker::transitionToForcedOpenState);
     }
 
-    /** Closes this provider's circuit for every model and forgets its failure history. */
+    /** Closes this provider's circuit for every model and forgets its failures and any wait it asked for, so the router calls it again. */
     public void closeCircuit(String provider) {
         requireProvider(provider);
         forcedOpen.remove(provider);
-        breakersOf(provider).forEach(CircuitBreaker::transitionToClosedState);
+        router.forgetFailures(provider);
+        embeddingRouter.forgetFailures(provider);
+    }
+
+    /**
+     * Forgets what earlier calls taught this gateway about its providers,
+     * for a gateway that several tests share: every circuit is closed with
+     * nothing counted, one held open with {@link #openCircuit} too, and no
+     * provider is passed over because it had asked for a wait. The scripts
+     * and requests of the mocks, the call log, the quota and the clock
+     * stay as they are. {@code @AetherTest} needs no such call: it creates
+     * a gateway for each test.
+     */
+    public void forgetFailures() {
+        forcedOpen.clear();
+        router.forgetFailures();
+        embeddingRouter.forgetFailures();
     }
 
     /** Marks the gateway finished; later calls are refused. */
@@ -561,7 +616,12 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             return this;
         }
 
-        /** How many times a provider is retried after a retryable failure before the router moves on. 0 by default; the starter uses 1. */
+        /**
+         * How many times a provider is retried after a retryable failure
+         * before the router moves on. 0 by default, so that a test scripts
+         * one failure to see a failover and counts one call; the starter
+         * uses 1 ({@code aether.routing.retries.per-provider}).
+         */
         public Builder maxRetriesPerProvider(int retries) {
             if (retries < 0) {
                 throw new IllegalArgumentException("retries must not be negative, got " + retries);
@@ -584,10 +644,10 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
 
         /**
          * The time one call may spend across all its attempts, on the
-         * virtual clock: 5 minutes by default, as in the gateway and the
+         * virtual clock: 10 minutes by default, as in the gateway and the
          * starter ({@code aether.routing.timeouts.request}). An attempt
          * that takes longer than what is left of it, or than the
-         * gateway's default limit on one attempt (2 minutes), is a
+         * gateway's default limit on one attempt (5 minutes), is a
          * {@code provider_timeout}.
          */
         public Builder timeoutBudget(Duration budget) {

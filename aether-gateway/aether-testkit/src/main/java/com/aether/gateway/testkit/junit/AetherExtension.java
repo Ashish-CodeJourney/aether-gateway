@@ -3,7 +3,6 @@ package com.aether.gateway.testkit.junit;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
-import com.aether.gateway.testkit.UnmatchedRequestError;
 import com.aether.gateway.testkit.VirtualClock;
 import com.aether.gateway.testkit.cassette.CassetteMismatchError;
 import com.aether.gateway.testkit.cassette.CassetteMode;
@@ -90,7 +89,7 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
         boolean failed = context.getExecutionException().isPresent();
         Optional<AssertionError> swallowed = failed
                 ? Optional.empty()
-                : swallowedUnmatchedRequest(gateway).or(() -> session.flatMap(AetherExtension::swallowedMismatch));
+                : gateway.unmatchedRequestFailure().or(() -> session.flatMap(AetherExtension::swallowedMismatch));
         if (failed || swallowed.isPresent()) {
             session.ifPresent(CassetteSession::discard);
         }
@@ -103,18 +102,6 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
                 context.publishReportEntry(REPORT_KEY, "Recorded cassette \"" + open.name() + "\" to " + open.location());
             }
         });
-    }
-
-    private static Optional<AssertionError> swallowedUnmatchedRequest(AetherTestGateway gateway) {
-        List<UnmatchedRequestError> unmatched = gateway.unmatchedRequests();
-        if (unmatched.isEmpty()) {
-            return Optional.empty();
-        }
-        AssertionError failure = new AssertionError(
-                "A MockLlm received a request that no scripted rule matches, and the test did not fail on it. "
-                        + "Was the error caught?\n\n" + unmatched.get(0).getMessage(), unmatched.get(0));
-        unmatched.stream().skip(1).forEach(failure::addSuppressed);
-        return Optional.of(failure);
     }
 
     private static Optional<AssertionError> swallowedMismatch(CassetteSession session) {
@@ -170,13 +157,33 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
         ProviderAdapter[] providers = find(context, AetherReplay.class)
                 .map(replay -> cassetteProviders(replay, settings, clock, context))
                 .orElseGet(() -> settings.providers().stream().map(MockLlm::named).toArray(ProviderAdapter[]::new));
-        AetherTestGateway created = AetherTestGateway.builder()
+        AetherTestGateway.Builder builder = AetherTestGateway.builder()
                 .clock(clock)
                 .providers(providers)
-                .maxRetriesPerProvider(settings.maxRetriesPerProvider())
-                .build();
+                .maxRetriesPerProvider(settings.maxRetriesPerProvider());
+        configure(builder, context);
+        AetherTestGateway created = builder.build();
+        if (created.clock() != clock && find(context, AetherReplay.class).isPresent()) {
+            throw new ExtensionConfigurationException("@AetherConfigure cannot set the clock of a test with @AetherReplay: "
+                    + "its cassette's timings run on the gateway's own clock.");
+        }
         store.put(GATEWAY, created);
         return created;
+    }
+
+    private static void configure(AetherTestGateway.Builder builder, ExtensionContext context) {
+        context.getRequiredTestInstances().getAllInstances().forEach(instance ->
+                AnnotationSupport.findAnnotatedMethods(instance.getClass(), AetherConfigure.class, HierarchyTraversalMode.TOP_DOWN)
+                        .forEach(method -> ReflectionSupport.invokeMethod(requireConfigures(method), instance, builder)));
+    }
+
+    private static Method requireConfigures(Method method) {
+        if (method.getReturnType() != void.class || !List.of(method.getParameterTypes()).equals(List.of(AetherTestGateway.Builder.class))) {
+            throw new ExtensionConfigurationException("@AetherConfigure method " + method.getName()
+                    + " must take one AetherTestGateway.Builder and return nothing: @AetherConfigure void "
+                    + method.getName() + "(AetherTestGateway.Builder gateway)");
+        }
+        return method;
     }
 
     private static ProviderAdapter[] cassetteProviders(AetherReplay replay, Settings settings, VirtualClock clock, ExtensionContext context) {
@@ -264,13 +271,13 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
             throw new ParameterResolutionException("@AetherMock(\"" + provider + "\") cannot be used with @AetherReplay: "
                     + "this test's providers answer from a cassette, so there is no MockLlm to script.");
         }
-        List<String> declared = settingsOf(context).providers();
-        if (!declared.contains(provider)) {
+        try {
+            return gateway.mock(provider);
+        } catch (IllegalArgumentException unknown) {
             throw new ParameterResolutionException(
-                    "@AetherMock(\"" + provider + "\") names a provider this test's gateway does not have. "
-                            + "Declared providers: " + declared + ". Add it with @AetherTest(providers = {...}).");
+                    "@AetherMock(\"" + provider + "\") names no mock provider of this test's gateway. "
+                            + unknown.getMessage() + ". Add it with @AetherTest(providers = {...}) or in an @AetherConfigure method.", unknown);
         }
-        return gateway.mock(provider);
     }
 
     private static Settings settingsOf(ExtensionContext context) {

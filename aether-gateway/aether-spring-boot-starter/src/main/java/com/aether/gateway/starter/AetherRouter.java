@@ -8,7 +8,10 @@ import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.ProviderAttemptObserver;
+import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
+import com.aether.gateway.router.resilience.ResilientRouter;
 
+import java.util.Objects;
 import java.util.concurrent.Flow;
 
 /**
@@ -43,15 +46,20 @@ public final class AetherRouter {
     private final ChatCompletionUseCase chatCompletion;
     private final ChatStreamUseCase chatStream;
     private final EmbeddingUseCase embedding;
+    private final Runnable forgetFailures;
 
-    <R extends ChatCompletionUseCase & ChatStreamUseCase> AetherRouter(R chat, EmbeddingUseCase embedding) {
-        this(chat, chat, embedding);
+    AetherRouter(ResilientRouter chat, ResilientEmbeddingRouter embedding) {
+        this(chat, chat, embedding, () -> {
+            chat.forgetFailures();
+            embedding.forgetFailures();
+        });
     }
 
-    private AetherRouter(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding) {
+    private AetherRouter(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding, Runnable forgetFailures) {
         this.chatCompletion = new ChatCompletionOnly(chatCompletion);
         this.chatStream = new ChatStreamOnly(chatStream);
         this.embedding = new EmbeddingOnly(embedding);
+        this.forgetFailures = forgetFailures;
     }
 
     /**
@@ -59,9 +67,12 @@ public final class AetherRouter {
      * a bean it takes the place of the starter's own, also under the
      * application's beans that wrap it, and the routing file is not read.
      * It is for tests and for tools that build on the starter.
+     *
+     * @param forgetFailures what {@link #forgetFailures()} does, as only the caller knows what stands behind these
      */
-    public static AetherRouter of(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding) {
-        return new AetherRouter(chatCompletion, chatStream, embedding);
+    public static AetherRouter of(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding,
+                                  Runnable forgetFailures) {
+        return new AetherRouter(chatCompletion, chatStream, embedding, Objects.requireNonNull(forgetFailures, "forgetFailures"));
     }
 
     /** Non-streamed chat completions through the route's provider chain. */
@@ -77,6 +88,18 @@ public final class AetherRouter {
     /** Embeddings through the same chain, circuit breakers and bulkheads. */
     public EmbeddingUseCase embedding() {
         return embedding;
+    }
+
+    /**
+     * Forgets what earlier calls taught the router about the providers,
+     * for a test that shares its Spring context with others: every circuit
+     * breaker is closed with nothing counted, and no provider is passed
+     * over because it had asked for a wait. Bulkheads are left as they
+     * are, as they hold only the calls in flight, whose slots come back
+     * when they end.
+     */
+    public void forgetFailures() {
+        forgetFailures.run();
     }
 
     private record ChatCompletionOnly(ChatCompletionUseCase router) implements ChatCompletionUseCase {

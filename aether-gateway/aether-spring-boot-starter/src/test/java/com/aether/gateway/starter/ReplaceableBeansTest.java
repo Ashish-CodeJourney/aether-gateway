@@ -71,7 +71,8 @@ class ReplaceableBeansTest {
                 new Replaceable<>(RoutingPolicyRepository.class,
                         () -> new RoutingPolicyRepository(classpathFile("/routing.yaml"), provider -> new EchoProviderAdapter(provider.name()))),
                 new Replaceable<>(AetherRouter.class, () -> AetherRouter.of(request -> null, request -> subscriber -> {
-                }, request -> null)),
+                }, request -> null, () -> {
+                })),
                 new Replaceable<>(ChatCompletionUseCase.class, () -> request -> null),
                 new Replaceable<>(ChatStreamUseCase.class, () -> request -> subscriber -> {
                 }),

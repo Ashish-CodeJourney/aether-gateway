@@ -161,7 +161,8 @@ class NoProviderIsCalledTest {
         @Bean
         @Primary
         AetherRouter ownRouter(RoutingPolicyRepository repository) {
-            return AetherRouter.of(request -> repository.adapterFor("openai").orElseThrow().invoke(request), request -> null, request -> null);
+            return AetherRouter.of(request -> repository.adapterFor("openai").orElseThrow().invoke(request), request -> null, request -> null, () -> {
+            });
         }
     }
 
@@ -169,7 +170,8 @@ class NoProviderIsCalledTest {
     static class OwnRouter {
         @Bean
         AetherRouter anotherRouter() {
-            return AetherRouter.of(request -> null, request -> null, request -> null);
+            return AetherRouter.of(request -> null, request -> null, request -> null, () -> {
+            });
         }
     }
 

@@ -42,7 +42,8 @@ final class GatewaySlice implements TestSlice {
 
     AetherRouter router() {
         CurrentGateway gateway = new CurrentGateway(current);
-        return AetherRouter.of(gateway, gateway, gateway);
+        return AetherRouter.of(gateway, gateway, gateway, () -> {
+        });
     }
 
     RoutingBeans routingBeans() {

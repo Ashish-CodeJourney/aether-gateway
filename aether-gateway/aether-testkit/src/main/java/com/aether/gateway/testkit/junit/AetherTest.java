@@ -33,8 +33,10 @@ import java.lang.annotation.Target;
  *
  * <p>On a test method the annotation replaces the class's settings for
  * that test. A {@code @Nested} class without its own annotation uses its
- * enclosing class's. For routes, prices, quotas or circuit settings,
- * build an {@code AetherTestGateway} with its builder instead.
+ * enclosing class's. A timeout budget, routes, prices, quotas or circuit
+ * settings are set by a method marked {@link AetherConfigure}. A test that
+ * sends a request no rule matches on purpose calls
+ * {@code gateway.expectUnmatchedRequests()}.
  */
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
@@ -46,6 +48,10 @@ public @interface AetherTest {
     /** Names of the mock providers, in failover order: the first is the primary. Every model routes to them in this order. */
     String[] providers() default {"primary", "fallback"};
 
-    /** How many times the router retries a provider after a retryable failure before moving to the next. */
+    /**
+     * How many times the router retries a provider after a retryable
+     * failure before moving to the next. 0 by default, so one scripted
+     * failure is one call and a failover; the starter uses 1.
+     */
     int maxRetriesPerProvider() default 0;
 }

@@ -111,6 +111,7 @@ public final class MockLlm implements ProviderAdapter {
     private volatile Streaming defaultStreaming = Streaming.byWord();
     private volatile EmbeddingScript embeddingScript = new EmbeddingScript.Unsupported();
     private volatile Set<RequestParameter> ignored = Set.of();
+    private volatile Optional<String> reportedModel = Optional.empty();
     private volatile VirtualClock clock = new VirtualClock();
 
     private MockLlm(String providerName) {
@@ -152,6 +153,22 @@ public final class MockLlm implements ProviderAdapter {
     /** How replies are chunked when streamed, unless a reply says otherwise. One chunk per word by default. */
     public MockLlm streamsAs(Streaming streaming) {
         this.defaultStreaming = streaming;
+        return this;
+    }
+
+    /**
+     * The model name every reply reports, unless a reply sets its own. A
+     * real provider often answers with a dated name, such as
+     * {@code gpt-5-mini-2025-08-07} for {@code gpt-5-mini}; a mock reports
+     * the name it was called with unless told otherwise. Set one to catch
+     * code that looks prices up by the reported name instead of
+     * {@code servedModel()}.
+     */
+    public MockLlm reportsModel(String model) {
+        if (model == null || model.isBlank()) {
+            throw new IllegalArgumentException("a reported model needs a name");
+        }
+        this.reportedModel = Optional.of(model);
         return this;
     }
 
@@ -230,6 +247,7 @@ public final class MockLlm implements ProviderAdapter {
         defaultStreaming = Streaming.byWord();
         embeddingScript = new EmbeddingScript.Unsupported();
         ignored = Set.of();
+        reportedModel = Optional.empty();
         return this;
     }
 
@@ -352,7 +370,7 @@ public final class MockLlm implements ProviderAdapter {
                 nextReplyId(),
                 "chat.completion",
                 clock.instant().getEpochSecond(),
-                reply.model().orElse(request.model()),
+                reply.model().or(() -> reportedModel).orElse(request.model()),
                 List.of(new ChatCompletionChoice(
                         0, new ChatMessage("assistant", reply.text(), reply.toolCalls(), null), reply.finishReasonOrDefault())),
                 usageOf(request, reply));
@@ -403,14 +421,15 @@ public final class MockLlm implements ProviderAdapter {
                 .mapToObj(index -> endsWithText && index == textParts.size() - 1
                         ? new StreamChunk(id, index, textParts.get(index), true, List.of(), finishReason, usage)
                         : new StreamChunk(id, index, textParts.get(index), false));
-        Stream<StreamChunk> tools = IntStream.range(0, toolCalls.size())
-                .mapToObj(index -> new StreamChunk(id, textParts.size() + index, "", false,
-                        List.of(new ToolCallDelta(index, toolCalls.get(index).id(), toolCalls.get(index).functionName(),
-                                toolCalls.get(index).argumentsJson())),
-                        null));
+        List<ToolCallDelta> deltas = IntStream.range(0, toolCalls.size())
+                .mapToObj(index -> streaming.split(index, toolCalls.get(index)))
+                .flatMap(List::stream)
+                .toList();
+        Stream<StreamChunk> tools = IntStream.range(0, deltas.size())
+                .mapToObj(index -> new StreamChunk(id, textParts.size() + index, "", false, List.of(deltas.get(index)), null));
         Stream<StreamChunk> closing = endsWithText
                 ? Stream.empty()
-                : Stream.of(new StreamChunk(id, textParts.size() + toolCalls.size(), "", true, List.of(), finishReason, usage));
+                : Stream.of(new StreamChunk(id, textParts.size() + deltas.size(), "", true, List.of(), finishReason, usage));
         return Stream.of(text, tools, closing).flatMap(Function.identity()).toList();
     }
 }

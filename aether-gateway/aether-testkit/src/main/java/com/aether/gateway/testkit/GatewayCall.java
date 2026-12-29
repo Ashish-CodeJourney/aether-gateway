@@ -32,6 +32,18 @@ public record GatewayCall(int number, Operation operation, String model, List<At
         return errorCode.isEmpty();
     }
 
+    /**
+     * The upstream model {@link #servedBy} was called with, which prices are
+     * listed by; {@link #model} is the model or alias the caller asked for.
+     * Empty when no provider served the call.
+     */
+    public Optional<String> servedModel() {
+        return servedBy.flatMap(provider -> attempts.stream()
+                .filter(attempt -> attempt.provider().equals(provider))
+                .map(Attempt::model)
+                .reduce((first, later) -> later));
+    }
+
     /** The provider of every attempt, in order, repeats included. */
     public List<String> attemptedProviders() {
         return attempts.stream().map(Attempt::provider).toList();
