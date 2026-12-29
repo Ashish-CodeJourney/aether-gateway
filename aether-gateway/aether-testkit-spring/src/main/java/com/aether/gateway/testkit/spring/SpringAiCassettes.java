@@ -37,8 +37,13 @@ import java.lang.annotation.Target;
  * Commit the file. Every other run replays it: no provider is called and
  * no key is needed, because each {@code spring.ai.*.api-key} property a
  * model starter has is given a stand-in value. A request that was not
- * recorded fails the test with what was asked and what is recorded. Recording is refused
- * when the {@code CI} environment variable is set.
+ * recorded fails the test with what was asked and what is recorded.
+ * Recording is refused on a CI service.
+ *
+ * <p>While recording, the model is asked what it is asked in production,
+ * and the application gets the answer in its recorded form. Options that
+ * only one provider has, and a model's reasoning, are neither recorded
+ * nor compared: record again after changing them.
  *
  * <p>{@link AetherCassette} names the cassette, or changes how requests
  * are matched and what is masked. Take a {@code CassetteSession}

@@ -17,7 +17,9 @@ import java.lang.annotation.Target;
  * {@code aether-spring-boot-starter}. The routes, the failover order, the
  * upstream models, the retries, the circuit breaker settings, the
  * timeouts and the prices are the application's; no provider is called,
- * no host is looked up and no key is needed.
+ * no host is looked up and no key is needed. Because of that a routing
+ * file whose host leads to a private address passes here and is refused
+ * in production.
  *
  * <pre>{@code
  * @SpringBootTest

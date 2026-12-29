@@ -21,8 +21,8 @@ import java.util.stream.Stream;
  */
 final class Secrets {
 
-    /** Read on a name in lower case whose words are separated by hyphens. */
-    private static final Pattern NAMED_LIKE_ONE = Pattern.compile("(.*-)?(api-?keys?|access-?keys?|private-?keys?|secrets?|token|passwords?|passwd|pwd"
+    /** Read on a name in lower case whose words are separated by hyphens. A name that is only "pwd" is a shell's working directory. */
+    private static final Pattern NAMED_LIKE_ONE = Pattern.compile("(.*-)?(api-?keys?|access-?keys?|private-?keys?|secrets?|token|passwords?|passwd|(?<=-)pwd"
             + "|passphrase|credentials?|authorization)(-.*)?|(.*-)?keys?(-\\d+)*-?");
     private static final Pattern ABOUT_ONE = Pattern.compile(".*-(uri|url|endpoint|host|path|file|location|type|name|alias|header|prefix|format|encoder"
             + "|algorithm|policy|limit|count|length|size|ttl|timeout|expiry|expiration|lifetime|validity|enabled|required)");
