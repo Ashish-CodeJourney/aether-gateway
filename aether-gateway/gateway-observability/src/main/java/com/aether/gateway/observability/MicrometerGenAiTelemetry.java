@@ -72,7 +72,17 @@ public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
         @Override
         public InFlightAttempt started(ProviderAttempt attempt) {
             Optional<Span> child = guardedValue("span", () -> startAttempt(span, GenAiAttributes.forAttempt(operationName, requestModel, attempt), attempt));
-            return outcome -> child.ifPresent(c -> guarded("span", () -> endAttempt(c, outcome)));
+            return new InFlightAttempt() {
+                @Override
+                public void ended(AttemptOutcome outcome) {
+                    endedEarlier(outcome, Duration.ZERO);
+                }
+
+                @Override
+                public void endedEarlier(AttemptOutcome outcome, Duration ago) {
+                    child.ifPresent(c -> guarded("span", () -> endAttempt(c, outcome, clock.instant().minus(ago))));
+                }
+            };
         }
 
         @Override
@@ -88,9 +98,9 @@ public class MicrometerGenAiTelemetry implements GenAiTelemetryPort {
         return child;
     }
 
-    private void endAttempt(Span attempt, AttemptOutcome outcome) {
+    private void endAttempt(Span attempt, AttemptOutcome outcome, Instant endedAt) {
         applyAll(attempt, GenAiAttributes.forAttemptOutcome(outcome));
-        attempt.end(clock.instant().toEpochMilli(), TimeUnit.MILLISECONDS);
+        attempt.end(endedAt.toEpochMilli(), TimeUnit.MILLISECONDS);
     }
 
     private void emitSpans(GenAiOperation operation) {

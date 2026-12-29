@@ -1,9 +1,12 @@
 package com.aether.gateway.router.resilience;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.ProviderAttempt;
 import com.aether.gateway.core.port.ProviderAttemptObserver;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+
+import java.time.Duration;
 
 /**
  * A caller's observer that can no longer do harm: what it throws is
@@ -37,13 +40,25 @@ public record ContainedAttemptObserver(ProviderAttemptObserver observer) impleme
             logFailure(attempt, failure);
             return UNWATCHED;
         }
-        return watched == null ? UNWATCHED : outcome -> {
-            try {
-                watched.ended(outcome);
-            } catch (RuntimeException failure) {
-                logFailure(attempt, failure);
+        return watched == null ? UNWATCHED : new InFlightAttempt() {
+            @Override
+            public void ended(AttemptOutcome outcome) {
+                contained(attempt, () -> watched.ended(outcome));
+            }
+
+            @Override
+            public void endedEarlier(AttemptOutcome outcome, Duration ago) {
+                contained(attempt, () -> watched.endedEarlier(outcome, ago));
             }
         };
+    }
+
+    private void contained(ProviderAttempt attempt, Runnable report) {
+        try {
+            report.run();
+        } catch (RuntimeException failure) {
+            logFailure(attempt, failure);
+        }
     }
 
     private void logFailure(ProviderAttempt attempt, RuntimeException failure) {

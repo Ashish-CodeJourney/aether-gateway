@@ -3,6 +3,8 @@ package com.aether.gateway.core.port;
 import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.ProviderAttempt;
 
+import java.time.Duration;
+
 /**
  * Watches one routed call: told about every attempt at a provider as it
  * starts and as it ends, retries and failovers included. Pass one to
@@ -21,7 +23,12 @@ import com.aether.gateway.core.domain.ProviderAttempt;
  * thread carries the stream's signals at that moment, so an observer
  * passed to a stream must not rely on thread-locals and must publish what
  * it collects safely. The attempts of one call are reported one after
- * another, never at the same time. The router waits for each method to
+ * another, never at the same time. In one case the end of an attempt is
+ * reported after the start of the next: on a strict request whose only
+ * providers left are yet to be built, it is not known before one of them
+ * is called whether the request moved on or was over. The end then comes
+ * with the time that has passed since, see
+ * {@link InFlightAttempt#endedEarlier}. The router waits for each method to
  * return, so an observer must not block.
  *
  * <p><b>Failures.</b> An observer that throws a {@link RuntimeException},
@@ -39,5 +46,16 @@ public interface ProviderAttemptObserver {
     interface InFlightAttempt {
         /** Called once, when the attempt is over. For a stream that was served, that is when the stream ends. */
         void ended(AttemptOutcome outcome);
+
+        /**
+         * Called in place of {@link #ended} when the attempt was over
+         * {@code ago} before now, because how it ended could not be told
+         * at once. An observer that measures attempts takes {@code ago}
+         * off its own time; for any other it is the same as
+         * {@code ended}.
+         */
+        default void endedEarlier(AttemptOutcome outcome, Duration ago) {
+            ended(outcome);
+        }
     }
 }

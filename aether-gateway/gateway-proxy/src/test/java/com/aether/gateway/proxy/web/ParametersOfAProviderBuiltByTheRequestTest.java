@@ -20,6 +20,7 @@ import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
+import com.aether.gateway.router.credentials.CredentialsMissingProviderAdapter;
 import com.aether.gateway.router.resilience.CredentialWatch;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.routing.RoutingOnATestClock;
@@ -31,6 +32,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.adapter.JdkFlowAdapter;
@@ -69,11 +71,14 @@ class ParametersOfAProviderBuiltByTheRequestTest {
             providers:
               primary: { type: openai, baseUrl: "https://models.example.test/v1", apiKeyEnvVar: MODELS_KEY }
               fallback: { type: echo }
+              keyless: { type: echo }
             routes:
               - alias: single
                 chain: [ { provider: primary, model: m } ]
               - alias: chain
                 chain: [ { provider: primary, model: m }, { provider: fallback, model: m } ]
+              - alias: keyless-first
+                chain: [ { provider: keyless, model: m }, { provider: primary, model: m } ]
             """;
 
     private record Answering(String providerName, Set<RequestParameter> ignores, AtomicInteger calls) implements ProviderAdapter {
@@ -124,6 +129,9 @@ class ParametersOfAProviderBuiltByTheRequestTest {
             RoutingPolicyRepository repository = new RoutingPolicyRepository(Files.writeString(dir.resolve("routing.yaml"), ROUTING), provider -> {
                 if (provider.name().equals("fallback")) {
                     return new Answering("fallback", Set.of(), new AtomicInteger());
+                }
+                if (provider.name().equals("keyless")) {
+                    return new CredentialsMissingProviderAdapter("keyless");
                 }
                 if (!resolves.get()) {
                     throw RoutingOnATestClock.tokenHostNotResolved();
@@ -200,6 +208,22 @@ class ParametersOfAProviderBuiltByTheRequestTest {
                 assertThat(gateway.breakerOfThePrimary().getNumberOfBufferedCalls()).as("nothing was held against it").isZero();
             }
             assertThat(gateway.breakerOfThePrimary().getNumberOfFailedCalls()).isZero();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theRequestThatBuildsAProviderItMayNotBeSentToIsToldWhatTheOthersInTheChainLacked(boolean streamed) throws IOException {
+        Gateway gateway = new Gateway(1);
+
+        for (int request = 1; request <= 2; request++) {
+            WebTestClient.ResponseSpec response = gateway.ask(new Scenario("keyless-first", streamed, true, 1));
+
+            response.expectStatus().isUnauthorized()
+                    .expectHeader().valueEquals("X-Aether-Attempts", "0")
+                    .expectHeader().valueEquals("X-Aether-Failover-Chain", "keyless");
+            assertThat(bodyOf(response)).as("request %d", request).contains("provider_credentials_missing");
+            assertThat(gateway.primaryCalls).hasValue(0);
         }
     }
 }
