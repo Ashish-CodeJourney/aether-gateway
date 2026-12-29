@@ -87,6 +87,17 @@ final class ParameterSupport {
                 : order;
     }
 
+    /** Whether it is certain that the request may be sent to this member. For a strict one it is not while the provider is yet to be built. */
+    boolean isKnownToBeEligible(ChatCompletionRequest request, ChainMember member) {
+        if (!request.options().strict() || RequestParameter.askedForBy(request).isEmpty()) {
+            return true;
+        }
+        return routingSource.adapterFor(member.provider())
+                .map(adapter -> asFarAsKnown(adapter, member, request))
+                .map(ignored -> !ignored.guessed() && ignored.parameters().isEmpty())
+                .orElse(true);
+    }
+
     ProviderResponse.ProviderError refusal(ChatCompletionRequest request, List<ChainMember> order) {
         String ignored = order.stream()
                 .map(member -> member.provider() + ": " + String.join(", ", RequestParameter.wireNames(ignoredBy(member, request))))
