@@ -34,7 +34,7 @@ public class RequestAdmission {
         record Unmetered() implements Admission {
         }
 
-        record Admitted(ApiKeyContext key, QuotaDecision.Allowed allowed) implements Admission {
+        record Admitted(ApiKeyContext key, QuotaDecision.Allowed allowed, QuotaHolds.Hold hold) implements Admission {
         }
 
         /** {@code remainingQuota} is null unless the refusal came from a key's own quota. */
@@ -43,7 +43,7 @@ public class RequestAdmission {
     }
 
     private final ApiKeyLookupPort apiKeyLookupPort;
-    private final QuotaPort quotaPort;
+    private final QuotaHolds quotaHolds;
     private final IpRateLimitPort ipRateLimitPort;
     private final boolean allowAnonymous;
     private IpAllowlistStorePort ipAllowlist = IpAllowlistStorePort.EMPTY;
@@ -55,7 +55,7 @@ public class RequestAdmission {
             IpRateLimitPort ipRateLimitPort,
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous) {
         this.apiKeyLookupPort = apiKeyLookupPort;
-        this.quotaPort = quotaPort;
+        this.quotaHolds = new QuotaHolds(quotaPort, this::countSettleFailure);
         this.ipRateLimitPort = ipRateLimitPort;
         this.allowAnonymous = allowAnonymous;
     }
@@ -72,6 +72,23 @@ public class RequestAdmission {
     @Autowired(required = false)
     public void setMetrics(MetricsPort metrics) {
         this.metrics = metrics;
+    }
+
+    private void countSettleFailure(String what) {
+        if (metrics != null) {
+            metrics.recordQuotaSettleFailure(what);
+        }
+    }
+
+    /** What one request will hold, for {@link #admit}. */
+    QuotaHolds.Hold open() {
+        return quotaHolds.open();
+    }
+
+    /** Runs after the web server has stopped, when every request has ended or been cut. */
+    @jakarta.annotation.PreDestroy
+    void giveBackWhatIsStillHeld() {
+        quotaHolds.close();
     }
 
     private CustomerBudgetStorePort customerBudgetStore = CustomerBudgetStorePort.EMPTY;
@@ -96,29 +113,33 @@ public class RequestAdmission {
     }
 
     public Admission admit(String authorization, String clientIp, long estimatedTokens) {
+        return admit(open(), authorization, clientIp, estimatedTokens, QuotaHolds.CustomerCharge.NONE);
+    }
+
+    /**
+     * Issue #109: as {@link #admit(String, String, long)}, holding an admitted
+     * request against its end customer's monthly budget on the key too, refusing
+     * with 429 customer_budget_exceeded (and releasing the key's quota) when over.
+     */
+    public Admission admit(String authorization, String clientIp, long estimatedTokens,
+                           RequestAttribution attribution, BigDecimal estimateUsd) {
+        return admit(open(), authorization, clientIp, estimatedTokens, attribution, estimateUsd);
+    }
+
+    /** As the method above, into a {@code hold} that the caller settles or releases when the request ends, whatever is thrown here. */
+    Admission admit(QuotaHolds.Hold hold, String authorization, String clientIp, long estimatedTokens,
+                    RequestAttribution attribution, BigDecimal estimateUsd) {
+        return admit(hold, authorization, clientIp, estimatedTokens, new QuotaHolds.CustomerCharge(customerBudgets, attribution, estimateUsd));
+    }
+
+    private Admission admit(QuotaHolds.Hold hold, String authorization, String clientIp, long estimatedTokens, QuotaHolds.CustomerCharge customer) {
         if (authorization == null || authorization.isBlank()) {
             return anonymous(clientIp);
         }
         String rawKey = authorization.startsWith("Bearer ") ? authorization.substring(7) : authorization;
         return apiKeyLookupPort.findByRawKey(rawKey)
-                .map(key -> admitKey(key, clientIp, estimatedTokens))
+                .map(key -> admitKey(hold, key, clientIp, estimatedTokens, customer))
                 .orElseGet(() -> anonymous(clientIp));
-    }
-
-    /**
-     * Issue #109: as {@link #admit(String, String, long)}, then holds an admitted
-     * request against its end customer's monthly budget on the key, refusing
-     * with 429 customer_budget_exceeded (and releasing the key's quota) when over.
-     */
-    public Admission admit(String authorization, String clientIp, long estimatedTokens,
-                           RequestAttribution attribution, BigDecimal estimateUsd) {
-        Admission admission = admit(authorization, clientIp, estimatedTokens);
-        if (admission instanceof Admission.Admitted admitted
-                && !customerBudgets.admit(admitted.key().keyId(), attribution, admitted.allowed().requestId(), estimateUsd)) {
-            settle(admission, 0);
-            return new Admission.Refused(429, CustomerBudgetGate.ERROR_CODE, customerBudgets.exceededMessage(attribution), null);
-        }
-        return admission;
     }
 
     /** Issue #109: counts a finished request's cost against its end customer's budget, when one applies. */
@@ -128,23 +149,25 @@ public class RequestAdmission {
         }
     }
 
-    /** Replaces the reservation with actual usage and frees the concurrency slot; a no-op for unmetered or refused requests. */
+    /**
+     * Replaces the reservation with actual usage and frees the concurrency slot
+     * and the customer's budget. Only the first call for an admission does
+     * anything; none does for unmetered or refused requests.
+     */
     public void settle(Admission admission, long actualTokens) {
         if (admission instanceof Admission.Admitted admitted) {
-            quotaPort.reconcile(admitted.key().keyId(), admitted.allowed().requestId(), actualTokens);
-            quotaPort.releaseConcurrencySlot(admitted.key().keyId(), admitted.allowed().requestId());
-            customerBudgets.release(admitted.allowed().requestId());
+            admitted.hold().settle(actualTokens);
         }
     }
 
-    private Admission admitKey(ApiKeyContext key, String clientIp, long estimatedTokens) {
+    private Admission admitKey(QuotaHolds.Hold hold, ApiKeyContext key, String clientIp, long estimatedTokens, QuotaHolds.CustomerCharge customer) {
         if (!ipAllowlist.find(key.keyId()).permits(clientIp)) {
             return refuseKey(403, "ip_not_allowed", "This API key may not be used from address " + clientIp);
         }
         if (spendAnomalyMonitor != null && spendAnomalyMonitor.isPaused(key.keyId())) {
             return refuseKey(429, "key_paused_anomaly", "This API key is paused after a spend anomaly; an operator must unpause it.");
         }
-        return reserve(key, estimatedTokens);
+        return reserve(hold, key, estimatedTokens, customer);
     }
 
     private Admission refuseKey(int status, String code, String detail) {
@@ -154,11 +177,13 @@ public class RequestAdmission {
         return new Admission.Refused(status, code, detail, null);
     }
 
-    private Admission reserve(ApiKeyContext key, long estimatedTokens) {
-        return switch (quotaPort.checkAndReserve(key, UUID.randomUUID().toString(), estimatedTokens)) {
-            case QuotaDecision.Allowed allowed -> new Admission.Admitted(key, allowed);
-            case QuotaDecision.Rejected rejected ->
-                    new Admission.Refused(429, rejected.reason(), "Quota exceeded: " + rejected.reason(), rejected.remainingMonthlyTokens());
+    private Admission reserve(QuotaHolds.Hold hold, ApiKeyContext key, long estimatedTokens, QuotaHolds.CustomerCharge customer) {
+        return switch (hold.reserve(key, UUID.randomUUID().toString(), estimatedTokens, customer)) {
+            case QuotaHolds.Outcome.Admitted admitted -> new Admission.Admitted(key, admitted.allowed(), hold);
+            case QuotaHolds.Outcome.OverCustomerBudget over ->
+                    new Admission.Refused(429, CustomerBudgetGate.ERROR_CODE, customerBudgets.exceededMessage(customer.attribution()), null);
+            case QuotaHolds.Outcome.Rejected refused -> new Admission.Refused(429, refused.rejected().reason(),
+                    "Quota exceeded: " + refused.rejected().reason(), refused.rejected().remainingMonthlyTokens());
         };
     }
 

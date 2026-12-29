@@ -112,6 +112,15 @@ public interface MetricsPort {
     default void recordKeyRefusal(String reason) {
     }
 
+    /**
+     * Something a finished request had reserved could not be given back
+     * because the quota's store failed, so it stays held until the
+     * reservation expires; {@code what} is {@code tokens},
+     * {@code concurrency_slot} or {@code customer_budget}.
+     */
+    default void recordQuotaSettleFailure(String what) {
+    }
+
     /** A key's spend spiked past its anomaly threshold; {@code action} is alert or block. */
     default void recordSpendAnomaly(com.aether.gateway.core.domain.anomaly.AnomalyAction action) {
     }

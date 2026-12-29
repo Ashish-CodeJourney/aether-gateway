@@ -1,18 +1,44 @@
 package com.aether.gateway.proxy.web;
 
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.proxy.web.SettlementBench.Endpoint;
+import com.aether.gateway.router.resilience.RetryRules;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.http.ResponseEntity;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+
+import static com.aether.gateway.proxy.web.SettlementBench.answers;
 import static com.aether.gateway.proxy.web.SettlementBench.await;
+import static com.aether.gateway.proxy.web.SettlementBench.chunk;
+import static com.aether.gateway.proxy.web.SettlementBench.eventually;
+import static com.aether.gateway.proxy.web.SettlementBench.failsWith;
+import static com.aether.gateway.proxy.web.SettlementBench.lastChunk;
 import static com.aether.gateway.proxy.web.SettlementBench.neverAnswers;
 import static com.aether.gateway.proxy.web.SettlementBench.read;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** A client that goes away before any answer gives back what its request held, at once. */
-@Timeout(60)
+/** A client that goes away before any answer gives back what its request held, at once, and leaves a row in the log. */
+@Timeout(120)
 class AbandonedRequestTest {
 
     private final SettlementBench bench = new SettlementBench();
@@ -34,5 +60,205 @@ class AbandonedRequestTest {
         assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
         assertThat(bench.spend.calls).containsExactly("hold", "release");
         assertThat(bench.quota.usedTokens()).isZero();
+    }
+
+    /** What a tenant sees: one impatient client does not lock the key out. */
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void aKeyAllowedOneRequestAtATimeCanMakeTheNext(Endpoint endpoint) {
+        bench.concurrencyLimit = 1;
+        bench.provider = neverAnswers();
+        abandonOneRequest(endpoint);
+        bench.awaitCalls(3, 2);
+        bench.provider = answers();
+
+        ResponseEntity<Object> next = bench.response(endpoint).block(SettlementBench.SOON);
+
+        assertThat(next.getStatusCode().value()).isEqualTo(200);
+    }
+
+    private RequestLogEntry logged() {
+        eventually("a row is written", () -> !bench.requestLog.isEmpty());
+        assertThat(bench.requestLog).hasSize(1);
+        return bench.requestLog.getFirst();
+    }
+
+    private void assertLoggedAsAbandoned(int attempts, List<String> tried) {
+        RequestLogEntry row = logged();
+        assertThat(row.status()).isEqualTo("CANCELLED");
+        assertThat(row.errorCode()).isEqualTo("request_cancelled");
+        assertThat(row.attemptCount()).isEqualTo(attempts);
+        assertThat(row.failoverChain()).isEqualTo(tried);
+        assertThat(row.costUsd()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(row.outputTokens()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void itIsLoggedWithTheAttemptMadeAndNoCost(Endpoint endpoint) {
+        bench.provider = neverAnswers();
+
+        abandonOneRequest(endpoint);
+
+        assertLoggedAsAbandoned(1, List.of("only"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void oneThatWasWaitingToAskAgainIsLoggedWithTheAttemptBeforeTheWait(Endpoint endpoint) {
+        bench.provider = failsWith(UpstreamFailure.httpStatus(429, "busy").withRetryAfter(Optional.of(Duration.ofSeconds(30))));
+        bench.retries = new RetryRules(new RetryBackoff(0, 0), 1, Duration.ofMinutes(1));
+
+        abandonOneRequest(endpoint);
+
+        assertLoggedAsAbandoned(1, List.of("only"));
+    }
+
+    /** The cache, the PII policy and the like are asked between the reservation and the provider. */
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = {"CHAT", "CHAT_STREAMED"})
+    void oneLeftBeforeAProviderWasCalledCountsNoAttempt(Endpoint endpoint) {
+        CountDownLatch lookingUpThePolicy = new CountDownLatch(1);
+        bench.pii = keyId -> {
+            lookingUpThePolicy.countDown();
+            try {
+                Thread.sleep(SettlementBench.SOON);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            throw new AssertionError("was not interrupted");
+        };
+
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(lookingUpThePolicy);
+        client.dispose();
+
+        assertLoggedAsAbandoned(0, List.of());
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    @Test
+    void oneThatTheProviderAnsweredAllTheSameIsChargedForWhatItUsed() {
+        CountDownLatch called = new CountDownLatch(1);
+        bench.chatUseCase = Optional.of(new ChatCompletionUseCase() {
+            @Override
+            public ProviderResponse complete(com.aether.gateway.core.domain.ChatCompletionRequest request) {
+                called.countDown();
+                try {
+                    Thread.sleep(SettlementBench.SOON);
+                } catch (InterruptedException answeredAtTheLastMoment) {
+                    return SettlementBench.completion();
+                }
+                throw new AssertionError("was not interrupted");
+            }
+        });
+
+        Disposable client = read(bench.response(Endpoint.CHAT)).subscribe();
+        await(called);
+        client.dispose();
+
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 42", "free the slot");
+        RequestLogEntry row = logged();
+        assertThat(row.status()).isEqualTo("CANCELLED");
+        assertThat(row.costUsd()).isPositive();
+    }
+
+    @Test
+    void anUpstreamCallThatDoesNotReactToBeingGivenUpDoesNotKeepTheReservation() {
+        CountDownLatch called = new CountDownLatch(1);
+        CountDownLatch end = new CountDownLatch(1);
+        bench.chatUseCase = Optional.of(request -> {
+            called.countDown();
+            boolean ended = false;
+            while (!ended) {
+                try {
+                    ended = end.await(1, TimeUnit.MINUTES);
+                } catch (InterruptedException ignored) {
+                    // goes on, as code that swallows interrupts does
+                }
+            }
+            return SettlementBench.completion();
+        });
+
+        Disposable client = read(bench.response(Endpoint.CHAT)).subscribe();
+        await(called);
+        client.dispose();
+        bench.awaitCalls(3, 2);
+        end.countDown();
+
+        logged();
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+    }
+
+    /** Netty cancels a request on its event loop; the stores must not be waited for there. */
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void leavingOnAnEventLoopThreadBlocksItWithNothing(Endpoint endpoint) {
+        List<String> blockedOn = new CopyOnWriteArrayList<>();
+        Runnable check = () -> {
+            if (Schedulers.isInNonBlockingThread()) {
+                blockedOn.add(Thread.currentThread().getName());
+            }
+        };
+        bench.provider = neverAnswers();
+        bench.quota.beforeSettling = check;
+        bench.spend.beforeReleasing = check;
+        bench.logWriter = entry -> check.run();
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(bench.provider.called);
+
+        Mono.fromRunnable(client::dispose).subscribeOn(Schedulers.parallel()).block(SettlementBench.SOON);
+
+        bench.awaitCalls(3, 2);
+        logged();
+        assertThat(blockedOn).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void manyRequestsLeftAtAnyMomentLeaveNothingBehind(Endpoint endpoint) {
+        int requests = 400;
+        bench.concurrencyLimit = requests;
+        bench.provider = new SettlementBench.Provider() {
+            @Override
+            ProviderResponse answer() {
+                try {
+                    Thread.sleep(3);
+                } catch (InterruptedException e) {
+                    throw new java.util.concurrent.CancellationException("interrupted");
+                }
+                return SettlementBench.completion();
+            }
+
+            @Override
+            Flux<ProviderResponse.StreamChunk> chunks() {
+                return Flux.just(chunk("a"), chunk("b"), chunk("c"), lastChunk()).delayElements(Duration.ofMillis(1));
+            }
+        };
+        Random random = new Random(254);
+        long[] patience = IntStream.range(0, requests).mapToLong(request -> random.nextLong(12_000_000)).toArray();
+
+        List<Thread> clients = IntStream.range(0, requests).mapToObj(request -> Thread.ofVirtual().start(() -> {
+            Disposable client = read(bench.response(endpoint)).onErrorResume(failed -> Flux.empty()).subscribe();
+            java.util.concurrent.locks.LockSupport.parkNanos(patience[request]);
+            client.dispose();
+        })).toList();
+        clients.forEach(client -> {
+            try {
+                assertThat(client.join(SettlementBench.SOON)).isTrue();
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        eventually("everything is given back: " + bench.quota.open.size(), () -> bench.quota.open.isEmpty() && bench.quota.slots.isEmpty()
+                && bench.spend.calls.stream().filter("hold"::equals).count() == bench.spend.calls.stream().filter("release"::equals).count());
+        assertThat(bench.quota.wrong).isEmpty();
+        assertThat(bench.quota.freeSlots(requests)).isEqualTo(requests);
+        assertThat(bench.quota.usedTokens()).isEqualTo(bench.quota.calls.stream().filter(call -> call.startsWith("settle at "))
+                .mapToLong(call -> Long.parseLong(call.substring("settle at ".length()))).sum());
     }
 }

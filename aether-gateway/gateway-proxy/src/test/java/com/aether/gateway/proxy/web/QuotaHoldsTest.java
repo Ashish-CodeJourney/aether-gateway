@@ -1,0 +1,257 @@
+package com.aether.gateway.proxy.web;
+
+import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.CustomerBudgets;
+import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.core.domain.RequestAttribution;
+import com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
+
+import static com.aether.gateway.proxy.web.SettlementBench.await;
+import static com.aether.gateway.proxy.web.SettlementBench.eventually;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@Timeout(60)
+class QuotaHoldsTest {
+
+    private static final ApiKeyContext KEY = new ApiKeyContext(SettlementBench.KEY_ID, null, 1, SettlementBench.MONTHLY_TOKENS);
+    private static final IllegalStateException DOWN = new IllegalStateException("the store is down");
+
+    private final SettlementBench.Ledger quota = new SettlementBench.Ledger();
+    private final SettlementBench.Spend spend = new SettlementBench.Spend();
+    private final List<String> failures = new CopyOnWriteArrayList<>();
+    private final QuotaHolds holds = new QuotaHolds(quota, failures::add);
+
+    private QuotaHolds.CustomerCharge budgetOf(String usd) {
+        var budgets = new InMemoryCustomerBudgetStore();
+        budgets.save(KEY.keyId(), new CustomerBudgets(new BigDecimal(usd), Map.of()));
+        return new QuotaHolds.CustomerCharge(new CustomerBudgetGate(budgets, spend), RequestAttribution.fromHeaders("acme", null), BigDecimal.ONE);
+    }
+
+    private QuotaHolds.Outcome reserve(QuotaHolds.Hold hold, String requestId) {
+        return hold.reserve(KEY, requestId, 100, budgetOf("1000"));
+    }
+
+    private void assertNothingIsHeld() {
+        assertThat(quota.usedTokens()).isZero();
+        assertThat(quota.freeSlots(1)).isEqualTo(1);
+        assertThat(quota.wrong).isEmpty();
+    }
+
+    @Test
+    void ofManyWhoSettleAtOnceExactlyOneDoes() {
+        IntStream.range(0, 200).forEach(round -> {
+            quota.calls.clear();
+            spend.calls.clear();
+            QuotaHolds.Hold hold = holds.open();
+            reserve(hold, "r" + round);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Thread> settlers = IntStream.range(0, 8).mapToObj(tokens -> Thread.ofVirtual().start(() -> {
+                await(start);
+                hold.settle(tokens);
+            })).toList();
+            start.countDown();
+            settlers.forEach(QuotaHoldsTest::join);
+
+            eventually("settled: " + quota.calls + spend.calls, () -> quota.calls.size() == 3 && spend.calls.size() == 2);
+            assertThat(quota.wrong).isEmpty();
+        });
+        assertThat(quota.open).isEmpty();
+        assertThat(quota.slots).isEmpty();
+    }
+
+    @Test
+    void aHoldSettledWhileItIsBeingReservedKeepsNothing() {
+        CountDownLatch reserving = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        quota.beforeReserving = () -> {
+            reserving.countDown();
+            await(goOn);
+        };
+        QuotaHolds.Hold hold = holds.open();
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread request = Thread.ofVirtual().start(() -> {
+            try {
+                reserve(hold, "r1");
+            } catch (RuntimeException e) {
+                thrown.set(e);
+            }
+        });
+        await(reserving);
+
+        hold.release();
+        goOn.countDown();
+        join(request);
+
+        assertThat(thrown.get()).isInstanceOf(CancellationException.class);
+        assertThat(quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertThat(spend.calls).containsExactly("hold", "release");
+        assertNothingIsHeld();
+    }
+
+    @Test
+    void aCallerInterruptedWhileReservingKeepsNothing() {
+        CountDownLatch reserving = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        quota.beforeReserving = () -> {
+            reserving.countDown();
+            await(goOn);
+        };
+        Thread request = Thread.ofVirtual().start(() ->
+                assertThatThrownBy(() -> reserve(holds.open(), "r1")).isInstanceOf(CancellationException.class));
+        await(reserving);
+
+        request.interrupt();
+        join(request);
+        goOn.countDown();
+
+        eventually("given back", () -> quota.calls.size() == 3 && spend.calls.size() == 2);
+        assertNothingIsHeld();
+    }
+
+    @Test
+    void anInterruptedCallerStillSettles() {
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        List<Boolean> interruptedInTheStore = new CopyOnWriteArrayList<>();
+        quota.beforeSettling = () -> interruptedInTheStore.add(Thread.currentThread().isInterrupted());
+
+        join(Thread.ofVirtual().start(() -> {
+            Thread.currentThread().interrupt();
+            hold.settle(7);
+        }));
+
+        eventually("settled", () -> spend.calls.size() == 2);
+        assertThat(quota.calls).containsExactly("reserve", "settle at 7", "free the slot");
+        assertThat(interruptedInTheStore).containsExactly(false, false);
+    }
+
+    @Test
+    void aReservationThatFailsHalfWayIsGivenBack() {
+        spend.beforeReleasing = () -> { };
+        var failing = new QuotaHolds.CustomerCharge(new CustomerBudgetGate(new com.aether.gateway.core.port.CustomerBudgetStorePort() {
+            @Override
+            public CustomerBudgets find(String keyId) {
+                throw DOWN;
+            }
+
+            @Override
+            public void save(String keyId, CustomerBudgets budgets) {
+            }
+        }, spend), RequestAttribution.fromHeaders("acme", null), BigDecimal.ONE);
+
+        assertThatThrownBy(() -> holds.open().reserve(KEY, "r1", 100, failing)).isSameAs(DOWN);
+
+        assertThat(quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertNothingIsHeld();
+    }
+
+    @Test
+    void aCustomerOverItsBudgetLeavesNothingReservedOnTheKey() {
+        assertThat(holds.open().reserve(KEY, "r1", 100, budgetOf("0"))).isEqualTo(new QuotaHolds.Outcome.OverCustomerBudget());
+
+        assertThat(quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertThat(spend.calls).isEmpty();
+        assertNothingIsHeld();
+    }
+
+    @Test
+    void aRefusedReservationHoldsNothing() {
+        reserve(holds.open(), "r1");
+        QuotaHolds.Hold second = holds.open();
+
+        assertThat(reserve(second, "r2")).isInstanceOfSatisfying(QuotaHolds.Outcome.Rejected.class,
+                refused -> assertThat(refused.rejected().reason()).isEqualTo("concurrency_exceeded"));
+        second.release();
+
+        assertThat(quota.calls).containsExactly("reserve");
+    }
+
+    @Test
+    void aStoreThatFailsAtOnePartIsCountedAndTheOtherPartsAreGivenBack() {
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        quota.beforeSettling = () -> {
+            quota.beforeSettling = () -> { };
+            throw DOWN;
+        };
+        spend.beforeReleasing = () -> {
+            throw DOWN;
+        };
+
+        hold.settle(5);
+
+        assertThat(quota.calls).containsExactly("reserve", "settle at 5", "free the slot");
+        assertThat(quota.freeSlots(1)).isEqualTo(1);
+        assertThat(failures).containsExactly("tokens", "customer_budget");
+    }
+
+    @Test
+    void aSlowStoreHoldsUpNobodyForLong() {
+        CountDownLatch storeIsBack = new CountDownLatch(1);
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        quota.beforeSettling = () -> await(storeIsBack);
+
+        Mono.fromRunnable(() -> hold.settle(5)).subscribeOn(Schedulers.boundedElastic())
+                .block(QuotaHolds.PATIENCE.plusSeconds(10));
+        assertThat(spend.calls).as("the store has not answered yet").containsExactly("hold");
+        storeIsBack.countDown();
+
+        eventually("settled in the end", () -> spend.calls.size() == 2);
+        assertThat(quota.usedTokens()).isEqualTo(5);
+    }
+
+    @Test
+    void aThreadThatMustNotBlockDoesNotWaitForTheStore() {
+        CountDownLatch storeIsBack = new CountDownLatch(1);
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        quota.beforeSettling = () -> await(storeIsBack);
+        List<Thread> settledOn = new CopyOnWriteArrayList<>();
+
+        Mono.fromRunnable(() -> {
+            hold.settle(5);
+            settledOn.add(Thread.currentThread());
+            assertThat(quota.usedTokens()).as("not settled yet").isEqualTo(100);
+            storeIsBack.countDown();
+        }).subscribeOn(Schedulers.parallel()).block(Duration.ofSeconds(30));
+
+        eventually("settled in the end", () -> spend.calls.size() == 2);
+        assertThat(settledOn).singleElement().satisfies(thread -> assertThat(thread.isVirtual()).isFalse());
+    }
+
+    @Test
+    void whatIsStillHeldAtShutdownIsReleased() {
+        QuotaHolds.Hold forgotten = holds.open();
+        reserve(forgotten, "r1");
+
+        holds.close();
+        forgotten.settle(50);
+
+        assertThat(quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertNothingIsHeld();
+    }
+
+    private static void join(Thread thread) {
+        try {
+            assertThat(thread.join(SettlementBench.SOON)).isTrue();
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+}

@@ -1,0 +1,117 @@
+package com.aether.gateway.proxy.web;
+
+import org.reactivestreams.Subscription;
+import org.springframework.http.ResponseEntity;
+import reactor.core.publisher.BaseSubscriber;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
+import reactor.core.scheduler.Schedulers;
+
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+/**
+ * One chat request from its arrival to its end, whatever that is. A
+ * request ends in one place only: the step that answers it
+ * {@linkplain #claimEnd() claims} its end and from then on settles its
+ * {@link #hold()} and writes its log row. If the request is over before any
+ * step has claimed it, because the client went away or a step failed, the
+ * end is claimed here, the hold is released and an abandoned request is
+ * logged.
+ */
+final class RequestInFlight {
+
+    private final QuotaHolds.Hold hold;
+    private final AtomicBoolean endClaimed = new AtomicBoolean();
+    private final AtomicReference<Runnable> logAbandoned = new AtomicReference<>();
+    private final AtomicReference<Flux<?>> unread = new AtomicReference<>();
+    private volatile boolean streamHandedOver;
+    private volatile boolean over;
+
+    private RequestInFlight(QuotaHolds.Hold hold) {
+        this.hold = hold;
+    }
+
+    /** Answers a request with {@code steps}, and sees to its end. */
+    static Mono<ResponseEntity<Object>> watch(QuotaHolds holds, Function<RequestInFlight, Mono<ResponseEntity<Object>>> steps) {
+        return Mono.deferContextual(context -> {
+            RequestInFlight request = new RequestInFlight(holds.open());
+            ExchangeEnd.whenOver(context, request::readerIsGone);
+            return steps.apply(request).doOnNext(request::answeredWith).doFinally(request::finished);
+        });
+    }
+
+    QuotaHolds.Hold hold() {
+        return hold;
+    }
+
+    /** Whether the caller is now the one that ends this request. False when it is over: nobody waits for an answer. */
+    boolean claimEnd() {
+        return endClaimed.compareAndSet(false, true);
+    }
+
+    /** How to log this request should its client go away now. */
+    void ifAbandoned(Runnable logRow) {
+        logAbandoned.set(logRow);
+    }
+
+    /** Whether the client is known to have gone away. */
+    boolean isOver() {
+        return over;
+    }
+
+    /**
+     * The body of a streamed answer. {@code body} settles the request when
+     * it ends or is cancelled, so it must be subscribed to: if its reader
+     * never comes it is subscribed to and cancelled here.
+     */
+    <T> Flux<T> streamed(Flux<T> body) {
+        unread.set(body);
+        if (over) {
+            readerIsGone();
+        }
+        return Flux.defer(() -> unread.getAndSet(null) == null ? Flux.empty() : body);
+    }
+
+    private void answeredWith(ResponseEntity<Object> answer) {
+        streamHandedOver = answer.getBody() instanceof Flux<?> && unread.get() != null;
+    }
+
+    private void finished(SignalType signal) {
+        if (signal == SignalType.ON_COMPLETE && streamHandedOver) {
+            return;
+        }
+        readerIsGone();
+        if (claimEnd()) {
+            hold.release();
+            if (signal == SignalType.CANCEL) {
+                Optional.ofNullable(logAbandoned.get()).ifPresent(RequestInFlight::offTheEventLoop);
+            }
+        }
+    }
+
+    private void readerIsGone() {
+        over = true;
+        Flux<?> body = unread.getAndSet(null);
+        if (body != null) {
+            body.subscribe(new BaseSubscriber<Object>() {
+                @Override
+                protected void hookOnSubscribe(Subscription subscription) {
+                    subscription.cancel();
+                }
+            });
+        }
+    }
+
+    /** Runs work that may block: here, unless this is a thread that must not. */
+    static void offTheEventLoop(Runnable work) {
+        if (Schedulers.isInNonBlockingThread()) {
+            Thread.ofVirtual().name("aether-request-end").start(work);
+        } else {
+            work.run();
+        }
+    }
+}

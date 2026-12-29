@@ -223,6 +223,10 @@ final class SettlementBench {
     static final class Ledger implements QuotaPort {
         private final InMemoryQuotaAdapter quota = new InMemoryQuotaAdapter(InstantSource.system());
         final List<String> calls = new CopyOnWriteArrayList<>();
+        final java.util.Set<String> open = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final java.util.Set<String> slots = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final List<String> wrong = new CopyOnWriteArrayList<>();
+        volatile long estimate;
         volatile Runnable beforeReserving = () -> { };
         volatile Runnable beforeSettling = () -> { };
 
@@ -231,6 +235,9 @@ final class SettlementBench {
             beforeReserving.run();
             QuotaDecision decision = quota.checkAndReserve(key, requestId, estimatedTokens);
             if (decision instanceof QuotaDecision.Allowed) {
+                estimate = estimatedTokens;
+                open.add(requestId);
+                slots.add(requestId);
                 calls.add("reserve");
             }
             return decision;
@@ -239,6 +246,9 @@ final class SettlementBench {
         @Override
         public void reconcile(String keyId, String requestId, long actualTokens) {
             calls.add("settle at " + actualTokens);
+            if (!open.remove(requestId)) {
+                wrong.add("settled without a reservation: " + requestId);
+            }
             beforeSettling.run();
             quota.reconcile(keyId, requestId, actualTokens);
         }
@@ -246,6 +256,9 @@ final class SettlementBench {
         @Override
         public void releaseConcurrencySlot(String keyId, String requestId) {
             calls.add("free the slot");
+            if (!slots.remove(requestId)) {
+                wrong.add("freed without a slot: " + requestId);
+            }
             beforeSettling.run();
             quota.releaseConcurrencySlot(keyId, requestId);
         }
@@ -312,6 +325,8 @@ final class SettlementBench {
     RetryRules retries = new RetryRules(new RetryBackoff(0, 0), 0);
     Scheduler scheduler = Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor());
     Optional<ChatCompletionUseCase> chatUseCase = Optional.empty();
+    com.aether.gateway.core.domain.injection.InjectionMode toolScreening = com.aether.gateway.core.domain.injection.InjectionMode.OFF;
+    String messages = "{\"role\":\"user\",\"content\":\"mail me at jane@example.com\"}";
     final Ledger quota = new Ledger();
     final Spend spend = new Spend();
     final List<RequestLogEntry> requestLog = new CopyOnWriteArrayList<>();
@@ -365,6 +380,7 @@ final class SettlementBench {
                 new TokenEstimator(12), cache, routing, metrics, log, costs, mock(PromptRegistryPort.class), keyId -> pii.policyFor(keyId),
                 new ChatCompletionDtoMapper(), scheduler, false, 0.94, TestSessionGates.unguarded(),
                 com.aether.gateway.core.port.GenAiTelemetryPort.NOOP, com.aether.gateway.core.port.AuditExportPort.NOOP, payloadLimits);
+        chat.setToolResultScreening(keyId -> toolScreening, new com.aether.gateway.core.domain.injection.HeuristicInjectionDetector());
         chat.setCustomerBudgetStore(budgets);
         chat.setCustomerSpend(spend);
         var admission = new RequestAdmission(keys, quota, mock(IpRateLimitPort.class), false);
@@ -392,10 +408,11 @@ final class SettlementBench {
         headers.forEach(builder::header);
         var http = builder.build();
         String bearer = "Bearer " + RAW_KEY;
-        JsonMapper json = JsonMapper.shared();
+        JsonMapper json = JsonMapper.builder().propertyNamingStrategy(tools.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
+                .disable(tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
         Controllers on = controllers();
         String chatBody = "{\"model\":\"" + model + "\",\"stream\":" + endpoint.streamed
-                + ",\"max_tokens\":100,\"messages\":[{\"role\":\"user\",\"content\":\"mail me at jane@example.com\"}]" + more + "}";
+                + ",\"max_tokens\":100,\"messages\":[" + messages + "]" + more + "}";
         return switch (endpoint) {
             case CHAT, CHAT_STREAMED -> on.chat().complete(bearer, null, null, null, null, null,
                     json.readValue(chatBody, ChatCompletionRequestDto.class), http);

@@ -1,8 +1,8 @@
 package com.aether.gateway.proxy.web.anthropic;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
-import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
+import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.TokenCountUseCase;
 import com.aether.gateway.proxy.web.ChatCompletionDtoMapper;
@@ -11,6 +11,7 @@ import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.ChatCompletionResponseDto;
 import com.aether.gateway.proxy.web.ChatMessageDto;
 import com.aether.gateway.proxy.web.ErrorEnvelopeDto;
+import com.aether.gateway.proxy.web.QuotaHolds;
 import com.aether.gateway.proxy.web.RequestFields;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -42,7 +43,8 @@ public class AnthropicMessagesController {
 
     private final ChatCompletionController chatCompletionController;
     private final ApiKeyLookupPort apiKeyLookupPort;
-    private final QuotaPort quotaPort;
+    private final QuotaHolds quotaHolds;
+    private MetricsPort metrics;
     private final TokenCountUseCase tokenCountUseCase;
     private final ChatCompletionDtoMapper mapper;
     private final boolean allowAnonymous;
@@ -56,10 +58,27 @@ public class AnthropicMessagesController {
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous) {
         this.chatCompletionController = chatCompletionController;
         this.apiKeyLookupPort = apiKeyLookupPort;
-        this.quotaPort = quotaPort;
+        this.quotaHolds = new QuotaHolds(quotaPort, this::countSettleFailure);
         this.tokenCountUseCase = tokenCountUseCase;
         this.mapper = mapper;
         this.allowAnonymous = allowAnonymous;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMetrics(MetricsPort metrics) {
+        this.metrics = metrics;
+    }
+
+    private void countSettleFailure(String what) {
+        if (metrics != null) {
+            metrics.recordQuotaSettleFailure(what);
+        }
+    }
+
+    /** Runs after the web server has stopped, when every request has ended or been cut. */
+    @jakarta.annotation.PreDestroy
+    void giveBackWhatIsStillHeld() {
+        quotaHolds.close();
     }
 
     @PostMapping("/v1/messages")
@@ -124,16 +143,16 @@ public class AnthropicMessagesController {
         if (key.isEmpty()) {
             return count(null, request);
         }
-        String requestId = UUID.randomUUID().toString();
-        if (quotaPort.checkAndReserve(key.get(), requestId, 0) instanceof QuotaDecision.Rejected rejected) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .body(AnthropicErrorDto.of("rate_limit_error", "Request rejected by quota: " + rejected.reason()));
-        }
+        QuotaHolds.Hold hold = quotaHolds.open();
         try {
+            if (hold.reserve(key.get(), UUID.randomUUID().toString(), 0, QuotaHolds.CustomerCharge.NONE)
+                    instanceof QuotaHolds.Outcome.Rejected refused) {
+                return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                        .body(AnthropicErrorDto.of("rate_limit_error", "Request rejected by quota: " + refused.rejected().reason()));
+            }
             return count(key.get().keyId(), request);
         } finally {
-            quotaPort.reconcile(key.get().keyId(), requestId, 0);
-            quotaPort.releaseConcurrencySlot(key.get().keyId(), requestId);
+            hold.release();
         }
     }
 
