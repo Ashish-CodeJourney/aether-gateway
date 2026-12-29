@@ -17,9 +17,11 @@ import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ExtensionContext.Namespace;
+import org.junit.jupiter.api.extension.LifecycleMethodExecutionExceptionHandler;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
 import org.junit.platform.commons.annotation.Testable;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
@@ -44,7 +46,8 @@ import java.util.stream.Stream;
  * {@link ExtensionContext} store, so it holds no state itself and tests
  * running in parallel never meet.
  */
-public final class AetherExtension implements BeforeEachCallback, AfterEachCallback, ParameterResolver {
+public final class AetherExtension implements BeforeEachCallback, AfterEachCallback, ParameterResolver,
+        TestExecutionExceptionHandler, LifecycleMethodExecutionExceptionHandler {
 
     private static final Namespace NAMESPACE = Namespace.create(AetherExtension.class);
     private static final String GATEWAY = "gateway";
@@ -102,6 +105,29 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
                 context.publishReportEntry(REPORT_KEY, "Recorded cassette \"" + open.name() + "\" to " + open.location());
             }
         });
+    }
+
+    /** A recording run has real keys, and what a provider says about one must not reach a report. */
+    @Override
+    public void handleTestExecutionException(ExtensionContext context, Throwable failure) throws Throwable {
+        throw asItMayBeShown(context, failure);
+    }
+
+    @Override
+    public void handleBeforeEachMethodExecutionException(ExtensionContext context, Throwable failure) throws Throwable {
+        throw asItMayBeShown(context, failure);
+    }
+
+    @Override
+    public void handleAfterEachMethodExecutionException(ExtensionContext context, Throwable failure) throws Throwable {
+        throw asItMayBeShown(context, failure);
+    }
+
+    private static Throwable asItMayBeShown(ExtensionContext context, Throwable failure) {
+        return Optional.ofNullable(context.getStore(NAMESPACE).get(SESSION, CassetteSession.class))
+                .filter(CassetteSession::recording)
+                .map(session -> session.withoutSecrets(failure))
+                .orElse(failure);
     }
 
     private static Optional<AssertionError> swallowedMismatch(CassetteSession session) {

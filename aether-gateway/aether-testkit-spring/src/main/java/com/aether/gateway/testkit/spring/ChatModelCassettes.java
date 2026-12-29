@@ -86,6 +86,11 @@ final class ChatModelCassettes implements TestSlice, BeanPostProcessor {
         }
 
         @Override
+        public Throwable asItMayBeShown(Throwable failure) {
+            return tape.session().recording() ? tape.session().withoutSecrets(failure) : failure;
+        }
+
+        @Override
         public void end() {
             current.end(tape);
         }

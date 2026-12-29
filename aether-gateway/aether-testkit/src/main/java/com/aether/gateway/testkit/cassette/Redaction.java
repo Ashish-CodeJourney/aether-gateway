@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -202,6 +203,28 @@ public final class Redaction {
         List<Labelled> all = new ArrayList<>(patterns);
         all.add(new Labelled(label, Objects.requireNonNull(pattern, "pattern")));
         return new Redaction(secrets, excluded, categories, List.copyOf(all));
+    }
+
+    /**
+     * This failure as a test may show it, in its report and in a log. When
+     * its text, or that of a cause, holds a configured secret, a run of six
+     * or more characters of one, or text shaped like a key, this is a
+     * stand-in with the same stack traces that prints the name of the
+     * original and the text with placeholders. Otherwise it is the failure
+     * itself. Personal data stays.
+     */
+    public Throwable withoutSecrets(Throwable failure) {
+        return ToldFailure.of(failure, inOneMessage());
+    }
+
+    /** Masks the texts it is given as if they were one: a secret has the same placeholder in each. */
+    UnaryOperator<String> inOneMessage() {
+        Redaction credentialsOnly = new Redaction(secrets, List.of(), EnumSet.of(PiiCategory.SECRET), List.of());
+        Placeholders placeholders = new Placeholders();
+        return text -> {
+            placeholders.keep(text);
+            return spread(List.of(text), credentialsOnly.findingsIn(text, Passage.Kind.ERROR), placeholders).getFirst();
+        };
     }
 
     /** Masks an interaction's JSON in place, request first so that replay numbers a request's placeholders the same way. */

@@ -10,9 +10,11 @@ import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ExtensionContext.Namespace;
+import org.junit.jupiter.api.extension.LifecycleMethodExecutionExceptionHandler;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
 import org.junit.platform.commons.support.ReflectionSupport;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
@@ -31,7 +33,8 @@ import java.util.function.Function;
  * context, and takes it back afterwards. What belongs to a test is kept
  * in that test's {@link ExtensionContext} store.
  */
-final class AetherSpringExtension implements BeforeEachCallback, AfterEachCallback, ParameterResolver {
+final class AetherSpringExtension implements BeforeEachCallback, AfterEachCallback, ParameterResolver,
+        TestExecutionExceptionHandler, LifecycleMethodExecutionExceptionHandler {
 
     private static final Namespace NAMESPACE = Namespace.create(AetherSpringExtension.class);
     private static final String REPORT_KEY = "aether-testkit";
@@ -73,7 +76,7 @@ final class AetherSpringExtension implements BeforeEachCallback, AfterEachCallba
         Optional<AssertionError> swallowed = running.swallowed().or(() -> cassette.flatMap(session -> Swallowed.mismatch(session.mismatches())));
         if (swallowed.isPresent()) {
             cassette.ifPresent(CassetteSession::discard);
-            throw swallowed.get();
+            throw (AssertionError) running.asItMayBeShown(swallowed.get());
         }
         cassette.ifPresent(session -> {
             session.close();
@@ -81,6 +84,26 @@ final class AetherSpringExtension implements BeforeEachCallback, AfterEachCallba
                 test.publishReportEntry(REPORT_KEY, "Recorded cassette \"" + session.name() + "\" to " + session.location());
             }
         });
+    }
+
+    @Override
+    public void handleTestExecutionException(ExtensionContext test, Throwable failure) throws Throwable {
+        throw asItMayBeShown(test, failure);
+    }
+
+    @Override
+    public void handleBeforeEachMethodExecutionException(ExtensionContext test, Throwable failure) throws Throwable {
+        throw asItMayBeShown(test, failure);
+    }
+
+    @Override
+    public void handleAfterEachMethodExecutionException(ExtensionContext test, Throwable failure) throws Throwable {
+        throw asItMayBeShown(test, failure);
+    }
+
+    private static Throwable asItMayBeShown(ExtensionContext test, Throwable failure) {
+        TestSlice.Running running = test.getStore(NAMESPACE).get(TestSlice.Running.class, TestSlice.Running.class);
+        return running == null ? failure : running.asItMayBeShown(failure);
     }
 
     @Override

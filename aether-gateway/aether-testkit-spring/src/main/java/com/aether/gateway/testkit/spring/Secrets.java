@@ -44,9 +44,9 @@ final class Secrets {
         return usable(variables.entrySet().stream().filter(variable -> namedLikeOne(variable.getKey())).map(Map.Entry::getValue));
     }
 
-    /** Without the values too short to be a secret, which would be masked in ordinary text. */
+    /** Without the values too short to be a secret, which would be masked in ordinary text, and the key this module makes up. */
     static List<String> usable(Stream<String> values) {
-        return values.filter(Objects::nonNull).map(String::strip).filter(value -> value.length() >= Redaction.SHORTEST_SECRET).distinct().toList();
+        return values.filter(Objects::nonNull).map(String::strip).filter(value -> value.length() >= Redaction.SHORTEST_SECRET && !value.equals(StandInApiKeys.VALUE)).distinct().toList();
     }
 
     private static boolean namedLikeOne(String name) {

@@ -297,7 +297,7 @@ public final class CassetteSession implements AutoCloseable {
         List<Recording> unused = recordings.stream().filter(held -> !held.used).toList();
         if (!unused.isEmpty()) {
             throw new AssertionError("Cassette \"" + name + "\" holds " + counted(unused.size(), "interaction") + " this test never replayed:\n"
-                    + unused.stream().map(CassetteSession::summary).collect(Collectors.joining("\n"))
+                    + unused.stream().map(this::summary).collect(Collectors.joining("\n"))
                     + "\nRecord the cassette again to drop them, or remove them from the file.");
         }
     }
@@ -305,6 +305,11 @@ public final class CassetteSession implements AutoCloseable {
     /** Every mismatch this session has thrown, so a test that swallowed one can still be failed. */
     public List<CassetteMismatchError> mismatches() {
         return List.copyOf(mismatches);
+    }
+
+    /** This failure as a test may show it: see {@link Redaction#withoutSecrets}, with the redaction of this session. */
+    public Throwable withoutSecrets(Throwable failure) {
+        return redaction.withoutSecrets(failure);
     }
 
     /**
@@ -404,7 +409,7 @@ public final class CassetteSession implements AutoCloseable {
         String closestIs = "Closest is interaction #" + closest.get().recording().number + ", " + rejected;
         return header + (differences.isEmpty()
                 ? closestIs + "whose fields are the same."
-                : closestIs + "which differs in " + counted(differences.size(), "field") + ":\n" + RequestDiff.describe(differences)) + footer;
+                : closestIs + "which differs in " + counted(differences.size(), "field") + ":\n" + RequestDiff.describe(differences, redaction.inOneMessage())) + footer;
     }
 
     private synchronized int reserve() {
@@ -452,13 +457,13 @@ public final class CassetteSession implements AutoCloseable {
         };
     }
 
-    private static String summary(Recording held) {
+    private String summary(Recording held) {
         String request = switch (held.interaction) {
             case RecordedInteraction.Embedding embedding -> counted(embedding.request().inputs().size(), "input");
             default -> {
                 List<ChatMessage> messages = chatRequestOf(held.interaction).messages();
                 ChatMessage last = messages.get(messages.size() - 1);
-                yield last.role() + " " + quoted(last.content());
+                yield last.role() + " " + quoted(redaction.inOneMessage().apply(last.content()));
             }
         };
         return "  #" + held.number + " " + InteractionCodec.name(held.interaction.operation()) + " to \"" + held.interaction.provider() + "\": " + request;

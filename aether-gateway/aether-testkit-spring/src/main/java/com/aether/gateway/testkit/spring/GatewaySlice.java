@@ -14,14 +14,18 @@ import com.aether.gateway.starter.AetherRouter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Attempt;
 import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.UnmatchedRequestError;
 import com.aether.gateway.testkit.cassette.CassetteSession;
+import com.aether.gateway.testkit.cassette.Redaction;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Flow;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * The starter's router in a test: the routes and settings of the
@@ -29,15 +33,30 @@ import java.util.function.Supplier;
  */
 final class GatewaySlice implements TestSlice {
 
+    private static final int LONGEST_CHAIN = 100;
+
     private final CurrentTest<AetherTestGateway> current = new CurrentTest<>("The application called Aether's router");
     private final RoutingBeans routingBeans;
     private final Supplier<ApplicationRouting> routing;
     private volatile boolean recording;
 
     GatewaySlice(ConfigurableApplicationContext context) {
-        Supplier<TestRouting> file = Once.of(() -> TestRouting.of(context, this::realProviderWhileRecording));
+        Supplier<TestRouting> file = Once.of(() -> withoutSecretsOf(context, () -> TestRouting.of(context, this::realProviderWhileRecording)));
         this.routingBeans = new RoutingBeans(file);
-        this.routing = Once.of(() -> ApplicationRouting.of(context, file.get()));
+        this.routing = Once.of(() -> withoutSecretsOf(context, () -> ApplicationRouting.of(context, file.get())));
+    }
+
+    /** What is wrong with a routing file is said with the settings it was read with. */
+    private static <T> T withoutSecretsOf(ConfigurableApplicationContext context, Supplier<T> reading) {
+        try {
+            return reading.get();
+        } catch (RuntimeException failure) {
+            throw (RuntimeException) redaction(Secrets.in(context.getEnvironment())).withoutSecrets(failure);
+        }
+    }
+
+    private static Redaction redaction(List<String> secrets) {
+        return Redaction.defaults().secrets(secrets.toArray(String[]::new));
     }
 
     AetherRouter router() {
@@ -65,7 +84,7 @@ final class GatewaySlice implements TestSlice {
         AetherTestGateway gateway = application.gateway(provider);
         current.begin(gateway);
         recording = session.filter(CassetteSession::recording).isPresent();
-        return new RunningTest(gateway, session);
+        return new RunningTest(gateway, session, application.secrets());
     }
 
     private Optional<ProviderAdapter> realProviderWhileRecording(String name) {
@@ -76,8 +95,10 @@ final class GatewaySlice implements TestSlice {
 
         private final AetherTestGateway gateway;
         private final Optional<CassetteSession> session;
+        private final List<String> secrets;
 
-        private RunningTest(AetherTestGateway gateway, Optional<CassetteSession> session) {
+        private RunningTest(AetherTestGateway gateway, Optional<CassetteSession> session, List<String> secrets) {
+            this.secrets = secrets;
             this.gateway = gateway;
             this.session = session;
         }
@@ -106,6 +127,14 @@ final class GatewaySlice implements TestSlice {
                     .findFirst()
                     .map(provider -> new AssertionError("The cassette was not written: provider \"" + provider + "\" has no credentials on this machine, "
                             + "and a recording of that would replay a failure. Set the key its entry in the routing file names, and record again."));
+        }
+
+        /** A test on mocks calls nobody, but an unmatched request is shown as it was asked. */
+        @Override
+        public Throwable asItMayBeShown(Throwable failure) {
+            boolean mayTell = session.map(CassetteSession::recording).orElseGet(() ->
+                    Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(LONGEST_CHAIN).anyMatch(UnmatchedRequestError.class::isInstance));
+            return mayTell ? redaction(secrets).withoutSecrets(failure) : failure;
         }
 
         @Override

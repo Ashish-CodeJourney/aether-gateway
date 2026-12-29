@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** The fields in which a received request differs from a recorded one, by path. */
@@ -17,9 +18,9 @@ final class RequestDiff {
 
     record Difference(String path, Object recorded, Object received) {
 
-        List<String> lines() {
-            String was = render(recorded);
-            String is = render(received);
+        List<String> lines(UnaryOperator<String> masking) {
+            String was = masking.apply(render(recorded));
+            String is = masking.apply(render(received));
             int from = Math.max(was.length(), is.length()) <= SHOWN ? 0 : Math.max(0, firstDifference(was, is) - CONTEXT);
             return List.of("  " + path, "    recorded: " + window(was, from), "    received: " + window(is, from));
         }
@@ -79,8 +80,8 @@ final class RequestDiff {
         return new Difference(path, recorded, received);
     }
 
-    static String describe(List<Difference> differences) {
-        return differences.stream().flatMap(difference -> difference.lines().stream()).collect(Collectors.joining("\n"));
+    static String describe(List<Difference> differences, UnaryOperator<String> masking) {
+        return differences.stream().flatMap(difference -> difference.lines(masking).stream()).collect(Collectors.joining("\n"));
     }
 
     private static void compare(String path, Object recorded, Object received, List<Difference> differences) {

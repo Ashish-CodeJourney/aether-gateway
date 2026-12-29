@@ -30,6 +30,9 @@ interface TestSlice {
         /** What went wrong without failing the test, such as an error the application caught. */
         Optional<AssertionError> swallowed();
 
+        /** This failure without the application's secrets, which a provider or an unmatched request may have repeated. */
+        Throwable asItMayBeShown(Throwable failure);
+
         /** Takes the context's stand-ins away from this test. */
         void end();
     }
