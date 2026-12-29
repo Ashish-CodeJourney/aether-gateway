@@ -33,7 +33,8 @@ public @interface AetherCassette {
 
     /**
      * The cassette's name, without {@code .json}. On a method it names
-     * that test's cassette. On a class it names the directory holding one
+     * that test's cassette, and an invocation of a repeated or
+     * parameterized test adds its number. On a class it names the directory holding one
      * cassette per test method. Empty means the test class's name, then
      * the method's.
      */
@@ -61,4 +62,13 @@ public @interface AetherCassette {
 
     /** Fields left out of the cassette, as paths into an interaction: {@code response.id}, {@code request.messages[*].attachments[*].data}. */
     String[] excludeFields() default {};
+
+    /**
+     * Whether personal data (email addresses, phone and card numbers and
+     * the like) is replaced by placeholders such as {@code [EMAIL_1]},
+     * which the test then sees as well, while it records and while it
+     * replays. Turn it off for test data that looks personal and that the
+     * test needs as it is. Keys and other secrets are masked regardless.
+     */
+    boolean maskPersonalData() default true;
 }

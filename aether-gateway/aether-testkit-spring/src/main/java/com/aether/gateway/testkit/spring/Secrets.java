@@ -1,5 +1,6 @@
 package com.aether.gateway.testkit.spring;
 
+import com.aether.gateway.testkit.cassette.Redaction;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 
@@ -13,14 +14,19 @@ import java.util.stream.Stream;
 
 /**
  * The values a recording must not hold: every property and environment
- * variable that is named like a credential, whichever provider or other
- * service it is for.
+ * variable whose name has a word for a credential in it, such as
+ * {@code db.password}, {@code backup.api-key-2} or {@code openai.key},
+ * whichever provider or other service it is for. A name that ends in what
+ * is said about a credential, such as {@code token-uri}, is not one.
  */
 final class Secrets {
 
-    private static final Pattern NAMED_LIKE_ONE = Pattern.compile(
-            ".*(api-?key|access-?key(-?id)?|private-?key|secret(-?key)?|token|password|passwd|credentials?|authorization)");
-    private static final int SHORTEST = 8;
+    /** Read on a name in lower case whose words are separated by hyphens. */
+    private static final Pattern NAMED_LIKE_ONE = Pattern.compile("(.*-)?(api-?keys?|access-?keys?|private-?keys?|secrets?|token|passwords?|passwd|pwd"
+            + "|passphrase|credentials?|authorization)(-.*)?|(.*-)?keys?(-\\d+)*-?");
+    private static final Pattern ABOUT_ONE = Pattern.compile(".*-(uri|url|endpoint|host|path|file|location|type|name|alias|header|prefix|format|encoder"
+            + "|algorithm|policy|limit|count|length|size|ttl|timeout|expiry|expiration|lifetime|validity|enabled|required)");
+    private static final Pattern WORD_BREAK = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+");
 
     private Secrets() {
     }
@@ -40,11 +46,12 @@ final class Secrets {
 
     /** Without the values too short to be a secret, which would be masked in ordinary text. */
     static List<String> usable(Stream<String> values) {
-        return values.filter(Objects::nonNull).map(String::strip).filter(value -> value.length() >= SHORTEST).distinct().toList();
+        return values.filter(Objects::nonNull).map(String::strip).filter(value -> value.length() >= Redaction.SHORTEST_SECRET).distinct().toList();
     }
 
     private static boolean namedLikeOne(String name) {
-        return NAMED_LIKE_ONE.matcher(name.toLowerCase(Locale.ROOT).replace('_', '-')).matches();
+        String words = WORD_BREAK.matcher(name).replaceAll("-").toLowerCase(Locale.ROOT);
+        return NAMED_LIKE_ONE.matcher(words).matches() && !ABOUT_ONE.matcher(words).matches();
     }
 
     private static String valueOf(ConfigurableEnvironment environment, String name) {

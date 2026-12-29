@@ -62,7 +62,7 @@ class NoProviderIsCalledTest {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
                 String key = Stream.of("x-api-key", "x-goog-api-key", "Authorization").map(request::getHeader).filter(Objects::nonNull)
-                        .findFirst().orElse("").replace("Bearer ", "");
+                        .findFirst().orElse(KEY).replace("Bearer ", "");
                 boolean broken = request.getBody().readUtf8().contains("break");
                 return new MockResponse().setResponseCode(broken ? 500 : 401).setHeader("Content-Type", "application/json")
                         .setBody("{\"error\":{\"message\":\"Incorrect key " + key + ", partial " + key.substring(0, 12) + "****"

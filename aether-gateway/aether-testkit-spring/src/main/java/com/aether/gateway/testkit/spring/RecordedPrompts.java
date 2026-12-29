@@ -21,8 +21,10 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 /** A Spring AI prompt as the request a cassette keeps: what every provider has in common. */
@@ -36,7 +38,7 @@ final class RecordedPrompts {
 
     /** The prompt's own options, or the model's where the prompt has none, as the model itself chooses between them. */
     static ChatCompletionRequest request(Prompt prompt, ChatOptions ofTheModel, boolean stream) {
-        ChatOptions options = prompt.getOptions() == null ? ofTheModel : prompt.getOptions();
+        ChatOptions options = optionsOf(prompt, ofTheModel);
         String model = options.getModel() == null || options.getModel().isBlank() ? ofTheModel.getModel() : options.getModel();
         return new ChatCompletionRequest(
                 model == null || model.isBlank() ? UNNAMED_MODEL : model,
@@ -46,9 +48,28 @@ final class RecordedPrompts {
                 options instanceof ToolCallingChatOptions tools ? toolDefinitions(tools.getToolCallbacks()) : List.of(),
                 null,
                 null,
-                new GenerationOptions(options.getMaxTokens(), options.getStopSequences(), options.getTopP(), options.getTopK(), null,
-                        options.getFrequencyPenalty(), options.getPresencePenalty(), Map.of(), null, false),
+                GenerationOptions.NONE.withStop(options.getStopSequences()),
                 options instanceof StructuredOutputChatOptions structured ? responseFormat(structured.getOutputSchema()) : ResponseFormat.TEXT);
+    }
+
+    /**
+     * The numbers the model is asked with, as they are: a model may take
+     * values the gateway refuses, such as -1 for no token limit.
+     */
+    static Map<String, Number> options(Prompt prompt, ChatOptions ofTheModel) {
+        ChatOptions options = optionsOf(prompt, ofTheModel);
+        Map<String, Number> given = new LinkedHashMap<>();
+        given.put("maxTokens", options.getMaxTokens());
+        given.put("topP", options.getTopP());
+        given.put("topK", options.getTopK());
+        given.put("frequencyPenalty", options.getFrequencyPenalty());
+        given.put("presencePenalty", options.getPresencePenalty());
+        given.values().removeIf(Objects::isNull);
+        return given;
+    }
+
+    private static ChatOptions optionsOf(Prompt prompt, ChatOptions ofTheModel) {
+        return prompt.getOptions() == null ? ofTheModel : prompt.getOptions();
     }
 
     private static ResponseFormat responseFormat(String schema) {

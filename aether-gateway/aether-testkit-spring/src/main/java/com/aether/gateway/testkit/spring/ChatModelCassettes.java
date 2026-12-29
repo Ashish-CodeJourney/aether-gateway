@@ -40,11 +40,11 @@ final class ChatModelCassettes implements TestSlice, BeanPostProcessor {
         return new RunningTest(tape);
     }
 
-    /** One test's cassette, and the live calls it could not record. */
-    record Tape(CassetteSession session, boolean standInKeys, List<Throwable> liveFailures) {
+    /** One test's cassette, the live calls it could not record, and what the models really said. */
+    record Tape(CassetteSession session, boolean standInKeys, List<Throwable> liveFailures, LiveMessages liveMessages) {
 
         private Tape(CassetteSession session, boolean standInKeys) {
-            this(session, standInKeys, new CopyOnWriteArrayList<>());
+            this(session, standInKeys, new CopyOnWriteArrayList<>(), new LiveMessages());
         }
 
         void notRecorded(Throwable liveFailure) {

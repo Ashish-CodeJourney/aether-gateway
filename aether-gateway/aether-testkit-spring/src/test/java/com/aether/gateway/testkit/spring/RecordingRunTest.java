@@ -26,6 +26,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import reactor.core.publisher.Flux;
@@ -181,7 +182,7 @@ class RecordingRunTest {
         return new ProviderOnASocket(body -> "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":["
                 + (body.contains("functionResponse") ? "{\"text\":\"done\"}"
                         : "{\"functionCall\":{\"name\":\"cancelOrder\",\"args\":{\"orderId\":\"42\"}},\"thoughtSignature\":\"SW11c3R0aGluaw==\"}")
-                + "]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}");
+                + "]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"gemini-test\",\"responseId\":\"r1\"}");
     }
 
     private static List<String> bodies(ProviderOnASocket provider) {
@@ -233,6 +234,7 @@ class RecordingRunTest {
     }
 
     @Fixture
+    @ContextConfiguration(classes = GeminiInProduction.Address.class)
     static class GeminiInProduction extends AsksGemini {
         static final ProviderOnASocket PROVIDER = gemini();
 
@@ -247,6 +249,7 @@ class RecordingRunTest {
 
     @Fixture
     @SpringAiCassettes
+    @ContextConfiguration(classes = GeminiRecorded.Address.class)
     static class GeminiRecorded extends AsksGemini {
         static final ProviderOnASocket PROVIDER = gemini();
 

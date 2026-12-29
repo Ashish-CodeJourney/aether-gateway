@@ -13,11 +13,14 @@ import org.springframework.test.context.MergedContextConfiguration;
  */
 record GatewaySliceCustomizer() implements ContextCustomizer {
 
+    static final String ROUTER = "aetherTestRouter";
+
     @Override
     public void customizeContext(ConfigurableApplicationContext context, MergedContextConfiguration mergedConfig) {
         GatewaySlice slice = new GatewaySlice(context);
+        context.addBeanFactoryPostProcessor(slice.routingBeans());
         context.getBeanFactory().registerSingleton("aetherTestSlice", slice);
         AetherRouter router = slice.router();
-        context.getBeanFactory().registerSingleton("aetherTestRouter", router);
+        context.getBeanFactory().registerSingleton(ROUTER, router);
     }
 }

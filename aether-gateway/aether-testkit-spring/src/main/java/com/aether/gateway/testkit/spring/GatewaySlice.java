@@ -10,7 +10,6 @@ import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAttemptObserver;
-import com.aether.gateway.router.routing.RoutingPolicyRepository;
 import com.aether.gateway.starter.AetherRouter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Attempt;
@@ -30,18 +29,24 @@ import java.util.function.Supplier;
  */
 final class GatewaySlice implements TestSlice {
 
-    private final ConfigurableApplicationContext context;
     private final CurrentTest<AetherTestGateway> current = new CurrentTest<>("The application called Aether's router");
+    private final RoutingBeans routingBeans;
     private final Supplier<ApplicationRouting> routing;
+    private volatile boolean recording;
 
     GatewaySlice(ConfigurableApplicationContext context) {
-        this.context = context;
-        this.routing = Once.of(() -> ApplicationRouting.of(context));
+        Supplier<TestRouting> file = Once.of(() -> TestRouting.of(context, this::realProviderWhileRecording));
+        this.routingBeans = new RoutingBeans(file);
+        this.routing = Once.of(() -> ApplicationRouting.of(context, file.get()));
     }
 
     AetherRouter router() {
         CurrentGateway gateway = new CurrentGateway(current);
         return AetherRouter.of(gateway, gateway, gateway);
+    }
+
+    RoutingBeans routingBeans() {
+        return routingBeans;
     }
 
     @Override
@@ -54,17 +59,17 @@ final class GatewaySlice implements TestSlice {
         ApplicationRouting application = routing.get();
         Optional<CassetteSession> session = cassette.map(opener -> opener.apply(application.secrets()));
         Function<String, ProviderAdapter> provider = session.<Function<String, ProviderAdapter>>map(open -> open.recording()
-                        ? name -> open.provider(realAdapter(name))
+                        ? name -> open.provider(routingBeans.realProvider(name).orElseThrow())
                         : open::provider)
                 .orElse(MockLlm::named);
         AetherTestGateway gateway = application.gateway(provider);
         current.begin(gateway);
+        recording = session.filter(CassetteSession::recording).isPresent();
         return new RunningTest(gateway, session);
     }
 
-    /** The starter's own routing repository, which nothing else in the test needs, builds the providers production would call. */
-    private ProviderAdapter realAdapter(String provider) {
-        return context.getBean(RoutingPolicyRepository.class).adapterFor(provider).orElseThrow();
+    private Optional<ProviderAdapter> realProviderWhileRecording(String name) {
+        return recording ? routingBeans.realProvider(name) : Optional.empty();
     }
 
     private final class RunningTest implements Running {
@@ -105,6 +110,7 @@ final class GatewaySlice implements TestSlice {
 
         @Override
         public void end() {
+            recording = false;
             current.end(gateway);
             gateway.close();
         }

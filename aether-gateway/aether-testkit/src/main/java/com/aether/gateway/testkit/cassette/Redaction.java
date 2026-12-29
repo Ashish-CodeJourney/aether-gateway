@@ -54,9 +54,11 @@ import java.util.stream.Stream;
  */
 public final class Redaction {
 
+    /** A configured secret has at least this many characters; a shorter one would match ordinary text. */
+    public static final int SHORTEST_SECRET = 6;
+
     private static final String EXCLUDED = "[REDACTED]";
     private static final String SECRET = "SECRET";
-    private static final int SHORTEST_SECRET = 6;
     private static final List<String> INTERACTION_PARTS = List.of("request", "response", "error", "chunks");
     private static final List<String> ANSWER_PARTS = List.of("response", "error", "chunks");
     private static final Pattern LABEL = Pattern.compile("[A-Z][A-Z0-9_]*");
@@ -223,7 +225,7 @@ public final class Redaction {
             if (secrets.stream().anyMatch(secret -> secret.isInALineOfAFile(line))) {
                 leaks.add("line " + (index + 1) + ": a configured secret value");
             } else if (secrets.stream().anyMatch(secret -> holdsPartOf(secret, line))) {
-                leaks.add("line " + (index + 1) + ": part of a configured secret value");
+                leaks.add("line " + (index + 1) + ": part of a configured secret value (only an error message loses such a part by masking)");
             }
             if (KEY_SHAPES.stream().anyMatch(shape -> shape.matcher(line).find()) || !PiiDetector.detect(line, Set.of(PiiCategory.SECRET)).isEmpty()) {
                 leaks.add("line " + (index + 1) + ": text shaped like an API key or token");

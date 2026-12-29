@@ -233,10 +233,11 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
      */
     private static String cassetteName(ExtensionContext context) {
         Method method = context.getRequiredTestMethod();
-        Optional<String> ofMethod = ownCassetteOf(method);
-        if (ofMethod.isPresent()) {
-            return ofMethod.get();
-        }
+        return ownCassetteOf(method).orElseGet(() -> sharedCassetteName(context, method))
+                + TEMPLATE_INVOCATION.matcher(context.getUniqueId()).results().map(invocation -> "-" + invocation.group(1)).collect(Collectors.joining());
+    }
+
+    private static String sharedCassetteName(ExtensionContext context, Method method) {
         Class<?> testClass = context.getRequiredTestClass();
         String className = testClass.getName().substring(testClass.getPackageName().isEmpty() ? 0 : testClass.getPackageName().length() + 1)
                 .replace('$', '.');
@@ -251,7 +252,7 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
             throw new ExtensionConfigurationException(className + " has " + sameName + " test methods named \"" + method.getName()
                     + "\", and they would share the cassette \"" + shared + "\". Name a cassette for each: @AetherReplay(cassette = \"...\") on the method.");
         }
-        return shared + TEMPLATE_INVOCATION.matcher(context.getUniqueId()).results().map(invocation -> "-" + invocation.group(1)).collect(Collectors.joining());
+        return shared;
     }
 
     private static Optional<String> ownCassetteOf(Method method) {

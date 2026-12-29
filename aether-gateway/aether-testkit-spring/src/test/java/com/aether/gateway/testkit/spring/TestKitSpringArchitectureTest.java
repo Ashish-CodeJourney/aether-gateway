@@ -12,8 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** ADR-044: the two uses stay apart, so that neither needs the other's libraries, and the module names no provider. */
 class TestKitSpringArchitectureTest {
 
-    private static final String SPRING_AI_CLASSES = ".*\\.(ChatModelCassettes.*|CassetteChatModel.*|RecordedPrompts.*|RecordedAnswers.*)";
-    private static final String STARTER_CLASSES = ".*\\.(GatewaySlice.*|ApplicationRouting.*)";
+    private static final String SPRING_AI_CLASSES = ".*\\.(ChatModelCassettes.*|CassetteChatModel.*|RecordedPrompts.*|RecordedAnswers.*|LiveMessages.*)";
+    private static final String STARTER_CLASSES = ".*\\.(GatewaySlice.*|ApplicationRouting.*|TestRouting.*|RoutingBeans.*)";
 
     private static final JavaClasses MODULE = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

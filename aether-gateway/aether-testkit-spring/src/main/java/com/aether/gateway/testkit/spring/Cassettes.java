@@ -47,8 +47,10 @@ final class Cassettes {
                 .name(nameFor(test))
                 .mode(environment.mode(settings.mode()))
                 .matching(settings.matchProvider() ? rules.matchingProvider() : rules)
-                .redaction(Redaction.defaults().excludeFields(settings.excludeFields()).secrets(secrets.toArray(String[]::new)))
+                .redaction((settings.maskPersonalData() ? Redaction.defaults() : Redaction.defaults().withoutPii())
+                        .excludeFields(settings.excludeFields()).secrets(secrets.toArray(String[]::new)))
                 .environment(environment)
+                .answeringAsReplayed()
                 .open();
     }
 
@@ -58,8 +60,8 @@ final class Cassettes {
 
     private static String nameFor(ExtensionContext test) {
         Method method = test.getRequiredTestMethod();
-        return ownNameOf(method).orElseGet(() -> sharedNameFor(test, method)
-                + INVOCATION.matcher(test.getUniqueId()).results().map(invocation -> "-" + invocation.group(1)).collect(Collectors.joining()));
+        return ownNameOf(method).orElseGet(() -> sharedNameFor(test, method))
+                + INVOCATION.matcher(test.getUniqueId()).results().map(invocation -> "-" + invocation.group(1)).collect(Collectors.joining());
     }
 
     private static String sharedNameFor(ExtensionContext test, Method method) {
