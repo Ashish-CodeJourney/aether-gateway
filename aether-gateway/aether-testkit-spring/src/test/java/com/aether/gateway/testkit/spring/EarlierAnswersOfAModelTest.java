@@ -5,6 +5,10 @@ import com.google.genai.Client;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -23,12 +27,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiFunction;
+import java.util.stream.Stream;
 
 import static com.aether.gateway.testkit.spring.Engine.failures;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** While recording, a Spring AI model gets its own earlier messages back, those of the same conversation, or the recording fails. */
+/** While recording, a Spring AI model gets its own earlier message back when it can only be that one; otherwise the recording fails. */
 @RunsFixtures
 class EarlierAnswersOfAModelTest {
 
@@ -103,13 +110,150 @@ class EarlierAnswersOfAModelTest {
     }
 
     @Test
-    void aFollowUpHasTheAddressOfItsOwnCustomer() {
+    void aFollowUpWhoseAnswerTwoCustomersWereGivenIsNotSent() {
         MODEL.asked.clear();
 
-        assertThat(failuresOf("record", TalksToTwoCustomers.class)).isEmpty();
-        assertThat(MODEL.asked).filteredOn(prompt -> prompt.getInstructions().size() > 1).hasSize(2)
-                .allSatisfy(prompt -> assertThat(prompt.getInstructions().get(1).getText()).isEqualTo("Your address is a@example.com"));
-        assertThat(failuresOf("replay", TalksToTwoCustomers.class)).isEmpty();
+        assertThat(failuresOf("record", TalksToTwoCustomers.class)).hasSize(2).allSatisfy(EarlierAnswersOfAModelTest::saysWhatToDoAndTellsNothing);
+        assertThat(MODEL.asked).hasSize(4).allSatisfy(prompt -> assertThat(prompt.getInstructions()).hasSize(1));
+        assertThat(cassettes.toFile().list()).isEmpty();
+    }
+
+    private static void saysWhatToDoAndTellsNothing(Throwable refusal) {
+        assertThat(refusal).isInstanceOf(AssertionError.class).hasMessageContaining("maskPersonalData = false").hasMessageContaining("one conversation per test")
+                .message().doesNotContain("example.com", "address");
+    }
+
+    /** As a database does: hands out new objects, without what it has no column for. */
+    static final class Database implements ChatMemoryRepository {
+        private final Map<String, List<Message>> conversations = new ConcurrentHashMap<>();
+        private final boolean keepsMetadata;
+
+        Database(boolean keepsMetadata) {
+            this.keepsMetadata = keepsMetadata;
+        }
+
+        private List<Message> copies(List<Message> messages) {
+            return messages.stream().<Message>map(message -> message instanceof AssistantMessage answer
+                    ? AssistantMessage.builder().content(answer.getText()).toolCalls(answer.getToolCalls())
+                            .properties(keepsMetadata ? Map.copyOf(answer.getMetadata()) : Map.of()).build()
+                    : new UserMessage(message.getText())).toList();
+        }
+
+        @Override
+        public List<String> findConversationIds() {
+            return List.copyOf(conversations.keySet());
+        }
+
+        @Override
+        public List<Message> findByConversationId(String id) {
+            return copies(conversations.getOrDefault(id, List.of()));
+        }
+
+        @Override
+        public void saveAll(String id, List<Message> messages) {
+            conversations.put(id, copies(messages));
+        }
+
+        @Override
+        public void deleteByConversationId(String id) {
+            conversations.remove(id);
+        }
+    }
+
+    /** Knows who asks only as long as the conversation says so. */
+    static final class Bank implements ChatModel {
+        final List<Prompt> asked = new CopyOnWriteArrayList<>();
+
+        @Override
+        public ChatResponse call(Prompt prompt) {
+            asked.add(prompt);
+            String said = prompt.getInstructions().stream().map(Message::getText).reduce("", String::concat);
+            String answer = prompt.getInstructions().getLast().getText().startsWith("What")
+                    ? "Your address is " + (said.contains("Bert") ? "bert@example.com" : "anna@example.com") : "Fine";
+            return new ChatResponse(List.of(new Generation(new AssistantMessage(answer))));
+        }
+
+        @Override
+        public Flux<ChatResponse> stream(Prompt prompt) {
+            return Flux.just(call(prompt));
+        }
+    }
+
+    static final Bank BANK = new Bank();
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class BankModel {
+        @Bean
+        ChatModel bank() {
+            return BANK;
+        }
+    }
+
+    @SpringBootTest(classes = {OrderAssistantApplication.class, BankModel.class})
+    @SpringAiCassettes
+    abstract static class AnnaAndBert {
+        private final boolean keepsMetadata;
+
+        AnnaAndBert(boolean keepsMetadata) {
+            this.keepsMetadata = keepsMetadata;
+        }
+
+        private void talk(ChatModel model, BiFunction<ChatClient.ChatClientRequestSpec, String, String> say) {
+            ChatMemory memory = MessageWindowChatMemory.builder().chatMemoryRepository(new Database(keepsMetadata)).maxMessages(4).build();
+            ChatClient client = ChatClient.builder(model).defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build()).build();
+            Stream.of("anna:What is my address?", "bert:I am Bert", "bert:What is my address?", "bert:Delete it", "bert:And close my account").forEach(line -> {
+                String who = line.substring(0, line.indexOf(':'));
+                String what = line.substring(line.indexOf(':') + 1);
+                say.apply(client.prompt().user(what).advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, who)), what);
+            });
+        }
+
+        @Test
+        void called(@Autowired ChatModel model) {
+            talk(model, (asking, what) -> asking.call().content());
+        }
+
+        @Test
+        void streamed(@Autowired ChatModel model) {
+            talk(model, (asking, what) -> String.join("", asking.stream().content().collectList().block(Duration.ofSeconds(10))));
+        }
+    }
+
+    @Fixture
+    static class RememberedAsText extends AnnaAndBert {
+        RememberedAsText() {
+            super(false);
+        }
+    }
+
+    @Fixture
+    static class RememberedWithMetadata extends AnnaAndBert {
+        RememberedWithMetadata() {
+            super(true);
+        }
+    }
+
+    private static List<String> askedForBert() {
+        return BANK.asked.stream().filter(prompt -> prompt.getInstructions().getLast().getText().matches("Delete it|And close my account"))
+                .flatMap(prompt -> prompt.getInstructions().stream()).map(Message::getText).toList();
+    }
+
+    @Test
+    void withAChatMemoryOneCustomersAddressNeverGoesIntoTheConversationOfAnother() {
+        BANK.asked.clear();
+
+        assertThat(failuresOf("record", RememberedAsText.class)).hasSize(2).allSatisfy(EarlierAnswersOfAModelTest::saysWhatToDoAndTellsNothing);
+        assertThat(askedForBert()).noneMatch(text -> text.contains("anna"));
+        assertThat(cassettes.toFile().list()).isEmpty();
+    }
+
+    @Test
+    void aChatMemoryThatKeepsTheMetadataOfAnAnswerKnowsWhichOneItIs() {
+        BANK.asked.clear();
+
+        assertThat(failuresOf("record", RememberedWithMetadata.class)).isEmpty();
+        assertThat(askedForBert()).noneMatch(text -> text.contains("anna")).filteredOn(text -> text.contains("bert@example.com")).hasSize(4);
+        assertThat(failuresOf("replay", RememberedWithMetadata.class)).isEmpty();
     }
 
     @Fixture
@@ -142,8 +286,7 @@ class EarlierAnswersOfAModelTest {
     @Test
     void aFollowUpThatCouldBeAnybodysFailsTheRecordingEvenIfTheApplicationCopes() {
         assertThat(failuresOf("record", CannotTellTwoCustomersApart.class)).hasSize(2)
-                .allSatisfy(failure -> assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("another conversation")
-                        .hasMessageContaining("message 2"));
+                .allSatisfy(EarlierAnswersOfAModelTest::saysWhatToDoAndTellsNothing);
         assertThat(cassettes.toFile().list()).isEmpty();
     }
 
