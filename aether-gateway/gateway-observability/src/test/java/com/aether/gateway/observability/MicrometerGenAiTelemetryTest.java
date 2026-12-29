@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -121,6 +122,21 @@ class MicrometerGenAiTelemetryTest {
         f.telemetry().record(operation("OK", List.of("anthropic", "openai")));
 
         assertThat(f.tracer().getSpans()).extracting(SimpleSpan::getName).containsExactly("chat gpt-4o");
+    }
+
+    @Test
+    void theSpanOfAnAttemptThatIsReportedLateEndsWhenTheAttemptDid() {
+        var clock = new SteppingClock();
+        var tracer = new SimpleTracer();
+        var span = new MicrometerGenAiTelemetry(tracer, new SimpleMeterRegistry(), clock, false).start("chat", "gpt-4o");
+
+        var attempt = span.started(new ProviderAttempt("openai", "m", 1));
+        clock.advanceMillis(1);
+        clock.advanceMillis(1500);
+        attempt.endedEarlier(AttemptOutcome.failedOver("provider_error"), Duration.ofMillis(1500));
+
+        assertThat(endFromSimpleSpanMicros(spanNamed(tracer, "attempt openai"))).isEqualTo(NOW.plusMillis(1));
+        assertThat(spanNamed(tracer, "attempt openai").getTags()).containsEntry("error.type", "provider_error");
     }
 
     @Test

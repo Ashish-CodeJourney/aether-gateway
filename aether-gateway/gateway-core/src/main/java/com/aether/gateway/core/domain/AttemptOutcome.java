@@ -38,6 +38,19 @@ public record AttemptOutcome(String outcome, Optional<String> errorType, Optiona
     private static final Set<String> NOTHING_WAS_SENT = Set.of("circuit_open", "bulkhead_full", UpstreamFailure.CREDENTIALS_MISSING,
             WAITING_RETRY_AFTER, WOULD_IGNORE_PARAMETER, EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED);
 
+    private static final Set<String> NOT_TRIED = Set.of(WAITING_RETRY_AFTER, WOULD_IGNORE_PARAMETER);
+
+    /**
+     * Whether this attempt puts its provider in the answer's
+     * {@code failoverChain}. A provider turned away by its circuit,
+     * bulkhead or credentials is in it although it was not called; one left
+     * out for a parameter it would ignore, or for a wait it had asked an
+     * earlier request for, is not.
+     */
+    public boolean triedTheProvider() {
+        return errorType.filter(NOT_TRIED::contains).isEmpty();
+    }
+
     /**
      * Whether this attempt was a call to a provider, which is what
      * {@code upstreamAttempts} counts. It is false for a provider that was

@@ -158,7 +158,7 @@ final class UpstreamCalls {
         } catch (Cancelled | WouldIgnoreParameterException notTheProvidersHealthEither) {
             breaker.releasePermission();
             throw notTheProvidersHealthEither;
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | Error failure) {
             breaker.onError(breaker.getCurrentTimestamp() - started, breaker.getTimestampUnit(), failure);
             throw failure;
         }

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 /**
  * The order in which one request tries the members of its chain.
@@ -82,6 +83,15 @@ final class ChainWalk {
     /** Whether the request is over if the member being tried does not serve it. */
     boolean isAtItsEnd() {
         return ahead.isEmpty() && comeBackTo == null && leftForLast.isEmpty();
+    }
+
+    /**
+     * Whether another member will be tried if the one being tried does not
+     * serve the request. Members ahead count only when {@code eligible}
+     * says that the request may be sent to them.
+     */
+    boolean goesOnAfterThis(Predicate<ChainMember> eligible) {
+        return comeBackTo != null || !leftForLast.isEmpty() || ahead.stream().anyMatch(eligible);
     }
 
     void leaveForLast(ChainMember member) {

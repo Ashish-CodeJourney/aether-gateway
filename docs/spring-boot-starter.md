@@ -532,7 +532,7 @@ A `Completion` also says how the call was routed: `servedByProvider()`, `failove
 
 ### Parameters a provider lacks
 
-Not every provider has every optional parameter (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
+Not every provider has every optional parameter (`topK`, `seed`, `frequencyPenalty`, `logitBias` and so on). One the provider that answered has no equivalent for is left out, and `ignoredParameters()` on `Completion` and `StreamAttribution` names it; `ProviderAttempt` does so for every attempt but one: a provider that could not be built when the routing file was loaded is built by the first try that calls it, and that try is announced before anybody can say what the provider ignores, so it names none. The answer does name them. To have such providers passed over, together with those that would change a value to fit their range, and the call refused with `unsupported_parameter` when none is left, make the request strict:
 
 ```java
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -675,9 +675,9 @@ class WatchedAssistant {
 }
 ```
 
-A provider that is passed over, for an open circuit say, is reported too, streamed or not; `outcome.reachedAProvider()` is `false` for it. The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
+A provider that is passed over, for an open circuit say, is reported too, streamed or not; `outcome.reachedAProvider()` is `false` for it, and `outcome.triedTheProvider()` says whether it is in the failover chain all the same. The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
 
-- **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call never overlap. One observer passed to several calls hears them all, possibly at once.
+- **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call are reported one after another. On a strict request whose only providers left are yet to be built, the end of an attempt can come after the start of the next: `endedEarlier(outcome, ago)` on the object returned for the attempt says how long before it really ended, and calls `ended(outcome)` unless you override it. One observer passed to several calls hears them all, possibly at once.
 - **Do not block.** The router waits for the observer to return.
 - **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. The first failure of an observer class is logged with its stack trace; after that there is at most one line a minute, with the number of failures since the last. Up to 1.6.0 the exception reached the caller.
 
