@@ -37,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -419,5 +420,54 @@ class WhoseAnswerItIsTest {
         assertThat(failuresOf("replay", LooksUpAnOwnerTwice.class)).isEmpty();
         assertThat(LooksUpAnOwnerTwice.PROVIDER.received()).hasSize(3);
         assertThat(Owners.ASKED_FOR).containsExactly("[EMAIL_1]", "[EMAIL_1]");
+    }
+
+    @Fixture
+    static class ReadsAStreamTwice extends WithTheDesk {
+        @Test
+        void talks(@Autowired ChatModel model) {
+            UserMessage question = new UserMessage("I am Anna:address");
+            Flux<ChatResponse> stream = model.stream(prompt(question));
+            Stream.of(stream, stream).map(reading -> reading.map(piece -> piece.getResult().getOutput()).collectList().block(SOON)).forEach(given -> model.call(prompt(
+                    question, AssistantMessage.builder().content(text(given)).properties(given.getLast().getMetadata()).build(), new UserMessage("go on"))));
+        }
+    }
+
+    @Test
+    void aStreamReadTwiceIsTwoAnswersAndTwoRecordings() {
+        DESK.asked.clear();
+
+        assertThat(failuresOf("record", ReadsAStreamTwice.class)).isEmpty();
+        assertThat(DESK.asked).hasSize(4).filteredOn(asked -> asked.getInstructions().size() == 3).hasSize(2)
+                .allSatisfy(asked -> assertThat(asked.getInstructions().get(1).getText()).isEqualTo("Your address is anna@example.com"));
+
+        assertThat(failuresOf("replay", ReadsAStreamTwice.class)).isEmpty();
+        assertThat(DESK.asked).hasSize(4);
+    }
+
+    @Fixture
+    @TestMethodOrder(MethodOrderer.MethodName.class)
+    static class ReadsAStreamInTheNextTest extends WithTheDesk {
+        static final AtomicReference<Flux<ChatResponse>> KEPT = new AtomicReference<>();
+
+        @Test
+        void first(@Autowired ChatModel model) {
+            KEPT.set(model.stream(prompt(new UserMessage("I am Anna:address"))));
+            told(model, "I am Anna");
+        }
+
+        @Test
+        void second() {
+            KEPT.get().blockLast(SOON);
+        }
+    }
+
+    @Test
+    void aStreamReadAfterItsTestSaysSoAndIsNotRecordedInTheNext() {
+        DESK.asked.clear();
+
+        assertThat(failuresOf("record", ReadsAStreamInTheNextTest.class)).singleElement().satisfies(failure ->
+                assertThat(failure).isInstanceOf(IllegalStateException.class).hasMessageContaining("asked for in a test that has ended"));
+        assertThat(DESK.asked).hasSize(1);
     }
 }
