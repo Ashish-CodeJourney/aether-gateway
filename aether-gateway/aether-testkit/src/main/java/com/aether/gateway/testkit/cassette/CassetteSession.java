@@ -120,7 +120,7 @@ public final class CassetteSession implements AutoCloseable {
         this.maskedSettings.addAll(cassette.maskedSettings());
         List<RecordedInteraction> interactions = cassette.interactions();
         this.recordings = IntStream.range(0, interactions.size())
-                .mapToObj(index -> new Recording(index + 1, interactions.get(index), rules.view(redaction.masked(requestOf(interactions.get(index))))))
+                .mapToObj(index -> new Recording(index + 1, interactions.get(index), rules.view(redaction.withoutExcluded(requestOf(interactions.get(index))))))
                 .toList();
     }
 
@@ -292,7 +292,9 @@ public final class CassetteSession implements AutoCloseable {
             return;
         }
         if (status == 401 || status == 403 || UpstreamFailure.AUTH_FAILED.equals(code)) {
-            refusals.add("provider \"" + provider + "\" refused the key or denied access (status " + status + ")");
+            refusals.add("provider \"" + provider + "\" refused the key or denied access (status " + status + ").\n"
+                    + "Such an answer often repeats part of the key, and a recording of it would not test the application. "
+                    + "Set a key the provider accepts and record again.");
         }
     }
 
@@ -344,9 +346,7 @@ public final class CassetteSession implements AutoCloseable {
             return;
         }
         if (!refusals.isEmpty()) {
-            throw new CassetteSecretException("Cassette \"" + name + "\" was not written: " + refusals.get(0)
-                    + ".\nSuch an answer often repeats part of the key, and a recording of it would not test the application. "
-                    + "Set a key the provider accepts and record again.");
+            throw new CassetteSecretException("Cassette \"" + name + "\" was not written: " + refusals.get(0));
         }
         if (!unknownAnswers.isEmpty()) {
             throw new AssertionError("Cassette \"" + name + "\" was not written. " + unknownAnswers.getFirst().getMessage(), unknownAnswers.getFirst());
@@ -456,13 +456,22 @@ public final class CassetteSession implements AutoCloseable {
 
     private RecordedInteraction file(int slot, RecordedInteraction interaction) {
         Map<String, Object> json = InteractionCodec.encode(interaction);
-        Set<String> settings = redaction.mask(json);
+        Set<String> settings = maskedOrRefused(json);
         RecordedInteraction stored = InteractionCodec.decode(json, "interaction");
         synchronized (this) {
             recorded.put(slot, stored);
             maskedSettings.addAll(settings);
         }
         return stored;
+    }
+
+    private Set<String> maskedOrRefused(Map<String, Object> interaction) {
+        try {
+            return redaction.mask(interaction);
+        } catch (CassetteSecretException unmaskable) {
+            refusals.add(unmaskable.getMessage());
+            throw unmaskable;
+        }
     }
 
     private void spend(Duration latency) {

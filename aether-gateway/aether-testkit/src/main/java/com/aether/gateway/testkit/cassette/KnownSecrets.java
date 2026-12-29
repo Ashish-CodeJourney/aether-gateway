@@ -116,9 +116,9 @@ final class KnownSecrets {
         return places;
     }
 
-    /** As a number is written, so that a long number is not taken for the short secret that happens to be in it. */
-    boolean isOne(String number) {
-        return values.containsKey(number);
+    /** Whether no secret has a text of this pattern in it. */
+    boolean noneHolds(Pattern pattern) {
+        return values.keySet().stream().noneMatch(secret -> pattern.matcher(secret).find());
     }
 
     private List<Place> runs(String read, int shortest) {

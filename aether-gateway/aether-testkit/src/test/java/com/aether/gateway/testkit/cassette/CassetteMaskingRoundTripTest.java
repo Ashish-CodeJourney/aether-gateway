@@ -82,7 +82,7 @@ class CassetteMaskingRoundTripTest {
         assertThat(recordedQuestion()).isEqualTo("[[SECRET_1]] [[SECRET_2]]");
     }
 
-    @RepeatedTest(300)
+    @RepeatedTest(500)
     void aRecordingIsFoundWhateverTheSecretsAre(RepetitionInfo repetition) {
         Random random = new Random(repetition.getCurrentRepetition());
         List<String> words = List.of("SECRET", "secret", "_1]", "[", "]", "_", "EMAIL", "CREDIT_CARD", "IP_ADDRESS", "PHONE", "REDACTED", "1", "2", "::", " ", "card", "bob",
@@ -117,7 +117,7 @@ class CassetteMaskingRoundTripTest {
     void insideJsonOnlyTheTextOfStringsIsMasked() {
         assertThat(maskedJson("998877", "{\"orderId\":998877,\"note\":\"pin 998877\",\"ok\":true,\"none\":null,\"list\":[998877,\"998877\"]}"))
                 .isEqualTo("{\"orderId\":998877,\"note\":\"pin [SECRET_1]\",\"ok\":true,\"none\":null,\"list\":[998877,\"[SECRET_1]\"]}");
-        assertThat(maskedJson("walrus\",", "{\"a\":\"x walrus\\\", y\",\"b\":\"walrus\",\"c\":1}")).isEqualTo("{\"a\":\"x [SECRET_1] y\",\"b\":\"walrus\",\"c\":1}");
+        assertThat(maskedJson("walrus\",", "{\"a\":\"x walrus\\\", y\",\"b\":\"walrus\"}")).isEqualTo("{\"a\":\"x [SECRET_1] y\",\"b\":\"walrus\"}");
         assertThat(maskedJson("walrus", "{\"to\":\"\\nbob@example.com\\u0020walrus\"}")).isEqualTo("{\"to\":\"\\n[EMAIL_1]\\u0020[SECRET_1]\"}");
         assertThat(maskedJson("998877", "{\"body\":\"{\\\"orderId\\\":998877,\\\"note\\\":\\\"998877\\\"}\"}"))
                 .isEqualTo("{\"body\":\"{\\\"orderId\\\":998877,\\\"note\\\":\\\"[SECRET_1]\\\"}\"}");
@@ -165,7 +165,7 @@ class CassetteMaskingRoundTripTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"walrus\",\"parade", "alrus\",", "walrus-parade\",\"of-the-zebras"})
+    @ValueSource(strings = {"walrus\",\"parade", "alrus\",", "arade\",\"of-the"})
     void aSecretThatReachesFromOneValueIntoTheNextRefusesTheFile(String secret) {
         CassetteSession recording = session(CassetteMode.RECORD, Redaction.defaults().secrets(secret));
         recording.chat("p", ask("[\"walrus\",\"parade\",\"walrus-parade\",\"of-the-zebras\"]"), () -> answer("ok"));
@@ -226,7 +226,7 @@ class CassetteMaskingRoundTripTest {
         }
     }
 
-    @RepeatedTest(400)
+    @RepeatedTest(500)
     void whatWasJsonIsJsonOfTheSameShapeOrNothingIsWritten(RepetitionInfo repetition) {
         Random random = new Random(repetition.getCurrentRepetition());
         List<String> signs = List.of("\"", ",", "\\", "998877", "walrus", ":", "}", "]", "{", "é", "\n", "/", "a", "0", "[SECRET_1]", "😀");

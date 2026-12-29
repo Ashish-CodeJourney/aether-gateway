@@ -42,10 +42,10 @@ record Passage(Kind kind, String path, List<FieldPath.Location> pieces, List<Str
         return String.join("", texts);
     }
 
-    /** The passages of an interaction, in the order of its fields. */
-    static List<Passage> of(Map<String, Object> interaction) {
+    /** The passages of a whole cassette: whatever field it has, whether it is known here or not. */
+    static List<Passage> of(Map<String, Object> cassette) {
         Walk walk = new Walk();
-        walk.object(interaction, "");
+        walk.object(cassette, "");
         return walk.found;
     }
 

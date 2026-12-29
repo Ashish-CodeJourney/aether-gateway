@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
@@ -41,6 +42,28 @@ final class Reading {
             readings.addAll(last);
         }
         return readings;
+    }
+
+    /** What stands between the quotes of a string in JSON, without its escapes. */
+    static Reading ofAStringInJson(String raw) {
+        return asWritten(raw).withoutJsonEscapes();
+    }
+
+    /** From here to there in the written text. */
+    record Range(int start, int end) {
+    }
+
+    /** This range of the written text, made longer where it begins or ends inside an escape. Empty when nothing is in it. */
+    Optional<Range> around(int writtenStart, int writtenEnd) {
+        int first = 0;
+        while (first < length && ends[first] <= writtenStart) {
+            first++;
+        }
+        int last = length - 1;
+        while (last >= first && starts[last] >= writtenEnd) {
+            last--;
+        }
+        return first > last ? Optional.empty() : Optional.of(new Range(starts[first], ends[last]));
     }
 
     String text() {

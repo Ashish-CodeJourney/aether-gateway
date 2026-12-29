@@ -1,10 +1,10 @@
 package com.aether.gateway.testkit.cassette;
 
 import com.aether.gateway.core.domain.pii.PiiCategory;
-import com.aether.gateway.core.domain.pii.PiiDetector;
+import com.aether.gateway.testkit.cassette.Search.Finding;
+import com.aether.gateway.testkit.cassette.Search.Labelled;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -13,10 +13,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.UnaryOperator;
-import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -75,40 +73,15 @@ public final class Redaction {
     /** A configured secret has at least this many characters; a shorter one would match ordinary text. */
     public static final int SHORTEST_SECRET = 6;
 
-    private static final String EXCLUDED = "[REDACTED]";
-    private static final String SECRET = "SECRET";
+    private static final String EXCLUDED = Search.EXCLUDED;
+    private static final String SECRET_IN_A_NAME = "[SECRET]";
+    private static final String BETWEEN_THE_PARTS_OF_A_NAME = ".[]";
     private static final List<String> INTERACTION_PARTS = List.of("request", "response", "error", "chunks");
     private static final String REQUEST = "request";
     private static final List<String> ANSWER_PARTS = List.of("error", "response", "chunks");
     private static final Set<Passage.Kind> MASKED = EnumSet.of(Passage.Kind.FREE, Passage.Kind.ARGUMENTS, Passage.Kind.ERROR);
     private static final Pattern LABEL = Pattern.compile("[A-Z][A-Z0-9_]*");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[([A-Z][A-Z0-9_]*)_(\\d{1,8})]");
-    private static final String NOT_PART_OF_ANYTHING = "\u0000";
-    private static final Pattern STRING_IN_JSON = Pattern.compile("\"((?:[^\"\\\\]++|\\\\.)*+)\"(\\s*+:)?", Pattern.DOTALL);
-    private static final String NOT_INSIDE_A_WORD = "(?<![A-Za-z0-9_-])";
-    private static final List<Pattern> KEY_SHAPES = Stream.of(
-                    "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]{16,}=*",
-                    NOT_INSIDE_A_WORD + "AIza[0-9A-Za-z_-]{35}",
-                    NOT_INSIDE_A_WORD + "gsk_[A-Za-z0-9]{20,}",
-                    NOT_INSIDE_A_WORD + "xai-[A-Za-z0-9]{20,}",
-                    NOT_INSIDE_A_WORD + "hf_[A-Za-z0-9]{20,}",
-                    NOT_INSIDE_A_WORD + "xox[abprs]-[A-Za-z0-9-]{10,}")
-            .map(Pattern::compile)
-            .toList();
-
-    private record Labelled(String label, Pattern pattern) {
-    }
-
-    /** {@code value} is what gets a placeholder: for a configured secret, the secret itself, however the text spells it. */
-    private record Finding(int start, int end, String label, String value, boolean configured) {
-
-        /** Both as one, which takes its placeholder from the configured secret, or else from the longer one. */
-        Finding and(Finding other) {
-            boolean others = configured == other.configured ? other.end - other.start > end - start : other.configured;
-            Finding named = others ? other : this;
-            return new Finding(Math.min(start, other.start), Math.max(end, other.end), named.label, named.value, named.configured);
-        }
-    }
 
     /**
      * Hands out placeholders for one interaction: the same value gets the
@@ -140,8 +113,10 @@ public final class Redaction {
     private final List<FieldPath> excluded;
     private final Set<PiiCategory> categories;
     private final List<Labelled> patterns;
+    private final Search search;
 
     private Redaction(KnownSecrets secrets, List<FieldPath> excluded, Set<PiiCategory> categories, List<Labelled> patterns) {
+        this.search = Search.of(secrets, categories, patterns);
         this.secrets = secrets;
         this.excluded = excluded;
         this.categories = categories;
@@ -239,11 +214,11 @@ public final class Redaction {
 
     /** Masks the texts it is given as if they were one: a secret has the same placeholder in each. */
     UnaryOperator<String> inOneMessage() {
-        Redaction credentialsOnly = new Redaction(secrets, List.of(), EnumSet.of(PiiCategory.SECRET), List.of());
+        Search credentials = search.forCredentials();
         Placeholders placeholders = new Placeholders();
         return text -> {
             placeholders.keep(text);
-            return spread(List.of(text), credentialsOnly.findingsIn(text, Passage.Kind.ERROR), placeholders).getFirst();
+            return spread(List.of(text), credentials.in(text, Passage.Kind.ERROR), placeholders).getFirst();
         };
     }
 
@@ -262,9 +237,25 @@ public final class Redaction {
         return nameable(placeholders.settings);
     }
 
-    /** Without a name that holds a secret itself, as that of a setting for each key can. */
+    /** A name can hold a secret itself, as that of a setting for each key does: that part of it is left out. */
     private Set<String> nameable(Set<String> settings) {
-        return settings.stream().filter(name -> secretsIn(name, Passage.Kind.ERROR).isEmpty()).collect(Collectors.toCollection(TreeSet::new));
+        return settings.stream().map(this::withoutSecretParts).collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    private String withoutSecretParts(String setting) {
+        StringBuilder named = new StringBuilder(setting);
+        search.forCredentials().in(setting, Passage.Kind.FREE).reversed().forEach(found -> {
+            int start = found.start();
+            while (start > 0 && BETWEEN_THE_PARTS_OF_A_NAME.indexOf(named.charAt(start - 1)) < 0) {
+                start--;
+            }
+            int end = found.end();
+            while (end < named.length() && BETWEEN_THE_PARTS_OF_A_NAME.indexOf(named.charAt(end)) < 0) {
+                end++;
+            }
+            named.replace(start, end, SECRET_IN_A_NAME);
+        });
+        return named.toString();
     }
 
     /** A request's JSON as a recording of it would hold it, and the names of the settings whose values are masked in it. */
@@ -275,12 +266,18 @@ public final class Redaction {
         return maskedRequest(request).json();
     }
 
+    /** A recorded request, which is masked already and must not be again, without the fields that are left out now. */
     @SuppressWarnings("unchecked")
-    MaskedRequest maskedRequest(Map<String, Object> request) {
+    Map<String, Object> withoutExcluded(Map<String, Object> request) {
         Map<String, Object> copy = (Map<String, Object>) Json.copy(request);
         excluded.stream()
                 .filter(path -> path.root().equals(REQUEST))
                 .forEach(path -> path.belowRoot().orElseThrow().forEach(copy, Redaction::exclude));
+        return copy;
+    }
+
+    MaskedRequest maskedRequest(Map<String, Object> request) {
+        Map<String, Object> copy = withoutExcluded(request);
         Placeholders placeholders = new Placeholders();
         placeholders.keep(copy);
         maskIn(REQUEST, Map.of(REQUEST, copy), placeholders);
@@ -291,36 +288,32 @@ public final class Redaction {
         if (interaction.containsKey(part)) {
             Passage.of(interaction.get(part), part).stream()
                     .filter(passage -> MASKED.contains(passage.kind()))
-                    .forEach(passage -> {
-                        List<Finding> findings = findingsIn(passage.text(), passage.kind());
-                        findings.stream().filter(Finding::configured).forEach(finding -> placeholders.settings.addAll(secrets.settingsOf(finding.value())));
-                        passage.rewrite(spread(passage.texts(), findings, placeholders));
-                    });
+                    .forEach(passage -> mask(passage, placeholders));
         }
+    }
+
+    private void mask(Passage passage, Placeholders placeholders) {
+        List<Finding> findings = search.in(passage.text(), passage.kind());
+        if (findings.isEmpty()) {
+            return;
+        }
+        List<String> masked = spread(passage.texts(), findings, placeholders);
+        if (passage.kind() != Passage.Kind.ERROR && !JsonText.stillJson(passage.text(), String.join("", masked))) {
+            throw new CassetteSecretException("Masking would break the JSON at " + passage.path() + ": two of its fields have names that are the same "
+                    + "once they are masked. Take the secrets out of the names, or leave the field out with Redaction.excludeFields(...).");
+        }
+        findings.stream().filter(Finding::configured).forEach(finding -> placeholders.settings.addAll(secrets.settingsOf(finding.value())));
+        passage.rewrite(masked);
     }
 
     /** What is left in a finished cassette that must not be there, one entry for each place, by its line in the file. */
     @SuppressWarnings("unchecked")
     List<String> leaksIn(String cassetteJson) {
         Json.Document cassette = Json.read(cassetteJson);
-        List<Object> interactions = (List<Object>) ((Map<String, Object>) cassette.value()).get("interactions");
-        return IntStream.range(0, interactions.size()).boxed()
-                .flatMap(index -> Passage.of((Map<String, Object>) interactions.get(index)).stream()
-                        .flatMap(passage -> leaksIn(passage).map(leak -> "line " + lineOf("interactions[" + index + "]." + passage.path(), cassette) + ": " + leak)))
+        return Passage.of((Map<String, Object>) cassette.value()).stream()
+                .flatMap(passage -> search.leftIn(passage.text(), passage.kind()).stream().map(leak -> "line " + lineOf(passage.path(), cassette) + ": " + leak))
                 .distinct()
                 .toList();
-    }
-
-    private Stream<String> leaksIn(Passage passage) {
-        String text = PLACEHOLDER.matcher(passage.text()).replaceAll(NOT_PART_OF_ANYTHING);
-        List<KnownSecrets.Place> places = secretsIn(text, passage.kind());
-        boolean whole = places.stream().anyMatch(KnownSecrets.Place::whole)
-                || passage.kind() == Passage.Kind.NUMBER && passage.texts().stream().anyMatch(secrets::isOne);
-        Stream<String> known = whole ? Stream.of("a configured secret value")
-                : places.isEmpty() ? Stream.empty() : Stream.of("part of a configured secret value");
-        boolean keyShaped = passage.kind() != Passage.Kind.NUMBER
-                && (KEY_SHAPES.stream().anyMatch(shape -> shape.matcher(text).find()) || !PiiDetector.detect(text, Set.of(PiiCategory.SECRET)).isEmpty());
-        return Stream.concat(known, keyShaped ? Stream.of("text shaped like an API key or token") : Stream.empty());
     }
 
     /** The line of the place itself, or of what it is in: the numbers of an array have no line of their own. */
@@ -369,62 +362,5 @@ public final class Redaction {
             pieceStart = pieceEnd;
         }
         return masked;
-    }
-
-    private List<Finding> findingsIn(String text, Passage.Kind kind) {
-        Stream<Finding> known = secretsIn(text, kind).stream()
-                .map(place -> new Finding(place.start(), place.end(), SECRET, place.secret(), true));
-        Stream<Finding> keys = KEY_SHAPES.stream().flatMap(shape -> matches(SECRET, shape, text));
-        Stream<Finding> personal = PiiDetector.detect(text, categories).stream()
-                .map(match -> found(match.start(), match.end(), match.category().name(), text));
-        Stream<Finding> labelled = patterns.stream().flatMap(pattern -> matches(pattern.label(), pattern.pattern(), text));
-        return united(Stream.of(known, keys, personal, labelled).flatMap(found -> found));
-    }
-
-    /**
-     * Where a text holds a configured secret or too much of one. A secret
-     * of fewer than twelve characters can also be a word of the format or
-     * the name of an argument, which is then left as it is.
-     */
-    private List<KnownSecrets.Place> secretsIn(String text, Passage.Kind kind) {
-        List<KnownSecrets.Place> places = secrets.runsIn(text, kind == Passage.Kind.ERROR ? KnownSecrets.SHORTEST_RUN : KnownSecrets.SHORTEST_TELLING_RUN);
-        return switch (kind) {
-            case FREE, ERROR -> places;
-            case STRUCTURE, NUMBER -> places.stream().filter(place -> !couldBeAWord(place)).toList();
-            case ARGUMENTS -> places.stream().allMatch(place -> !couldBeAWord(place)) ? places : withoutNames(places, text);
-        };
-    }
-
-    private static boolean couldBeAWord(KnownSecrets.Place place) {
-        return place.secret().length() < KnownSecrets.SHORTEST_TELLING_RUN;
-    }
-
-    private static List<KnownSecrets.Place> withoutNames(List<KnownSecrets.Place> places, String json) {
-        List<MatchResult> names = STRING_IN_JSON.matcher(json).results().filter(string -> string.group(2) != null).toList();
-        return places.stream()
-                .filter(place -> !couldBeAWord(place)
-                        || names.stream().noneMatch(name -> place.start() >= name.start(1) && place.end() <= name.end(1)))
-                .toList();
-    }
-
-    /** The parts of a text to replace, first to last. Findings that overlap become one, so that no end of either is left. */
-    private static List<Finding> united(Stream<Finding> found) {
-        List<Finding> united = new ArrayList<>();
-        found.filter(finding -> finding.end() > finding.start()).sorted(Comparator.comparingInt(Finding::start)).forEachOrdered(finding -> {
-            if (united.isEmpty() || finding.start() >= united.getLast().end()) {
-                united.add(finding);
-            } else {
-                united.set(united.size() - 1, united.getLast().and(finding));
-            }
-        });
-        return united;
-    }
-
-    private static Stream<Finding> matches(String label, Pattern pattern, String text) {
-        return pattern.matcher(text).results().map(match -> found(match.start(), match.end(), label, text));
-    }
-
-    private static Finding found(int start, int end, String label, String text) {
-        return new Finding(start, end, label, text.substring(start, end), false);
     }
 }
