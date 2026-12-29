@@ -73,7 +73,7 @@ class SettingsThatAreSecretsTest {
     @ParameterizedTest
     @ValueSource(strings = {"app.secret-url", "app.password-prefix", "my.token-type", "server.ssl.key-alias", "app.max-tokens", "PWD", "OLDPWD", "tokenizer",
             "spring.kafka.producer.key-serializer", "SSH_AUTH_SOCK", "monkey", "keyboard", "app.author", "compass", "app.path", "tokens-per-minute",
-            "server.ssl.key-store", "app.auth-mode", "app.customer"})
+            "server.ssl.key-store", "PASSWORD_STORE_DIR", "app.token-directory", "app.auth-mode", "app.customer"})
     void aNameThatOnlySoundsLikeOneOrSaysSomethingAboutOneIsNot(String name) {
         assertThat(secretsIn(name, "a-value-to-show")).isEmpty();
     }
