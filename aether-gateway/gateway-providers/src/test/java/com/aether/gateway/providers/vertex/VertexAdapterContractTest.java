@@ -213,12 +213,12 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void reportsARejectedServiceAccountAsATerminalErrorWithoutCallingVertex() {
+    void reportsARejectedServiceAccountAsRefusedCredentialsSoTheChainMovesOnWithoutCallingVertex() {
         tokenStatus.set(400);
 
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(false));
 
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
         assertThat(result.httpStatus()).isEqualTo(401);
         assertThat(result.errorCode()).isEqualTo("provider_auth_failed");
         assertThat(server.getRequestCount()).isZero();
@@ -241,7 +241,7 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
         var error = (ProviderStreamException) streamFailure(adapter);
 
         assertThat(error.httpStatus()).isEqualTo(401);
-        assertThat(error.retryable()).isFalse();
+        assertThat(error.retryable()).isTrue();
         assertThat(server.getRequestCount()).isZero();
     }
 
@@ -293,7 +293,7 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void treatsAPermissionDeniedResponseAsTerminal() {
+    void treatsAPermissionDeniedResponseAsRefusedCredentialsSoTheChainMovesOn() {
         server.enqueue(jsonResponse(403, """
                 {"error": {"code": 403, "message": "Permission denied", "status": "PERMISSION_DENIED"}}
                 """));
@@ -301,7 +301,7 @@ class VertexAdapterContractTest extends ProviderAdapterContractTest {
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(false));
 
         assertThat(result.httpStatus()).isEqualTo(403);
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
     }
 
     @Test

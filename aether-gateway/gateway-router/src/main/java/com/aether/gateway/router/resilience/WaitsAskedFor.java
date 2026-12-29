@@ -2,6 +2,7 @@ package com.aether.gateway.router.resilience;
 
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.UpstreamFailure;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -20,7 +21,7 @@ import java.util.function.LongSupplier;
  * answered a plain server error, timed out or lost the connection, may
  * work again at any moment, and to tell the caller to wait would be
  * wrong. A provider that was not called (open circuit, full bulkhead, no
- * credentials) says nothing about the time.
+ * credentials) or that refused the key says nothing about the time.
  */
 final class WaitsAskedFor {
 
@@ -33,6 +34,9 @@ final class WaitsAskedFor {
 
     /** A provider failed in a way another one, or a later call, may not. */
     void failed(ChainMember member, ProviderResponse.ProviderError error) {
+        if (UpstreamFailure.AUTH_FAILED.equals(error.errorCode())) {
+            return;
+        }
         readyAtNanos.put(member, error.retryAfter().map(this::fromNow));
     }
 

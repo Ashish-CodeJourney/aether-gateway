@@ -70,6 +70,11 @@ public final class RetryAfter {
                 : hint.filter(wait -> wait.isPositive() && wait.compareTo(LONGEST) <= 0);
     }
 
+    /** The hint of a failure with this code. A refused key has none: waiting does not make it valid. */
+    static Optional<Duration> usable(String errorCode, Optional<Duration> hint) {
+        return UpstreamFailure.AUTH_FAILED.equals(errorCode) ? Optional.empty() : usable(hint);
+    }
+
     /** This wait as a {@code Retry-After} header: whole seconds, rounded up so that nobody comes back too early. */
     public static String headerValue(Duration wait) {
         return String.valueOf(Math.max(1, wait.plusNanos(999_999_999).toSeconds()));

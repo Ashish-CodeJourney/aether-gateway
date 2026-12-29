@@ -217,17 +217,14 @@ class AnthropicAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void treatsAnInvalidApiKeyAsTerminalRatherThanRetryable() {
-        // Retrying a 401 just burns the request budget across every
-        // member of the chain and delays the real error reaching the
-        // client.
+    void treatsAnInvalidApiKeyAsRefusedCredentialsSoTheChainMovesOn() {
         server.enqueue(jsonResponse(401, """
                 {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}
                 """));
 
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(new ChatMessage("user", "hi")));
 
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
         assertThat(result.httpStatus()).isEqualTo(401);
     }
 

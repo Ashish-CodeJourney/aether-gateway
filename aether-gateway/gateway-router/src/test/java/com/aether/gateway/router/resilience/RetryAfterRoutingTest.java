@@ -259,7 +259,7 @@ class RetryAfterRoutingTest {
             } catch (ProviderStreamException failure) {
                 var route = stream.attribution().orElseThrow();
                 return new Result(null, new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(),
-                        failure.retryable(), 1, route.failoverChain(), route.upstreamAttempts(), failure.retryAfter(), route.endedBy()), route.failoverChain(), route.endedBy());
+                        failure.retryable(), 1, route.failoverChain(), route.upstreamAttempts(), failure.retryAfter()), route.failoverChain(), route.endedBy());
             }
         }
 
@@ -478,6 +478,19 @@ class RetryAfterRoutingTest {
 
         assertThat(openLast.call(call).error().retryAfter()).contains(Duration.ofSeconds(30));
         assertThat(openFirst.call(call).error().retryAfter()).contains(Duration.ofSeconds(30));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aRefusedKeySaysNothingAboutTheWaitWhereverItStandsInTheRoute(Call call) {
+        List.of(401, 403).forEach(status -> {
+            UpstreamFailure refused = UpstreamFailure.credentialsRefused(status);
+
+            assertThat(Gateway.of(new Provider("primary", askingToWait(429, 20)), new Provider("fallback", refused, refused))
+                    .call(call).error().retryAfter()).contains(Duration.ofSeconds(20));
+            assertThat(Gateway.of(new Provider("primary", refused, refused), new Provider("fallback", askingToWait(429, 20)))
+                    .call(call).error().retryAfter()).contains(Duration.ofSeconds(20));
+        });
     }
 
     @ParameterizedTest

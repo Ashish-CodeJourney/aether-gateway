@@ -40,6 +40,14 @@ class AnthropicStreamErrorEventTest {
     private static final List<String> MESSAGES_STREAM_TYPES = List.of("anthropic", "bedrock", "vertex");
 
     private record ErrorType(String name, int status, boolean retryable) {
+
+        boolean aboutTheCredentials() {
+            return status == 401 || status == 403;
+        }
+
+        String code() {
+            return aboutTheCredentials() ? "provider_auth_failed" : "provider_error";
+        }
     }
 
     private static final List<ErrorType> ERROR_TYPES = List.of(
@@ -48,8 +56,8 @@ class AnthropicStreamErrorEventTest {
             new ErrorType("api_error", 500, true),
             new ErrorType("timeout_error", 504, true),
             new ErrorType("invalid_request_error", 400, false),
-            new ErrorType("authentication_error", 401, false),
-            new ErrorType("permission_error", 403, false),
+            new ErrorType("authentication_error", 401, true),
+            new ErrorType("permission_error", 403, true),
             new ErrorType("not_found_error", 404, false),
             new ErrorType("request_too_large", 413, false),
             new ErrorType("an_error_type_added_later", 500, true));
@@ -90,9 +98,9 @@ class AnthropicStreamErrorEventTest {
         assertThat(signals).singleElement().satisfies(signal ->
                 assertThat(signal.getThrowable()).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
                     assertThat(failure.httpStatus()).isEqualTo(errorType.status());
-                    assertThat(failure.errorCode()).isEqualTo("provider_error");
+                    assertThat(failure.errorCode()).isEqualTo(errorType.code());
                     assertThat(failure.retryable()).isEqualTo(errorType.retryable());
-                    assertThat(failure.getMessage()).isEqualTo(errorType.name() + ": upstream detail");
+                    assertThat(failure.getMessage().equals(errorType.name() + ": upstream detail")).isEqualTo(!errorType.aboutTheCredentials());
                 }));
     }
 

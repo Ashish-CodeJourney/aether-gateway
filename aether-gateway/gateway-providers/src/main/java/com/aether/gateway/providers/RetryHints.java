@@ -2,9 +2,6 @@ package com.aether.gateway.providers;
 
 import com.aether.gateway.core.domain.RetryAfter;
 import org.springframework.http.HttpHeaders;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -43,7 +40,6 @@ import java.util.stream.Stream;
  */
 final class RetryHints {
 
-    private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String RETRY_INFO = "google.rpc.RetryInfo";
     private static final Pattern SECONDS = Pattern.compile("(\\d+(?:\\.\\d+)?)s");
     private static final Pattern EPOCH_MILLIS = Pattern.compile("\\d{13}");
@@ -84,16 +80,11 @@ final class RetryHints {
         if (body == null || !body.contains(RETRY_INFO)) {
             return Optional.empty();
         }
-        try {
-            JsonNode root = JSON.readTree(body);
-            return (root.isArray() ? root.path(0) : root).path("error").path("details").valueStream()
-                    .filter(detail -> detail.path("@type").asString("").endsWith(RETRY_INFO))
-                    .map(detail -> SECONDS.matcher(detail.path("retryDelay").asString("")))
-                    .filter(Matcher::matches)
-                    .flatMap(delay -> RetryAfter.parse(delay.group(1), now).stream())
-                    .findFirst();
-        } catch (JacksonException notJson) {
-            return Optional.empty();
-        }
+        return ReportedErrors.bodyOf(body).path("error").path("details").valueStream()
+                .filter(detail -> detail.path("@type").asString("").endsWith(RETRY_INFO))
+                .map(detail -> SECONDS.matcher(detail.path("retryDelay").asString("")))
+                .filter(Matcher::matches)
+                .flatMap(delay -> RetryAfter.parse(delay.group(1), now).stream())
+                .findFirst();
     }
 }

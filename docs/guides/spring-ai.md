@@ -156,7 +156,7 @@ With `strictParameters(true)` the router passes over providers that would ignore
 |---|---|
 | answer text | `AssistantMessage` text |
 | tool calls | `AssistantMessage.getToolCalls()` |
-| finish reason | `ChatGenerationMetadata.getFinishReason()`, in the OpenAI vocabulary every adapter normalises to (`stop`, `length`, `tool_calls`, `content_filter`) |
+| finish reason | `ChatGenerationMetadata.getFinishReason()`, in the OpenAI vocabulary every adapter normalises to (`stop`, `length`, `tool_calls`). An answer the provider's filter blocked is [an error](routing.md#when-a-provider-blocks-content), `content_filtered`, not a finish reason |
 | usage | `ChatResponseMetadata.getUsage()`: prompt, completion and total tokens, cache read and write tokens; `getNativeUsage()` is Aether's `Usage` |
 | the provider's model name | `ChatResponseMetadata.getModel()` (calls only; a streamed response has none) |
 | response id | `ChatResponseMetadata.getId()` |

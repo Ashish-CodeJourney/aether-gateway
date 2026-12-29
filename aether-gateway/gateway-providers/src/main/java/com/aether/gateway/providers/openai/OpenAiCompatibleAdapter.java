@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.openai;
 
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.StreamFailures;
@@ -13,7 +14,6 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.openai.wire.WireChatCompletionResponse;
 import com.aether.gateway.providers.openai.wire.WireEmbeddingRequest;
 import com.aether.gateway.providers.openai.wire.WireEmbeddingResponse;
-import com.aether.gateway.providers.openai.wire.WireStreamChunkResponse;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -22,8 +22,6 @@ import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
-import tools.jackson.databind.PropertyNamingStrategies;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Set;
@@ -67,9 +65,7 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
         this.preset = preset;
         this.apiKey = apiKey;
         this.batchClient = new OpenAiBatchClient(providerName, baseUrl, apiKey, restBuilder.clone());
-        var snakeCaseMapper = JsonMapper.builder()
-                .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-                .build();
+        var snakeCaseMapper = OpenAiWireMapping.mapper();
         var restBuilderWithAuth = restBuilder
                 .baseUrl(baseUrl)
                 .messageConverters(converters -> {
@@ -125,7 +121,7 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireChatCompletionResponse.class));
-            return UpstreamFailures.completion(OpenAiWireMapping.toDomainResponse(wireResponse));
+            return OpenAiWireMapping.completion(wireResponse);
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asProviderError();
         }
@@ -139,21 +135,16 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
         if (refusedStream.isPresent()) {
             return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.error(refusedStream.get()));
         }
-        var snakeCaseMapper = JsonMapper.builder()
-                .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-                .build();
         String responseId = providerName + "-" + System.nanoTime();
 
-        Flux<WireStreamChunkResponse> wireChunks = webClient.post()
+        Flux<ServerSentEvent<String>> events = webClient.post()
                 .uri("/chat/completions")
                 .accept(MediaType.TEXT_EVENT_STREAM)
                 .bodyValue(preset.toWireRequest(request, true))
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
-                })
-                .takeWhile(sse -> !"[DONE]".equals(sse.data()))
-                .map(sse -> snakeCaseMapper.readValue(sse.data(), WireStreamChunkResponse.class));
-        Flux<ProviderResponse.StreamChunk> flux = OpenAiWireMapping.toStreamChunks(wireChunks, responseId);
+                });
+        Flux<ProviderResponse.StreamChunk> flux = OpenAiWireMapping.streamChunks(events, responseId);
 
         return StreamFailures.publish(flux);
     }
@@ -170,6 +161,7 @@ public class OpenAiCompatibleAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireEmbeddingResponse.class));
+            ReportedErrors.requireNone(wireResponse.error());
             return UpstreamFailures.embeddings(toDomainEmbeddings(request, wireResponse));
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asEmbeddingFailure();
