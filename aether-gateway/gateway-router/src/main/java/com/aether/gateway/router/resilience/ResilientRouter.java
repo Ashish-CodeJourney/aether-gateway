@@ -615,9 +615,16 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
      * client. A later failure that is the provider's fault still counts
      * against its breaker.
      *
-     * <p>The first attempt is started eagerly so an adapter refusing the
-     * request outright (e.g. {@code ToolsNotSupportedException}) still
-     * throws from this call; retries and failovers run on subscription.
+     * <p>Nothing happens before the stream is subscribed to: no provider
+     * is chosen or called, no bulkhead slot or circuit breaker permission
+     * is taken, no attempt is reported and no limit starts to run, so a
+     * stream that is dropped unread costs nothing. Each subscription is a
+     * request of its own, and {@link AttributedStream#attribution()}
+     * speaks of the latest. An adapter that refuses the request by
+     * throwing (e.g. {@code ToolsNotSupportedException}) fails the
+     * subscription with what it threw. Only the caller's interruption is
+     * looked at when the stream is asked for: a caller that has already
+     * gone away gets a stream that ends as {@code request_cancelled}.
      */
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request) {
@@ -631,10 +638,12 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         if (Thread.currentThread().isInterrupted()) {
             return new RoutedStream(JdkFlowAdapter.publisherToFlowPublisher(cancelledBeforeAnyProvider(attribution)), attribution);
         }
-        RouteConfig route = routingSource.routeFor(request.model()).orElse(null);
-        Flux<ProviderResponse.StreamChunk> chunks = route == null
-                ? unknownRouteStream(request.model(), attribution)
-                : routedStream(request, route, attribution, attempts);
+        Flux<ProviderResponse.StreamChunk> chunks = Flux.defer(() -> {
+            attribution.set(null);
+            return routingSource.routeFor(request.model())
+                    .map(route -> routedStream(request, route, attribution, attempts))
+                    .orElseGet(() -> unknownRouteStream(request.model(), attribution));
+        });
         return new RoutedStream(JdkFlowAdapter.publisherToFlowPublisher(chunks), attribution);
     }
 
@@ -787,7 +796,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     throw e;
                 }
                 upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
                 streamAttempt.abandon();
                 settle(member, null, attemptNumber, Set.of());
