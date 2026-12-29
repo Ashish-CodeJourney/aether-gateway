@@ -181,7 +181,7 @@ A streamed tool call arrives as real providers send it: a chunk with its id and 
 
 `Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `truncateAfter(n)` ends it without a finish reason, and `failAfter(n, failure)` takes any failure in the last column above. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
 
-A stream is a call once it is subscribed to. Each subscription to the publisher `stream(request)` returns is a call of its own in `calls()`, with its own attempts and quota reservation; a stream nobody subscribes to is no call.
+A stream is a call once it is subscribed to. Each subscription to the publisher `stream(request)` returns is a call of its own in `calls()`, with its own attempts and quota reservation; a stream nobody subscribes to is no call. With a [cassette](#record-and-replay), each subscription is a recording of its own, and a request that is not in the cassette, or cannot be recorded, fails when the stream is read. Read a stream before its test ends; later it fails with an `IllegalStateException`.
 
 ### Time
 

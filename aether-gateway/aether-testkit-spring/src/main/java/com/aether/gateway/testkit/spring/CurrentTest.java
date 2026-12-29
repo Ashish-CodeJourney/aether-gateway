@@ -2,6 +2,7 @@ package com.aether.gateway.testkit.spring;
 
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * What belongs to the test that is running on one application context.
@@ -26,6 +27,21 @@ final class CurrentTest<T> {
                     + "and let background work finish before the test ends.");
         }
         return running;
+    }
+
+    /**
+     * For a stream, which is asked for now and read later. Read after its
+     * test has ended it would count for the next one, so it fails.
+     */
+    Supplier<T> whenRead() {
+        Optional<T> askedIn = running();
+        return () -> {
+            T running = get();
+            if (askedIn.isPresent() && askedIn.get() != running) {
+                throw new IllegalStateException(calls + " for a stream that was asked for in a test that has ended. Read a stream before its test ends.");
+            }
+            return running;
+        };
     }
 
     Optional<T> running() {

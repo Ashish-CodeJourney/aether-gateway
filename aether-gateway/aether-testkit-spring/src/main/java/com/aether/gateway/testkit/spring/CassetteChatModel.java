@@ -25,12 +25,12 @@ final class CassetteChatModel implements ChatModel {
 
     private final String name;
     private final ChatModel live;
-    private final Supplier<ChatModelCassettes.Tape> tape;
+    private final CurrentTest<ChatModelCassettes.Tape> test;
 
-    CassetteChatModel(String name, ChatModel live, Supplier<ChatModelCassettes.Tape> tape) {
+    CassetteChatModel(String name, ChatModel live, CurrentTest<ChatModelCassettes.Tape> test) {
         this.name = name;
         this.live = live;
-        this.tape = tape;
+        this.test = test;
     }
 
     @Override
@@ -40,7 +40,7 @@ final class CassetteChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
-        ChatModelCassettes.Tape current = tape.get();
+        ChatModelCassettes.Tape current = test.get();
         AtomicReference<ChatResponse> said = new AtomicReference<>();
         ChatResponse given = RecordedAnswers.response(current.session().chat(name, RecordedPrompts.request(prompt, getOptions(), false),
                 RecordedPrompts.options(prompt, getOptions()), () -> {
@@ -62,6 +62,7 @@ final class CassetteChatModel implements ChatModel {
 
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
+        Supplier<ChatModelCassettes.Tape> tape = test.whenRead();
         return Flux.defer(() -> {
             ChatModelCassettes.Tape current = tape.get();
             List<ChatResponse> said = new CopyOnWriteArrayList<>();

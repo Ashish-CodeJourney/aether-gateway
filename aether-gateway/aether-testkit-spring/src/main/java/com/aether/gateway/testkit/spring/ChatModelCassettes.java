@@ -26,7 +26,7 @@ final class ChatModelCassettes implements TestSlice, BeanPostProcessor {
 
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
-        return bean instanceof ChatModel model ? new CassetteChatModel(beanName, model, current::get) : bean;
+        return bean instanceof ChatModel model ? new CassetteChatModel(beanName, model, current) : bean;
     }
 
     @Override

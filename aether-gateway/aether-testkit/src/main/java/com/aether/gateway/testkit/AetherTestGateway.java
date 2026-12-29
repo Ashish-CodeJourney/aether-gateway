@@ -88,6 +88,7 @@ import java.util.stream.Stream;
  */
 public final class AetherTestGateway implements ChatCompletionUseCase, ChatStreamUseCase, EmbeddingUseCase, AutoCloseable {
 
+    private static final String CLOSED = "This test gateway is closed. Each test gets its own gateway; do not keep one in a static or shared field.";
     private static final Usage NO_USAGE = new Usage(0, 0, 0);
 
     private record QuotaGate(QuotaPort port, ApiKeyContext key, TokenEstimator estimator) {
@@ -230,7 +231,12 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
     @Override
     public Flow.Publisher<StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
         requireOpen();
-        return new StreamOfCalls(() -> streamedCall(request, attempts));
+        return new StreamOfCalls(() -> {
+            if (closed.get()) {
+                throw new IllegalStateException(CLOSED + " A stream is a call when it is read: read the stream before its test ends.");
+            }
+            return streamedCall(request, attempts);
+        });
     }
 
     private AttributedStream streamedCall(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
@@ -488,8 +494,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
 
     private void requireOpen() {
         if (closed.get()) {
-            throw new IllegalStateException(
-                    "This test gateway is closed. Each test gets its own gateway; do not keep one in a static or shared field.");
+            throw new IllegalStateException(CLOSED);
         }
     }
 
