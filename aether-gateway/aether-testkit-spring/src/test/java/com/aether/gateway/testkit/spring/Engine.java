@@ -20,6 +20,7 @@ final class Engine {
         EngineTestKit.Builder engine = EngineTestKit.engine("junit-jupiter")
                 .configurationParameter(Fixture.PARAMETER, "true")
                 .configurationParameter("aether.testkit.record-in-ci", "true")
+                .configurationParameter("junit.jupiter.extensions.autodetection.enabled", "true")
                 .configurationParameter("junit.jupiter.execution.parallel.enabled", "true")
                 .configurationParameter("junit.jupiter.execution.parallel.mode.default", "concurrent")
                 .configurationParameter("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")

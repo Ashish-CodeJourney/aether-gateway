@@ -9,6 +9,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
+import com.aether.gateway.starter.AetherRouter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
@@ -16,6 +17,7 @@ import com.aether.gateway.testkit.Reply;
 import com.aether.gateway.testkit.VirtualClock;
 import com.aether.gateway.testkit.junit.AetherMock;
 import com.aether.gateway.testkit.spring.app.SupportApplication;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
@@ -92,6 +94,25 @@ class AetherSpringTestTest {
         clock.advance(Duration.ofSeconds(31));
         primary.reset().alwaysReplies("back again");
         assertThat(assistant.answer("three")).isEqualTo("back again");
+    }
+
+    @Test
+    void theApplicationsRouterForgetsTheFailuresOfTheRunningTest(
+            @Autowired AetherRouter router, AetherTestGateway gateway, @AetherMock("primary") MockLlm primary, @AetherMock("fallback") MockLlm fallback) {
+        primary.alwaysFails(Failure.serviceUnavailable());
+        fallback.alwaysReplies("from the fallback");
+        assistant.answer("one");
+        assistant.answer("two");
+        assertThat(gateway.circuitState("primary", "gpt-5-mini")).isEqualTo(BreakerState.OPEN);
+
+        router.forgetFailures();
+
+        assertThat(gateway.circuitState("primary", "gpt-5-mini")).isEqualTo(BreakerState.CLOSED);
+    }
+
+    @BeforeAll
+    static void betweenTestsThereIsNothingToForget(@Autowired AetherRouter router) {
+        router.forgetFailures();
     }
 
     @Test

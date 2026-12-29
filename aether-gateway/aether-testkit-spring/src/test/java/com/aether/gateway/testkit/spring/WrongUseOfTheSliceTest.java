@@ -59,7 +59,35 @@ class WrongUseOfTheSliceTest {
     void anUnscriptedRequestFailsTheTestAlthoughTheApplicationCaughtIt() {
         assertThat(failureOf(ScriptsNothing.class)).isInstanceOf(AssertionError.class)
                 .hasMessageStartingWith("A MockLlm received a request that no scripted rule matches, and the test did not fail on it.")
-                .hasMessageContaining("nobody scripted this");
+                .hasMessageContaining("nobody scripted this").hasMessageContaining("expectUnmatchedRequests()");
+    }
+
+    @Fixture
+    @SpringBootTest(classes = SupportApplication.class)
+    @AetherSpringTest
+    static class MeansToSendAnUnscriptedRequest {
+        @Test
+        void catchesEverything(@Autowired SupportApplication.Assistant assistant, AetherTestGateway gateway) {
+            gateway.expectUnmatchedRequests();
+
+            assertThat(assistant.answerWhateverHappens("nobody scripted this")).isEqualTo("Sorry");
+        }
+    }
+
+    @Fixture
+    @SpringBootTest(classes = SupportApplication.class)
+    @AetherSpringTest
+    static class ExpectsAnUnscriptedRequestInVain {
+        @Test
+        void sendsNone(AetherTestGateway gateway) {
+            gateway.expectUnmatchedRequests();
+        }
+    }
+
+    @Test
+    void aTestCanExpectAnUnscriptedRequestAndThenNeedsOne() {
+        assertThat(Engine.failures(Engine.run(Map.of(), MeansToSendAnUnscriptedRequest.class))).isEmpty();
+        assertThat(failureOf(ExpectsAnUnscriptedRequestInVain.class)).hasMessageContaining("The test called expectUnmatchedRequests()");
     }
 
     @Fixture
