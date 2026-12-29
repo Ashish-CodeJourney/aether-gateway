@@ -138,8 +138,16 @@ final class WireStandIns extends Dispatcher {
 
     /** One message of AWS's binary event stream: lengths, their checksum, the headers, the payload and the checksum of it all. */
     static byte[] frame(String eventType, String json) {
+        return frame(Map.of(":message-type", "event", ":event-type", eventType, ":content-type", "application/json"), json);
+    }
+
+    static byte[] exceptionFrame(String exceptionType, String json) {
+        return frame(Map.of(":message-type", "exception", ":exception-type", exceptionType, ":content-type", "application/json"), json);
+    }
+
+    private static byte[] frame(Map<String, String> named, String json) {
         ByteArrayOutputStream headers = new ByteArrayOutputStream();
-        Map.of(":message-type", "event", ":event-type", eventType, ":content-type", "application/json").forEach((name, value) -> {
+        named.forEach((name, value) -> {
             headers.write(name.length());
             headers.writeBytes(name.getBytes(StandardCharsets.UTF_8));
             headers.write(7);

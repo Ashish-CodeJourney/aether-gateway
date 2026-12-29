@@ -12,6 +12,8 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.ProviderAdapterContractTest;
 import okhttp3.mockwebserver.MockResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
@@ -509,13 +511,20 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(chunks.get(1).toolCallDeltas()).containsExactly(new ToolCallDelta(1, "call_1_get_time", "get_time", "{}"));
     }
 
-    @Test
-    void leavesTheFinishReasonToTheCallerWhenAStreamEndsWithoutAFunctionCall() {
-        server.enqueue(streamingResponse());
+    @ParameterizedTest
+    @CsvSource({"STOP, stop", "MAX_TOKENS, length", "MALFORMED_FUNCTION_CALL, stop", "LANGUAGE, stop", "OTHER, stop"})
+    void saysWhyAStreamedAnswerEnded(String geminiReason, String finishReason) {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"index":0}]}
+
+                data: {"candidates":[{"content":{"parts":[{"text":" you"}],"role":"model"},"finishReason":"%s","index":0}]}
+
+                """.formatted(geminiReason)));
 
         var chunks = streamed(new ChatCompletionRequest("gemini-2.5-flash", List.of(new ChatMessage("user", "hi")), true));
 
-        assertThat(chunks.getLast().finishReason()).isNull();
+        assertThat(chunks.getFirst().finishReason()).isNull();
+        assertThat(chunks.getLast().finishReason()).isEqualTo(finishReason);
     }
 
     @Test
