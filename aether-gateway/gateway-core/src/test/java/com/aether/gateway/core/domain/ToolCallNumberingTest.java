@@ -45,6 +45,30 @@ class ToolCallNumberingTest {
         assertThat(indexesOf(start(0, "a"), start(0, "a"), start(0, "b"), start(0, "a"), start(0, ""))).containsExactly(0, 0, 1, 0, 0);
     }
 
+    private static ToolCallDelta moreUnder(int index, String id) {
+        return new ToolCallDelta(index, id, null, "{}");
+    }
+
+    @Test
+    void anIdThatChangesWithEveryFragmentOfACallDoesNotMakeItSeveral() {
+        assertThat(indexesOf(start(0, "r1"), moreUnder(0, "r2"), moreUnder(0, "r3"))).containsExactly(0, 0, 0);
+        assertThat(indexesOf(start(0, "r1"), moreUnder(0, "r2"), start(1, "r3"), moreUnder(1, "r4"))).containsExactly(0, 0, 1, 1);
+        assertThat(indexesOf(start(0, "r1"), new ToolCallDelta(0, "r2", "", "{}"))).containsExactly(0, 0);
+    }
+
+    @Test
+    void anIdThatWasSeenBeforeReturnsToItsOwnCallAlsoWithoutAName() {
+        assertThat(indexesOf(start(0, "a"), start(0, "b"), moreUnder(0, "a"), moreUnder(0, "b"))).containsExactly(0, 1, 0, 1);
+        assertThat(indexesOf(start(0, "a"), moreUnder(0, "a2"), start(0, "b"), moreUnder(0, "a2"), more(0))).containsExactly(0, 0, 1, 0, 0);
+    }
+
+    @Test
+    void theOtherWaysProvidersNumberTheirCallsAreUnderstood() {
+        assertThat(indexesOf(start(0, "a"), moreUnder(0, ""), more(0))).as("the id is empty after the first fragment").containsExactly(0, 0, 0);
+        assertThat(indexesOf(start(0, null), moreUnder(0, "a"), more(0))).as("the id comes late").containsExactly(0, 0, 0);
+        assertThat(indexesOf(start(0, "a"), start(1, "a"), more(0), more(1))).as("one id at two indexes").containsExactly(0, 1, 0, 1);
+    }
+
     @Test
     void theRestOfTheFragmentIsUntouched() {
         ToolCallNumbering numbering = new ToolCallNumbering();

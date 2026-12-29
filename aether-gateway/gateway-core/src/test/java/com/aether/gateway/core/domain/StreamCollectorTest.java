@@ -284,6 +284,17 @@ class StreamCollectorTest {
                 new ToolCall("c_a", "function", "lookup_order", "{\"id\":42}"), new ToolCall("c_b", "function", "list_orders", "{\"page\":1}"));
     }
 
+    @Test
+    void aCallWhoseIdChangesWithEveryFragmentIsOneCallUnderItsFirstId() {
+        Completion answer = completionOf(Source.of(
+                tools(new ToolCallDelta(0, "r1", "lookup_order", "")),
+                tools(new ToolCallDelta(0, "r2", null, "{\"id\":")),
+                tools(new ToolCallDelta(0, "r3", null, "42}")),
+                last("tool_calls")));
+
+        assertThat(answer.message().toolCalls()).containsExactly(new ToolCall("r1", "function", "lookup_order", "{\"id\":42}"));
+    }
+
     /**
      * A part of an error or an answer that is added later has to be
      * carried here too, or reading a stream would lose it. Two failures,
