@@ -59,11 +59,16 @@ do not depend on each other.
    recording and put back into the next request, so the provider is asked
    what production asks. An answer is known by being the very message, or
    by a mark in its metadata together with the same text and tool calls.
-   A mark that is unknown, or on altered content, fails the recording.
-   Any other message is sent as the application built it, and fails the
-   recording if it holds a placeholder. In the TestKit's own engine only
+   Any other message, also one with an unknown mark or altered content,
+   is sent as the application built it, and fails the recording only if
+   it holds a placeholder. In the TestKit's own engine only
    the very message counts: a gateway message has no field for a mark
-   that would not be sent.
+   that would not be sent. An answer of `AetherChatModel` therefore
+   remembers its gateway message in a private field, and sends that
+   object if it equals what would be sent anyway, so nothing changes on
+   the wire or in a stored chat memory. A streamed one cannot: Spring AI
+   puts the pieces together in a message of its own, and keeps only
+   metadata, which an application would store and see.
 3. **`@AetherCassette` names a cassette for either.** Replay needs the
    annotation in the slice; it is not switched on by a file that happens
    to exist, because a test must not change its meaning when a file is

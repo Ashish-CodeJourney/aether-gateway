@@ -182,6 +182,8 @@ Inject the interface `ChatModel` or a `ChatClient`, not a provider's class such 
 3. **Replay.** Every other run. This is the default; nothing is ever recorded unless you ask, and on a CI service recording is refused. One is recognised by `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, `TF_BUILD`, `BUILDKITE`, `CIRCLECI` or `TEAMCITY_VERSION` in the environment.
 4. **Record again** when you change a prompt, a tool or the model. The failing test shows the difference.
 
+A recording can fail when your application sends an earlier answer back in which a value was masked: see [When a recording is refused](#when-a-recording-is-refused).
+
 Set the mode with the property or the variable, not in `junit-platform.properties`: Spring needs to know it before JUnit's settings reach it.
 
 `@AetherCassette` is optional with `@SpringAiCassettes`. Its attributes, on a class or a method:
@@ -263,10 +265,31 @@ A card number or another personal value that is a bare number in JSON, such as `
 Two customers' answers can look the same once they are masked, so an earlier answer is never recognised by how it looks. While recording, three rules decide what the model is sent:
 
 1. The very message object your application was given goes back as the model said it.
-2. So does a copy that kept the message's metadata and still has the same text and tool calls. A chat memory that stores the metadata makes such copies, and so does Spring AI for a streamed answer. If the text was altered, or the answer came from another test, the recording fails.
-3. Any other message is sent exactly as your application built it. If it holds a placeholder, the recording fails, because nobody can know whose value it was.
+2. So does a copy that kept the message's metadata and still has the same text and tool calls. A chat memory that stores the metadata makes such copies, and so does Spring AI for a streamed answer.
+3. Any other message is sent exactly as your application built it, and nothing is put back. If it holds a placeholder, the recording fails, because nobody can know whose value it was.
 
-**The cost:** an application whose chat memory stores only text, or that tidies up an answer before it sends it back, cannot record answers in which something was masked. Neither can one that reaches Aether through Spring AI under `@AetherSpringTest`, since every message is translated on the way. Turn the masking off for those tests, as below. A conversation in which nothing was masked is not affected, and replay never is.
+A conversation in which nothing was masked is never refused, and replay never is. If your application stops reading a stream early, the provider is later sent the part the application was given, completed to the end of a masked value that had begun.
+
+Only the model's own earlier answers are checked. If your application quotes one in a system or user message, or a tool returns a masked argument it was given, the provider receives the placeholder, `[EMAIL_1]`, as text.
+
+With `@AetherSpringTest`, rule 2 does not apply: a gateway message has no metadata. A `ChatClient` on Aether's own chat model keeps the message object for calls, also in Spring AI's in-memory chat memory, but not for streams.
+
+#### When a recording is refused
+
+The message starts with `This request cannot be recorded: it holds [EMAIL_1] in an earlier answer`, and names the placeholders and the cause.
+
+| Cause | What to do |
+|---|---|
+| The answer is from another test | Clear the chat memory before each test, and do not keep message objects in static fields |
+| The application trimmed the answer, tidied it up or built a new message from it | Send back the message you were given, and change only what you show |
+| The chat memory stores only text | Store the metadata too (without Aether), use an in-memory chat memory in the test, or turn the masking off as below |
+| The answer was streamed through `AetherChatModel`, or put together with the starter's `StreamCollector` | The complete message is a new object, so it is not known. Call instead of streaming in that test, or turn the masking off |
+| Spring AI joined the text streamed before a tool call and the answer after it into one message | Turn the masking off for that test |
+| The answer of `AetherChatModel` has thinking, which Spring AI does not send back | Leave it out of the cassette with `excludeFields = "response.choices[*].message.thinking"`, or turn the masking off |
+| The placeholder is `[SECRET_1]` | Secrets stay masked, so `maskPersonalData = false` does not help. Send the message object back. If the value is no secret, name its setting in `notSecret` |
+| The placeholder is `[REDACTED]` | Take the field out of `excludeFields` |
+
+Turning the masking off means `maskPersonalData = false`, with test data that belongs to nobody.
 
 When a tool must work with the real value, use test data that belongs to nobody and turn the masking off for that test:
 
@@ -306,7 +329,7 @@ Calls your application makes on other threads belong to the test that is running
 | `The cassette was not written: a live model call failed` | The provider refused or was not reachable; its error follows. `This context was started to replay` means the mode was set in a place Spring cannot see: use the system property or the environment variable |
 | `Cassette "..." was not written: provider "..." refused the key or denied access` | With status 401 the key is wrong. With 403 it may be right and have no access to the model, or the provider's policy or your region forbids the call. Nothing is recorded in either case |
 | `The application has Spring AI models that do not go through Aether` | [Leave them out, or allow them](#an-application-on-aethers-starter) |
-| `This request cannot be recorded: it holds an earlier answer ...` | The message goes on to say why. From another test: clear the chat memory before each test. With masked values or altered: [send the message back as it was given](#keys-and-personal-data-in-cassettes), or set `maskPersonalData = false` with test data that belongs to nobody |
+| `This request cannot be recorded: it holds [EMAIL_1] in an earlier answer ...` | The message goes on to say why, and [this table](#when-a-recording-is-refused) what to do |
 | `@AetherCassette(alsoSecret = ...) names "...", and there is no property` | The name is misspelt or not set on this machine. A text goes into `alsoSecretValues` |
 | `line 12: part of a configured secret value` | A name or another place that cannot be masked holds 12 or more characters of a secret. Take it out of what your application sends |
 | `While recording, the values of these settings were masked as secrets: cache.key` | The setting has another value on this machine, or its value is an ordinary word. If it is no secret, name it in [`notSecret`](#keys-and-personal-data-in-cassettes) and record again |

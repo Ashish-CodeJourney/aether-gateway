@@ -149,7 +149,7 @@ Three things in them are worth copying:
 
 - **`Assistants.assistantOn(gateway)`**: the assistant depends on the `ChatCompletionUseCase` and `ChatStreamUseCase` ports, and `AetherTestGateway` implements both, so a plain unit test hands it the test gateway and gets the real failover, retries, circuit breakers and timeout budget.
 - **`@AetherSpringTest`**: one annotation keeps the application's own `routing.yaml` in a Spring test and replaces only the providers. Mocks, call log and circuit breakers are new for each test on the same application context. See [TestKit in Spring tests](../../docs/guides/testkit-spring.md).
-- **`@AetherCassette`**: replays recorded answers. The recordings here come from the echo provider, so you can make them again without a key: `AETHER_TESTKIT_MODE=record ./gradlew test --tests '*SupportReplayTest'`. With a real provider in the routing file the same command records that one.
+- **`@AetherCassette`**: replays recorded answers. The recordings here come from the echo provider, so you can make them again without a key: `AETHER_TESTKIT_MODE=record ./gradlew test --tests '*SupportReplayTest'`. With a real provider in the routing file the same command records that one. If it refuses to, see [When a recording is refused](../../docs/guides/testkit-spring.md#when-a-recording-is-refused).
 
 The timeout test scripts a four second timeout. A provider that times out is not tried again, so the virtual clock moves on four seconds before the fallback answers, and the test itself takes milliseconds. The gateway's own [limits](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts) (five minutes for one attempt, ten for the whole request) are far from being reached.
 
