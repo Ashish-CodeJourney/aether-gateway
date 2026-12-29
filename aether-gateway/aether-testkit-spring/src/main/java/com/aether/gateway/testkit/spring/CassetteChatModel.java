@@ -45,14 +45,14 @@ final class CassetteChatModel implements ChatModel {
         ChatResponse given = RecordedAnswers.response(current.session().chat(name, RecordedPrompts.request(prompt, getOptions(), false),
                 RecordedPrompts.options(prompt, getOptions()), () -> {
                     try {
-                        said.set(live.call(current.liveMessages().restoredIn(prompt)));
+                        said.set(live.call(current.asTheModelKnowsIt(prompt)));
                         return RecordedAnswers.completion(said.get());
                     } catch (RuntimeException failure) {
                         current.notRecorded(failure);
                         throw failure;
                     }
                 }));
-        Optional.ofNullable(said.get()).ifPresent(answer -> current.liveMessages().remember(answer, given));
+        Optional.ofNullable(said.get()).ifPresent(answer -> current.liveMessages().remember(prompt, answer, given));
         return given;
     }
 
@@ -64,13 +64,13 @@ final class CassetteChatModel implements ChatModel {
             List<ChatResponse> given = new CopyOnWriteArrayList<>();
             Flux<StreamChunk> chunks = JdkFlowAdapter.flowPublisherToFlux(current.session().stream(
                     name, RecordedPrompts.request(prompt, getOptions(), true), RecordedPrompts.options(prompt, getOptions()),
-                    () -> JdkFlowAdapter.publisherToFlowPublisher(live.stream(current.liveMessages().restoredIn(prompt))
+                    () -> JdkFlowAdapter.publisherToFlowPublisher(live.stream(current.asTheModelKnowsIt(prompt))
                             .doOnNext(said::add)
                             .index().map(numbered -> RecordedAnswers.chunk(numbered.getT1().intValue(), numbered.getT2()))
                             .doOnError(current::notRecorded))));
             Flux<ChatResponse> answer = chunks.map(RecordedAnswers::response);
             return current.session().recording()
-                    ? answer.doOnNext(given::add).doOnComplete(() -> current.liveMessages().remember(said, given))
+                    ? answer.doOnNext(given::add).doOnComplete(() -> current.liveMessages().remember(prompt, said, given))
                     : answer;
         });
     }

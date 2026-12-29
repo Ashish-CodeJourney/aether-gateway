@@ -102,6 +102,7 @@ public final class CassetteSession implements AutoCloseable {
     private final List<CassetteMismatchError> mismatches = new CopyOnWriteArrayList<>();
     private final Set<String> simulatedProviders = ConcurrentHashMap.newKeySet();
     private final List<String> refusals = new CopyOnWriteArrayList<>();
+    private final List<AssertionError> unknownAnswers = new CopyOnWriteArrayList<>();
     private final LiveReplies replies = new LiveReplies();
     private final boolean answersAsReplayed;
     private int reserved;
@@ -208,7 +209,7 @@ public final class CassetteSession implements AutoCloseable {
         if (!answersAsReplayed) {
             return response;
         }
-        replies.remember(response, stored.response());
+        replies.remember(asked.request(), response, stored.response());
         return AsReplayed.answer(response, stored.response());
     }
 
@@ -234,7 +235,7 @@ public final class CassetteSession implements AutoCloseable {
         long startedAt = now();
         Flow.Publisher<StreamChunk> upstream = live.get();
         return subscriber -> upstream.subscribe(new RecordingSubscriber(
-                answersAsReplayed ? new HeldBack(subscriber, slot) : subscriber, slot, provider, asked, startedAt, ignored.get()));
+                answersAsReplayed ? new HeldBack(subscriber, slot, asked) : subscriber, slot, provider, asked, startedAt, ignored.get()));
     }
 
     /** What the provider ignored when the answer this request would get next was recorded; nothing when there is none. */
@@ -274,10 +275,16 @@ public final class CassetteSession implements AutoCloseable {
     /**
      * The request to send to the live provider for one the application
      * built from masked answers: what the provider itself said is put back
-     * as it said it.
+     * as it said it. If that is not certain the request fails, and with it
+     * the recording, also when the application catches the error.
      */
     ChatCompletionRequest asTheProviderKnowsIt(ChatCompletionRequest request) {
-        return replies.restoredIn(request);
+        try {
+            return replies.restoredIn(request);
+        } catch (AssertionError unknown) {
+            unknownAnswers.add(unknown);
+            throw unknown;
+        }
     }
 
     private void noteRefusal(String provider, int status, String code) {
@@ -323,7 +330,9 @@ public final class CassetteSession implements AutoCloseable {
      * When recording, writes the cassette; in replay, does nothing. Nothing
      * is written, and this fails with a {@link CassetteSecretException},
      * when a provider refused its key during the recording or masking could
-     * not remove a secret. Closing twice is harmless.
+     * not remove a secret; or with an {@link AssertionError} when a request
+     * could not be sent with the provider's own earlier answers. Closing
+     * twice is harmless.
      */
     @Override
     public synchronized void close() {
@@ -338,6 +347,9 @@ public final class CassetteSession implements AutoCloseable {
             throw new CassetteSecretException("Cassette \"" + name + "\" was not written: " + refusals.get(0)
                     + ".\nSuch an answer often repeats part of the key, and a recording of it would not test the application. "
                     + "Set a key the provider accepts and record again.");
+        }
+        if (!unknownAnswers.isEmpty()) {
+            throw new AssertionError("Cassette \"" + name + "\" was not written. " + unknownAnswers.getFirst().getMessage(), unknownAnswers.getFirst());
         }
         String json = new Cassette(List.copyOf(recorded.values()), List.copyOf(maskedSettings)).toJson();
         List<String> leaks = redaction.leaksIn(json);
@@ -581,9 +593,11 @@ public final class CassetteSession implements AutoCloseable {
     private final class HeldBack implements Flow.Subscriber<StreamChunk> {
         private final Flow.Subscriber<? super StreamChunk> downstream;
         private final int slot;
+        private final AskedRequest asked;
         private final List<StreamChunk> chunks = new CopyOnWriteArrayList<>();
 
-        private HeldBack(Flow.Subscriber<? super StreamChunk> downstream, int slot) {
+        private HeldBack(Flow.Subscriber<? super StreamChunk> downstream, int slot, AskedRequest asked) {
+            this.asked = asked;
             this.downstream = downstream;
             this.slot = slot;
         }
@@ -610,7 +624,7 @@ public final class CassetteSession implements AutoCloseable {
 
         private void passOn(Optional<Throwable> failure) {
             RecordedInteraction.Stream stored = storedStream(slot);
-            replies.remember(chunks, stored.chunks());
+            replies.remember(asked.request(), chunks, stored.chunks());
             new ReplayedStream(stored, Optional.empty(), failure.map(live -> AsReplayed.failure(live, stored.end()))).subscribe(downstream);
         }
     }

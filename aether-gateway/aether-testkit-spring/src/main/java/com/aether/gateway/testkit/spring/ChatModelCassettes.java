@@ -3,6 +3,7 @@ package com.aether.gateway.testkit.spring;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.cassette.CassetteSession;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.core.env.ConfigurableEnvironment;
 
@@ -41,17 +42,31 @@ final class ChatModelCassettes implements TestSlice, BeanPostProcessor {
     }
 
     /** One test's cassette, the live calls it could not record, and what the models really said. */
-    record Tape(CassetteSession session, boolean standInKeys, List<Throwable> liveFailures, LiveMessages liveMessages) {
+    record Tape(CassetteSession session, boolean standInKeys, List<Throwable> liveFailures, List<AssertionError> unknownAnswers,
+                LiveMessages liveMessages) {
 
         private Tape(CassetteSession session, boolean standInKeys) {
-            this(session, standInKeys, new CopyOnWriteArrayList<>(), new LiveMessages());
+            this(session, standInKeys, new CopyOnWriteArrayList<>(), new CopyOnWriteArrayList<>(), new LiveMessages());
         }
 
         void notRecorded(Throwable liveFailure) {
             liveFailures.add(liveFailure);
         }
 
+        Prompt asTheModelKnowsIt(Prompt prompt) {
+            try {
+                return liveMessages.restoredIn(prompt);
+            } catch (AssertionError unknown) {
+                unknownAnswers.add(unknown);
+                throw unknown;
+            }
+        }
+
         private Optional<AssertionError> swallowedFailure() {
+            return unknownAnswers.stream().findFirst().or(this::firstLiveFailure);
+        }
+
+        private Optional<AssertionError> firstLiveFailure() {
             return liveFailures.stream().findFirst().map(failure -> new AssertionError(
                     "The cassette was not written: a live model call failed, and a failure cannot be recorded, because replay could not throw the "
                             + "provider's own exception. " + (standInKeys
