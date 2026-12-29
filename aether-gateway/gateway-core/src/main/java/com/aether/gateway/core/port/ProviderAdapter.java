@@ -87,4 +87,14 @@ public interface ProviderAdapter {
     default Optional<BatchCapability> batches(String apiKeyId) {
         return batches();
     }
+
+    /**
+     * Whether calls made for this API key go to the provider with a
+     * credential of the caller's own instead of the gateway's. A limit
+     * the provider puts on such a credential is that caller's alone. Null
+     * for an unauthenticated caller. False by default.
+     */
+    default boolean usesKeyOfCaller(String apiKeyId) {
+        return false;
+    }
 }

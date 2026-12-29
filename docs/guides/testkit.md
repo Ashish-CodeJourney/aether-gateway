@@ -107,14 +107,31 @@ A `Failure` produces the same outcome a real adapter produces for that failure, 
 | Failure | Not streamed, or streamed before the first chunk | After a stream's first chunk |
 |---|---|---|
 | `rateLimited()` (429), `serverError()` (500), `serviceUnavailable()` (503), `status(408)`, `status(502)`, `status(504)`, `status(529)` and any other 5xx | `provider_error` with that status, fails over | cannot happen: a status arrives before the stream |
+| `credentialsRefused()`, `status(401)`, `status(403)` | `provider_auth_failed` with that status, fails over without a second try | cannot happen |
+| `errorInStream(status)` | as `status(...)` | as `status(...)`, ends the stream |
+| `contentFiltered()`, `contentFiltered("violence")` | `content_filtered` (400), returned to the caller | `content_filtered` (400), ends the stream |
+| `contentFiltered().reportingUsage(80, 40)` | As above; the call is charged those tokens | As above; the call is charged those tokens instead of the estimate |
 | `status(400)` and other 4xx | `provider_error` with that status, returned to the caller | cannot happen |
 | `timeout(duration)` | `provider_timeout` (504), fails over | `provider_timeout` (504), ends the stream |
 | `connectionReset()` | `provider_unreachable` (502), fails over | `provider_connection_lost` (502), ends the stream |
 | `malformedResponse()` | `provider_invalid_response` (502), fails over | `provider_invalid_response` (502), ends the stream |
 
-This is the gateway's [one failover rule](routing.md#which-failures-fail-over), the same for every provider type. A failure after the first chunk cannot fail over, so the caller gets the error, and it counts against the provider's circuit breaker.
+This is the gateway's [one failover rule](routing.md#which-failures-fail-over), the same for every provider type. A failure after the first chunk cannot fail over, so the caller gets the error, and it counts against the provider's circuit breaker. A `403` and blocked content never count against it.
 
-Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)`. The gateway does not carry or honour `Retry-After` today ([#188](https://github.com/Ashish-CodeJourney/aether-gateway/issues/188)), so the last one only appears in the error message.
+Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)` for the wait a provider asks for with its `Retry-After` header; `rateLimited(duration)` is short for `rateLimited().retryAfter(duration)`. The gateway [honours it](routing.md#when-a-provider-says-how-long-to-wait) as it does in production: the call moves on to the next provider at once, or waits that long on the [virtual clock](#time) if there is none, later calls try the others first until then, and the error of a call nobody could serve carries it.
+
+```java
+MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7)));
+AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").alwaysReplies("hi"));
+
+gateway.chat("gpt-4o", "hello");
+assertThatAether(gateway).askedToWait("primary", Duration.ofSeconds(7)).usedProvider("fallback");
+
+gateway.chat("gpt-4o", "again");                 // tries "fallback" first: waiting_retry_after
+gateway.clock().advance(Duration.ofSeconds(7));  // now it may be called again
+```
+
+`builder().maxRetryAfterWait(duration)` sets the longest wait that is honoured, 10 seconds by default.
 
 ### Streams
 
@@ -125,7 +142,7 @@ llm.streamsAs(Streaming.chunks(3).dropAfter(2));
 llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 ```
 
-`Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `failAfter(n, failure)` takes a timeout, reset or malformed chunk. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
+`Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `truncateAfter(n)` ends it without a finish reason, and `failAfter(n, failure)` takes any failure in the last column above. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
 
 ### Time
 
@@ -154,7 +171,7 @@ AetherTestGateway gateway = AetherTestGateway.builder()
 - `route(RouteConfig)` sets a different upstream model per provider. Once any route is declared, an unknown model is an `unknown_route`, as in the gateway.
 - `openCircuit(provider)`, `closeCircuit(provider)` and `circuitState(provider, model)` control and read the breakers.
 
-Defaults differ from production where that makes tests clearer: a provider is tried once (`maxRetriesPerProvider(0)`; the starter uses 1), retries do not wait, and a provider's breaker opens after two failures in a row (`CircuitSettings.forTests()`; `CircuitSettings.starterDefaults()` restores the starter's failure-rate window). A breaker is kept per provider and upstream model.
+Defaults differ from production where that makes tests clearer: a provider is tried once (`maxRetriesPerProvider(0)`; the starter uses 1), retries do not wait unless the provider asks for it, and a provider's breaker opens after two failures in a row (`CircuitSettings.forTests()`; `CircuitSettings.starterDefaults()` restores the starter's failure-rate window). A breaker is kept per provider and upstream model.
 
 ### The call log
 
@@ -177,6 +194,7 @@ This is a simulation at the port level. In the gateway, quota is enforced by the
 | `attempted(names...)` | exactly those providers were tried, in order; a retry repeats the name |
 | `failedOverFrom(a)`, `.to(b)` | an attempt on `a` failed and the router moved to another provider (`b`) |
 | `skippedOpenCircuit(name)` | the provider was not called because its circuit was open |
+| `askedToWait(name, duration)` | the provider asked to be left alone for that long, or had that much left of an earlier wait |
 | `madeNoProviderCalls()` | no provider was attempted, as when a quota rejects the call |
 | `madeNoExternalProviderCalls()` | every adapter the gateway invoked, in any call, was a `MockLlm` or a cassette in replay |
 | `completedWithin(duration)` | the call succeeded within that time on the virtual clock |
@@ -482,7 +500,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 - **Provider-neutral.** These are the gateway's own domain types, not any provider's wire format. Nothing in a cassette says which API produced it.
 - **Tool definitions, tool choice and response schemas** are written as JSON with sorted keys. A tool call's `arguments` stay a string, exactly as the provider produced them, because that is what the application receives.
 - **Strict JSON.** The file is read as RFC 8259 JSON and nothing looser: no comments, trailing commas, unescaped control characters or repeated field names, nesting at most 200 deep. Every refusal names the line and column, for example `Field "status" at interactions[0].error (line 15, column 63) must be a number.` A character that cannot stand alone in UTF-8, such as half of an emoji a provider split across two chunks, is written as a `\uXXXX` escape.
-- **Not stored:** HTTP headers, whether the request was strict, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
+- **Not stored:** HTTP headers, the wait a provider asked for (`Retry-After`), the tokens a failed call used and the provider's own code for the failure, whether the request was strict, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
 - **Versions.** Version 2 added the penalties, `logitBias`, `parallelToolCalls` and `ignoredParameters`; version 1 cassettes replay unchanged. A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
 
 ## What it does not do yet

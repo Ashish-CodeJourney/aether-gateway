@@ -9,10 +9,13 @@ package com.aether.gateway.core.domain;
  * (5xx, including 529 "overloaded" and the 52x statuses a CDN in front
  * of a provider answers with) are the provider's trouble, not the
  * request's, so another provider may well answer. Any other 4xx is the
- * request's own fault and would fail everywhere.
+ * request's own fault and would fail everywhere, except a 401 or 403:
+ * those are about the gateway's credentials for that one provider, and
+ * {@link UpstreamFailure#credentialsRefused} flags them retryable.
  */
 public final class FailureClassifier {
 
+    private static final int FORBIDDEN = 403;
     private static final int REQUEST_TIMEOUT = 408;
     private static final int TOO_MANY_REQUESTS = 429;
     private static final String TIMED_OUT = "provider_timeout";
@@ -37,17 +40,22 @@ public final class FailureClassifier {
 
     /**
      * Whether the router asks the same provider again before it moves on.
-     * It does for every failure that fails over, except a timeout: a
+     * It does for every failure that fails over, with two exceptions. A
      * provider that did not answer in time has already cost the request a
-     * whole limit, and asking it again would cost another.
+     * whole limit, and asking it again would cost another. One that
+     * refused the gateway's credentials would refuse them again.
      */
     public static boolean retriesOnTheSameProvider(ProviderResponse.ProviderError error) {
-        return failsOver(error) && !TIMED_OUT.equals(error.errorCode());
+        return failsOver(error) && worthAskingAgain(error.errorCode());
     }
 
     /** The streaming counterpart of {@link #retriesOnTheSameProvider(ProviderResponse.ProviderError)}: the same rule. */
     public static boolean retriesOnTheSameProvider(ProviderStreamException failure) {
-        return failsOver(failure) && !TIMED_OUT.equals(failure.errorCode());
+        return failsOver(failure) && worthAskingAgain(failure.errorCode());
+    }
+
+    private static boolean worthAskingAgain(String errorCode) {
+        return !TIMED_OUT.equals(errorCode) && !UpstreamFailure.AUTH_FAILED.equals(errorCode);
     }
 
     /** The streaming counterpart of {@link #failsOver(ProviderResponse.ProviderError)}: the same rule. */
@@ -69,5 +77,25 @@ public final class FailureClassifier {
     /** The streaming counterpart of {@link #isMissingCredentials(ProviderResponse.ProviderError)}. */
     public static boolean isMissingCredentials(ProviderStreamException failure) {
         return UpstreamFailure.CREDENTIALS_MISSING.equals(failure.errorCode());
+    }
+
+    /**
+     * Whether this failure is left out of the provider's circuit breaker
+     * although it fails over. A 403 may be about one caller's request (a
+     * firewall rule, a region, a model that is not enabled), so counting
+     * it would let one caller take the provider away from all of them. A
+     * 401 is about the key every caller shares, and counts.
+     */
+    public static boolean saysNothingAboutTheProvidersHealth(ProviderResponse.ProviderError error) {
+        return isMissingCredentials(error) || isForbidden(error.errorCode(), error.httpStatus());
+    }
+
+    /** The streaming counterpart of {@link #saysNothingAboutTheProvidersHealth(ProviderResponse.ProviderError)}. */
+    public static boolean saysNothingAboutTheProvidersHealth(ProviderStreamException failure) {
+        return isMissingCredentials(failure) || isForbidden(failure.errorCode(), failure.httpStatus());
+    }
+
+    private static boolean isForbidden(String errorCode, int httpStatus) {
+        return httpStatus == FORBIDDEN && UpstreamFailure.AUTH_FAILED.equals(errorCode);
     }
 }

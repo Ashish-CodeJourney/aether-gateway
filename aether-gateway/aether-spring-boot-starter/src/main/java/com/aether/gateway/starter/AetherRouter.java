@@ -111,5 +111,10 @@ public final class AetherRouter {
         public EmbeddingOutcome embed(EmbeddingRequest request) {
             return router.embed(request);
         }
+
+        @Override
+        public EmbeddingOutcome embed(EmbeddingRequest request, ProviderAttemptObserver attempts) {
+            return router.embed(request, attempts);
+        }
     }
 }

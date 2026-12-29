@@ -2,6 +2,7 @@ package com.aether.gateway.providers.bedrock;
 
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 
@@ -109,8 +110,9 @@ public class BedrockAdapter implements ProviderAdapter {
                     .body(call.body())
                     .retrieve()
                     .body(byte[].class);
-            WireAnthropicResponse wire = AnthropicMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireAnthropicResponse.class);
-            return AnthropicMessages.completion(wire);
+            JsonNode body = AnthropicMessages.mapper().readTree(UpstreamFailures.requireBody(responseBody));
+            ReportedErrors.requireNoneInAwsBody(body);
+            return AnthropicMessages.completion(AnthropicMessages.mapper().treeToValue(body, WireAnthropicResponse.class));
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asProviderError();
         }

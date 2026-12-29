@@ -320,7 +320,7 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
-    void treatsAnAccessDeniedResponseAsTerminal() {
+    void treatsAnAccessDeniedResponseAsRefusedCredentialsSoTheChainMovesOn() {
         server.enqueue(jsonResponse(403, """
                 {"message": "You don't have access to the model with the specified model ID."}
                 """));
@@ -328,7 +328,7 @@ class BedrockAdapterContractTest extends ProviderAdapterContractTest {
         var result = (ProviderResponse.ProviderError) adapter.invoke(request(false));
 
         assertThat(result.httpStatus()).isEqualTo(403);
-        assertThat(result.retryable()).isFalse();
+        assertThat(result.retryable()).isTrue();
     }
 
     @Test

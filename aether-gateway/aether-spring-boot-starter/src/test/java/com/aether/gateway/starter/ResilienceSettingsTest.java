@@ -177,7 +177,7 @@ class ResilienceSettingsTest {
                         Arrays.stream(UpstreamLimit.values()).map(GlobalTimeouts::propertyOf))
                 .collect(Collectors.toSet());
 
-        assertThat(Stream.of("timeouts", "retries", "circuitBreaker", "bulkhead").flatMap(ResilienceSettingsTest::boundUnder))
+        assertThat(Stream.of("timeouts", "retries", "circuitBreaker", "bulkhead", "retryAfter").flatMap(ResilienceSettingsTest::boundUnder))
                 .containsExactlyInAnyOrderElementsOf(shared);
     }
 

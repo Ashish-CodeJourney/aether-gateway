@@ -1,16 +1,26 @@
 package com.aether.gateway.testkit;
 
+import java.time.Duration;
 import java.util.Optional;
 
 /**
  * One try at one provider within a call, as the router reported it.
  * {@code model} is the upstream model sent to that provider.
- * {@code errorType} is the provider error code, or {@code circuit_open} /
- * {@code bulkhead_full} when the router did not call the provider at all,
- * in which case {@code interaction} is empty.
+ * {@code errorType} is the provider error code, or {@code circuit_open},
+ * {@code bulkhead_full} or {@code waiting_retry_after} when the router did
+ * not call the provider at all, in which case {@code interaction} is
+ * empty. {@code retryAfter} is the wait the provider asked for with its
+ * failure or, for {@code waiting_retry_after}, what was left of the wait
+ * it had asked an earlier call for.
  */
 public record Attempt(int number, String provider, String model, Outcome outcome, Optional<String> errorType,
-                      Optional<ProviderInteraction> interaction) {
+                      Optional<ProviderInteraction> interaction, Optional<Duration> retryAfter) {
+
+    /** A try whose provider asked for no wait. */
+    public Attempt(int number, String provider, String model, Outcome outcome, Optional<String> errorType,
+                   Optional<ProviderInteraction> interaction) {
+        this(number, provider, model, outcome, errorType, interaction, Optional.empty());
+    }
 
     public enum Outcome {
         /** The provider answered and its answer was returned. */

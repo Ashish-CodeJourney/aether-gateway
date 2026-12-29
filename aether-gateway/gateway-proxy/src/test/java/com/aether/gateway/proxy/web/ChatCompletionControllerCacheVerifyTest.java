@@ -52,6 +52,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -205,6 +206,23 @@ class ChatCompletionControllerCacheVerifyTest {
 
         verifyProviderCalled(1);
         verify(metricsPort).recordCacheVerification(eq("chat"), eq(SemanticCacheJudge.Verdict.ERROR), any());
+    }
+
+    @Test
+    void aJudgesAnswerThatItsProviderBlockedIsStillChargedAtTheUsageReportedForIt() {
+        WebTestClient client = client(nearMatch(), q -> "unused");
+        doReturn(new ProviderResponse.ProviderError("content_filtered", "blocked", 400, false, 1, List.of("small"))
+                .withUsage(Optional.of(Usage.of(10, 1))))
+                .when(chatCompletionUseCase).complete(argThat(request -> request != null && request.model().equals("judge")));
+
+        ask(client).expectStatus().isOk().expectHeader().valueEquals("X-Aether-Cache", "SEMANTIC_REJECTED");
+
+        RequestLogEntry judgeCall = logged(2).stream().filter(entry -> entry.routeAlias().equals("judge")).findFirst().orElseThrow();
+        assertThat(judgeCall.status()).isEqualTo("FAILED");
+        assertThat(judgeCall.errorCode()).isEqualTo("content_filtered");
+        assertThat(judgeCall.provider()).isEqualTo("small");
+        assertThat(judgeCall.costUsd()).isEqualByComparingTo("0.011");
+        verify(quotaPort).reconcile(eq(KEY_ID), anyString(), eq(11L));
     }
 
     @Test

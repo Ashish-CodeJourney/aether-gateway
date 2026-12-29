@@ -3,6 +3,7 @@ package com.aether.gateway.providers.bedrock;
 import tools.jackson.databind.JsonNode;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -101,7 +102,10 @@ public class BedrockConverseAdapter implements ProviderAdapter {
                     .retrieve()
                     .body(byte[].class);
             JsonNode response = ConverseTranslation.json().readTree(UpstreamFailures.requireBody(responseBody));
+            ReportedErrors.requireNoneInAwsBody(response);
+            ConverseTranslation.requireNotBlocked(response.path("stopReason").asString(null), response);
             if (response.at("/output/message").isMissingNode()) {
+                ConverseTranslation.requireNotWithheld(response);
                 throw UpstreamFailures.unusable("The provider's response has no output message");
             }
             return UpstreamFailures.completion(ConverseTranslation.toDomainResponse(

@@ -263,4 +263,17 @@ What was missing was anything that produced it.
   clock by its full latency, where the real gateway would have stopped
   waiting at the limit. The outcome and the budget are right; the
   elapsed time of that one call reads longer than production's.
-- `Retry-After` (#188) and the edge cases of #194 are untouched.
+- Added with #194: errors inside a `200` answer, streams that end before
+  they are complete, blocked content and refused keys go through the same
+  rule. A refused gateway key joins the timeout as a failure that moves on
+  without a second try on the same provider. A `401` counts against the
+  circuit breaker. A `403` does not, because one caller's request can cause
+  it and a breaker is shared by all callers.
+- Added with #188: a wait the provider asks for (`Retry-After` and its
+  equivalents) takes the place of the backoff before a second try, and is
+  spent from the `request` budget by the same rule: a wait that would
+  leave no time is not made. It is made only when no other provider of
+  the chain can be called, up to `aether.routing.retry-after.max-wait`;
+  until it is over, other requests try the provider last. That pause is kept beside the circuit breaker
+  and not in it: one answer is enough to start it, the provider sets its
+  length, and it must not read as an outage.

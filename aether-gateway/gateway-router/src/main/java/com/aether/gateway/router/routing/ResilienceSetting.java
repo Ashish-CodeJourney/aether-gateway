@@ -4,9 +4,9 @@ import java.time.Duration;
 
 /**
  * The properties that set how a provider is retried, when its circuit
- * breaker opens and how many calls it may have at once: one name, one
- * default and one range each, for the gateway and the Spring Boot starter
- * alike.
+ * breaker opens, how many calls it may have at once and how long a wait it
+ * asks for is honoured: one name, one default and one range each, for the
+ * gateway and the Spring Boot starter alike.
  */
 public enum ResilienceSetting {
 
@@ -18,7 +18,8 @@ public enum ResilienceSetting {
     BREAKER_FAILURE_RATE("circuit-breaker.failure-rate", "50", 1, 100),
     BREAKER_OPEN_TIME("circuit-breaker.open-time", "5s", false),
     BREAKER_HALF_OPEN_CALLS("circuit-breaker.half-open-calls", "2", 1, 10_000),
-    MAX_CONCURRENT_CALLS("bulkhead.max-concurrent-calls", "50", 1, 100_000);
+    MAX_CONCURRENT_CALLS("bulkhead.max-concurrent-calls", "50", 1, 100_000),
+    RETRY_AFTER_MAX_WAIT("retry-after.max-wait", "10s", true);
 
     /** The breaker and the backoff count in milliseconds; anything less would be read as no time at all. */
     private static final Duration SHORTEST = Duration.ofMillis(1);

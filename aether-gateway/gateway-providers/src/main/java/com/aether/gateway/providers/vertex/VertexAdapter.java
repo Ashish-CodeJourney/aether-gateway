@@ -184,7 +184,7 @@ public class VertexAdapter implements ProviderAdapter {
                     .retrieve()
                     .body(byte[].class);
             WireGeminiResponse wire = GeminiMessages.mapper().readValue(UpstreamFailures.requireBody(responseBody), WireGeminiResponse.class);
-            return UpstreamFailures.completion(GeminiMessages.toDomainResponse(settings.providerName(), request.model(), wire));
+            return GeminiMessages.completion(settings.providerName(), request.model(), wire);
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asProviderError();
         }
@@ -233,7 +233,7 @@ public class VertexAdapter implements ProviderAdapter {
             boolean unavailable = e.getStatusCode().is5xxServerError() || e.getStatusCode().value() == 429;
             throw (unavailable
                     ? UpstreamFailure.of(502, "provider_auth_unavailable", e.getMessage())
-                    : UpstreamFailure.of(401, "provider_auth_failed", e.getMessage())).asStreamException();
+                    : UpstreamFailure.credentialsRefused(401)).asStreamException();
         } catch (NoCloudCredentialsException e) {
             throw UpstreamFailure.of(401, "provider_credentials_missing", e.getMessage()).asStreamException();
         } catch (RuntimeException e) {

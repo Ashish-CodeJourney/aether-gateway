@@ -539,6 +539,94 @@ public final class AcceptanceEnvironment {
                         model: mock-impatient-alone
                     timeouts:
                       request: 2s
+                  - alias: busy-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock-busy-chat
+                      - provider: mock-fallback
+                        model: mock-busy-chat
+                  - alias: busy-later
+                    chain:
+                      - provider: mock-primary
+                        model: mock-busy-later
+                      - provider: mock-fallback
+                        model: mock-busy-later
+                  - alias: busy-both-chat
+                    chain:
+                      - provider: mock-primary
+                        model: mock-busy-both-chat
+                      - provider: mock-fallback
+                        model: mock-busy-both-chat
+                  - alias: busy-both-stream
+                    chain:
+                      - provider: mock-primary
+                        model: mock-busy-both-stream
+                      - provider: mock-fallback
+                        model: mock-busy-both-stream
+                  - alias: busy-both-embeddings
+                    chain:
+                      - provider: mock-primary
+                        model: mock-busy-both-embeddings
+                      - provider: mock-fallback
+                        model: mock-busy-both-embeddings
+                  - alias: busy-alone
+                    chain:
+                      - provider: mock-primary
+                        model: mock-busy-alone
+                  - alias: edge-first-chunk
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-first-chunk
+                      - provider: mock-fallback
+                        model: mock-edge-first-chunk
+                  - alias: edge-mid-error
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-mid-error
+                      - provider: mock-fallback
+                        model: mock-edge-mid-error
+                  - alias: edge-truncated
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-truncated
+                      - provider: mock-fallback
+                        model: mock-edge-truncated
+                  - alias: edge-mid-block
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-mid-block
+                      - provider: mock-fallback
+                        model: mock-edge-mid-block
+                  - alias: edge-block
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-block
+                      - provider: mock-fallback
+                        model: mock-edge-block
+                  - alias: edge-401
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-401
+                      - provider: mock-fallback
+                        model: mock-edge-401
+                  - alias: edge-403
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-403
+                      - provider: mock-fallback
+                        model: mock-edge-403
+                  - alias: edge-520
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-520
+                      - provider: mock-fallback
+                        model: mock-edge-520
+                  - alias: edge-499
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-499
+                      - provider: mock-fallback
+                        model: mock-edge-499
                 """.formatted(mockPrimaryPort, mockFallbackPort);
         Path path = Files.createTempFile("aether-routing-", ".yaml");
         Files.writeString(path, yaml);

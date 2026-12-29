@@ -6,10 +6,13 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
+import com.aether.gateway.providers.GuardrailIntervention;
 import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.anthropic.ClaudeParameters;
 import tools.jackson.databind.JsonNode;
@@ -41,6 +44,10 @@ final class ConverseTranslation {
 
     private ConverseTranslation() {
     }
+
+    /** The model provider's own filter. */
+    static final String CONTENT_FILTERED = "content_filtered";
+    private static final String GUARDRAIL_INTERVENED = "guardrail_intervened";
 
     record Refusal(String errorCode, String message) {
     }
@@ -235,18 +242,48 @@ final class ConverseTranslation {
                 .map(use -> new ToolCall(use.path("toolUseId").asString(null), "function", use.path("name").asString(), use.path("input").toString()))
                 .toList();
         var choice = new ChatCompletionChoice(0, new ChatMessage("assistant", text, toolCalls, null),
-                finishReason(response.path("stopReason").asString(null)));
+                finishReason(response.path("stopReason").asString(null), response));
         return new ChatCompletionResponse(id, "chat.completion", created, model, List.of(choice), usage(response.path("usage")));
     }
 
-    static String finishReason(String stopReason) {
+    /** {@code report} is the object with the usage and the trace: the answer itself, or a stream's {@code metadata}. */
+    static void requireNotBlocked(String stopReason, JsonNode report) {
+        boolean blocked = CONTENT_FILTERED.equals(stopReason)
+                || GUARDRAIL_INTERVENED.equals(stopReason) && GuardrailIntervention.in(report.path("trace")) == GuardrailIntervention.BLOCKED;
+        if (blocked) {
+            throw blocked(stopReason, report);
+        }
+    }
+
+    /** For an answer without a message: a guardrail that intervened then left nothing, whether or not a trace says so. */
+    static void requireNotWithheld(JsonNode response) {
+        if (GUARDRAIL_INTERVENED.equals(response.path("stopReason").asString(null))) {
+            throw blocked(GUARDRAIL_INTERVENED, response);
+        }
+    }
+
+    private static ProviderStreamException blocked(String stopReason, JsonNode report) {
+        return UpstreamFailure.contentFiltered(Optional.of(stopReason)).withUsage(reportedUsage(report)).asStreamException();
+    }
+
+    static Optional<Usage> reportedUsage(JsonNode report) {
+        return Optional.of(report.path("usage")).filter(usage -> !usage.isEmpty()).map(ConverseTranslation::usage);
+    }
+
+    static String finishReason(String stopReason, JsonNode report) {
+        return GUARDRAIL_INTERVENED.equals(stopReason) && GuardrailIntervention.in(report.path("trace")) == GuardrailIntervention.MASKED
+                ? "stop"
+                : finishReason(stopReason);
+    }
+
+    private static String finishReason(String stopReason) {
         if (stopReason == null) {
             return null;
         }
         return switch (stopReason) {
             case "max_tokens" -> "length";
             case "tool_use" -> "tool_calls";
-            case "guardrail_intervened", "content_filtered" -> "content_filter";
+            case GUARDRAIL_INTERVENED, CONTENT_FILTERED -> "content_filter";
             default -> "stop";
         };
     }
