@@ -62,7 +62,7 @@ class CassetteSafetyTest {
 
         CassetteSession forbidden = recording();
         forbidden.chat("custom", Recorded.ask("hi"), () -> error(403, "no"));
-        assertThatThrownBy(forbidden::close).hasMessageContaining("\"custom\"");
+        assertThatThrownBy(forbidden::close).hasMessageContaining("\"custom\" refused the key or denied access (status 403)");
 
         CassetteSession stream = recording();
         read(stream.stream("primary", Recorded.askStreaming("hi"),
