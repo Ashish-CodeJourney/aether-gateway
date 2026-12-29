@@ -239,7 +239,8 @@ What was missing was anything that produced it.
   now fixed instead of detected.
 - A blocking adapter call no longer runs on the caller's thread in the
   gateway and the starter. A custom adapter that reads a thread-local
-  set by the caller will not find it. No built-in adapter does.
+  set by the caller will not find it unless a carrier brings it there
+  (see the addendum). No built-in adapter does.
 - On Java 21 to 23 a virtual thread that blocks inside a `synchronized`
   block pins its carrier thread, and a thread waiting to enter one
   cannot be interrupted. The cache that the built-in adapters keep cloud
@@ -277,3 +278,43 @@ What was missing was anything that produced it.
   until it is over, other requests try the provider last. That pause is kept beside the circuit breaker
   and not in it: one answer is enough to start it, the provider sets its
   length, and it must not read as an outage.
+
+## Addendum, 2026-12-29: follow-ups (#223)
+
+- **A stream starts when it is subscribed to.** `stream()` used to choose
+  the provider and take the bulkhead slot and the breaker permission, so
+  a stream that was never subscribed to kept its slot for good. All of
+  that now happens on subscription. A timer that takes the slot back was
+  rejected: it guesses how long a caller may hesitate. Every subscription
+  is a request of its own, and a refusal fails the subscription instead
+  of being thrown.
+- **The caller's context goes with the call.** `CallerContextCarrier` in
+  gateway-core is found with `ServiceLoader`; gateway-observability brings
+  one for Micrometer's context propagation and one for OpenTelemetry,
+  which does nothing where OpenTelemetry is absent. The context is taken
+  where a call is made or a stream is subscribed to, and restored for
+  every attempt and for a credential fetch. A carrier that fails is passed
+  over. A port, because the core and the router may not depend on a
+  tracing library. Calls are also started through an executor rather than
+  `Thread.start()`, because tracing agents follow only the former.
+- **HTTP clients are closed when no adapter uses them.** The shared
+  clients are held weakly and the adapters hold them strongly. After a
+  reload the garbage collector ends a client nobody uses once its last
+  call is over. Closing at the reload was rejected: a stream of a replaced
+  adapter may still be running, and counting users would need every
+  adapter to have an end of life.
+- **A failed credential fetch is shared.** Callers that were waiting for
+  the fetch get its failure instead of each trying again in turn, which
+  made the last of them wait for the sum. The failure is not cached: a
+  caller that comes later tries again. A fetch that was given up on is
+  nobody's failure. Service-account tokens use the same cache.
+- **What precedes a call is inside its limit for streams too.** The
+  repeated address check and the build of a provider that could not be
+  built at load run on subscription and away from the subscriber's
+  thread, so `firstChunk` cuts them. Asking which parameters a provider
+  ignores never builds it, as nothing bounds that question. If the call
+  that builds it finds a parameter that would be ignored without the
+  caller being told, that call fails as unreachable, and the retry is made
+  knowing it.
+- **The connect-timeout tests cannot be skipped unseen.** They look for an
+  unanswered address in several ways and fail in CI when there is none.

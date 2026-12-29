@@ -326,6 +326,7 @@ routes:
 - **The request moves on at once.** A provider that timed out is not tried a second time for that request. A provider that failed another way (a `503`, a refused connection) is still tried once more first, after a short wait that comes out of `request`; a wait that would outlast what is left of `request` is skipped and the next provider is tried.
 - **A slow reader is not a silent provider.** `firstChunk` and `streamIdle` count only the time in which the gateway was waiting for the provider. A client that reads a stream slowly, or stops reading it, does not make the stream time out, and nothing is recorded against the provider.
 - **A client that disconnects** cancels the upstream call it was waiting for, streamed or not. The request ends as `499 request_cancelled`, no other provider is tried, and nothing is recorded against the provider.
+- **What a call has to wait for first counts too.** Fetching a cloud credential, or looking a provider's host up again, is part of the attempt: `response` or `firstChunk` cuts it like the call itself.
 - **The provider's bulkhead slot** comes back when its call has really ended, so a hung provider cannot fill its bulkhead with calls nobody is waiting for.
 
 ### Upgrading from 1.6.0
@@ -339,10 +340,13 @@ Up to 1.6.0 nothing bounded an upstream call. The only limit was a request budge
 - **Batch calls are bounded too**, by `aether.routing.timeouts.batch-transfer` (thirty minutes unless set).
 - **Upstream calls use the JDK's HTTP client** in place of Reactor Netty. Tuning that was done through Reactor Netty system properties no longer applies; the JDK client reads `jdk.httpclient.*`.
 - **Upstream calls now go through the JVM's proxy settings.** The JDK client honours the standard system properties (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`, `-Dhttp.proxyHost`, `-Dhttp.proxyPort`, `-Dhttp.nonProxyHosts`) for every call, streamed or not; up to 1.6.0 the gateway ignored them. If your JVM already sets them for another reason, calls to providers now go through that proxy: name the providers that must be called directly in `http.nonProxyHosts`. The `HTTPS_PROXY` environment variable is not read; pass the properties in `JAVA_TOOL_OPTIONS`.
+- **An unexpected exception before a stream's first chunk**, such as a bug in a custom provider type, answers `500 internal_error` with the usual attempt headers and an entry in the request log. After a failover it used to arrive as a broken `200`.
 
 ### Custom provider types
 
 An adapter built by your own [`ProviderAdapterFactory`](providers.md) is bounded by the gateway like any other: an attempt that outlives its limit is abandoned, its thread is interrupted, and the request moves on. To have the adapter's own HTTP client close its connection at the same moment, read the limits from `context.timeouts()` when the factory builds it (they already include that provider's `timeouts:` block) and honour thread interruption. An adapter that ignores both keeps its bulkhead slot until its call returns. Guard shared state such as a token cache with a lock a thread can be interrupted in (`ReentrantLock.lockInterruptibly`), not with `synchronized`, when the guarded code calls the network. Do the I/O of `invokeStreaming` on subscription, not in the method itself: the gateway bounds the stream, not the call that creates it.
+
+The adapter does not run on the thread of the request. A tracing library's current span is carried over: Micrometer's observation (and every thread-local registered with its context propagation) and OpenTelemetry's context are current while `invoke` runs and while the stream of `invokeStreaming` is subscribed to. For a thread-local of your own, register an accessor with Micrometer's `ContextRegistry` or a `CallerContextCarrier` with Java's `ServiceLoader`; otherwise the adapter does not see it.
 
 ## Cost-aware tiered routing
 
