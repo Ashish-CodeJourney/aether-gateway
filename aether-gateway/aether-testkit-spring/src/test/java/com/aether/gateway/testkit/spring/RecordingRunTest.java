@@ -384,13 +384,13 @@ class RecordingRunTest {
     @Fixture
     @SpringBootTest(classes = {OrderAssistantApplication.class, RepeatingModel.class}, properties = {
             "crm.password=pa\"ss-word-1234567", "openai.key=zebra-crossing-0123456789", "backup.api-key-2=walrus-parade-9876543210", "db.password=short77",
-            "billing.apiKey=gecko-marching-1112131415", "vault.secret.primary=lemur-parade-5555555555", "app.max-tokens=1000000", "app.token-uri=an-ordinary-address"})
+            "billing.apiKey=gecko-marching-1112131415", "vault.secret.primary=lemur-parade-5555555555", "app.max-tokens=1000000", "app.token-uri=an-ordinary-address", "PWD=/work/support", "crm.db-pwd=heron-landing-24680"})
     @SpringAiCassettes
     static class SendsEveryKindOfSecret {
         @Test
         @AetherCassette("names")
         void asks(@Autowired ChatModel model, @Autowired Environment settings) {
-            model.call(Stream.of("openai.key", "backup.api-key-2", "db.password", "billing.apiKey", "vault.secret.primary", "app.max-tokens", "app.token-uri")
+            model.call(Stream.of("openai.key", "backup.api-key-2", "db.password", "billing.apiKey", "vault.secret.primary", "app.max-tokens", "app.token-uri", "PWD", "crm.db-pwd")
                     .map(settings::getRequiredProperty).reduce("", (all, value) -> all + " " + value)
                     + " {\"p\":\"" + settings.getRequiredProperty("crm.password").replace("\"", "\\\"") + "\"}");
         }
@@ -400,7 +400,7 @@ class RecordingRunTest {
     void aSettingIsASecretWhereverItsNameSaysSo() throws IOException {
         assertThat(failures(run("record", SendsEveryKindOfSecret.class))).isEmpty();
 
-        assertThat(written("names")).contains("1000000", "an-ordinary-address", "[SECRET_6]")
-                .doesNotContain("zebra", "walrus", "short77", "gecko", "lemur", "ss-word", "1234567");
+        assertThat(written("names")).contains("1000000", "an-ordinary-address", "/work/support", "[SECRET_7]")
+                .doesNotContain("zebra", "walrus", "short77", "gecko", "lemur", "heron", "ss-word", "1234567");
     }
 }
