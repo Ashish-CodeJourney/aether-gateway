@@ -107,6 +107,16 @@ final class LeftAlone {
         }
     }
 
+    /** Every provider may be called again, whatever it asked for. */
+    void forget() {
+        asked.clear();
+    }
+
+    /** This provider may be called again with every model. */
+    void forget(String provider) {
+        asked.keySet().removeIf(key -> key.startsWith(provider + ":"));
+    }
+
     private static String keyOf(ChainMember member) {
         return member.provider() + ":" + member.model();
     }

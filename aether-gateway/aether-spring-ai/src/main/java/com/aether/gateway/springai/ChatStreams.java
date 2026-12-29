@@ -80,7 +80,9 @@ final class ChatStreams {
             return attribution().map(route -> route.errorOf(failure))
                     .orElseGet(() -> new ProviderResponse.ProviderError(
                             failure.errorCode(), failure.getMessage(), failure.httpStatus(), failure.retryable())
-                            .withRetryAfter(failure.retryAfter()));
+                            .withRetryAfter(failure.retryAfter())
+                            .withUsage(failure.usage())
+                            .withProviderCode(failure.providerCode()));
         }
 
         private String finishReasonOf(StreamChunk last) {

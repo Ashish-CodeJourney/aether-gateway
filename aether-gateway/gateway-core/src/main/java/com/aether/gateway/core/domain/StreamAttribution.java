@@ -84,8 +84,8 @@ public record StreamAttribution(String servedByProvider, int attemptCount, List<
      */
     public ProviderResponse.ProviderError errorOf(ProviderStreamException failure) {
         return new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(), failure.retryable(),
-                attemptCount, failoverChain, upstreamAttempts, failure.retryAfter())
-                .withEndedBy(endedBy);
+                attemptCount, failoverChain, upstreamAttempts, failure.retryAfter(), failure.usage().or(() -> usage),
+                failure.providerCode(), endedBy);
     }
 
     /** An attribution whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

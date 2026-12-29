@@ -75,17 +75,56 @@ class MockLlmStreamingTest {
         assertThat(stream(llm).chunks()).extracting(StreamChunk::deltaContent).containsExactly("abc", "def");
     }
 
+    private static List<ToolCallDelta> deltasOf(StreamResult result) {
+        return result.chunks().stream().flatMap(chunk -> chunk.toolCallDeltas().stream()).toList();
+    }
+
     @Test
-    void streamsAToolCallAsDeltasThenAFinalChunk() {
+    void streamsAToolCallAsItsNameThenFragmentsOfItsArgumentsThenAFinalChunk() {
         MockLlm llm = MockLlm.named("primary");
-        llm.when(anyRequest()).thenToolCall("lookup_order", "{\"id\":42}");
+        llm.when(anyRequest()).thenToolCall("lookup_order", "{\"id\":\"A-1042\"}");
 
         List<StreamChunk> chunks = stream(llm).chunks();
 
-        assertThat(chunks).hasSize(2);
-        assertThat(chunks.get(0).toolCallDeltas()).containsExactly(new ToolCallDelta(0, "call_1", "lookup_order", "{\"id\":42}"));
-        assertThat(chunks.get(1).last()).isTrue();
-        assertThat(chunks.get(1).finishReason()).isEqualTo("tool_calls");
+        assertThat(chunks).extracting(StreamChunk::index).containsExactly(0, 1, 2, 3);
+        assertThat(chunks.stream().limit(3).map(StreamChunk::toolCallDeltas)).containsExactly(
+                List.of(new ToolCallDelta(0, "call_1", "lookup_order", "")),
+                List.of(new ToolCallDelta(0, null, null, "{\"id\":\"A")),
+                List.of(new ToolCallDelta(0, null, null, "-1042\"}")));
+        assertThat(chunks.get(3).last()).isTrue();
+        assertThat(chunks.get(3).finishReason()).isEqualTo("tool_calls");
+    }
+
+    @Test
+    void toolCallArgumentsAreCutAsTheTextIs() {
+        Reply reply = Reply.text("abcd").andToolCall("one", "123456").andToolCall("two", "12");
+
+        List<ToolCallDelta> inTwo = deltasOf(stream(MockLlm.named("primary").alwaysReplies(reply.streamedAs(Streaming.chunks(2)))));
+        List<ToolCallDelta> byFour = deltasOf(stream(MockLlm.named("primary").alwaysReplies(reply.streamedAs(Streaming.chunkSize(4)))));
+
+        assertThat(inTwo).containsExactly(
+                new ToolCallDelta(0, "call_1", "one", ""), new ToolCallDelta(0, null, null, "123"), new ToolCallDelta(0, null, null, "456"),
+                new ToolCallDelta(1, "call_2", "two", ""), new ToolCallDelta(1, null, null, "1"), new ToolCallDelta(1, null, null, "2"));
+        assertThat(byFour).extracting(ToolCallDelta::argumentsFragment).containsExactly("", "1234", "56", "", "12");
+    }
+
+    @Test
+    void aStreamCanBreakInTheMiddleOfAToolCallsArguments() {
+        StreamResult result = stream(MockLlm.named("primary")
+                .alwaysReplies(Reply.toolCall("lookup_order", "{\"id\":\"A-1042\"}").streamedAs(Streaming.byWord().dropAfter(2))));
+
+        assertThat(result.completed()).isFalse();
+        assertThat(deltasOf(result)).extracting(ToolCallDelta::argumentsFragment).containsExactly("", "{\"id\":\"A");
+    }
+
+    @Test
+    void aToolCallCanStillArriveWhole() {
+        StreamResult result = stream(MockLlm.named("primary")
+                .alwaysReplies(Reply.toolCall("lookup_order", "{\"id\":42}")
+                        .streamedAs(Streaming.byWord().wholeToolCalls().delayBetweenChunks(Duration.ofSeconds(1)))));
+
+        assertThat(deltasOf(result)).containsExactly(new ToolCallDelta(0, "call_1", "lookup_order", "{\"id\":42}"));
+        assertThat(result.chunks()).hasSize(2);
     }
 
     @Test

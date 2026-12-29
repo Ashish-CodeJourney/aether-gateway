@@ -76,8 +76,9 @@ llm.when(anyRequest())
 
 - **Matchers** (`RequestMatchers.request()`): `model`, `lastUserMessageContains`, `lastUserMessageMatches`, `systemPromptContains`, `promptContains`, `promptMatches`, `hasTool`, and `matching(description, predicate)` for anything else. Regular expressions match anywhere in the text; anchor them with `^` and `$` to match all of it.
 - **Sequences**: each `then...` adds a step. Calls go through the steps in order and the last step repeats.
-- **Replies** (`Reply`): text, one or more tool calls, token usage, finish reason, the model name echoed back, latency (`after`) and how the reply is chunked when streamed. Usage defaults to an estimate of four characters per token.
+- **Replies** (`Reply`): text, one or more tool calls, token usage, finish reason, the model name reported back, latency (`after`) and how the reply is chunked when streamed. Usage defaults to an estimate of four characters per token.
 - **Computed replies**: `thenAnswer(request -> Reply.text(...))`.
+- **Reported model**: a mock reports the model name it was called with. A real provider often reports a dated one, so `reportsModel("gpt-5-mini-2025-08-07")` catches code that looks a price up by `response().model()`; prices are listed by the model called, which is `servedModel()` on `ChatResult`, `StreamResult` and `GatewayCall`.
 - **Shortcuts**: `alwaysReplies(...)` and `alwaysFails(...)` are `when(anyRequest())` rules.
 - **Embeddings**: `embeds(dimensions)` returns deterministic vectors, `embedsWith(function)` your own, `embeddingsFail(failure)` an error.
 - **Missing parameters**: `ignores(RequestParameter.SEED)` stands for a provider that has no `seed`. `ignoredParameters()` on `ChatResult` and `StreamResult` then names it when a request sets one, and a [strict](../spring-boot-starter.md#calling-a-use-case) request passes the mock over. A mock supports everything unless told otherwise.
@@ -142,11 +143,13 @@ llm.streamsAs(Streaming.chunks(3).dropAfter(2));
 llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 ```
 
+A streamed tool call arrives as real providers send it: a chunk with its id and function name, then its arguments in fragments that carry neither. Code that keeps only the last fragment fails here as it would in production. The arguments are cut as the text is, or 8 characters at a time with `byWord`; `wholeToolCalls()` sends each call in one chunk.
+
 `Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `truncateAfter(n)` ends it without a finish reason, and `failAfter(n, failure)` takes any failure in the last column above. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
 
 ### Time
 
-Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds. The timeout budget for one call, across every provider it tries, is 10 seconds unless `timeoutBudget(...)` sets another, as in the starter: a timeout longer than what is left of it uses the budget up, and no further provider is tried. Likewise, `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.
+Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds. The timeout budget for one call, across every provider it tries, is ten minutes, as in the starter, unless `timeoutBudget(...)` sets another. That 30 second timeout therefore fails over; under a budget of 10 seconds it uses the budget up, and no further provider is tried. Likewise, `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.
 
 The gateway's [limits on upstream calls](routing.md#timeouts) apply on that clock, with their default values. A reply scripted to take longer than five minutes, a stream whose first chunk comes later than that, or one with more than two minutes between two chunks is a `provider_timeout`, as it would be in production, and so is an attempt that takes longer than what is left of `timeoutBudget` (ten minutes unless you set it). A provider that times out is not tried again; the call moves on to the next one. A call that runs out of time ends as `504 provider_timeout`. One difference from production: the clock still advances by the mock's whole scripted latency, where a real gateway would have stopped waiting at the limit, so `duration()` of such a call reads longer than it would be. Per-route and per-provider limits cannot be set on the test gateway yet.
 
@@ -169,13 +172,27 @@ AetherTestGateway gateway = AetherTestGateway.builder()
 - `chat(model, message)` returns a `ChatResult`, `stream(model, message)` reads the stream to its end and returns a `StreamResult`, `embed(model, inputs...)` returns the embedding outcome.
 - The gateway implements `ChatCompletionUseCase`, `ChatStreamUseCase` and `EmbeddingUseCase`, the ports the starter exposes, so code written against them can be handed the test gateway.
 - `route(RouteConfig)` sets a different upstream model per provider. Once any route is declared, an unknown model is an `unknown_route`, as in the gateway.
-- `openCircuit(provider)`, `closeCircuit(provider)` and `circuitState(provider, model)` control and read the breakers.
+- `openCircuit(provider)`, `closeCircuit(provider)` and `circuitState(provider, model)` control and read the breakers. `closeCircuit` also forgets a wait the provider asked for, so the router calls it again.
+- `forgetFailures()` closes every circuit and forgets every wait, for a gateway that several tests share, such as a bean in a Spring test. The mocks' scripts and requests, the call log, the quota and the clock stay. `@AetherTest` creates a gateway for each test and needs no such call.
 
-Defaults differ from production where that makes tests clearer: a provider is tried once (`maxRetriesPerProvider(0)`; the starter uses 1), retries do not wait unless the provider asks for it, and a provider's breaker opens after two failures in a row (`CircuitSettings.forTests()`; `CircuitSettings.starterDefaults()` restores the starter's failure-rate window). A breaker is kept per provider and upstream model.
+The defaults are the starter's, except where another value makes a test faster or its outcome easier to predict:
+
+| Setting | Test gateway | Starter | Why it differs, and how to change it |
+|---|---|---|---|
+| Timeout budget of one call | 10 minutes | 10 minutes | The same. Time is virtual, so a long budget costs a test nothing. `timeoutBudget(...)` |
+| Limit on one attempt | 5 minutes | 5 minutes | The same |
+| Retries per provider | 0 | 1 | One scripted failure is one call and a failover. `maxRetriesPerProvider(1)` for the starter's |
+| Backoff before a retry | none | random, up to 60 ms before the first | No randomness in a test. Cannot be changed |
+| Longest `Retry-After` wait honoured | 10 seconds on the virtual clock | 10 seconds | The same length: a provider that asks for a wait gets it, as in production. `maxRetryAfterWait(...)`; zero turns it off |
+| Circuit opens | after 2 failures in a row | at 50% failures over the last 5 calls, once there were 3 | A failure rate can open on a mix of successes and failures. `circuitBreaker(CircuitSettings.starterDefaults())` for the starter's |
+| Circuit stays open | 5 seconds on the virtual clock | 5 seconds | The same length; `gateway.clock().advance(...)` ends it at once |
+| Calls that close it again | 1 | 2 | One good answer is enough. Part of `CircuitSettings` |
+
+A breaker is kept per provider and upstream model. An application under test keeps its breakers, and the waits providers asked for, as long as its Spring context: [`AetherRouter.forgetFailures()`](../spring-boot-starter.md#resilience-and-timeouts) clears both between tests.
 
 ### The call log
 
-Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall` has the model, the attempts in order (provider, upstream model, `SERVED`, `FAILED_OVER` or `FAILED`, error type), the provider that served it, `upstreamAttempts()` and `failoverChain()` as [the gateway reports them](routing.md#attempt-counts) (`attempts()` also lists providers passed over), the error code, token usage, the duration on the virtual clock and, when a price is known, the estimated cost. `gateway.providerInteractions()` lists every exchange with a provider adapter, request and response included.
+Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall` has the model, the attempts in order (provider, upstream model, `SERVED`, `FAILED_OVER` or `FAILED`, error type), the provider that served it and the upstream model it was called with (`servedModel()`), `upstreamAttempts()` and `failoverChain()` as [the gateway reports them](routing.md#attempt-counts) (`attempts()` also lists providers passed over), the error code, token usage, the duration on the virtual clock and, when a price is known, the estimated cost. `gateway.providerInteractions()` lists every exchange with a provider adapter, request and response included.
 
 ### Budgets and quotas
 
@@ -228,8 +245,79 @@ class RoutingTest {
 
 - **Fresh state per test.** Each test gets a new gateway, new mocks and a new clock, kept in that test's own JUnit store. The extension has no static or shared state, so tests are safe under `junit.jupiter.execution.parallel.enabled=true`.
 - **Clean-up.** The gateway is closed after each test; using it afterwards throws.
-- **Swallowed errors.** If a mock received a request no rule matched and the application caught the error, the test still fails when it ends.
-- **Limits.** Constructor and `@BeforeAll` injection are refused, and so are fields under `@TestInstance(PER_CLASS)`, because the state belongs to one test. For routes, prices, quotas or circuit settings, build the gateway with its builder in the test.
+- **Swallowed errors.** If a mock received a request no rule matched and the application caught the error, the test still fails when it ends. A test that sends one on purpose calls `gateway.expectUnmatchedRequests()`; it then fails if none came. That accepts every unmatched request of the test, not one: assert on `gateway.unmatchedRequests()` to be sure which came.
+- **Limits.** Constructor and `@BeforeAll` injection are refused, and so are fields under `@TestInstance(PER_CLASS)`, because the state belongs to one test. Fields are injected after the `@AetherConfigure` methods ran.
+- **Settings.** `@AetherTest` names the providers and the retries. A method marked `@AetherConfigure` sets anything else on the builder, for every test of the class, and keeps injection and clean-up:
+
+```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.junit.AetherConfigure;
+import com.aether.gateway.testkit.junit.AetherMock;
+import com.aether.gateway.testkit.junit.AetherTest;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+
+@AetherTest
+class TenSecondBudgetTest {
+
+    AetherTestGateway gateway;
+    @AetherMock("primary") MockLlm primary;
+    @AetherMock("fallback") MockLlm fallback;
+
+    @AetherConfigure
+    void tenSecondsForEachCall(AetherTestGateway.Builder gateway) {
+        gateway.timeoutBudget(Duration.ofSeconds(10)).route("support", "primary", "fallback");
+    }
+
+    @Test
+    void aTimeoutThatUsesUpTheBudgetIsNotFailedOver() {
+        primary.alwaysFails(Failure.timeout(Duration.ofSeconds(30)));
+        fallback.alwaysReplies("never asked");
+
+        gateway.chat("support", "Hi");
+
+        assertThatAether(gateway).attempted("primary");
+    }
+}
+```
+
+It works with `@AetherReplay` too, except for the clock.
+
+- **What it replaces.** A setting made there, such as the retries, replaces the annotation's. Providers are added to those the annotation names: a second one of the same name is an error, so to build a provider yourself, leave its name out of `@AetherTest(providers = ...)`.
+- **Nested classes.** The enclosing class's method runs first, then the nested class's own. It also runs for a nested class with an `@AetherTest(providers = ...)` of its own, on that class's providers, so a route set in the enclosing class must name only providers the nested one has too.
+
+A test that a question nobody scripted fails loudly:
+
+```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.UnmatchedRequestError;
+import com.aether.gateway.testkit.junit.AetherMock;
+import com.aether.gateway.testkit.junit.AetherTest;
+import org.junit.jupiter.api.Test;
+
+import static com.aether.gateway.testkit.RequestMatchers.request;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@AetherTest
+class ExpectedUnmatchedRequestTest {
+
+    @Test
+    void aQuestionNobodyScriptedFailsLoudly(AetherTestGateway gateway, @AetherMock("primary") MockLlm primary) {
+        primary.when(request().lastUserMessageContains("refund")).thenReply("Refund approved");
+        gateway.expectUnmatchedRequests();
+
+        assertThatThrownBy(() -> gateway.chat("gpt-4o", "Do you deliver to Mars?"))
+                .isInstanceOf(UnmatchedRequestError.class)
+                .hasMessageContaining("Do you deliver to Mars?");
+    }
+}
+```
 
 Without JUnit 5, create the gateway with `AetherTestGateway.of(...)` or the builder and call `close()` yourself; nothing outside the `junit` package needs JUnit.
 

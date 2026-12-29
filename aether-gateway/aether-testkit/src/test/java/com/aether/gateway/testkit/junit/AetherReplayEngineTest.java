@@ -380,15 +380,25 @@ class AetherReplayEngineTest {
                         + " or on the classpath as aether-cassettes/sample/hasNoCassetteAnywhere.json.\n"))));
     }
 
+    @Fixture
+    @AetherReplay(live = ScriptedLive.class)
+    static class ReportsWhereItRecorded {
+
+        @Test
+        void asksTheProvider(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "Can I get a refund?");
+        }
+    }
+
     @Test
     void aRecordingRunReportsTheAbsolutePathItWroteEachCassetteTo() {
-        EngineExecutionResults results = record(RecordsThenReplays.class);
+        EngineExecutionResults results = record(ReportsWhereItRecorded.class);
 
         assertThat(results.testEvents().reportingEntryPublished().stream()
                 .map(event -> event.getRequiredPayload(ReportEntry.class).getKeyValuePairs()))
-                .containsExactly(Map.of("aether-testkit", "Recorded cassette \"AetherReplayEngineTest.RecordsThenReplays/asksTheProvider\" to "
-                        + cassettes.toAbsolutePath().resolve("AetherReplayEngineTest.RecordsThenReplays/asksTheProvider.json")));
-        assertThat(replay(RecordsThenReplays.class).testEvents().reportingEntryPublished().count()).isZero();
+                .containsExactly(Map.of("aether-testkit", "Recorded cassette \"AetherReplayEngineTest.ReportsWhereItRecorded/asksTheProvider\" to "
+                        + cassettes.toAbsolutePath().resolve("AetherReplayEngineTest.ReportsWhereItRecorded/asksTheProvider.json")));
+        assertThat(replay(ReportsWhereItRecorded.class).testEvents().reportingEntryPublished().count()).isZero();
     }
 
     @Fixture
