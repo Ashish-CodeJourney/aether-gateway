@@ -111,6 +111,43 @@ class CallerContextTest {
         assertThat(events).containsExactly("restore outer", "restore inner", "work", "close inner", "close outer");
     }
 
+    @Test
+    void theCarrierWithTheHighestOrderIsRestoredLastWhateverOrderTheyWereFoundIn() {
+        List<String> events = new ArrayList<>();
+        CallerContextCarrier last = ordered(5, recording("last", events));
+        CallerContextCarrier first = ordered(-5, recording("first", events));
+        CallerContextCarrier unordered = recording("in between", events);
+        CallerContextCarrier cannotSay = new CallerContextCarrier() {
+            @Override
+            public Captured capture() {
+                return recording("cannot say", events).capture();
+            }
+
+            @Override
+            public int order() {
+                throw new IllegalStateException("no order");
+            }
+        };
+
+        CallerContext.capturedBy(CallerContext.inOrder(List.of(last, unordered, cannotSay, first))).get(() -> events.add("work"));
+
+        assertThat(events.subList(0, 5)).containsExactly("restore first", "restore in between", "restore cannot say", "restore last", "work");
+    }
+
+    private static CallerContextCarrier ordered(int order, CallerContextCarrier carrier) {
+        return new CallerContextCarrier() {
+            @Override
+            public Captured capture() {
+                return carrier.capture();
+            }
+
+            @Override
+            public int order() {
+                return order;
+            }
+        };
+    }
+
     private static CallerContextCarrier recording(String name, List<String> events) {
         return () -> () -> {
             events.add("restore " + name);

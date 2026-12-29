@@ -1,5 +1,6 @@
 package com.aether.gateway.router.routing;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -331,6 +332,41 @@ class StreamPreparationTest {
         assertThat(fixture.primary.calls).hasValue(0);
     }
 
+    /** The observer is told of the try after the router asked what the provider ignores and before it calls it. */
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void aParameterIsReportedAndAStrictRequestRefusedAlsoWhenAnotherRequestBuildsTheProviderInBetween(StreamedOrNot call) throws IOException {
+        for (boolean strict : List.of(false, true)) {
+            Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of(RequestParameter.SEED));
+            fixture.goOn.countDown();
+            ProviderAttemptObserver buildsInBetween = attempt -> {
+                fixture.adapter().countInputTokens(chat("m", false));
+                return outcome -> { };
+            };
+            ChatCompletionRequest request = withASeed(strict ? "smart" : "only", call == StreamedOrNot.STREAMED, strict);
+
+            Served served = call.served(fixture.router(0), request, buildsInBetween);
+
+            assertThat(fixture.waits).as("built in between, once").hasValue(1);
+            assertThat(served.by()).isEqualTo(strict ? "fallback" : "primary");
+            assertThat(served.ignored()).isEqualTo(strict ? Set.of() : Set.of(RequestParameter.SEED));
+            assertThat(served.upstreamAttempts()).isEqualTo(1);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void anObserverIsToldOfAProviderThatWasPassedOverForAParameterThatNothingWasSentToIt(StreamedOrNot call) throws IOException {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of(RequestParameter.SEED));
+        fixture.goOn.countDown();
+        List<AttemptOutcome> outcomes = new CopyOnWriteArrayList<>();
+
+        call.served(fixture.router(1), withASeed("smart", call == StreamedOrNot.STREAMED, true), attempt -> outcomes::add);
+
+        assertThat(outcomes).containsExactly(AttemptOutcome.failedOver(AttemptOutcome.WOULD_IGNORE_PARAMETER), AttemptOutcome.served());
+        assertThat(outcomes.getFirst().reachedAProvider()).isFalse();
+    }
+
     @Test
     void aBuildThatFailedBecauseItsCallWasGivenUpOnSaysNothingAboutTheProvider() {
         AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
@@ -355,32 +391,33 @@ class StreamPreparationTest {
         assertThat(warnings).isEmpty();
     }
 
+    private record Served(String by, Set<RequestParameter> ignored, int upstreamAttempts) {
+    }
+
     private enum StreamedOrNot {
         STREAMED {
             @Override
-            Set<RequestParameter> ignoredParameters(ResilientRouter router, ChatCompletionRequest request) {
-                return read(router.stream(request)).attribution().ignoredParameters();
-            }
-
-            @Override
-            String servedBy(ResilientRouter router, ChatCompletionRequest request) {
-                return read(router.stream(request)).attribution().servedByProvider();
+            Served served(ResilientRouter router, ChatCompletionRequest request, ProviderAttemptObserver observer) {
+                StreamAttribution attribution = read(router.stream(request, observer)).attribution();
+                return new Served(attribution.servedByProvider(), attribution.ignoredParameters(), attribution.upstreamAttempts());
             }
         },
         NOT_STREAMED {
             @Override
-            Set<RequestParameter> ignoredParameters(ResilientRouter router, ChatCompletionRequest request) {
-                return ((ProviderResponse.Completion) router.complete(request)).ignoredParameters();
-            }
-
-            @Override
-            String servedBy(ResilientRouter router, ChatCompletionRequest request) {
-                return ((ProviderResponse.Completion) router.complete(request)).servedByProvider();
+            Served served(ResilientRouter router, ChatCompletionRequest request, ProviderAttemptObserver observer) {
+                var served = (ProviderResponse.Completion) router.complete(request, observer);
+                return new Served(served.servedByProvider(), served.ignoredParameters(), served.upstreamAttempts());
             }
         };
 
-        abstract Set<RequestParameter> ignoredParameters(ResilientRouter router, ChatCompletionRequest request);
+        abstract Served served(ResilientRouter router, ChatCompletionRequest request, ProviderAttemptObserver observer);
 
-        abstract String servedBy(ResilientRouter router, ChatCompletionRequest request);
+        Set<RequestParameter> ignoredParameters(ResilientRouter router, ChatCompletionRequest request) {
+            return served(router, request, ProviderAttemptObserver.NOOP).ignored();
+        }
+
+        String servedBy(ResilientRouter router, ChatCompletionRequest request) {
+            return served(router, request, ProviderAttemptObserver.NOOP).by();
+        }
     }
 }
