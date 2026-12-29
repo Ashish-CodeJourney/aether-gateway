@@ -1,0 +1,8 @@
+providers:
+  openai: { type: openai-compatible, baseUrl: "${RECORDING_TEST_URL}/v1", apiKeyEnvVar: RECORDING_TEST_LLM }
+  anthropic: { type: anthropic, baseUrl: "${RECORDING_TEST_URL}", apiKeyEnvVar: RECORDING_TEST_LLM }
+  gemini: { type: gemini, baseUrl: "${RECORDING_TEST_URL}", apiKeyEnvVar: RECORDING_TEST_LLM }
+routes:
+  - { alias: openai, chain: [ { provider: openai, model: m } ] }
+  - { alias: anthropic, chain: [ { provider: anthropic, model: m } ] }
+  - { alias: gemini, chain: [ { provider: gemini, model: m } ] }

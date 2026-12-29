@@ -473,6 +473,25 @@ class AetherReplayEngineTest {
     }
 
     @Fixture
+    static class NamesTheCassetteOfAParameterizedTest {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"red", "blue"})
+        @AetherReplay(cassette = "colours", live = ScriptedLive.class)
+        void asksAbout(String colour, AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "Tell me about " + colour);
+        }
+    }
+
+    @Test
+    void aNamedCassetteOfAParameterizedTestHasOneFilePerInvocationToo() throws IOException {
+        record(NamesTheCassetteOfAParameterizedTest.class).testEvents().assertStatistics(stats -> stats.succeeded(2));
+        replay(NamesTheCassetteOfAParameterizedTest.class).testEvents().assertStatistics(stats -> stats.succeeded(2));
+
+        assertThat(cassetteFiles()).containsExactly("colours-1.json", "colours-2.json");
+    }
+
+    @Fixture
     @ParameterizedClass
     @ValueSource(strings = {"en", "de"})
     @AetherReplay(live = ScriptedLive.class)
