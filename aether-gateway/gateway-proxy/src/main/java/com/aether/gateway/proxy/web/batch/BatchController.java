@@ -124,7 +124,7 @@ public class BatchController {
     private final BatchStorePort store;
     private final CostModelPort costs;
     private final QuotaPort quota;
-    private final QuotaHolds quotaHolds;
+    private QuotaHolds quotaHolds;
     private final RequestLogPort requestLog;
     private final InstantSource clock;
     private final Scheduler virtualThreadScheduler;
@@ -286,11 +286,24 @@ public class BatchController {
                 : com.aether.gateway.core.domain.batch.BatchSubmission.ofRequests(requestsOf(input));
         String batchId = newId("batch_");
         long reserved = reserve(key, batchId, input.estimatedTokens());
-        BatchJob job;
+        Runnable refund = () -> settleQuietly("tokens", () -> quota.reconcile(key.keyId(), settlementRequestId(batchId), -reserved));
+        ProviderBatch created;
         try {
-            job = submit(key, batchId, batches, submission, input, endpoint, window, reserved, attribution);
+            created = batches.create(submission, endpoint, window);
         } catch (RuntimeException e) {
-            settleQuietly("tokens", () -> quota.reconcile(key.keyId(), settlementRequestId(batchId), -reserved));
+            refund.run();
+            throw e;
+        }
+        var job = new BatchJob(batchId, key.keyId(), input.provider(), created.id(), input.routeAlias(), input.model(),
+                endpoint, input.id(), null, created.status(), created.counts(), clock.instant(), attribution)
+                .withReservedTokens(reserved);
+        try {
+            store.saveJob(job);
+        } catch (RuntimeException e) {
+            log.error("Provider {} accepted batch {}, but it could not be stored and will not be settled", job.provider(), created.id(), e);
+            if (cancelledUnused(batches, job)) {
+                refund.run();
+            }
             throw e;
         }
         if (metrics != null) {
@@ -299,20 +312,15 @@ public class BatchController {
         return job;
     }
 
-    private BatchJob submit(ApiKeyContext key, String batchId, BatchCapability batches,
-                            com.aether.gateway.core.domain.batch.BatchSubmission submission, BatchFile input, String endpoint, String window,
-                            long reserved, RequestAttribution attribution) {
-        ProviderBatch created = batches.create(submission, endpoint, window);
-        var job = new BatchJob(batchId, key.keyId(), input.provider(), created.id(), input.routeAlias(), input.model(),
-                endpoint, input.id(), null, created.status(), created.counts(), clock.instant(), attribution)
-                .withReservedTokens(reserved);
+    /** Whether the provider gave up the batch before it had done any of it. If not it may bill for it, and the key stays charged. */
+    private boolean cancelledUnused(BatchCapability batches, BatchJob job) {
         try {
-            store.saveJob(job);
+            ProviderBatch cancelled = batches.cancel(job.providerBatchId());
+            return Set.of("cancelling", "cancelled").contains(cancelled.status()) && cancelled.counts().completed() == 0;
         } catch (RuntimeException e) {
-            log.error("Provider {} accepted batch {}, but it could not be stored and will not be settled", job.provider(), created.id(), e);
-            throw e;
+            log.warn("Batch {} could not be cancelled at provider {}; its estimate stays charged", job.providerBatchId(), job.provider(), e);
+            return false;
         }
-        return job;
     }
 
     /** A store that fails to take something back does not change what the client is answered. */
@@ -331,10 +339,10 @@ public class BatchController {
         }
     }
 
-    /** Runs after the web server has stopped, when every request has ended or been cut. */
-    @jakarta.annotation.PreDestroy
-    void giveBackWhatIsStillHeld() {
-        quotaHolds.close();
+    /** The gateway's one register of reservations, which a shutdown gives back. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setQuotaHolds(QuotaHolds quotaHolds) {
+        this.quotaHolds = quotaHolds;
     }
 
     @PostMapping("/v1/messages/batches")

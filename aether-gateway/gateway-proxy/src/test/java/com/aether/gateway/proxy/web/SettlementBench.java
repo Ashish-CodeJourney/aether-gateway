@@ -318,6 +318,7 @@ final class SettlementBench {
 
     Provider provider = answers();
     Integer concurrencyLimit;
+    int providerCallsAtOnce = 10_000;
     CacheDecision cached = new CacheDecision.Miss();
     PiiPolicyLookupPort pii = keyId -> PiiPolicy.OFF;
     PayloadLimitsPort payloadLimits = PayloadLimitsPort.NONE;
@@ -398,8 +399,8 @@ final class SettlementBench {
         return new Controllers(chat, messages, new ResponsesController(chat), embeddings);
     }
 
-    private static BulkheadRegistry roomForAll() {
-        return BulkheadRegistry.of(io.github.resilience4j.bulkhead.BulkheadConfig.custom().maxConcurrentCalls(10_000).build());
+    private BulkheadRegistry roomForAll() {
+        return BulkheadRegistry.of(io.github.resilience4j.bulkhead.BulkheadConfig.custom().maxConcurrentCalls(providerCallsAtOnce).maxWaitDuration(Duration.ZERO).build());
     }
 
     Mono<ResponseEntity<Object>> response(Endpoint endpoint) {

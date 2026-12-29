@@ -153,7 +153,7 @@ public class ChatCompletionController {
     private static final String SIMILARITY_HEADER = "X-Aether-Similarity";
     private static final String PROVIDER_HEADER = "X-Aether-Provider";
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
-    /** The request log's status of a request whose client went away, and the code of one that had been sent nothing by then. */
+    /** The request log's status and code of a request whose client went away. */
     private static final String CANCELLED = "CANCELLED";
     private static final String REQUEST_CANCELLED = "request_cancelled";
     /** The attempts of an answer no provider was called for. */
@@ -198,7 +198,7 @@ public class ChatCompletionController {
     private final ChatCompletionUseCase chatCompletionUseCase;
     private final ChatStreamUseCase chatStreamUseCase;
     private final ApiKeyLookupPort apiKeyLookupPort;
-    private final QuotaHolds quotaHolds;
+    private QuotaHolds quotaHolds;
     private final IpRateLimitPort ipRateLimitPort;
     private final TokenEstimator tokenEstimator;
     private final CachePort cachePort;
@@ -346,10 +346,10 @@ public class ChatCompletionController {
         this.sessionGate = sessionGate;
     }
 
-    /** Runs after the web server has stopped, when every request has ended or been cut. */
-    @jakarta.annotation.PreDestroy
-    void giveBackWhatIsStillHeld() {
-        quotaHolds.close();
+    /** The gateway's one register of reservations, which a shutdown gives back. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setQuotaHolds(QuotaHolds quotaHolds) {
+        this.quotaHolds = quotaHolds;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -1947,7 +1947,8 @@ public class ChatCompletionController {
         // the response Mono completes - the body subscribes to it later.
         return Flux.defer(() -> inFlight.isOver() ? Flux.<ProviderResponse.StreamChunk>empty() : JdkFlowAdapter.flowPublisherToFlux(upstream))
                 .<ResponseEntity<Object>>switchOnFirst((first, chunks) -> {
-                    if (!begun.compareAndSet(false, true)) {
+                    boolean notAskedFor = first.isOnComplete() && inFlight.isOver();
+                    if (notAskedFor || !begun.compareAndSet(false, true)) {
                         return Mono.empty();
                     }
                     try {
@@ -2080,7 +2081,7 @@ public class ChatCompletionController {
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
             return recordObservability(session, domainRequest, key, ServingModel.of(attribution), cacheLookup.decision().headerValue(), false, null,
                     tokens.get().usage(), ttfbMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), status,
-                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
+                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : CANCELLED.equals(status) ? REQUEST_CANCELLED : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
         };
 

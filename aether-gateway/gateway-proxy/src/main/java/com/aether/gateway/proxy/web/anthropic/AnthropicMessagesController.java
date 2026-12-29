@@ -2,7 +2,6 @@ package com.aether.gateway.proxy.web.anthropic;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.port.ApiKeyLookupPort;
-import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.TokenCountUseCase;
 import com.aether.gateway.proxy.web.ChatCompletionDtoMapper;
@@ -43,8 +42,7 @@ public class AnthropicMessagesController {
 
     private final ChatCompletionController chatCompletionController;
     private final ApiKeyLookupPort apiKeyLookupPort;
-    private final QuotaHolds quotaHolds;
-    private MetricsPort metrics;
+    private QuotaHolds quotaHolds;
     private final TokenCountUseCase tokenCountUseCase;
     private final ChatCompletionDtoMapper mapper;
     private final boolean allowAnonymous;
@@ -58,27 +56,16 @@ public class AnthropicMessagesController {
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous) {
         this.chatCompletionController = chatCompletionController;
         this.apiKeyLookupPort = apiKeyLookupPort;
-        this.quotaHolds = new QuotaHolds(quotaPort, this::countSettleFailure);
+        this.quotaHolds = new QuotaHolds(quotaPort, notCounted -> { });
         this.tokenCountUseCase = tokenCountUseCase;
         this.mapper = mapper;
         this.allowAnonymous = allowAnonymous;
     }
 
+    /** The gateway's one register of reservations, which a shutdown gives back. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setMetrics(MetricsPort metrics) {
-        this.metrics = metrics;
-    }
-
-    private void countSettleFailure(String what) {
-        if (metrics != null) {
-            metrics.recordQuotaSettleFailure(what);
-        }
-    }
-
-    /** Runs after the web server has stopped, when every request has ended or been cut. */
-    @jakarta.annotation.PreDestroy
-    void giveBackWhatIsStillHeld() {
-        quotaHolds.close();
+    public void setQuotaHolds(QuotaHolds quotaHolds) {
+        this.quotaHolds = quotaHolds;
     }
 
     @PostMapping("/v1/messages")

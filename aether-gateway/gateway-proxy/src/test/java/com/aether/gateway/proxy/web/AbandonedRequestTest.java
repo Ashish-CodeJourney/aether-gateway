@@ -1,5 +1,13 @@
 package com.aether.gateway.proxy.web;
 
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import static com.aether.gateway.proxy.web.SettlementBench.streaming;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RetryBackoff;
@@ -129,6 +137,89 @@ class AbandonedRequestTest {
         assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
         assertThat(bench.spend.calls).containsExactly("hold", "release");
         assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    /**
+     * The connection is gone when the server comes to write: it has asked
+     * the body for its first event by then, drops it and never cancels.
+     */
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = {"CHAT_STREAMED", "MESSAGES_STREAMED", "RESPONSES_STREAMED"})
+    void aStreamThatCannotBeWrittenEndsWithItsExchange(Endpoint endpoint) {
+        bench.providerCallsAtOnce = 1;
+        bench.provider = streaming(Flux.just(chunk("a")).concatWith(Flux.never()));
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/"));
+        exchange.getResponse().setWriteHandler(body -> Mono.error(new java.io.IOException("connection closed before the answer was sent")));
+
+        new ExchangeEnd.Filter().filter(exchange, answered -> bench.response(endpoint).flatMap(answer ->
+                        answered.getResponse().writeAndFlushWith(((Flux<?>) answer.getBody()).map(event ->
+                                Flux.just(new DefaultDataBufferFactory().wrap(event.toString().getBytes()))))))
+                .onErrorResume(java.io.IOException.class, closed -> Mono.empty()).block(SettlementBench.SOON);
+
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).hasSize(3).startsWith("reserve").endsWith("free the slot");
+        assertThat(bench.spend.calls).containsExactly("hold", "release");
+        assertThat(logged().status()).isEqualTo("CANCELLED");
+        verify(bench.metrics).streamStarted();
+        verify(bench.metrics, timeout(SettlementBench.SOON.toMillis())).streamEnded();
+        bench.provider = answers();
+        assertThat(bench.response(Endpoint.CHAT).block(SettlementBench.SOON).getStatusCode().value())
+                .as("the provider's only bulkhead slot is free again").isEqualTo(200);
+    }
+
+    /** The exchange is known to be over a moment before the cancellation reaches the stream that is about to be asked for. */
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = {"CHAT_STREAMED", "MESSAGES_STREAMED", "RESPONSES_STREAMED"})
+    void aStreamNotAskedForBecauseItsClientHadLeftIsNotAnAnswer(Endpoint endpoint) {
+        CountDownLatch streamGiven = new CountDownLatch(1);
+        CountDownLatch exchangeOver = new CountDownLatch(1);
+        bench.streamUseCase = router -> request -> {
+            var stream = router.stream(request);
+            streamGiven.countDown();
+            await(exchangeOver);
+            return stream;
+        };
+
+        new ExchangeEnd.Filter().filter(MockServerWebExchange.from(MockServerHttpRequest.post("/")), exchange -> Mono.deferContextual(context -> {
+            read(bench.response(endpoint)).contextWrite(context).subscribe();
+            await(streamGiven);
+            return Mono.empty();
+        })).block(SettlementBench.SOON);
+        exchangeOver.countDown();
+
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertLoggedAsAbandoned(0, List.of());
+        assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    /** The client may go between the reservation being made and the request knowing how to log itself. */
+    @Test
+    void oneThatLearnsHowToLogItselfOnlyAfterItsClientLeftIsStillLoggedOnce() {
+        AtomicReference<RequestInFlight> request = new AtomicReference<>();
+        AtomicInteger rows = new AtomicInteger();
+        RequestInFlight.watch(new QuotaHolds(bench.quota, failed -> { }), started -> {
+            request.set(started);
+            return Mono.never();
+        }).subscribe().dispose();
+
+        request.get().ifAbandoned(rows::incrementAndGet);
+
+        eventually("the row is written", () -> rows.get() == 1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = {"CHAT_STREAMED", "MESSAGES_STREAMED", "RESPONSES_STREAMED"})
+    void oneLeftInTheMiddleOfItsAnswerHasTheSameCodeAsOneLeftBeforeIt(Endpoint endpoint) {
+        bench.provider = streaming(Flux.just(chunk("a")).concatWith(Flux.never()));
+        CountDownLatch reading = new CountDownLatch(1);
+        Disposable client = read(bench.response(endpoint)).subscribe(event -> reading.countDown());
+        await(reading);
+
+        client.dispose();
+
+        assertThat(logged().status()).isEqualTo("CANCELLED");
+        assertThat(logged().errorCode()).isEqualTo("request_cancelled");
     }
 
     /** So nothing of the request's thread, its interrupt or its context, can keep a reservation from being settled. */
@@ -274,6 +365,7 @@ class AbandonedRequestTest {
 
         logged();
         assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        verify(bench.metrics, timeout(SettlementBench.SOON.toMillis())).recordQuotaSettleFailure("late_usage");
     }
 
     /** Netty cancels a request on its event loop; the stores must not be waited for there. */

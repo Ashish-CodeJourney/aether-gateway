@@ -43,7 +43,7 @@ public class RequestAdmission {
     }
 
     private final ApiKeyLookupPort apiKeyLookupPort;
-    private final QuotaHolds quotaHolds;
+    private QuotaHolds quotaHolds;
     private final IpRateLimitPort ipRateLimitPort;
     private final boolean allowAnonymous;
     private IpAllowlistStorePort ipAllowlist = IpAllowlistStorePort.EMPTY;
@@ -55,7 +55,7 @@ public class RequestAdmission {
             IpRateLimitPort ipRateLimitPort,
             @Value("${aether.security.allow-anonymous:false}") boolean allowAnonymous) {
         this.apiKeyLookupPort = apiKeyLookupPort;
-        this.quotaHolds = new QuotaHolds(quotaPort, this::countSettleFailure);
+        this.quotaHolds = new QuotaHolds(quotaPort, notCounted -> { });
         this.ipRateLimitPort = ipRateLimitPort;
         this.allowAnonymous = allowAnonymous;
     }
@@ -74,21 +74,15 @@ public class RequestAdmission {
         this.metrics = metrics;
     }
 
-    private void countSettleFailure(String what) {
-        if (metrics != null) {
-            metrics.recordQuotaSettleFailure(what);
-        }
-    }
-
     /** What one request will hold, for {@link #admit}. */
     QuotaHolds.Hold open() {
         return quotaHolds.open();
     }
 
-    /** Runs after the web server has stopped, when every request has ended or been cut. */
-    @jakarta.annotation.PreDestroy
-    void giveBackWhatIsStillHeld() {
-        quotaHolds.close();
+    /** The gateway's one register of reservations, which a shutdown gives back. */
+    @Autowired(required = false)
+    public void setQuotaHolds(QuotaHolds quotaHolds) {
+        this.quotaHolds = quotaHolds;
     }
 
     private CustomerBudgetStorePort customerBudgetStore = CustomerBudgetStorePort.EMPTY;

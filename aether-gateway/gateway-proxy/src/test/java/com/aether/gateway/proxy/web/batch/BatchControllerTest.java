@@ -80,6 +80,8 @@ class BatchControllerTest {
         private volatile String errorFile;
         private volatile String output = OUTPUT;
         private volatile Runnable beforeCreating = () -> { };
+        private volatile Runnable beforeCancelling = () -> { };
+        private volatile String statusWhenCancelled = "cancelling";
 
         @Override
         public String uploadInput(byte[] jsonl) {
@@ -107,8 +109,9 @@ class BatchControllerTest {
 
         @Override
         public ProviderBatch cancel(String providerBatchId) {
+            beforeCancelling.run();
             cancelled.add(providerBatchId);
-            return new ProviderBatch(providerBatchId, "cancelling", null, new BatchCounts(2, 0, 0));
+            return new ProviderBatch(providerBatchId, statusWhenCancelled, null, new BatchCounts(2, 0, 0));
         }
 
         @Override
@@ -596,6 +599,49 @@ class BatchControllerTest {
                 new Reconciled(KEY_ID, "batch:" + batchId, 202),
                 new Reconciled(KEY_ID, "batch-settle:" + batchId, -202));
         assertThat(fixture.requestLog()).isEmpty();
+    }
+
+    private static Fixture fixtureThatCannotStoreJobs() {
+        STORE.set(new InMemoryBatchStore() {
+            @Override
+            public void saveJob(com.aether.gateway.core.domain.batch.BatchJob job) {
+                throw new IllegalStateException("the store is down");
+            }
+        });
+        return fixture();
+    }
+
+    @Test
+    void anAcceptedBatchThatCannotBeStoredIsCancelledAtItsProviderAndGivesItsReservationBack() {
+        var fixture = fixtureThatCannotStoreJobs();
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.batches().cancelled).containsExactly("batch-up-1");
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactlyInAnyOrder(202L, -202L);
+    }
+
+    /** Its provider may bill for it, so it stays charged at its estimate. */
+    @Test
+    void anAcceptedBatchThatCanBeNeitherStoredNorCancelledStaysCharged() {
+        var fixture = fixtureThatCannotStoreJobs();
+        fixture.batches().beforeCancelling = () -> {
+            throw new BatchProviderException(503, "down");
+        };
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+    }
+
+    @Test
+    void anAcceptedBatchThatWasDoneBeforeItCouldBeCancelledStaysCharged() {
+        var fixture = fixtureThatCannotStoreJobs();
+        fixture.batches().statusWhenCancelled = "completed";
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
     }
 
     @Test

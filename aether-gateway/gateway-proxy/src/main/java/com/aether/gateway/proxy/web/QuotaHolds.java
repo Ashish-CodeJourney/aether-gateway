@@ -44,7 +44,8 @@ public final class QuotaHolds {
     private static final Logger log = LoggerFactory.getLogger(QuotaHolds.class);
     /** How long an answer waits for its reservation to be settled before it is sent anyway. */
     static final Duration PATIENCE = Duration.ofSeconds(1);
-    private static final Duration PATIENCE_AT_SHUTDOWN = Duration.ofSeconds(5);
+    /** Reported to {@code onFailure}: usage that was reported when the reservation had already been released without it. */
+    static final String LATE_USAGE = "late_usage";
     private static final Executor THREADS =
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-quota-", 1).factory());
 
@@ -52,7 +53,12 @@ public final class QuotaHolds {
     private final Consumer<String> onFailure;
     private final Set<Hold> unsettled = ConcurrentHashMap.newKeySet();
 
-    /** {@code onFailure} is told what could not be given back: {@code tokens}, {@code concurrency_slot} or {@code customer_budget}. */
+    /**
+     * {@code onFailure} is told what could not be given back,
+     * {@code tokens}, {@code concurrency_slot} or {@code customer_budget},
+     * and of {@code late_usage}: tokens that were not taken from the quota
+     * because they were reported after the reservation had been released.
+     */
     public QuotaHolds(QuotaPort quota, Consumer<String> onFailure) {
         this.quota = quota;
         this.onFailure = onFailure;
@@ -85,7 +91,8 @@ public final class QuotaHolds {
     private record Reserved(String keyId, String requestId, CustomerBudgetGate budgets) implements State {
     }
 
-    private enum Settled implements State { INSTANCE }
+    /** {@code UNHEARD}: released because nobody said in time what was used. */
+    private enum Settled implements State { INSTANCE, UNHEARD }
 
     /** What one request holds: nothing at first. */
     public Hold open() {
@@ -132,6 +139,17 @@ public final class QuotaHolds {
             if (state.get() != NothingYet.INSTANCE) {
                 throw new CancellationException("the request was over before its quota was reserved");
             }
+            unsettled.add(this);
+            try {
+                return reserveCounted(key, requestId, estimatedTokens, customer);
+            } finally {
+                if (!(state.get() instanceof Reserved)) {
+                    unsettled.remove(this);
+                }
+            }
+        }
+
+        private Outcome reserveCounted(ApiKeyContext key, String requestId, long estimatedTokens, CustomerCharge customer) {
             QuotaDecision decision;
             try {
                 decision = quota.checkAndReserve(key, requestId, estimatedTokens);
@@ -155,9 +173,8 @@ public final class QuotaHolds {
                 giveBack(new Reserved(key.keyId(), allowed.requestId(), CustomerBudgetGate.NONE), 0);
                 return new Outcome.OverCustomerBudget();
             }
-            unsettled.add(this);
             if (!state.compareAndSet(NothingYet.INSTANCE, reserved)) {
-                giveBackAndForget(reserved, 0);
+                giveBack(reserved, 0);
                 throw new CancellationException("the request was over before its quota was reserved");
             }
             return new Outcome.Admitted(allowed);
@@ -178,9 +195,21 @@ public final class QuotaHolds {
         }
 
         private Optional<Future<?>> settling(long actualTokens) {
-            return state.getAndSet(Settled.INSTANCE) instanceof Reserved reserved
-                    ? Optional.of(CompletableFuture.runAsync(() -> giveBackAndForget(reserved, actualTokens), THREADS))
-                    : Optional.empty();
+            State was = state.getAndSet(Settled.INSTANCE);
+            if (was == Settled.UNHEARD && actualTokens > 0) {
+                countFailure(LATE_USAGE);
+            }
+            return was instanceof Reserved reserved ? Optional.of(givingBack(reserved, actualTokens)) : Optional.empty();
+        }
+
+        private void releaseUnheard() {
+            if (state.getAndUpdate(was -> was == Settled.INSTANCE ? was : Settled.UNHEARD) instanceof Reserved reserved) {
+                givingBack(reserved, 0);
+            }
+        }
+
+        private Future<?> givingBack(Reserved reserved, long actualTokens) {
+            return CompletableFuture.runAsync(() -> giveBackAndForget(reserved, actualTokens), THREADS);
         }
 
         private void giveBackAndForget(Reserved reserved, long actualTokens) {
@@ -200,8 +229,8 @@ public final class QuotaHolds {
 
         /** {@link #release}, unless someone who knows what was used settles the hold within {@code grace}. */
         void releaseAfter(Duration grace) {
-            if (state.get() != Settled.INSTANCE) {
-                CompletableFuture.delayedExecutor(grace.toMillis(), TimeUnit.MILLISECONDS, THREADS).execute(this::release);
+            if (!(state.get() instanceof Settled)) {
+                CompletableFuture.delayedExecutor(grace.toMillis(), TimeUnit.MILLISECONDS, THREADS).execute(this::releaseUnheard);
             }
         }
     }
@@ -219,7 +248,8 @@ public final class QuotaHolds {
         try {
             settlement.run();
         } catch (RuntimeException | Error e) {
-            log.warn("Could not settle the {} that request {} of key {} had reserved; it is held until the reservation expires",
+            log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot and a customer's budget "
+                            + "are held until they expire; tokens stay counted against the key's month",
                     what, reserved.requestId(), reserved.keyId(), e);
             countFailure(what);
         }
@@ -246,16 +276,21 @@ public final class QuotaHolds {
     }
 
     /**
-     * For the shutdown of the gateway: gives requests that are ending a
-     * moment to settle, then releases what is still held, so that nothing
-     * stays reserved until it expires.
+     * For the shutdown of the gateway, while the stores can still be
+     * reached: gives requests that are ending half of {@code allowed} to
+     * settle, then releases what is still held, so that nothing stays
+     * reserved. Returns after {@code allowed} at the latest, whatever the
+     * stores do.
      */
-    public void close() {
-        if (settledWithin(PATIENCE_AT_SHUTDOWN)) {
+    public void giveBackAll(Duration allowed) {
+        Duration half = allowed.dividedBy(2);
+        if (settledWithin(half)) {
             return;
         }
-        Set.copyOf(unsettled).forEach(left -> THREADS.execute(left::release));
-        settledWithin(PATIENCE);
+        Set.copyOf(unsettled).forEach(Hold::releaseUnheard);
+        if (!settledWithin(half)) {
+            log.warn("{} requests could not give back their quota before the shutdown", unsettled.size());
+        }
     }
 
     private boolean settledWithin(Duration patience) {

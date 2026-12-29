@@ -1,5 +1,6 @@
 package com.aether.gateway.proxy.web;
 
+import java.util.concurrent.locks.LockSupport;
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.CustomerBudgets;
 import com.aether.gateway.core.domain.QuotaDecision;
@@ -240,11 +241,75 @@ class QuotaHoldsTest {
         QuotaHolds.Hold forgotten = holds.open();
         reserve(forgotten, "r1");
 
-        holds.close();
+        holds.giveBackAll(Duration.ofMillis(200));
         forgotten.settle(50);
 
         assertThat(quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
         assertNothingIsHeld();
+    }
+
+    @Test
+    void usageReportedAfterAGivenUpCallsReleaseIsNotTakenButIsCounted() {
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        hold.releaseAfter(Duration.ZERO);
+        SettlementBench.eventually("the hold is released", () -> quota.slots.isEmpty());
+
+        hold.settle(42);
+        hold.settle(42);
+
+        assertThat(quota.usedTokens()).isZero();
+        assertThat(failures).containsExactly("late_usage");
+    }
+
+    @Test
+    void settlingTwiceOrReleasingAfterwardsIsNoLateUsage() {
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+
+        hold.settle(42);
+        hold.releaseAfter(Duration.ZERO);
+        hold.settle(42);
+
+        assertThat(failures).isEmpty();
+    }
+
+    @Test
+    void aReservationStillBeingMadeAtShutdownIsGivenBackToo() {
+        CountDownLatch reserving = new CountDownLatch(1);
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        quota.beforeReserving = () -> {
+            reserving.countDown();
+            SettlementBench.await(storeAnswers);
+        };
+        Thread request = Thread.ofVirtual().start(() -> reserve(holds.open(), "r1"));
+        SettlementBench.await(reserving);
+        Thread.ofVirtual().start(() -> {
+            LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+            storeAnswers.countDown();
+        });
+
+        holds.giveBackAll(Duration.ofSeconds(1));
+
+        assertNothingIsHeld();
+        assertThat(quota.calls).contains("reserve");
+        join(request);
+    }
+
+    /** A store that is down costs the shutdown its bound, once, however much is held. */
+    @Test
+    void theShutdownWaitsNoLongerThanItIsAllowedTo() {
+        CountDownLatch storeIsBack = new CountDownLatch(1);
+        IntStream.range(0, 20).forEach(request -> holds.open().reserve(
+                new ApiKeyContext(KEY.keyId(), null, 100, null), "r" + request, 1, QuotaHolds.CustomerCharge.NONE));
+        quota.beforeSettling = () -> SettlementBench.await(storeIsBack);
+
+        long start = System.nanoTime();
+        holds.giveBackAll(Duration.ofMillis(500));
+        Duration took = Duration.ofNanos(System.nanoTime() - start);
+        storeIsBack.countDown();
+
+        assertThat(took).isBetween(Duration.ofMillis(450), Duration.ofSeconds(3));
     }
 
     private static void join(Thread thread) {

@@ -1,5 +1,12 @@
 package com.aether.gateway.proxy.config;
 
+import com.aether.gateway.proxy.web.ChatCompletionController;
+import com.aether.gateway.proxy.web.QuotaHolds;
+import com.aether.gateway.proxy.web.RequestAdmission;
+import com.aether.gateway.proxy.web.anthropic.AnthropicMessagesController;
+import com.aether.gateway.proxy.web.batch.BatchController;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.util.stream.Stream;
 import com.aether.gateway.cache.EmbeddingGenerator;
 import com.aether.gateway.cache.ManagedEmbeddingModel;
 import com.aether.gateway.cache.inmemory.InMemoryExactMatchCache;
@@ -69,6 +76,17 @@ class LiteModeContextTest {
     private int port;
 
     private final HttpClient http = HttpClient.newHttpClient();
+
+    /** Else a shutdown would give back only some of what is held. */
+    @Test
+    void everyEndpointReservesThroughTheOneRegisterThatAShutdownGivesBack() {
+        QuotaHolds shared = context.getBean(QuotaHolds.class);
+
+        assertThat(Stream.of(ChatCompletionController.class, RequestAdmission.class, AnthropicMessagesController.class, BatchController.class)
+                .map(context::getBean)
+                .map(endpoint -> ReflectionTestUtils.getField(endpoint, "quotaHolds")))
+                .hasSize(4).allSatisfy(used -> assertThat(used).isSameAs(shared));
+    }
 
     @Test
     void noDatabaseRedisOrEmbeddingModelIsCreated() {
