@@ -221,6 +221,8 @@ This is a simulation at the port level. In the gateway, quota is enforced by the
 
 `madeNoExternalProviderCalls()` is about this gateway: it fails if you registered an adapter that is neither a `MockLlm` nor a replaying cassette, and the router reached it. It cannot see network calls made by code that does not go through the gateway.
 
+`failedOverFrom(a).to(b)` says that the router moved on, not who answered or that any call was made: with the circuits of both `a` and `b` open, `failedOverFrom("a").to("b")` passes although no provider was called. To say who answered, add `usedProvider("b")`; to say that `a` was really called, check `gateway.lastCall().upstreamAttempts()` or `gateway.providerInteractions()`.
+
 Failures say what happened instead:
 
 ```text

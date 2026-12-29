@@ -1,7 +1,12 @@
 package com.aether.gateway.testkit;
 
+import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.RouteConfig;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
 
 import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,6 +46,39 @@ class PassedOverProviderAssertionsTest {
         send(gateway, "two", streamed);
 
         assertThatAether(gateway).madeNoProviderCalls().skippedOpenCircuit("primary").attempted("primary", "fallback");
+        assertThatAether(gateway).failedOverFrom("primary").to("fallback");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRetryTurnedAwayBecauseTheCircuitOpenedDuringTheCallIsListed(boolean streamed) {
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .providers(MockLlm.named("primary").alwaysFails(Failure.serverError()), MockLlm.named("fallback").alwaysReplies("hi"))
+                .route("two", "primary", "fallback")
+                .maxRetriesPerProvider(2)
+                .build();
+
+        send(gateway, "two", streamed);
+
+        assertThatAether(gateway).attempted("primary", "primary", "primary", "fallback").skippedOpenCircuit("primary");
+    }
+
+    @Test
+    void aFailoverIsFromTheFirstTimeTheProviderWasMovedOnFrom() {
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .providers(MockLlm.named("a").alwaysFails(Failure.serverError()), MockLlm.named("b").alwaysFails(Failure.serverError()),
+                        MockLlm.named("c").alwaysReplies("hi"))
+                .route(new RouteConfig("opens-a-m1", List.of(new ChainMember("a", "m1", null))))
+                .route(new RouteConfig("twice", List.of(new ChainMember("a", "m1", null), new ChainMember("b", "m", null),
+                        new ChainMember("a", "m2", null), new ChainMember("c", "m", null))))
+                .build();
+        gateway.stream("opens-a-m1", "hi");
+        gateway.stream("opens-a-m1", "hi");
+
+        gateway.stream("twice", "hi");
+
+        assertThatAether(gateway).attempted("a", "b", "a", "c").failedOverFrom("a").to("b");
+        assertThatThrownBy(() -> assertThatAether(gateway).failedOverFrom("a").to("c")).isInstanceOf(AssertionError.class);
     }
 
     @ParameterizedTest

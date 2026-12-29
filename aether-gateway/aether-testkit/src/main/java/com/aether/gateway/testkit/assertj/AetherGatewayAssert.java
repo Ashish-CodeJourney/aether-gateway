@@ -117,6 +117,13 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
      * router moved on to a different provider. Retrying the same provider
      * is not a failover. Continue with {@link FailedOver#to(String)} to name
      * the provider it moved to.
+     *
+     * <p>This says that the router moved on, not who answered or that any
+     * call was made: with every circuit open it passes although nothing
+     * was sent. Add {@link #usedProvider(String)} to say who answered, and
+     * check {@link GatewayCall#upstreamAttempts()} or
+     * {@link AetherTestGateway#providerInteractions()} to say that a provider was really
+     * called.
      */
     public FailedOver failedOverFrom(String provider) {
         GatewayCall call = call();
@@ -247,7 +254,8 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
         /**
          * After the failed provider the router moved to this one. That is
          * the provider it turned to next or, when that one was passed over,
-         * the one it then called.
+         * the one it then called. It does not say that this provider
+         * answered or was called: see {@link #usedProvider(String)}.
          */
         public AetherGatewayAssert to(String provider) {
             if (!movedTo.contains(provider)) {
