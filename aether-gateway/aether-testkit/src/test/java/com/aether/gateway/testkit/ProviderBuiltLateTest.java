@@ -1,15 +1,20 @@
 package com.aether.gateway.testkit;
 
+import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestParameter;
+import com.aether.gateway.core.port.ProviderAttemptObserver;
 import com.aether.gateway.router.routing.BuiltLate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Flow;
@@ -63,6 +68,32 @@ class ProviderBuiltLateTest {
         assertThat(told.failoverChain()).containsExactly("fallback");
         assertThat(gateway.lastCall().failoverChain()).isEqualTo(told.failoverChain());
         assertThat(gateway.lastCall().attemptedProviders()).as("the try is still in the log").containsExactly("late", "fallback");
+    }
+
+    /** The first provider fails at once and the one built for the call takes three seconds. */
+    @Test
+    void anObserverOfTheCallersOwnIsToldWhenAnAttemptReallyEnded() {
+        MockLlm slow = MockLlm.named("late").alwaysReplies(Reply.text("from late").after(Duration.ofSeconds(3)));
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .providers(MockLlm.named("primary").alwaysFails(Failure.serviceUnavailable()), BuiltLate.byItsFirstCall(slow))
+                .route("smart", "primary", "late").build();
+        slow.useClock(gateway.clock());
+        List<String> ends = new ArrayList<>();
+
+        gateway.complete(new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), false)
+                .withOptions(GenerationOptions.NONE.withSeed(7L).withStrict(true)), attempt -> new ProviderAttemptObserver.InFlightAttempt() {
+            @Override
+            public void ended(AttemptOutcome outcome) {
+                ends.add(attempt.provider() + " now");
+            }
+
+            @Override
+            public void endedEarlier(AttemptOutcome outcome, Duration ago) {
+                ends.add(attempt.provider() + " " + ago + " ago");
+            }
+        });
+
+        assertThat(ends).containsExactly("primary PT3S ago", "late now");
     }
 
     @ParameterizedTest

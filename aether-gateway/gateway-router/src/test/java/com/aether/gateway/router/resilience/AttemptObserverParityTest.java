@@ -25,7 +25,8 @@ import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import reactor.adapter.JdkFlowAdapter;
 import java.util.stream.Stream;
 import java.util.function.Supplier;
@@ -148,12 +149,16 @@ class AttemptObserverParityTest {
         }
     }
 
+    static Stream<Arguments> scenariosStrictAndNot() {
+        return Stream.of(Scenario.values()).flatMap(scenario -> Stream.of(false, true).map(strict -> Arguments.of(scenario, strict)));
+    }
+
     private static ProviderAdapter builtLateAndIgnoringTheSeed(Provider provider) {
         provider.ignored = Set.of(RequestParameter.SEED);
         return BuiltLate.byItsFirstCall(provider);
     }
 
-    private static Run run(Scenario scenario, boolean streamed, ProviderAttemptObserver extra, Recording recording) {
+    private static Run run(Scenario scenario, boolean strict, boolean streamed, ProviderAttemptObserver extra, Recording recording) {
         Provider primary = new Provider("primary", scenario.then, scenario.first.toArray(Kind[]::new));
         Provider fallback = new Provider("fallback", scenario == Scenario.EVERY_PROVIDER_FAILED ? Kind.FAILS : Kind.SERVES);
         ProviderAdapter first = scenario == Scenario.WOULD_IGNORE_A_PARAMETER ? builtLateAndIgnoringTheSeed(primary) : primary;
@@ -205,8 +210,8 @@ class AttemptObserverParityTest {
                 nanos += duration.toNanos();
             }
         });
-        ChatCompletionRequest request = new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), streamed)
-                .withOptions(GenerationOptions.NONE.withSeed(7L).withStrict(true));
+        ChatCompletionRequest plain = new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), streamed);
+        ChatCompletionRequest request = strict ? plain.withOptions(GenerationOptions.NONE.withSeed(7L).withStrict(true)) : plain;
         if (scenario == Scenario.ASKED_AN_EARLIER_REQUEST_TO_WAIT) {
             router.complete(request);
         }
@@ -230,10 +235,10 @@ class AttemptObserverParityTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Scenario.class)
-    void aStreamReportsTheSameAttemptsAsACallThatIsNotStreamed(Scenario scenario) {
-        Run plain = run(scenario, false, ProviderAttemptObserver.NOOP, new Recording());
-        Run streamed = run(scenario, true, ProviderAttemptObserver.NOOP, new Recording());
+    @MethodSource("scenariosStrictAndNot")
+    void aStreamReportsTheSameAttemptsAsACallThatIsNotStreamed(Scenario scenario, boolean strict) {
+        Run plain = run(scenario, strict, false, ProviderAttemptObserver.NOOP, new Recording());
+        Run streamed = run(scenario, strict, true, ProviderAttemptObserver.NOOP, new Recording());
 
         assertThat(streamed.events()).containsExactlyElementsOf(plain.events());
         assertThat(streamed.upstreamAttempts()).isEqualTo(plain.upstreamAttempts());
@@ -241,10 +246,10 @@ class AttemptObserverParityTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Scenario.class)
-    void anObserverThatThrowsChangesNothingAboutAStream(Scenario scenario) {
-        Run quiet = run(scenario, true, ProviderAttemptObserver.NOOP, new Recording());
-        Run throwing = run(scenario, true, attempt -> {
+    @MethodSource("scenariosStrictAndNot")
+    void anObserverThatThrowsChangesNothingAboutAStream(Scenario scenario, boolean strict) {
+        Run quiet = run(scenario, strict, true, ProviderAttemptObserver.NOOP, new Recording());
+        Run throwing = run(scenario, strict, true, attempt -> {
             throw new IllegalStateException("observer");
         }, new Recording());
 
