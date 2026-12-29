@@ -22,9 +22,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Flow;
-import java.util.concurrent.SubmissionPublisher;
-import java.util.concurrent.TimeUnit;
 
+import static com.aether.gateway.testkit.cassette.Recorded.liveStream;
+import static com.aether.gateway.testkit.cassette.Recorded.read;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -52,47 +52,6 @@ class CassetteSafetyTest {
         return new ProviderResponse.ProviderError("upstream_error", message, status, false);
     }
 
-    private static List<StreamChunk> read(Flow.Publisher<StreamChunk> stream) {
-        List<StreamChunk> chunks = new ArrayList<>();
-        java.util.concurrent.CompletableFuture<Void> ended = new java.util.concurrent.CompletableFuture<>();
-        stream.subscribe(new Flow.Subscriber<>() {
-            @Override
-            public void onSubscribe(Flow.Subscription subscription) {
-                subscription.request(Long.MAX_VALUE);
-            }
-
-            @Override
-            public void onNext(StreamChunk chunk) {
-                chunks.add(chunk);
-            }
-
-            @Override
-            public void onError(Throwable failure) {
-                ended.complete(null);
-            }
-
-            @Override
-            public void onComplete() {
-                ended.complete(null);
-            }
-        });
-        ended.orTimeout(10, TimeUnit.SECONDS).join();
-        return chunks;
-    }
-
-    private static Flow.Publisher<StreamChunk> live(List<StreamChunk> chunks, Throwable failure) {
-        return subscriber -> {
-            SubmissionPublisher<StreamChunk> publisher = new SubmissionPublisher<>(Runnable::run, 256);
-            publisher.subscribe(subscriber);
-            chunks.forEach(publisher::submit);
-            if (failure == null) {
-                publisher.close();
-            } else {
-                publisher.closeExceptionally(failure);
-            }
-        };
-    }
-
     @Test
     void aRunInWhichAProviderRefusedTheKeyWritesNothing() {
         CassetteSession chat = recording();
@@ -107,7 +66,7 @@ class CassetteSafetyTest {
 
         CassetteSession stream = recording();
         read(stream.stream("primary", Recorded.askStreaming("hi"),
-                () -> live(List.of(), new ProviderStreamException(401, UpstreamFailure.AUTH_FAILED, "refused", true))));
+                () -> liveStream(List.of(), new ProviderStreamException(401, UpstreamFailure.AUTH_FAILED, "refused", true))));
         assertThatThrownBy(stream::close).hasMessageContaining("\"primary\"");
 
         CassetteSession embedding = recording();
@@ -122,7 +81,7 @@ class CassetteSafetyTest {
     void anErrorThatEchoesPartOfAKeyIsWrittenWithoutThatPart(String message) {
         try (CassetteSession session = recording()) {
             session.chat("primary", Recorded.ask("hi"), () -> error(500, message));
-            read(session.stream("primary", Recorded.askStreaming("hi"), () -> live(List.of(), new ProviderStreamException(500, "upstream_error", message, true))));
+            read(session.stream("primary", Recorded.askStreaming("hi"), () -> liveStream(List.of(), new ProviderStreamException(500, "upstream_error", message, true))));
         }
 
         assertThat(written()).contains("[SECRET_1]").doesNotContain("zebra-", "456789", "crossi", "ng-01");
@@ -138,12 +97,12 @@ class CassetteSafetyTest {
     }
 
     @Test
-    void aLongPartOfAKeyOutsideAnErrorStopsTheRecording() {
-        CassetteSession session = recording();
-        session.chat("primary", Recorded.ask("The provider said: zebra-crossing-0"), () -> Recorded.answer("ok"));
+    void aLongPartOfAKeyOutsideAnErrorIsMaskedToo() {
+        try (CassetteSession session = recording()) {
+            session.chat("primary", Recorded.ask("The provider said: zebra-crossing-0"), () -> Recorded.answer("ok"));
+        }
 
-        assertThatThrownBy(session::close).isInstanceOf(CassetteSecretException.class).hasMessageContaining("part of a configured secret");
-        assertThat(written()).isEmpty();
+        assertThat(written()).contains("The provider said: [SECRET_1]");
     }
 
     @Test
@@ -170,7 +129,7 @@ class CassetteSafetyTest {
         String failed;
         try (CassetteSession session = session(CassetteMode.RECORD, Redaction.defaults()).answeringAsReplayed().open()) {
             chatted = text(session.chat("primary", Recorded.ask("Who?"), () -> Recorded.answer("Mail bob@example.com")));
-            streamed = read(session.stream("primary", Recorded.askStreaming("Who?"), () -> live(Recorded.chunks("Mail bob@", "example.com", " now"), null)));
+            streamed = read(session.stream("primary", Recorded.askStreaming("Who?"), () -> liveStream(Recorded.chunks("Mail bob@", "example.com", " now"), null)));
             failed = ((ProviderResponse.ProviderError) session.chat("primary", Recorded.ask("Break"), () -> error(500, "no bob@example.com"))).message();
         }
 
@@ -204,7 +163,7 @@ class CassetteSafetyTest {
         @Override
         public Flow.Publisher<StreamChunk> invokeStreaming(ChatCompletionRequest request) {
             asked.add(request);
-            return live(List.of(
+            return liveStream(List.of(
                     new StreamChunk("1", 0, "Mail bob@", false, List.of(), null, null),
                     new StreamChunk("1", 1, "example.com", false, List.of(new ToolCallDelta(0, "call_1", "mail", "{\"to\":\"bob@")), null, null),
                     new StreamChunk("1", 2, "", true, List.of(new ToolCallDelta(0, null, null, "example.com\"}")), "tool_calls", null)), null);
@@ -261,7 +220,7 @@ class CassetteSafetyTest {
         Map<String, Number> unlimited = Map.of("maxTokens", -1, "topK", 0, "topP", 1.5, "frequencyPenalty", 2.5, "presencePenalty", -3.0);
         try (CassetteSession session = recording()) {
             session.chat("local", Recorded.ask("hi"), unlimited, () -> Recorded.answer("hello"));
-            read(session.stream("local", Recorded.askStreaming("hi"), unlimited, () -> live(Recorded.chunks("hello"), null)));
+            read(session.stream("local", Recorded.askStreaming("hi"), unlimited, () -> liveStream(Recorded.chunks("hello"), null)));
         }
 
         assertThat(written()).contains("\"maxTokens\": -1", "\"topK\": 0", "\"topP\": 1.5", "\"frequencyPenalty\": 2.5", "\"presencePenalty\": -3.0");

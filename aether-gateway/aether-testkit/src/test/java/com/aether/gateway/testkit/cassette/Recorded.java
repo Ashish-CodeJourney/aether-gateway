@@ -13,7 +13,12 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
+import java.util.concurrent.SubmissionPublisher;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 /** Test data: requests, answers and recorded interactions. */
@@ -61,6 +66,47 @@ final class Recorded {
 
     static RecordedInteraction.Stream stream(String question, String... pieces) {
         return new RecordedInteraction.Stream("primary", askStreaming(question), chunks(pieces), new StreamEnd.Completed(), List.of());
+    }
+
+    static List<StreamChunk> read(Flow.Publisher<StreamChunk> stream) {
+        List<StreamChunk> chunks = new ArrayList<>();
+        CompletableFuture<Void> ended = new CompletableFuture<>();
+        stream.subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(StreamChunk chunk) {
+                chunks.add(chunk);
+            }
+
+            @Override
+            public void onError(Throwable failure) {
+                ended.complete(null);
+            }
+
+            @Override
+            public void onComplete() {
+                ended.complete(null);
+            }
+        });
+        ended.orTimeout(10, TimeUnit.SECONDS).join();
+        return chunks;
+    }
+
+    static Flow.Publisher<StreamChunk> liveStream(List<StreamChunk> chunks, Throwable failure) {
+        return subscriber -> {
+            SubmissionPublisher<StreamChunk> publisher = new SubmissionPublisher<>(Runnable::run, 256);
+            publisher.subscribe(subscriber);
+            chunks.forEach(publisher::submit);
+            if (failure == null) {
+                publisher.close();
+            } else {
+                publisher.closeExceptionally(failure);
+            }
+        };
     }
 
     static String resource(String cassetteName) {
