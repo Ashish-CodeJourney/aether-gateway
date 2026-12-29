@@ -25,8 +25,20 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 
 - Closing the client connection cancels the upstream call, so you stop paying for tokens.
 - A stream fails over to the next provider only if the failure happens before its first chunk ([Routing policy](../design/routing-policy.md)).
-- A stream is billed at the usage the provider reports when it finishes (the gateway requests it from OpenAI-compatible providers with `stream_options.include_usage`). That usage feeds the request log, cost metrics and the key's monthly budget. A stream cancelled or failed before usage arrives, or from a provider that reports none, is recorded at the pre-request estimate.
+- A stream is billed at the usage the provider reports when it finishes (the gateway requests it from OpenAI-compatible providers with `stream_options.include_usage`). That usage feeds the request log, cost metrics and the key's monthly budget. A stream cancelled or failed after its first chunk but before usage arrives, or from a provider that reports none, is recorded at the pre-request estimate. See [what a request that ends early costs](#requests-that-end-early).
 - Headers go out before usage exists, so a streamed response has no `X-Aether-Cost-USD`; the cost arrives in a [final chunk](#cost-and-cache-usage-of-a-streamed-response).
+
+#### Requests that end early
+
+What a request reserved on its key (tokens, a concurrency slot) and against its customer's budget is given back once, as soon as the request ends, however it ends. This holds for chat, Messages, Responses and embeddings, streamed or not:
+
+| The request ended | Charged |
+|---|---|
+| With usage reported by the provider, even if the client had already gone | That usage |
+| After part of a stream, with no usage reported | The pre-request estimate |
+| Before anything was received: the client left, a time limit, a failure, a refusal, a cache hit | Nothing |
+
+A request whose client went away before any answer is [in the request log](observability.md#abandoned-requests) as `CANCELLED`. If the quota store does not respond when a request ends, its answer is not affected: the failure is logged and counted in [`aether_gateway_quota_settle_failures_total`](observability.md#metrics-reference), and the reservation expires by itself after five minutes.
 
 **Errors** are [problem details](../design/api-contract.md#error-envelope): `type`, `title` (a short code such as `invalid_request`), `status`, `detail` and `instance`. There is no OpenAI-style `error` object next to them on this endpoint; [embeddings](#embeddings) have both, and the [Responses](#openai-responses-api) and [Messages](#anthropic-messages-api) APIs use the shape of the API they serve.
 

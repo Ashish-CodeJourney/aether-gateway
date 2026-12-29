@@ -237,6 +237,31 @@ class EveryEndingSettlesOnceTest {
         assertThat(bench.quota.wrong).isEmpty();
     }
 
+    /** So that a key allowed one request at a time can make its next as soon as it has read the end of this one. */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void aStreamsReservationIsSettledBeforeItsReaderSeesTheEnd(boolean fails) {
+        SettlementBench bench = new SettlementBench();
+        CountDownLatch slowStore = new CountDownLatch(1);
+        bench.quota.beforeSettling = () -> {
+            try {
+                slowStore.await(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        };
+        if (fails) {
+            bench.provider = streaming(Flux.<ProviderResponse.StreamChunk>just(chunk("hi")).concatWith(
+                    Flux.error(UpstreamFailure.httpStatus(503, "down").asStreamException())));
+        }
+
+        java.util.List<Integer> spendCallsAtEachEvent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        read(bench.response(Endpoint.CHAT_STREAMED)).doOnNext(event -> spendCallsAtEachEvent.add(bench.spend.calls.size())).blockLast(SOON);
+
+        assertThat(spendCallsAtEachEvent.getFirst()).isEqualTo(1);
+        assertThat(spendCallsAtEachEvent.getLast()).isEqualTo(2);
+    }
+
     @ParameterizedTest
     @org.junit.jupiter.params.provider.EnumSource(value = Endpoint.class, mode = org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE,
             names = "EMBEDDINGS")

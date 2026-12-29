@@ -22,6 +22,19 @@ class MicrometerKeyProtectionMetricsTest {
     }
 
     @Test
+    void whatCouldNotBeSettledIsCountedByWhatItWas() {
+        var registry = new SimpleMeterRegistry();
+        var metrics = new MicrometerMetricsAdapter(registry);
+
+        metrics.recordQuotaSettleFailure("tokens");
+        metrics.recordQuotaSettleFailure("concurrency_slot");
+        metrics.recordQuotaSettleFailure("tokens");
+
+        assertThat(registry.get("aether_gateway_quota_settle_failures_total").tag("what", "tokens").counter().count()).isEqualTo(2.0);
+        assertThat(registry.get("aether_gateway_quota_settle_failures_total").tag("what", "concurrency_slot").counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
     void spendAnomaliesAreCountedByAction() {
         var registry = new SimpleMeterRegistry();
         var metrics = new MicrometerMetricsAdapter(registry);

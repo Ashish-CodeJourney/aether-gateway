@@ -10,6 +10,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -31,10 +32,12 @@ import java.util.function.Consumer;
  * <p>The quota's stores are only ever called on virtual threads of this
  * class. A request's own thread may be interrupted because its client went
  * away, which would make the store's client give up half way, or may be an
- * event loop, which must not wait. Whoever settles waits for the stores
- * only where waiting is allowed, and for no longer than {@link #PATIENCE},
- * so that a client's next request finds the slot free and a store that is
- * down does not hold up an answer.
+ * event loop, which must not wait. A step of a request that may block
+ * settles with {@link Hold#settle} and waits for the stores, no longer
+ * than {@link #PATIENCE}, so that a client's next request finds the slot
+ * free and a store that is down does not hold up an answer. What reacts to
+ * a signal settles with {@link Hold#settleSoon}, which does not wait on a
+ * thread that must not.
  */
 public final class QuotaHolds {
 
@@ -163,12 +166,21 @@ public final class QuotaHolds {
         /**
          * Ends the hold: the reserved tokens are replaced with
          * {@code actualTokens} and the rest is released. Only the first
-         * call does anything. Never throws.
+         * call does anything. Never throws. Waits, briefly: not for an event loop.
          */
         public void settle(long actualTokens) {
-            if (state.getAndSet(Settled.INSTANCE) instanceof Reserved reserved) {
-                waitFor(CompletableFuture.runAsync(() -> giveBackAndForget(reserved, actualTokens), THREADS));
-            }
+            settling(actualTokens).ifPresent(QuotaHolds::waitFor);
+        }
+
+        /** {@link #settle} for a caller that may be on an event loop: there, it does not wait. */
+        void settleSoon(long actualTokens) {
+            settling(actualTokens).filter(settling -> !Schedulers.isInNonBlockingThread()).ifPresent(QuotaHolds::waitFor);
+        }
+
+        private Optional<Future<?>> settling(long actualTokens) {
+            return state.getAndSet(Settled.INSTANCE) instanceof Reserved reserved
+                    ? Optional.of(CompletableFuture.runAsync(() -> giveBackAndForget(reserved, actualTokens), THREADS))
+                    : Optional.empty();
         }
 
         private void giveBackAndForget(Reserved reserved, long actualTokens) {
@@ -179,6 +191,11 @@ public final class QuotaHolds {
         /** {@link #settle} for a request that used nothing, or whose use nobody knows of. Safe to call after any other end. */
         public void release() {
             settle(0);
+        }
+
+        /** {@link #release} for a caller that may be on an event loop. */
+        void releaseSoon() {
+            settleSoon(0);
         }
 
         /** {@link #release}, unless someone who knows what was used settles the hold within {@code grace}. */
@@ -217,9 +234,6 @@ public final class QuotaHolds {
     }
 
     private static void waitFor(Future<?> settlement) {
-        if (Schedulers.isInNonBlockingThread()) {
-            return;
-        }
         try {
             settlement.get(PATIENCE.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException callerGone) {

@@ -1953,21 +1953,21 @@ public class ChatCompletionController {
                     }
                     StreamAttribution attribution = attributionOf(upstream);
                     try {
-                        return Mono.just(first.isOnError() && first.getThrowable() instanceof ProviderStreamException failure
-                                ? streamFailedBeforeFirstChunk(
-                                        hold, session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span)
-                                : streamingBody(inFlight, session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup,
+                        return first.isOnError() && first.getThrowable() instanceof ProviderStreamException failure
+                                ? WorkToTheEnd.run(virtualThreadScheduler, () -> streamFailedBeforeFirstChunk(
+                                        inFlight, session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span))
+                                : Mono.just(streamingBody(inFlight, session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup,
                                         requestStartNanos, vault, span, canary));
                     } catch (RuntimeException | Error e) {
-                        hold.release();
+                        hold.releaseSoon();
                         throw e;
                     }
                 }, false)
                 .singleOrEmpty()
                 .doFinally(signal -> {
                     if (begun.compareAndSet(false, true)) {
-                        hold.release();
-                        if (signal == SignalType.CANCEL) {
+                        hold.releaseSoon();
+                        if (signal == SignalType.CANCEL || inFlight.isOver()) {
                             RequestInFlight.offTheEventLoop(() -> streamAbandonedBeforeFirstChunk(
                                     session, givenUpAttributionOf(upstream), domainRequest, key, cacheLookup, requestStartNanos, span));
                         }
@@ -2003,14 +2003,16 @@ public class ChatCompletionController {
     }
 
     private ResponseEntity<Object> streamFailedBeforeFirstChunk(
-            QuotaHolds.Hold hold, SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            RequestInFlight inFlight, SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
+        boolean clientGone = inFlight.isOver();
         Usage usage = failure.usage().orElse(NO_USAGE);
-        hold.settle(usage.totalTokens());
+        inFlight.hold().settle(usage.totalTokens());
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(failure.usage(), attribution.endedBy()), cacheHeaderValue, false, null,
-                usage, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                usage, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), clientGone ? CANCELLED : "FAILED",
+                clientGone ? REQUEST_CANCELLED : failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -2051,15 +2053,31 @@ public class ChatCompletionController {
         // Settled and logged once: by the summary of a stream that was
         // read to its end, or else by whatever ended it.
         AtomicBoolean ended = new AtomicBoolean();
-        Runnable settle = () -> inFlight.hold().settle(StreamTokens.of(reportedUsage.get(), estimatedTokens).total());
+        Supplier<StreamTokens> tokens = () -> StreamTokens.of(reportedUsage.get(), estimatedTokens);
         Function<String, CostOutcome> record = status -> {
             long totalMs = elapsedMillis(requestStartNanos);
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
             return recordObservability(session, domainRequest, key, ServingModel.of(attribution), cacheLookup.decision().headerValue(), false, null,
-                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), status,
+                    tokens.get().usage(), ttfbMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), status,
                     canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
         };
+
+        Supplier<String> endedAs = () -> cancelled.get() || inFlight.isOver() ? CANCELLED
+                : canaryLeaked.get() && canaryBlocks ? "BLOCKED" : sawError.get() ? "FAILED" : "OK";
+        // The reader of the error may ask again at once, so by then the slot is free.
+        Function<StreamErrorEventDto.Error, Mono<ServerSentEvent<String>>> endWithError = error -> WorkToTheEnd.run(virtualThreadScheduler, () -> {
+            if (ended.compareAndSet(false, true)) {
+                try {
+                    record.apply(endedAs.get());
+                } catch (RuntimeException e) {
+                    log.warn("Could not record a stream for model {} that failed", domainRequest.model(), e);
+                } finally {
+                    inFlight.hold().settle(tokens.get().total());
+                }
+            }
+            return ServerSentEvent.builder(mapper.toJson(new StreamErrorEventDto(error))).build();
+        });
 
         Flux<ServerSentEvent<String>> body = chunks
                 // Issue #114: scanned incrementally, so a marker split across chunks is still found; in block mode the
@@ -2094,19 +2112,21 @@ public class ChatCompletionController {
                     if (!ended.compareAndSet(false, true)) {
                         return null;
                     }
-                    settle.run();
-                    return costSummaryEvent(streamId, chunkModel, record.apply("OK"), reportedUsage.get());
+                    // Charged to the customer's budget before the hold on it is released, so that one of them always counts.
+                    try {
+                        return costSummaryEvent(streamId, chunkModel, record.apply("OK"), reportedUsage.get());
+                    } finally {
+                        inFlight.hold().settle(tokens.get().total());
+                    }
                 }))
                 .concatWith(Mono.just(ServerSentEvent.<String>builder("[DONE]").build()))
                 // Headers are already sent mid-stream, so the failure is
                 // reported the way OpenAI's SDKs expect: a final data
                 // event carrying an "error" object, and no [DONE].
-                .onErrorResume(ProviderStreamException.class, failure -> Mono.just(ServerSentEvent.builder(mapper.toJson(
-                        new StreamErrorEventDto(new StreamErrorEventDto.Error(failure.getMessage(), failure.errorCode(), failure.httpStatus()))))
-                        .build()))
-                .onErrorResume(CanaryLeakException.class, leak -> Mono.just(ServerSentEvent.builder(mapper.toJson(
-                        new StreamErrorEventDto(new StreamErrorEventDto.Error(leak.getMessage(), CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value()))))
-                        .build()))
+                .onErrorResume(ProviderStreamException.class, failure -> endWithError.apply(
+                        new StreamErrorEventDto.Error(failure.getMessage(), failure.errorCode(), failure.httpStatus())))
+                .onErrorResume(CanaryLeakException.class, leak -> endWithError.apply(
+                        new StreamErrorEventDto.Error(leak.getMessage(), CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value())))
                 .doOnCancel(() -> {
                     cancelled.set(true);
                     log.info("Stream for model {} cancelled by client after {} chunks", domainRequest.model(), chunksSent.get());
@@ -2123,11 +2143,10 @@ public class ChatCompletionController {
                 .doFinally(signal -> {
                     boolean unrecorded = ended.compareAndSet(false, true);
                     if (unrecorded) {
-                        settle.run();
+                        inFlight.hold().settleSoon(tokens.get().total());
                     }
                     metricsPort.streamEnded();
-                    String status = cancelled.get() || inFlight.isOver() ? CANCELLED
-                            : canaryLeaked.get() && canaryBlocks ? "BLOCKED" : sawError.get() ? "FAILED" : "OK";
+                    String status = endedAs.get();
                     // F4.6: never cache a cancelled stream or one that errored.
                     boolean store = CacheDecision.storesResponse(cacheLookup.decision()) && !cancelled.get() && !sawError.get() && !sawToolCall.get()
                             && chunksSent.get() > 0;

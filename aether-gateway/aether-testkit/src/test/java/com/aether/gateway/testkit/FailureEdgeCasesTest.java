@@ -69,6 +69,49 @@ class FailureEdgeCasesTest {
         assertThatThrownBy(() -> Failure.serverError().reportingUsage(1, 1)).isInstanceOf(IllegalStateException.class);
     }
 
+    /** As the gateway does: nothing for a stream its reader left before the first chunk, the estimate for one left later. */
+    @Test
+    void aStreamGivenUpBeforeItsFirstChunkCostsTheKeyNothing() {
+        assertThat(tokensChargedForAStreamCancelledAfter(0)).isZero();
+        assertThat(tokensChargedForAStreamCancelledAfter(1)).isPositive();
+    }
+
+    private static long tokensChargedForAStreamCancelledAfter(int chunks) {
+        TestQuota quota = TestQuota.enforcingBudgets();
+        AetherTestGateway gateway = AetherTestGateway.builder()
+                .provider(MockLlm.named("only").alwaysReplies("several words to stream"))
+                .quota(quota)
+                .apiKey(new ApiKeyContext("key", 100, 10, 1_000_000L))
+                .build();
+        gateway.stream(Requests.user("hi")).subscribe(new java.util.concurrent.Flow.Subscriber<>() {
+            private java.util.concurrent.Flow.Subscription subscription;
+
+            @Override
+            public void onSubscribe(java.util.concurrent.Flow.Subscription given) {
+                subscription = given;
+                if (chunks == 0) {
+                    given.cancel();
+                } else {
+                    given.request(chunks);
+                }
+            }
+
+            @Override
+            public void onNext(com.aether.gateway.core.domain.ProviderResponse.StreamChunk chunk) {
+                subscription.cancel();
+            }
+
+            @Override
+            public void onError(Throwable failure) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+        });
+        return quota.usedTokens("key");
+    }
+
     private record MockAnswer(Failure failure, boolean streamed) {
     }
 

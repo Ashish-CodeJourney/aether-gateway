@@ -89,7 +89,7 @@ public final class WorkToTheEnd {
                 } finally {
                     hold.release();
                 }
-            }, hold::release);
+            }, hold::releaseSoon);
         });
     }
 

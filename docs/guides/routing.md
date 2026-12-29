@@ -326,7 +326,7 @@ routes:
 - **A stream** that has not sent its first chunk by `firstChunk` is cut and fails over like any other failure before the first chunk. One that goes silent for `streamIdle` after that ends with the final `error` event, code `provider_timeout`, because the client already has part of an answer.
 - **The request moves on at once.** A provider that timed out is not tried a second time for that request. A provider that failed another way (a `503`, a refused connection) is still tried once more first, after a short wait that comes out of `request`; a wait that would outlast what is left of `request` is skipped and the next provider is tried.
 - **A slow reader is not a silent provider.** `firstChunk` and `streamIdle` count only the time in which the gateway was waiting for the provider. A client that reads a stream slowly, or stops reading it, does not make the stream time out, and nothing is recorded against the provider.
-- **A client that disconnects** cancels the upstream call it was waiting for, streamed or not. The request ends as `499 request_cancelled`, no other provider is tried, and nothing is recorded against the provider.
+- **A client that disconnects** cancels the upstream call it was waiting for, streamed or not. The request ends as `499 request_cancelled`, no other provider is tried, and nothing is recorded against the provider. What it had reserved [is given back](api.md#requests-that-end-early).
 - **The provider's bulkhead slot** comes back when its call has really ended, so a hung provider cannot fill its bulkhead with calls nobody is waiting for.
 
 ### Upgrading from 1.6.0

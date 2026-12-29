@@ -243,7 +243,7 @@ Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall`
 
 `monthlyTokenBudget(tokens)` rejects a call once the budget is used up, before any provider is tried, with the gateway server's own error: status 429, code `budget_exceeded`. `quota(QuotaPort)` plugs in any quota, and `TestQuota.rejecting("rps_exceeded")` rejects everything with a reason of your choice.
 
-This is a simulation at the port level. In the gateway, quota is enforced by the HTTP server, not by the router or the starter, and against Redis. The TestKit applies the same check, reserve and settle sequence around the router with an in-memory ledger; it does not model rate windows, concurrency limits or team budgets.
+This is a simulation at the port level. In the gateway, quota is enforced by the HTTP server, not by the router or the starter, and against Redis. The TestKit applies the same check, reserve and settle sequence around the router with an in-memory ledger ([a stream given up before its first chunk costs nothing](api.md#requests-that-end-early), one given up later its estimate); it does not model rate windows, concurrency limits or team budgets.
 
 ## Assertions
 

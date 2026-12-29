@@ -219,6 +219,27 @@ class AbandonedRequestTest {
 
     @ParameterizedTest
     @EnumSource(Endpoint.class)
+    void leavingOnAnEventLoopThreadDoesNotWaitForAStoreThatIsDown(Endpoint endpoint) {
+        CountDownLatch storeIsBack = new CountDownLatch(1);
+        bench.provider = neverAnswers();
+        bench.quota.beforeSettling = () -> await(storeIsBack);
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(bench.provider.called);
+
+        long nanos = Mono.fromCallable(() -> {
+            long start = System.nanoTime();
+            client.dispose();
+            return System.nanoTime() - start;
+        }).subscribeOn(Schedulers.parallel()).block(SettlementBench.SOON);
+        assertThat(bench.spend.calls).containsExactly("hold");
+        storeIsBack.countDown();
+
+        assertThat(Duration.ofNanos(nanos)).isLessThan(QuotaHolds.PATIENCE);
+        bench.awaitCalls(3, 2);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
     void manyRequestsLeftAtAnyMomentLeaveNothingBehind(Endpoint endpoint) {
         int requests = 400;
         bench.concurrencyLimit = requests;

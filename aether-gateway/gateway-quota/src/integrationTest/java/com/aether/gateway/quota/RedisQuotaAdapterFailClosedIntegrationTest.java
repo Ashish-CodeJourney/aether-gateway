@@ -9,7 +9,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,10 +36,12 @@ class RedisQuotaAdapterFailClosedIntegrationTest {
         var template = new StringRedisTemplate(connectionFactory);
         template.afterPropertiesSet();
 
+        List<String> notSettled = new CopyOnWriteArrayList<>();
         var quotaAdapter = new RedisQuotaAdapter(
                 new RedisTokenBucket(template),
                 new RedisConcurrencyCap(template),
-                new RedisMonthlyBudget(template));
+                new RedisMonthlyBudget(template),
+                notSettled::add);
 
         var key = new ApiKeyContext("m3-fail-closed-test-" + UUID.randomUUID(), 1000, 1000, 1000L);
 
@@ -54,6 +58,11 @@ class RedisQuotaAdapterFailClosedIntegrationTest {
                     .as("Redis unavailable must fail closed (reject), never fail open (silently allow)")
                     .isInstanceOf(QuotaDecision.Rejected.class);
             assertThat(((QuotaDecision.Rejected) duringOutage).reason()).isEqualTo("quota_store_unavailable");
+
+            quotaAdapter.reconcile(key.keyId(), "req-before-outage", 1);
+            quotaAdapter.releaseConcurrencySlot(key.keyId(), "req-before-outage");
+
+            assertThat(notSettled).as("a settle that fails is reported, not thrown").containsExactly("tokens", "concurrency_slot");
         } finally {
             connectionFactory.destroy();
         }

@@ -43,6 +43,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
@@ -53,6 +54,7 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -72,7 +74,7 @@ import static org.mockito.Mockito.when;
  */
 class AttemptCountSurfacesTest {
 
-    private enum Does { SERVES, FAILS, REFUSES, ASKS_TO_WAIT, HAS_NO_CREDENTIALS, HAS_NO_EMBEDDINGS, IS_CANCELLED, THROWS_A_REFUSAL_FROM_THE_STREAM, THROWS_FROM_THE_STREAM }
+    private enum Does { SERVES, FAILS, REFUSES, ASKS_TO_WAIT, HAS_NO_CREDENTIALS, HAS_NO_EMBEDDINGS, IS_CANCELLED, NEVER_ANSWERS, THROWS_A_REFUSAL_FROM_THE_STREAM, THROWS_FROM_THE_STREAM }
 
     /** A provider that does the given things call by call, and {@code then} from there on. */
     private static final class Scripted implements ProviderAdapter {
@@ -80,6 +82,16 @@ class AttemptCountSurfacesTest {
         private final Does then;
         private final Deque<Does> first;
         private final Set<RequestParameter> ignores;
+        private final CountDownLatch neverAnswering = new CountDownLatch(1);
+
+        private static void waitForever() {
+            try {
+                new CountDownLatch(1).await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new java.util.concurrent.CancellationException();
+            }
+        }
 
         private Scripted(String name, Set<RequestParameter> ignores, Does then, Does... first) {
             this.name = name;
@@ -104,6 +116,9 @@ class AttemptCountSurfacesTest {
                 Thread.currentThread().interrupt();
                 throw new java.util.concurrent.CancellationException();
             }
+            if (does == Does.NEVER_ANSWERS) {
+                neverAnswering.countDown();
+            }
             return does;
         }
 
@@ -120,7 +135,11 @@ class AttemptCountSurfacesTest {
 
         @Override
         public ProviderResponse invoke(ChatCompletionRequest request) {
-            return failureOf(next()).<ProviderResponse>map(UpstreamFailure::asProviderError)
+            Does does = next();
+            if (does == Does.NEVER_ANSWERS) {
+                waitForever();
+            }
+            return failureOf(does).<ProviderResponse>map(UpstreamFailure::asProviderError)
                     .orElseGet(() -> new ProviderResponse.Completion(new ChatCompletionResponse("id", "chat.completion", 1L, request.model(),
                             List.of(new ChatCompletionChoice(0, new ChatMessage("assistant", "hi"), "stop")), Usage.of(1, 1))));
         }
@@ -134,6 +153,9 @@ class AttemptCountSurfacesTest {
             if (does == Does.THROWS_FROM_THE_STREAM) {
                 throw new IllegalStateException("broken adapter");
             }
+            if (does == Does.NEVER_ANSWERS) {
+                return JdkFlowAdapter.publisherToFlowPublisher(Flux.never());
+            }
             Flux<ProviderResponse.StreamChunk> chunks = failureOf(does)
                     .map(failure -> Flux.<ProviderResponse.StreamChunk>error(failure.asStreamException()))
                     .orElseGet(() -> Flux.just(new ProviderResponse.StreamChunk("s", 0, "hi", true)));
@@ -143,6 +165,9 @@ class AttemptCountSurfacesTest {
         @Override
         public EmbeddingOutcome embed(EmbeddingRequest request) {
             Does does = next();
+            if (does == Does.NEVER_ANSWERS) {
+                waitForever();
+            }
             if (does == Does.HAS_NO_EMBEDDINGS) {
                 return EmbeddingOutcome.unsupportedBy(name);
             }
@@ -247,7 +272,7 @@ class AttemptCountSurfacesTest {
 
         RequestLogEntry entry() {
             ArgumentCaptor<RequestLogEntry> entry = ArgumentCaptor.forClass(RequestLogEntry.class);
-            verify(requestLog).log(entry.capture());
+            verify(requestLog, org.mockito.Mockito.timeout(20_000)).log(entry.capture());
             return entry.getValue();
         }
     }
@@ -261,6 +286,10 @@ class AttemptCountSurfacesTest {
     }
 
     private WebTestClient chatClient(AetherTestGateway gateway, CacheDecision decision) {
+        return WebTestClient.bindToController(chatController(gateway, decision, Schedulers.immediate())).build();
+    }
+
+    private ChatCompletionController chatController(AetherTestGateway gateway, CacheDecision decision, Scheduler scheduler) {
         IpRateLimitPort ipRateLimit = mock(IpRateLimitPort.class);
         when(ipRateLimit.tryConsume(anyString())).thenReturn(true);
         RoutingSource routing = mock(RoutingSource.class);
@@ -269,20 +298,24 @@ class AttemptCountSurfacesTest {
                 new RouteCacheConfig(true, OptionalDouble.of(0.95), Duration.ofMinutes(5), true))));
         when(cachePort.lookup(anyString(), any(), any(), anyBoolean())).thenReturn(decision);
         GenAiTelemetryPort telemetry = spans::add;
-        return WebTestClient.bindToController(new ChatCompletionController(
+        return new ChatCompletionController(
                 gateway, gateway, mock(ApiKeyLookupPort.class), mock(QuotaPort.class), ipRateLimit, mock(TokenEstimator.class), cachePort,
                 routing, mock(MetricsPort.class), requestLog, mock(CostModelPort.class), mock(PromptRegistryPort.class),
-                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF, new ChatCompletionDtoMapper(), Schedulers.immediate(), true, 0.94,
-                TestSessionGates.unguarded(), telemetry)).build();
+                keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF, new ChatCompletionDtoMapper(), scheduler, true, 0.94,
+                TestSessionGates.unguarded(), telemetry);
     }
 
     private WebTestClient embeddingsClient(AetherTestGateway gateway) {
+        return WebTestClient.bindToController(embeddingsController(gateway, Schedulers.immediate())).build();
+    }
+
+    private EmbeddingsController embeddingsController(AetherTestGateway gateway, Scheduler scheduler) {
         IpRateLimitPort ipRateLimit = mock(IpRateLimitPort.class);
         when(ipRateLimit.tryConsume(anyString())).thenReturn(true);
-        return WebTestClient.bindToController(new EmbeddingsController(
+        return new EmbeddingsController(
                 gateway, new RequestAdmission(mock(ApiKeyLookupPort.class), mock(QuotaPort.class), ipRateLimit, true),
                 keyId -> com.aether.gateway.core.domain.pii.PiiPolicy.OFF, mock(MetricsPort.class), requestLog,
-                mock(CostModelPort.class), Schedulers.immediate(), spans::add)).build();
+                mock(CostModelPort.class), scheduler, spans::add);
     }
 
     private static String chatBody(Scenario scenario, boolean stream) {
@@ -401,6 +434,43 @@ class AttemptCountSurfacesTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    private enum Call { CHAT, STREAMED_CHAT, EMBEDDINGS }
+
+    static Stream<org.junit.jupiter.params.provider.Arguments> abandonedCalls() {
+        return Stream.of(Call.values()).flatMap(call -> Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of(call, List.of(Does.NEVER_ANSWERS), 1, List.of("primary")),
+                org.junit.jupiter.params.provider.Arguments.of(call, List.of(Does.FAILS, Does.NEVER_ANSWERS), 2, List.of("primary"))));
+    }
+
+    /** A client that goes away before any answer sees no header; the log, the telemetry and the TestKit still agree. */
+    @ParameterizedTest
+    @MethodSource("abandonedCalls")
+    void aRequestItsClientAbandonedCountsTheCallThatWasCancelled(Call call, List<Does> primaryDoes, int attempts, List<String> chain) {
+        Scripted primary = primary(Does.SERVES, primaryDoes.toArray(Does[]::new));
+        AetherTestGateway gateway = gateway(primary, fallback(Does.SERVES));
+        Scheduler scheduler = Schedulers.boundedElastic();
+        var http = org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/").build();
+        var dto = new ChatCompletionRequestDto("smart", List.of(new ChatMessageDto("user", "hi")), call == Call.STREAMED_CHAT, null, null, null);
+        var client = (call == Call.EMBEDDINGS
+                ? embeddingsController(gateway, scheduler).embed(null, tools.jackson.databind.json.JsonMapper.shared().readValue(
+                        "{\"model\":\"smart\",\"input\":\"hi\"}", EmbeddingsRequestDto.class), http)
+                : chatController(gateway, new CacheDecision.Miss(), scheduler).complete(null, null, null, null, null, null, dto, http)).subscribe();
+        SettlementBench.await(primary.neverAnswering);
+
+        client.dispose();
+
+        ArgumentCaptor<RequestLogEntry> logged = ArgumentCaptor.forClass(RequestLogEntry.class);
+        verify(requestLog, org.mockito.Mockito.timeout(20_000)).log(logged.capture());
+        assertThat(logged.getValue().status()).isEqualTo("CANCELLED");
+        assertThat(logged.getValue().errorCode()).isEqualTo("request_cancelled");
+        assertThat(logged.getValue().attemptCount()).isEqualTo(attempts);
+        assertThat(logged.getValue().failoverChain()).isEqualTo(chain);
+        SettlementBench.eventually("a span", () -> !spans.isEmpty());
+        assertThat(spans).singleElement().satisfies(span -> assertThat(span.attemptCount()).isEqualTo(attempts));
+        assertThat(gateway.lastCall().upstreamAttempts()).as("TestKit").isEqualTo(attempts);
+        assertThat(gateway.lastCall().failoverChain()).as("TestKit").isEqualTo(chain);
     }
 
     @ParameterizedTest

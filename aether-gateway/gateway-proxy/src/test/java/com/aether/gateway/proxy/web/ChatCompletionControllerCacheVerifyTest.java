@@ -242,6 +242,39 @@ class ChatCompletionControllerCacheVerifyTest {
         verify(metricsPort).recordCacheVerification(eq("chat"), eq(SemanticCacheJudge.Verdict.TIMEOUT), any());
     }
 
+    /** The request and the judge's call each reserve on the key; both must be settled, whatever the judge does. */
+    @Test
+    void aJudgeCallThatFailsKeepsNothingReserved() {
+        ask(client(nearMatch(), q -> {
+            throw new IllegalStateException("judge down");
+        })).expectStatus().isOk();
+
+        assertEveryReservationSettledOnce(2);
+    }
+
+    @Test
+    void aJudgeCallThatIsGivenUpOnKeepsNothingReserved() {
+        ask(client(nearMatch(), q -> {
+            try {
+                Thread.sleep(60_000);
+            } catch (InterruptedException e) {
+                throw new java.util.concurrent.CancellationException();
+            }
+            return "yes";
+        }, Duration.ofMillis(100))).expectStatus().isOk();
+
+        assertEveryReservationSettledOnce(2);
+    }
+
+    private void assertEveryReservationSettledOnce(int reservations) {
+        var reserved = ArgumentCaptor.forClass(String.class);
+        verify(quotaPort, times(reservations)).checkAndReserve(any(), reserved.capture(), anyLong());
+        assertThat(reserved.getAllValues()).doesNotHaveDuplicates().allSatisfy(requestId -> {
+            verify(quotaPort, org.mockito.Mockito.timeout(20_000).times(1)).reconcile(eq(KEY_ID), eq(requestId), anyLong());
+            verify(quotaPort, org.mockito.Mockito.timeout(20_000).times(1)).releaseConcurrencySlot(KEY_ID, requestId);
+        });
+    }
+
     @Test
     void anExactHitIsServedWithoutAskingTheJudge() {
         ask(client(new CacheDecision.ExactHit("e1", CACHED_BODY), q -> "no"))

@@ -29,6 +29,7 @@ final class RequestInFlight {
     private final AtomicReference<Runnable> logAbandoned = new AtomicReference<>();
     private final AtomicReference<Flux<?>> unread = new AtomicReference<>();
     private volatile boolean streamHandedOver;
+    private volatile boolean abandoned;
     private volatile boolean over;
 
     private RequestInFlight(QuotaHolds.Hold hold) {
@@ -40,7 +41,9 @@ final class RequestInFlight {
         return Mono.deferContextual(context -> {
             RequestInFlight request = new RequestInFlight(holds.open());
             ExchangeEnd.whenOver(context, request::readerIsGone);
-            return steps.apply(request).doOnNext(request::answeredWith).doFinally(request::finished);
+            return steps.apply(request).doOnNext(request::answeredWith).doFinally(request::finished)
+                    // Outermost, so that it is known before the steps are cancelled: one of them may fail of it, and end first.
+                    .doOnCancel(() -> request.abandoned = true);
         });
     }
 
@@ -60,7 +63,7 @@ final class RequestInFlight {
 
     /** Whether the client is known to have gone away. */
     boolean isOver() {
-        return over;
+        return over || abandoned;
     }
 
     /**
@@ -70,7 +73,7 @@ final class RequestInFlight {
      */
     <T> Flux<T> streamed(Flux<T> body) {
         unread.set(body);
-        if (over) {
+        if (isOver()) {
             readerIsGone();
         }
         return Flux.defer(() -> unread.getAndSet(null) == null ? Flux.empty() : body);
@@ -81,13 +84,13 @@ final class RequestInFlight {
     }
 
     private void finished(SignalType signal) {
-        if (signal == SignalType.ON_COMPLETE && streamHandedOver) {
+        if (signal == SignalType.ON_COMPLETE && streamHandedOver && !abandoned) {
             return;
         }
         readerIsGone();
         if (claimEnd()) {
-            hold.release();
-            if (signal == SignalType.CANCEL) {
+            hold.releaseSoon();
+            if (abandoned) {
                 Optional.ofNullable(logAbandoned.get()).ifPresent(RequestInFlight::offTheEventLoop);
             }
         }

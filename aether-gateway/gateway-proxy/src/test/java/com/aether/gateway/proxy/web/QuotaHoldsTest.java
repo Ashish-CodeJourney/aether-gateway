@@ -225,7 +225,7 @@ class QuotaHoldsTest {
         List<Thread> settledOn = new CopyOnWriteArrayList<>();
 
         Mono.fromRunnable(() -> {
-            hold.settle(5);
+            hold.settleSoon(5);
             settledOn.add(Thread.currentThread());
             assertThat(quota.usedTokens()).as("not settled yet").isEqualTo(100);
             storeIsBack.countDown();
