@@ -689,4 +689,27 @@ class AetherReplayEngineTest {
         run(MeetsAnAdapterThatSaysItsKey.class, Map.of("aether.testkit.mode", "record", "aether.testkit.record-in-ci", "true"))
                 .testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(instanceOf(AssertionError.class), message("no such key: [SECRET_1]")));
     }
+
+    public static class KnowsAnAddress implements LiveProviders {
+        @Override
+        public ProviderAdapter create(String providerName) {
+            return MockLlm.named(providerName).alwaysReplies("Mail bob@example.com");
+        }
+    }
+
+    @Fixture
+    @AetherReplay(live = KnowsAnAddress.class)
+    static class SeesTheRecordedAnswer {
+        @Test
+        void asksTheProvider(AetherTestGateway gateway) {
+            assertThat(gateway.chat("gpt-4o", "Who?").text()).isEqualTo("Mail [EMAIL_1]");
+        }
+    }
+
+    @Test
+    void aTestSeesWhileRecordingWhatItWillSeeOnReplay() {
+        run(SeesTheRecordedAnswer.class, Map.of("aether.testkit.mode", "record", "aether.testkit.record-in-ci", "true"))
+                .testEvents().assertStatistics(stats -> stats.succeeded(1));
+        run(SeesTheRecordedAnswer.class, Map.of()).testEvents().assertStatistics(stats -> stats.succeeded(1));
+    }
 }
