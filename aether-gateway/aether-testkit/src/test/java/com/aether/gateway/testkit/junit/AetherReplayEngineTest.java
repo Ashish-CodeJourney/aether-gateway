@@ -647,4 +647,46 @@ class AetherReplayEngineTest {
                 message(text -> text.contains("MisnamesItsAdapters.create(\"primary\") returned an adapter named \"openai\"; "
                         + "it must return the adapter for the provider it was asked for."))));
     }
+
+    public static class SaysItsKey implements LiveProviders {
+        @Override
+        public ProviderAdapter create(String providerName) {
+            return new ProviderAdapter() {
+                @Override
+                public String providerName() {
+                    return providerName;
+                }
+
+                @Override
+                public ProviderResponse invoke(ChatCompletionRequest request) {
+                    throw new AssertionError("no such key: " + SECRET_KEY.substring(8, 30));
+                }
+
+                @Override
+                public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                    throw new AssertionError("no such key: " + SECRET_KEY);
+                }
+            };
+        }
+
+        @Override
+        public List<String> secrets() {
+            return List.of(SECRET_KEY);
+        }
+    }
+
+    @Fixture
+    @AetherReplay(live = SaysItsKey.class)
+    static class MeetsAnAdapterThatSaysItsKey {
+        @Test
+        void asksTheProvider(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "hi");
+        }
+    }
+
+    @Test
+    void aRecordingRunThatFailsDoesNotTellAKey() {
+        run(MeetsAnAdapterThatSaysItsKey.class, Map.of("aether.testkit.mode", "record", "aether.testkit.record-in-ci", "true"))
+                .testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(instanceOf(AssertionError.class), message("no such key: [SECRET_1]")));
+    }
 }
