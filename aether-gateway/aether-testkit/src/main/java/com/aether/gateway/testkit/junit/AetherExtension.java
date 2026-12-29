@@ -274,8 +274,8 @@ public final class AetherExtension implements BeforeEachCallback, AfterEachCallb
             return gateway.mock(provider);
         } catch (IllegalArgumentException unknown) {
             throw new ParameterResolutionException(
-                    "@AetherMock(\"" + provider + "\") names a provider this test's gateway does not have. "
-                            + "Declared providers: " + settingsOf(context).providers() + ". Add it with @AetherTest(providers = {...}).", unknown);
+                    "@AetherMock(\"" + provider + "\") names no mock provider of this test's gateway. "
+                            + unknown.getMessage() + ". Add it with @AetherTest(providers = {...}) or in an @AetherConfigure method.", unknown);
         }
     }
 

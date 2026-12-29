@@ -8,6 +8,8 @@ import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.port.ProviderAttemptObserver;
+import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
+import com.aether.gateway.router.resilience.ResilientRouter;
 
 import java.util.concurrent.Flow;
 
@@ -43,11 +45,16 @@ public final class AetherRouter {
     private final ChatCompletionUseCase chatCompletion;
     private final ChatStreamUseCase chatStream;
     private final EmbeddingUseCase embedding;
+    private final Runnable forgetFailures;
 
-    <R extends ChatCompletionUseCase & ChatStreamUseCase> AetherRouter(R chat, EmbeddingUseCase embedding) {
+    AetherRouter(ResilientRouter chat, ResilientEmbeddingRouter embedding) {
         this.chatCompletion = new ChatCompletionOnly(chat);
         this.chatStream = new ChatStreamOnly(chat);
         this.embedding = new EmbeddingOnly(embedding);
+        this.forgetFailures = () -> {
+            chat.forgetFailures();
+            embedding.forgetFailures();
+        };
     }
 
     /** Non-streamed chat completions through the route's provider chain. */
@@ -63,6 +70,18 @@ public final class AetherRouter {
     /** Embeddings through the same chain, circuit breakers and bulkheads. */
     public EmbeddingUseCase embedding() {
         return embedding;
+    }
+
+    /**
+     * Forgets what earlier calls taught the router about the providers,
+     * for a test that shares its Spring context with others: every circuit
+     * breaker is closed with nothing counted, and no provider is passed
+     * over because it had asked for a wait. Bulkheads are left as they
+     * are, as they hold only the calls in flight, whose slots come back
+     * when they end.
+     */
+    public void forgetFailures() {
+        forgetFailures.run();
     }
 
     private record ChatCompletionOnly(ChatCompletionUseCase router) implements ChatCompletionUseCase {

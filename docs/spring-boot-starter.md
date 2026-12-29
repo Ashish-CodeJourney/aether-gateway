@@ -175,15 +175,16 @@ aether:
 
 An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBackoff` bean replaces the starter's, and the matching properties then have no effect on it.
 
-**In tests**, breakers live as long as the Spring context, so failures scripted in one test can open a breaker for the next. Keep them closed with settings no test reaches:
+**In tests**, the router lives as long as the Spring context. Failures scripted in one test can open a breaker for the next, and a provider that asked for a wait (`Retry-After`) is passed over until it is over. Rule both out with settings no test reaches:
 
 ```java
 @SpringBootTest(properties = {
         "aether.routing.circuit-breaker.window=1000",
-        "aether.routing.circuit-breaker.minimum-calls=1000"})
+        "aether.routing.circuit-breaker.minimum-calls=1000",
+        "aether.routing.retry-after.max-wait=0"})
 ```
 
-A test that is about the breaker can close them all between scenarios with the [TestKit](guides/testkit.md): `Circuits.closeAll(context.getBean("aetherCircuitBreakerRegistry"))`, where `context` is the `ApplicationContext`. It needs no Resilience4j on the test's compile classpath. If your application replaces the registry, pass your own bean.
+A test that is about these can start each scenario afresh instead: inject `AetherRouter` and call `router.forgetFailures()`. It closes every breaker, with nothing counted, and forgets the waits, for chat, streams and embeddings. Bulkheads are left alone: they hold only the calls in flight, which give their slots back when they end.
 
 ### Supported provider types
 

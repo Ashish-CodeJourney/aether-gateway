@@ -322,7 +322,9 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
     /**
      * Says that this test sends requests no rule matches, on purpose. A
      * test under {@code @AetherTest} then does not fail for them when it
-     * ends, and fails if none came. Each such request still throws
+     * ends, and fails if none came. It accepts every unmatched request of
+     * the test, not only the next one: to be sure which ones came, assert
+     * on {@link #unmatchedRequests()}. Each such request still throws
      * {@link UnmatchedRequestError}.
      */
     public void expectUnmatchedRequests() {
@@ -374,11 +376,27 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         breakersOf(provider).forEach(CircuitBreaker::transitionToForcedOpenState);
     }
 
-    /** Closes this provider's circuit for every model and forgets its failure history. */
+    /** Closes this provider's circuit for every model and forgets its failures and any wait it asked for, so the router calls it again. */
     public void closeCircuit(String provider) {
         requireProvider(provider);
         forcedOpen.remove(provider);
-        breakersOf(provider).forEach(CircuitBreaker::transitionToClosedState);
+        router.forgetFailures(provider);
+        embeddingRouter.forgetFailures(provider);
+    }
+
+    /**
+     * Forgets what earlier calls taught this gateway about its providers,
+     * for a gateway that several tests share: every circuit is closed with
+     * nothing counted, one held open with {@link #openCircuit} too, and no
+     * provider is passed over because it had asked for a wait. The scripts
+     * and requests of the mocks, the call log, the quota and the clock
+     * stay as they are. {@code @AetherTest} needs no such call: it creates
+     * a gateway for each test.
+     */
+    public void forgetFailures() {
+        forcedOpen.clear();
+        router.forgetFailures();
+        embeddingRouter.forgetFailures();
     }
 
     /** Marks the gateway finished; later calls are refused. */

@@ -172,7 +172,8 @@ AetherTestGateway gateway = AetherTestGateway.builder()
 - `chat(model, message)` returns a `ChatResult`, `stream(model, message)` reads the stream to its end and returns a `StreamResult`, `embed(model, inputs...)` returns the embedding outcome.
 - The gateway implements `ChatCompletionUseCase`, `ChatStreamUseCase` and `EmbeddingUseCase`, the ports the starter exposes, so code written against them can be handed the test gateway.
 - `route(RouteConfig)` sets a different upstream model per provider. Once any route is declared, an unknown model is an `unknown_route`, as in the gateway.
-- `openCircuit(provider)`, `closeCircuit(provider)` and `circuitState(provider, model)` control and read the breakers.
+- `openCircuit(provider)`, `closeCircuit(provider)` and `circuitState(provider, model)` control and read the breakers. `closeCircuit` also forgets a wait the provider asked for, so the router calls it again.
+- `forgetFailures()` closes every circuit and forgets every wait, for a gateway that several tests share, such as a bean in a Spring test. The mocks' scripts and requests, the call log, the quota and the clock stay. `@AetherTest` creates a gateway for each test and needs no such call.
 
 The defaults are the starter's, except where another value makes a test faster or its outcome easier to predict:
 
@@ -187,7 +188,7 @@ The defaults are the starter's, except where another value makes a test faster o
 | Circuit stays open | 5 seconds on the virtual clock | 5 seconds | The same length; `gateway.clock().advance(...)` ends it at once |
 | Calls that close it again | 1 | 2 | One good answer is enough. Part of `CircuitSettings` |
 
-A breaker is kept per provider and upstream model. To close the breakers of an application under test, which live as long as its Spring context, see [`Circuits.closeAll`](../spring-boot-starter.md#resilience-and-timeouts).
+A breaker is kept per provider and upstream model. An application under test keeps its breakers, and the waits providers asked for, as long as its Spring context: [`AetherRouter.forgetFailures()`](../spring-boot-starter.md#resilience-and-timeouts) clears both between tests.
 
 ### The call log
 
@@ -244,7 +245,7 @@ class RoutingTest {
 
 - **Fresh state per test.** Each test gets a new gateway, new mocks and a new clock, kept in that test's own JUnit store. The extension has no static or shared state, so tests are safe under `junit.jupiter.execution.parallel.enabled=true`.
 - **Clean-up.** The gateway is closed after each test; using it afterwards throws.
-- **Swallowed errors.** If a mock received a request no rule matched and the application caught the error, the test still fails when it ends. A test that sends one on purpose calls `gateway.expectUnmatchedRequests()`; it then fails if none came.
+- **Swallowed errors.** If a mock received a request no rule matched and the application caught the error, the test still fails when it ends. A test that sends one on purpose calls `gateway.expectUnmatchedRequests()`; it then fails if none came. That accepts every unmatched request of the test, not one: assert on `gateway.unmatchedRequests()` to be sure which came.
 - **Limits.** Constructor and `@BeforeAll` injection are refused, and so are fields under `@TestInstance(PER_CLASS)`, because the state belongs to one test. Fields are injected after the `@AetherConfigure` methods ran.
 - **Settings.** `@AetherTest` names the providers and the retries. A method marked `@AetherConfigure` sets anything else on the builder, for every test of the class, and keeps injection and clean-up:
 
@@ -285,7 +286,10 @@ class TenSecondBudgetTest {
 }
 ```
 
-It works with `@AetherReplay` too, except for the clock. In a `@Nested` class the enclosing class's method runs first, then its own.
+It works with `@AetherReplay` too, except for the clock.
+
+- **What it replaces.** A setting made there, such as the retries, replaces the annotation's. Providers are added to those the annotation names: a second one of the same name is an error, so to build a provider yourself, leave its name out of `@AetherTest(providers = ...)`.
+- **Nested classes.** The enclosing class's method runs first, then the nested class's own. It also runs for a nested class with an `@AetherTest(providers = ...)` of its own, on that class's providers, so a route set in the enclosing class must name only providers the nested one has too.
 
 A test that a question nobody scripted fails loudly:
 
