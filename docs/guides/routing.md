@@ -163,6 +163,7 @@ Up to 1.6.0 each provider adapter had its own list. If you are upgrading:
 - **A refused gateway key fails over.** A provider's `401` or `403`, or its `400` for a bad key, used to end the request as `provider_error`, with the provider's message. It is now `provider_auth_failed` and the next provider is tried. If you relied on seeing it in the response, alert on `aether_gateway_provider_auth_failures_total` instead.
 - **Blocked content has one code.** `400 content_filtered` replaces a completion with `finish_reason: "content_filter"`, or, for some providers, a `provider_invalid_response` that failed over. The completion remains for a Bedrock guardrail without a trace.
 - **A failure under a `200` is no longer a success.** Streams that ended early and `error` objects inside a stream used to pass for complete answers with some providers.
+- **A streamed answer says when it reached its token limit.** `finish_reason` was `stop` on streams from Gemini, Vertex (publisher: google) and Ollama whatever the reason; it is now `length` when the limit was reached, also for Ollama without streaming. Parallel tool calls that an OpenAI-compatible server streams without an `index` are no longer merged into one.
 
 A dashboard or alert keyed on `provider_unreachable` now counts only providers that could not be reached. Add `provider_timeout`, `provider_invalid_response` and `provider_connection_lost` to keep the coverage it had.
 

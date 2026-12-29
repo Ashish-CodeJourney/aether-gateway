@@ -76,6 +76,7 @@ public class OllamaAdapter implements ProviderAdapter {
                     RequestParameter.REASONING_EFFORT)
                     .leavingOutDefaultsOf(RequestParameter.FREQUENCY_PENALTY, RequestParameter.PRESENCE_PENALTY);
 
+    private static final String TOOL_CALLS = "tool_calls";
     private static final JsonMapper FORMAT_JSON = JsonMapper.builder().build();
 
     private final String providerName;
@@ -174,17 +175,13 @@ public class OllamaAdapter implements ProviderAdapter {
                     List<ToolCallDelta> toolCallDeltas = toolCallsOf(chunk.message()).stream()
                             .map(call -> OllamaToolTranslation.deltaFromWire(toolCallOrdinal.getAndIncrement(), call))
                             .toList();
-                    // Ollama's done_reason stays "stop" after a tool call;
-                    // OpenAI clients look for "tool_calls" to know they
-                    // must run the tools.
-                    String finishReason = chunk.done() && toolCallOrdinal.get() > 0 ? "tool_calls" : null;
                     return new ProviderResponse.StreamChunk(
                             responseId,
                             index.getAndIncrement(),
                             chunk.message() != null && chunk.message().content() != null ? chunk.message().content() : "",
                             chunk.done(),
                             toolCallDeltas,
-                            finishReason,
+                            finishReason(chunk, toolCallOrdinal.get() > 0),
                             streamedUsage(chunk));
                 });
 
@@ -193,6 +190,20 @@ public class OllamaAdapter implements ProviderAdapter {
 
     private static void requireNoError(WireOllamaChatResponse wire) {
         ReportedErrors.requireNone(wire.error());
+    }
+
+    /**
+     * Ollama's done_reason stays "stop" after a tool call; OpenAI clients
+     * look for "tool_calls" to know they must run the tools.
+     */
+    private static String finishReason(WireOllamaChatResponse wire, boolean calledTools) {
+        if (!wire.done()) {
+            return null;
+        }
+        if (calledTools) {
+            return TOOL_CALLS;
+        }
+        return "length".equals(wire.doneReason()) ? "length" : "stop";
     }
 
     /** Ollama reports prompt_eval_count/eval_count on the final ({@code done}) line only. */
@@ -268,7 +279,7 @@ public class OllamaAdapter implements ProviderAdapter {
                 .mapToObj(i -> OllamaToolTranslation.fromWire(i, wireCalls.get(i)))
                 .toList();
         String content = wire.message().content() == null ? "" : wire.message().content();
-        String finishReason = !toolCalls.isEmpty() ? "tool_calls" : wire.done() ? "stop" : null;
+        String finishReason = !toolCalls.isEmpty() ? TOOL_CALLS : finishReason(wire, false);
         var choice = new ChatCompletionChoice(
                 0,
                 new ChatMessage(wire.message().role(), content, toolCalls, null),

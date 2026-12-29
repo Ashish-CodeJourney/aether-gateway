@@ -75,4 +75,21 @@ class ChatMessageTest {
         assertThat(call.type()).isEqualTo("function");
         assertThat(call.argumentsJson()).isEqualTo("{}");
     }
+
+    @Test
+    void eachRoleHasAFactoryThatSaysWhatItNeeds() {
+        assertThat(ChatMessage.system("Be brief.")).isEqualTo(new ChatMessage("system", "Be brief."));
+        assertThat(ChatMessage.user("hello")).isEqualTo(new ChatMessage("user", "hello"));
+        assertThat(ChatMessage.assistant("hi")).isEqualTo(new ChatMessage("assistant", "hi"));
+        assertThat(ChatMessage.assistant("", List.of(weatherCall())))
+                .isEqualTo(new ChatMessage("assistant", "", List.of(weatherCall()), null));
+        assertThat(ChatMessage.toolResult(weatherCall(), "18C")).isEqualTo(new ChatMessage("tool", "18C", List.of(), "call_1"));
+    }
+
+    @Test
+    void aToolResultNeedsTheIdOfTheCallItAnswers() {
+        assertThatThrownBy(() -> ChatMessage.toolResult(new ToolCall(null, "function", "get_weather", "{}"), "18C"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tool_call_id");
+    }
 }

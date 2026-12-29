@@ -1,0 +1,15 @@
+providers:
+  echo:
+    type: echo
+  house:
+    type: in-house
+    apiKeyEnvVar: IN_HOUSE_API_KEY
+routes:
+  - alias: smart
+    chain:
+      - provider: echo
+        model: echo-1
+  - alias: house
+    chain:
+      - provider: house
+        model: house-1

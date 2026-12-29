@@ -1,13 +1,22 @@
-package com.aether.gateway.testkit.cassette;
+package com.aether.gateway.testkit.guide;
 
+import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.testkit.AetherTestGateway;
-import com.aether.gateway.testkit.MockLlm;
-import com.aether.gateway.testkit.Reply;
-import com.aether.gateway.testkit.Streaming;
 import com.aether.gateway.testkit.VirtualClock;
+import com.aether.gateway.testkit.cassette.CassetteMismatchError;
+import com.aether.gateway.testkit.cassette.CassetteMode;
+import com.aether.gateway.testkit.cassette.CassetteSecretException;
+import com.aether.gateway.testkit.cassette.CassetteSession;
+import com.aether.gateway.testkit.cassette.CassetteStore;
+import com.aether.gateway.testkit.cassette.MatchRules;
+import com.aether.gateway.testkit.cassette.RecordingEnvironment;
+import com.aether.gateway.testkit.cassette.Redaction;
+import com.aether.gateway.testkit.cassette.SlowRecordings;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -15,7 +24,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,6 +40,15 @@ class CassetteGuideExamplesTest {
     private static final Path CASSETTES = Path.of("src/test/resources/aether-cassettes");
     private static final String GUIDE_CASSETTE = "OrderAssistantReplayTest/cancelsAnOrderOnTheFallbackWhenThePrimaryIsDown";
     private static final RecordingEnvironment DEVELOPER_MACHINE = RecordingEnvironment.of(key -> null, key -> null);
+
+    private static ProviderResponse callTheModel(ChatCompletionRequest request) {
+        return answer("Order 42 is cancelled.");
+    }
+
+    private static ProviderResponse answer(String text) {
+        return new ProviderResponse.Completion(new ChatCompletionResponse("r1", "chat.completion", 1, "gpt-4o",
+                List.of(new ChatCompletionChoice(0, ChatMessage.assistant(text), "stop")), Usage.of(1, 1)));
+    }
 
     private static String guide() throws IOException {
         return Files.readString(GUIDE);
@@ -82,9 +99,9 @@ class CassetteGuideExamplesTest {
                 .mode(CassetteMode.RECORD)
                 .environment(DEVELOPER_MACHINE)
                 .open();
-        ChatCompletionRequest request = new ChatCompletionRequest("gpt-4o", List.of(new ChatMessage("user", "Call the API")), false, null,
-                List.of("{\"type\":\"function\",\"function\":{\"name\":\"call\",\"parameters\":{\"" + key + "\":{\"type\":\"string\"}}}}"));
-        session.chat("primary", request, () -> Recorded.answer("Done"));
+        ChatCompletionRequest request = ChatCompletionRequest.builder("gpt-4o").user("Call the API")
+                .tool("{\"type\":\"function\",\"function\":{\"name\":\"call\",\"parameters\":{\"" + key + "\":{\"type\":\"string\"}}}}").build();
+        session.chat("primary", request, () -> answer("Done"));
 
         assertThatThrownBy(session::close)
                 .isInstanceOf(CassetteSecretException.class)
@@ -94,34 +111,26 @@ class CassetteGuideExamplesTest {
     @Test
     void recordingAroundAnyCallNotOnlyAProviderAdapter() {
         CassetteStore store = CassetteStore.inMemory();
-        ChatCompletionRequest request = new ChatCompletionRequest("gpt-4o", List.of(new ChatMessage("user", "Cancel order 42")), false);
+        ChatCompletionRequest request = ChatCompletionRequest.builder("gpt-4o").user("Cancel order 42").build();
 
         try (CassetteSession session = CassetteSession.builder()
                 .store(store).name("orders/cancel").mode(CassetteMode.RECORD).environment(DEVELOPER_MACHINE).open()) {
-            ProviderResponse answer = session.chat("my-client", request, () -> Recorded.answer("Order 42 is cancelled."));
+            ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(request));
 
-            assertThat(answer).isEqualTo(Recorded.answer("Order 42 is cancelled."));
+            assertThat(answer).isEqualTo(answer("Order 42 is cancelled."));
         }
         try (CassetteSession session = CassetteSession.builder().store(store).name("orders/cancel").open()) {
             ProviderResponse answer = session.chat("my-client", request, () -> {
                 throw new AssertionError("replay must not call the model");
             });
 
-            assertThat(answer).isEqualTo(Recorded.answer("Order 42 is cancelled."));
+            assertThat(answer).isEqualTo(answer("Order 42 is cancelled."));
         }
     }
 
     @Test
     void recordedTimingsAreSpentOnTheVirtualClock() {
-        CassetteStore store = CassetteStore.inMemory();
-        AtomicLong twoSecondsPerReading = new AtomicLong();
-        try (CassetteSession recording = CassetteSession.builder()
-                .store(store).name("orders/slow-stream").mode(CassetteMode.RECORD).environment(DEVELOPER_MACHINE)
-                .recordTimings(() -> twoSecondsPerReading.addAndGet(Duration.ofSeconds(2).toNanos()))
-                .open()) {
-            MockLlm live = MockLlm.named("primary").alwaysReplies(Reply.text("one two three").streamedAs(Streaming.byWord()));
-            AetherTestGateway.of(recording.provider(live)).stream("gpt-4o", "count");
-        }
+        CassetteStore store = SlowRecordings.oneStream("orders/slow-stream", Duration.ofSeconds(2), "one two three");
 
         VirtualClock clock = new VirtualClock();
         CassetteSession session = CassetteSession.builder()

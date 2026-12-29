@@ -534,7 +534,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                         @Override
                         public void cancel() {
                             subscription.cancel();
-                            end.accept(Optional.of("cancelled"));
+                            end.accept(seen.stream().anyMatch(StreamChunk::last) ? Optional.empty() : Optional.of("cancelled"));
                         }
                     });
                 }
