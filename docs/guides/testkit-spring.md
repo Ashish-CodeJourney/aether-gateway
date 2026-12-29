@@ -98,9 +98,9 @@ primary.alwaysFails(Failure.connectionReset());
 
 ### What is new for each test
 
-The application context is shared, as in any Spring test, but every test starts with unscripted mocks, an empty call log, closed circuits, free bulkheads and a new clock. `@DirtiesContext` and reset methods are not needed.
+The application context is shared, as in any Spring test, but every test starts with unscripted mocks, an empty call log, closed circuits, free bulkheads and a new clock. `@DirtiesContext` and reset methods are not needed: `AetherRouter.forgetFailures()` still works, on the gateway of the running test.
 
-A request that no script matches fails the test, also when your application caught the error and answered with an apology.
+A request that no script matches fails the test, also when your application caught the error and answered with an apology. A test that sends one on purpose calls `gateway.expectUnmatchedRequests()`, and then fails if none came.
 
 These keep their state between tests, because they are your application's own beans: a `CircuitBreakerRegistry`, cache, quota or request log you inject yourself. The router under test does not use them.
 
@@ -261,7 +261,7 @@ Calls your application makes on other threads belong to the test that is running
 | `No provider is called under @AetherSpringTest` | The application calls a provider's adapter itself. Call the use cases, or replace that bean in the test |
 | `The application defines its own AetherRouter` | Leave that bean out of the test, for instance with a profile, or wrap the `AetherRouter` it is given |
 | `The cassette was not written: provider "..." has no credentials on this machine` | Set the variable `apiKeyEnvVar` names in the routing file |
-| `A MockLlm received a request that no scripted rule matches` | Script the mock for that provider. Often it is the fallback, reached because the primary failed |
+| `A MockLlm received a request that no scripted rule matches` | Script the mock for that provider. Often it is the fallback, reached because the primary failed. If the request is meant, call `gateway.expectUnmatchedRequests()` |
 | `The application called Aether's router` or `a chat model` outside a test | Something calls a model while the application starts, or after the test ended. Nothing can answer it then |
 | `Two tests run on the same application context at the same time` | Two JUnit runs in one JVM share Spring's contexts. Start all tests in one run |
 | A placeholder in the routing file has no value | The slice reads the file as your application does. Set the variable's name as a test property: `@SpringBootTest(properties = "SUPPORT_ROUTE=...")` |

@@ -1,5 +1,6 @@
 package com.aether.gateway.testkit.spring;
 
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -25,6 +26,10 @@ final class CurrentTest<T> {
                     + "and let background work finish before the test ends.");
         }
         return running;
+    }
+
+    Optional<T> running() {
+        return Optional.ofNullable(current.get());
     }
 
     void begin(T test) {

@@ -57,7 +57,7 @@ import java.lang.annotation.Target;
  * <p>Each test starts with unscripted mocks, an empty call log, closed
  * circuits and a new clock, on the same application context. A request no
  * script matches fails the test, also when the application caught the
- * error.
+ * error, unless the test calls {@code gateway.expectUnmatchedRequests()}.
  *
  * <p>With {@link AetherCassette} the providers answer from a recording
  * instead of a script.

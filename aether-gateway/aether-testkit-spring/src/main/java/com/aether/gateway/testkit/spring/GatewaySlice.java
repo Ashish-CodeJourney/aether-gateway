@@ -42,8 +42,7 @@ final class GatewaySlice implements TestSlice {
 
     AetherRouter router() {
         CurrentGateway gateway = new CurrentGateway(current);
-        return AetherRouter.of(gateway, gateway, gateway, () -> {
-        });
+        return AetherRouter.of(gateway, gateway, gateway, () -> current.running().ifPresent(AetherTestGateway::forgetFailures));
     }
 
     RoutingBeans routingBeans() {
@@ -95,7 +94,7 @@ final class GatewaySlice implements TestSlice {
 
         @Override
         public Optional<AssertionError> swallowed() {
-            return Swallowed.unmatchedRequest(gateway.unmatchedRequests())
+            return gateway.unmatchedRequestFailure()
                     .or(() -> session.filter(CassetteSession::recording).flatMap(recording -> calledWithoutAKey()));
         }
 
