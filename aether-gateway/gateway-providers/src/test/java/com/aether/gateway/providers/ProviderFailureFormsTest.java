@@ -160,7 +160,8 @@ class ProviderFailureFormsTest {
                 "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}],\"role\":\"model\"},\"finishReason\":\"STOP\",\"index\":0}]}"));
 
         assertThat(streamed.failure()).isNull();
-        assertThat(streamed.chunks()).extracting(StreamChunk::deltaContent).containsExactly("Hi");
+        assertThat(streamed.chunks()).extracting(StreamChunk::deltaContent).containsExactly("Hi", "");
+        assertThat(streamed.chunks().getLast().usage()).isEqualTo(Usage.of(4, 0));
     }
 
     @ParameterizedTest

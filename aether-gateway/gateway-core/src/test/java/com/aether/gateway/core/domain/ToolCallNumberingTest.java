@@ -16,7 +16,7 @@ class ToolCallNumberingTest {
     }
 
     private static ToolCallDelta start(int index, String id) {
-        return new ToolCallDelta(index, id, "a_tool", "");
+        return new ToolCallDelta(index, id, "tool_" + id, "");
     }
 
     private static ToolCallDelta more(int index) {
@@ -54,6 +54,29 @@ class ToolCallNumberingTest {
         assertThat(indexesOf(start(0, "r1"), moreUnder(0, "r2"), moreUnder(0, "r3"))).containsExactly(0, 0, 0);
         assertThat(indexesOf(start(0, "r1"), moreUnder(0, "r2"), start(1, "r3"), moreUnder(1, "r4"))).containsExactly(0, 0, 1, 1);
         assertThat(indexesOf(start(0, "r1"), new ToolCallDelta(0, "r2", "", "{}"))).containsExactly(0, 0);
+    }
+
+    private static ToolCallDelta named(int index, String id, String name, String arguments) {
+        return new ToolCallDelta(index, id, name, arguments);
+    }
+
+    @Test
+    void aNameThatIsRepeatedWithEveryFragmentUnderAnotherIdDoesNotMakeACallSeveral() {
+        assertThat(indexesOf(named(0, "r1", "t", ""), named(0, "r2", "t", "{\"x\":"), named(0, "r3", "t", "1}"))).containsExactly(0, 0, 0);
+        assertThat(indexesOf(named(0, "r1", "t", "{\"x\":"), named(0, "r2", "t", "1}"), named(1, "r3", "t", "{"), named(1, "r4", "t", "}")))
+                .containsExactly(0, 0, 1, 1);
+        assertThat(indexesOf(named(0, "r1", null, ""), named(0, "r2", "t", "{}"))).as("the name comes late").containsExactly(0, 0);
+    }
+
+    @Test
+    void theSameToolCalledAgainIsAnotherCallOnceTheArgumentsOfTheFirstAreWhole() {
+        assertThat(indexesOf(named(0, "a", "t", "{\"x\":1}"), named(0, "b", "t", "{\"x\":2}"))).containsExactly(0, 1);
+        assertThat(indexesOf(named(0, "a", "t", "{\"x\""), more(0, ":1}"), named(0, "b", "t", "{\"x\""), more(0, ":2}"), named(0, "c", "t", "{}")))
+                .containsExactly(0, 0, 1, 1, 2);
+    }
+
+    private static ToolCallDelta more(int index, String arguments) {
+        return new ToolCallDelta(index, null, null, arguments);
     }
 
     @Test

@@ -198,7 +198,7 @@ class VertexGeminiAdapterContractTest extends ProviderAdapterContractTest {
 
         var chunks = streamed(toolRequest(true));
 
-        assertThat(chunks.getLast().toolCallDeltas())
+        assertThat(chunks).flatExtracting(ProviderResponse.StreamChunk::toolCallDeltas)
                 .containsExactly(new ToolCallDelta(0, "call_0_get_weather", "get_weather", "{\"city\":\"Paris\"}"));
         assertThat(chunks.getLast().finishReason()).isEqualTo("tool_calls");
     }
