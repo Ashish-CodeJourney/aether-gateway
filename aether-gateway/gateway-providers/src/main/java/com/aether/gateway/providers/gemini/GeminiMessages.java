@@ -158,7 +158,7 @@ public final class GeminiMessages {
                         .map(part -> toToolCallDelta(toolCallOrdinal.getAndIncrement(), part.functionCall()))
                         .toList();
                 Usage usage = last && latestUsage.get() != null ? toUsage(latestUsage.get()) : null;
-                String finishReason = last && toolCallOrdinal.get() > 0 ? "tool_calls" : null;
+                String finishReason = last && toolCallOrdinal.get() > 0 ? "tool_calls" : mapFinishReason(candidate.finishReason());
                 return new ProviderResponse.StreamChunk(
                         responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas, finishReason, usage,
                         thoughtText(parts).map(text -> ThinkingBlock.thinking(text, null)).orElse(null));

@@ -11,12 +11,14 @@ import tools.jackson.databind.JsonNode;
  * second wire format for the contract suite to prove against, not a
  * relabelled copy of the OpenAI one).
  *
- * <p>{@code error} is a failure that happened after the 200.
+ * <p>{@code doneReason} is {@code stop} or, when the answer reached its token limit, {@code length}.
+ * {@code error} is a failure that happened after the 200.
  */
 public record WireOllamaChatResponse(
-        String model, WireOllamaMessage message, boolean done, Integer promptEvalCount, Integer evalCount, JsonNode error) {
+        String model, WireOllamaMessage message, boolean done, Integer promptEvalCount, Integer evalCount, JsonNode error,
+        String doneReason) {
 
     public WireOllamaChatResponse(String model, WireOllamaMessage message, boolean done, Integer promptEvalCount, Integer evalCount) {
-        this(model, message, done, promptEvalCount, evalCount, null);
+        this(model, message, done, promptEvalCount, evalCount, null, null);
     }
 }
