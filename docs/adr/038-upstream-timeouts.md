@@ -294,7 +294,9 @@ What was missing was anything that produced it.
   which does nothing where OpenTelemetry is absent. The context is taken
   where a call is made or a stream is subscribed to, and restored for
   every attempt and for a credential fetch. A carrier that fails is passed
-  over. A port, because the core and the router may not depend on a
+  over. Carriers have an order, and OpenTelemetry's comes after
+  Micrometer's: bringing an observation back makes its span current,
+  which would hide a span the caller had made current inside it. A port, because the core and the router may not depend on a
   tracing library. Calls are also started through an executor rather than
   `Thread.start()`, because tracing agents follow only the former.
 - **HTTP clients are closed when no adapter uses them.** The shared
@@ -312,9 +314,19 @@ What was missing was anything that produced it.
   repeated address check and the build of a provider that could not be
   built at load run on subscription and away from the subscriber's
   thread, so `firstChunk` cuts them. Asking which parameters a provider
-  ignores never builds it, as nothing bounds that question. If the call
-  that builds it finds a parameter that would be ignored without the
-  caller being told, that call fails as unreachable, and the retry is made
-  knowing it.
+  ignores never builds it, as nothing bounds that question.
+- **Finding out what a provider ignores is no failure of it.** The first
+  call builds such a provider, so the router asks again once it is
+  answered and reports what was dropped, as for any later request. A
+  strict request is checked between the build and the call. A provider it
+  may not be sent to is taken out of its chain: nothing was sent, no
+  attempt is counted and the breaker gets its permission back. The next
+  provider is tried, or the request is refused with
+  `400 unsupported_parameter` when none is left. Whether the provider is
+  built is read before what it ignores, so a build by another request in
+  between cannot make a guess pass for an answer. Observers are told of
+  the try when it starts, before the build, so the building try names no
+  ignored parameters to them. A build that fails stays
+  `provider_unreachable`.
 - **The connect-timeout tests cannot be skipped unseen.** They look for an
   unanswered address in several ways and fail in CI when there is none.
