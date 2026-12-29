@@ -176,6 +176,7 @@ Error responses follow the RFC 9457 problem-details shape:
 | 401 | Missing or invalid API key (gateway) or admin key (admin endpoints). Also `provider_credentials_missing`: the last provider in the chain has no credentials configured on the gateway; and, as `401` or `403`, `provider_auth_failed`: the caller's [own provider key](../guides/security.md#bring-your-own-provider-key) was refused |
 | 404 | Reference to a prompt, version or alias that does not exist |
 | 429 | Rate limit or budget exceeded |
+| 500 | `internal_error`: something unexpected went wrong in the gateway or in a custom provider type. The message says no more; the cause is in the gateway's log |
 | 502 | Every provider in the requested model's chain is currently unavailable |
 | 504 | `provider_timeout`: the request ran out of its time budget, or the last provider tried did not answer within its [limit](../guides/routing.md#timeouts) |
 

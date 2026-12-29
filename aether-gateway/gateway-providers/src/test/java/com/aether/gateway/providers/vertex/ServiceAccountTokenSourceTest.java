@@ -1,5 +1,6 @@
 package com.aether.gateway.providers.vertex;
 
+import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -19,9 +20,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -188,5 +193,43 @@ class ServiceAccountTokenSourceTest {
         assertThatThrownBy(source::accessToken)
                 .isInstanceOf(HttpStatusCodeException.class)
                 .satisfies(e -> assertThat(((HttpStatusCodeException) e).getStatusCode().value()).isEqualTo(400));
+    }
+
+    /** The token endpoint answers once every caller has asked, so all of them are in need of the same exchange. */
+    @Test
+    void callersThatNeedATokenAtTheSameTimeShareOneExchangeAndItsFailure() throws Exception {
+        CountDownLatch answer = new CountDownLatch(1);
+        tokenServer.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                answer.await(30, TimeUnit.SECONDS);
+                return new MockResponse().setResponseCode(503);
+            }
+        });
+        var source = new ServiceAccountTokenSource(key(), Clock.fixed(NOW, ZoneOffset.UTC), RestClient.builder());
+        List<CompletableFuture<String>> callers = new ArrayList<>();
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            CompletableFuture<String> token = new CompletableFuture<>();
+            callers.add(token);
+            threads.add(Thread.ofVirtual().start(() -> {
+                try {
+                    token.complete(source.accessToken());
+                } catch (RuntimeException failure) {
+                    token.completeExceptionally(failure);
+                }
+            }));
+        }
+        assertThat(tokenServer.takeRequest(10, TimeUnit.SECONDS)).isNotNull();
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!threads.stream().allMatch(thread -> thread.getState() == Thread.State.WAITING) && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+
+        answer.countDown();
+
+        assertThat(callers).allSatisfy(caller -> assertThatThrownBy(() -> caller.get(10, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(HttpStatusCodeException.class));
+        assertThat(tokenServer.getRequestCount()).isEqualTo(1);
     }
 }

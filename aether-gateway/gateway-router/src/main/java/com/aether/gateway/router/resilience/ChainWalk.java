@@ -96,6 +96,13 @@ final class ChainWalk {
         }
     }
 
+    /** The member being tried for the first time turned out not to be one this request may be sent to, so it was not tried at all. */
+    void notEligible(ChainMember member) {
+        if (!tried.isEmpty() && tried.getLast() == member) {
+            tried.removeLast();
+        }
+    }
+
     /** The providers that were tried, in the order they were; one the request came back to is there twice. */
     List<String> providersTried() {
         return tried.stream().map(ChainMember::provider).toList();

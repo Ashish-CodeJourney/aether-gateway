@@ -1894,9 +1894,6 @@ public class ChatCompletionController {
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
         Flow.Publisher<ProviderResponse.StreamChunk> upstream;
         try {
-            // Resolved before streamStarted() and before any response
-            // headers exist, so a provider refusing the request (e.g.
-            // ToolsNotSupportedException) still surfaces as a plain 4xx.
             upstream = chatStreamUseCase.stream(canary.outbound(domainRequest), span);
         } catch (RuntimeException e) {
             reconcileAndReleaseOnFailure(key, allowed);
@@ -1911,14 +1908,36 @@ public class ChatCompletionController {
         return JdkFlowAdapter.flowPublisherToFlux(upstream)
                 .switchOnFirst((first, chunks) -> {
                     StreamAttribution attribution = attributionOf(upstream);
-                    if (first.isOnError() && first.getThrowable() instanceof ProviderStreamException failure) {
+                    if (first.isOnError()) {
                         return Mono.just(streamFailedBeforeFirstChunk(
-                                session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span));
+                                session, asStreamFailure(first.getThrowable()), attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span));
                     }
                     return Mono.just(streamingBody(
                             session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, span, canary));
                 }, false)
                 .single();
+    }
+
+    /**
+     * What a stream that failed before its first chunk is answered with
+     * when its adapter threw instead of reporting a provider failure: a
+     * request it cannot accept is the client's error, as it is for a call
+     * that is not streamed; anything else is a fault of the adapter, whose
+     * message is for the operator's log and not for the client.
+     */
+    private static ProviderStreamException asStreamFailure(Throwable failure) {
+        return switch (failure) {
+            case ProviderStreamException reported -> reported;
+            case ToolsNotSupportedException refused -> new ProviderStreamException(
+                    HttpStatus.BAD_REQUEST.value(), ToolsNotSupportedException.ERROR_CODE, refused.getMessage(), false);
+            case IllegalArgumentException refused -> new ProviderStreamException(
+                    HttpStatus.BAD_REQUEST.value(), "invalid_request", refused.getMessage(), false);
+            default -> {
+                log.error("A stream failed before its first chunk with an unexpected exception", failure);
+                yield new ProviderStreamException(HttpStatus.INTERNAL_SERVER_ERROR.value(), "internal_error",
+                        "The stream failed before it began because of an unexpected error in the gateway", false);
+            }
+        };
     }
 
     /**

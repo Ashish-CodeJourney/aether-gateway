@@ -20,6 +20,13 @@ import java.util.concurrent.Flow;
  * Publisher share.
  */
 public interface ChatStreamUseCase {
+
+    /**
+     * The answer as a stream of chunks. The router does nothing before the
+     * stream is subscribed to, and each subscription is a request of its
+     * own. What goes wrong, a refusal of the request included, reaches
+     * the subscriber as an error.
+     */
     Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request);
 
     default Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver attempts) {

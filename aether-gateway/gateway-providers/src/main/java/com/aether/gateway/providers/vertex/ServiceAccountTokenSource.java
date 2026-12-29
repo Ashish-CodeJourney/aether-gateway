@@ -1,6 +1,7 @@
 package com.aether.gateway.providers.vertex;
 
 import com.aether.gateway.providers.cloudauth.Expiring;
+import com.aether.gateway.providers.cloudauth.RefreshingCache;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
@@ -14,46 +15,25 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 public final class ServiceAccountTokenSource implements AccessTokens {
 
     private static final String SCOPE = "https://www.googleapis.com/auth/cloud-platform";
     private static final String GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
     private static final Duration ASSERTION_LIFETIME = Duration.ofHours(1);
-    private static final Duration REFRESH_MARGIN = Duration.ofSeconds(60);
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Base64.Encoder BASE64URL = Base64.getUrlEncoder().withoutPadding();
 
-    private record CachedToken(String value, Instant refreshAt) {
-    }
-
-    private final ServiceAccountKey key;
-    private final Clock clock;
-    private final RestClient restClient;
-    private final AtomicReference<CachedToken> cached = new AtomicReference<>();
+    private final RefreshingCache<String> tokens;
 
     public ServiceAccountTokenSource(ServiceAccountKey key, Clock clock, RestClient.Builder restBuilder) {
-        this.key = key;
-        this.clock = clock;
-        this.restClient = restBuilder.build();
+        RestClient restClient = restBuilder.build();
+        this.tokens = RefreshingCache.withoutPrefetch(() -> exchange(restClient, key, clock.instant()), clock);
     }
 
     @Override
     public String accessToken() {
-        CachedToken current = cached.get();
-        Instant now = clock.instant();
-        if (current != null && now.isBefore(current.refreshAt())) {
-            return current.value();
-        }
-        CachedToken fresh = mint(now);
-        cached.set(fresh);
-        return fresh.value();
-    }
-
-    private CachedToken mint(Instant now) {
-        Expiring<String> token = exchange(restClient, key, now);
-        return new CachedToken(token.value(), token.expiresAt().minus(REFRESH_MARGIN));
+        return tokens.get();
     }
 
     static Expiring<String> exchange(RestClient restClient, ServiceAccountKey key, Instant now) {

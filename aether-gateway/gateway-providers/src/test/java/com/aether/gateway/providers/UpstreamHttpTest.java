@@ -21,16 +21,20 @@ import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -258,6 +262,87 @@ class UpstreamHttpTest {
         assertThat(slowToConnect.client()).isNotSameAs(one.client());
         assertThat(one.client().connectTimeout()).contains(Duration.ofSeconds(5));
         assertThat(slowToConnect.client().connectTimeout()).contains(Duration.ofSeconds(9));
+    }
+
+    private static Set<Thread> selectorThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().startsWith("HttpClient-") && thread.getName().endsWith("-SelectorManager"))
+                .collect(Collectors.toSet());
+    }
+
+    /** The JVM ends a client's thread within seconds of finding that nothing refers to the client. */
+    private static boolean allEndOnceCollected(Set<Thread> threads) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (threads.stream().anyMatch(Thread::isAlive) && System.nanoTime() < deadline) {
+            System.gc();
+            Thread.sleep(100);
+        }
+        return threads.stream().noneMatch(Thread::isAlive);
+    }
+
+    /** What a routing reload leaves behind: adapters that were used and that nothing refers to any more. */
+    private static void useAndDropAdaptersFor(StallingProvider silent, List<Duration> connectLimits) {
+        connectLimits.forEach(connect -> adapter(silent, with(UpstreamLimit.RESPONSE, Duration.ofMillis(50))
+                .with(TimeoutOverrides.of(Map.of(UpstreamLimit.CONNECT, connect)))).invoke(request(false)));
+    }
+
+    @Test
+    void theClientsOfAdaptersNobodyUsesAnyMoreAreClosedAndTheOnesInUseAreNot() throws InterruptedException {
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            UpstreamHttp stillInUse = UpstreamHttp.of(with(UpstreamLimit.CONNECT, Duration.ofMillis(7001)));
+            Set<Thread> before = selectorThreads();
+
+            useAndDropAdaptersFor(silent, List.of(Duration.ofMillis(7002), Duration.ofMillis(7003), Duration.ofMillis(7004)));
+
+            Set<Thread> ofTheDroppedAdapters = new HashSet<>(selectorThreads());
+            ofTheDroppedAdapters.removeAll(before);
+            assertThat(ofTheDroppedAdapters).hasSize(3);
+            assertThat(allEndOnceCollected(ofTheDroppedAdapters)).as("the threads of the clients nobody uses have ended").isTrue();
+            assertThat(UpstreamHttp.of(with(UpstreamLimit.CONNECT, Duration.ofMillis(7001))).client()).isSameAs(stillInUse.client());
+        }
+    }
+
+    @Test
+    void aConnectLimitThatComesBackAfterItsClientWasClosedGetsAWorkingClient() throws InterruptedException {
+        try (StallingProvider silent = StallingProvider.thatNeverAnswers()) {
+            Set<Thread> before = selectorThreads();
+            useAndDropAdaptersFor(silent, List.of(Duration.ofMillis(7005)));
+            Set<Thread> first = new HashSet<>(selectorThreads());
+            first.removeAll(before);
+            assertThat(allEndOnceCollected(first)).isTrue();
+
+            useAndDropAdaptersFor(silent, List.of(Duration.ofMillis(7005)));
+
+            assertThat(silent.connectionsAccepted()).isEqualTo(2);
+        }
+    }
+
+    private static Disposable aStreamWhoseAdapterIsDropped(StallingProvider provider, AtomicInteger chunks, AtomicReference<Throwable> failure) {
+        return JdkFlowAdapter.flowPublisherToFlux(adapter(provider, with(UpstreamLimit.CONNECT, Duration.ofMillis(7006))).invokeStreaming(request(true)))
+                .subscribe(chunk -> chunks.incrementAndGet(), failure::set);
+    }
+
+    @Test
+    void aStreamThatOutlivesItsAdapterKeepsItsConnectionUntilItEnds() throws InterruptedException {
+        try (StallingProvider stalled = StallingProvider.thatStallsAfter("text/event-stream", FIRST_CHUNK.getBytes(StandardCharsets.UTF_8))) {
+            AtomicInteger chunks = new AtomicInteger();
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Disposable stream = aStreamWhoseAdapterIsDropped(stalled, chunks, failure);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (chunks.get() == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
+
+            for (int i = 0; i < 50; i++) {
+                System.gc();
+                Thread.sleep(100);
+            }
+
+            assertThat(failure).hasNullValue();
+            assertThat(stalled.connectionsClosedByTheCaller()).as("connections closed while the stream was open").isZero();
+            stream.dispose();
+            awaitClosedByTheCaller(stalled, 1);
+        }
     }
 
     @Test
