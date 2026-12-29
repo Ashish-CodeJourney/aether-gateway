@@ -595,7 +595,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 | `interactions[].response` | A completion: `id`, `object`, `created`, `model`, `choices` (`index`, `message`, `finishReason`), `usage`, then when set: `servedBy`, `attempts`, `failoverChain`. An embedding result: `model`, `data` (`index`, `vector`), `promptTokens`, then when set: `servedBy`, `servedModel`, `attempts`, `failoverChain` |
 | `interactions[].error` | A failed chat or embedding, in place of `response`: `code`, `message`, `status`, `retryable`, then when set: `attempts`, `failoverChain` |
 | `interactions[].chunks` | A stream's chunks in order: `id`, `index`, `content`, then when set: `last`, `toolCalls` (`index`, `id`, `name`, `arguments`), `finishReason`, `usage`, `thinking` |
-| `interactions[].end` | How a stream ended: `completed`, `cancelled` by the caller, or `failed`, which adds an `error`: `code`, `message`, `status`, `retryable` for a provider's failure, `exception`, `message` for any other |
+| `interactions[].end` | How a stream ended: `completed`, `cancelled` by the caller before its last chunk, or `failed`, which adds an `error`: `code`, `message`, `status`, `retryable` for a provider's failure, `exception`, `message` for any other |
 | `latencyMs`, `delaysMs` | Only with `recordTimings()` or `timings = true`: the time a call took, and the time before each chunk |
 
 - **Provider-neutral.** These are the gateway's own domain types, not any provider's wire format. Nothing in a cassette says which API produced it.

@@ -44,8 +44,17 @@ version of their own.
    that arrived before it is with the listener. A test compares both forms,
    answers and errors, on every built-in provider type.
 
-4. **Half an answer is an error.** A stream is complete when a chunk is marked
-   last or has a finish reason; one that merely stops is
+4. **A whole answer is never lost, and half an answer is an error.** An answer
+   is complete with the chunk that is marked `last`. The collector returns it
+   at once and cancels the stream, so what the provider's connection does
+   afterwards cannot delay the answer, replace it with an error or add to it.
+   Usage may follow the finish reason, so the finish reason alone does not end
+   the reading: every built-in adapter marks the chunk that has both, and holds
+   the finish reason back until it has the usage or the stream ends. A
+   publisher that gives a finish reason and marks nothing last is read to its
+   end, and a failure or a timeout after the finish reason does not take the
+   answer away. An adapter passes a failure on only after every chunk that
+   arrived before it. A stream that merely stops is
    `provider_connection_lost`, as the adapters report it, whatever adapter it
    came from. A tool call whose arguments are not complete JSON is
    `provider_invalid_response`. A guessed finish reason would let an
@@ -66,6 +75,11 @@ version of their own.
    `guide` test package, which the build compiles and runs.
 
 ## Consequences
+
+- A collected stream is cancelled rather than read to the end of the response.
+  The router counts that as served. The TestKit's log and cassettes show a
+  stream cancelled after its last chunk as completed. An HTTP/1.1 connection
+  whose response had not ended by then is closed and not reused.
 
 - A stream does not carry the name the provider gives its model or a time
   stamp, so `response().model()` is the routed model and `created()` the time
