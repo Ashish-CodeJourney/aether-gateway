@@ -622,7 +622,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             attribution.set(new StreamAttribution(null, 0, List.of()));
             return Flux.error(new ProviderStreamException(refusal.httpStatus(), refusal.errorCode(), refusal.message(), false));
         }
-        return new StreamWalk(request, route, order, attribution, attempts).nextStep();
+        StreamWalk walk = new StreamWalk(request, route, order, attribution, attempts);
+        return walk.nextStep().doOnCancel(walk::givenUp);
     }
 
     private Flux<ProviderResponse.StreamChunk> unknownRouteStream(String model, AtomicReference<StreamAttribution> attribution) {
@@ -717,9 +718,11 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             if (!bulkhead.tryAcquirePermission()) {
                 // An interrupted caller is refused a slot whether or not
                 // one is free, so the refusal says nothing about the provider.
-                return Thread.currentThread().isInterrupted()
-                        ? cancelledBeforeCalling(member, attemptNumber)
-                        : nextStep();
+                if (Thread.currentThread().isInterrupted()) {
+                    return cancelledBeforeCalling(member, attemptNumber);
+                }
+                turnedAway(member, "bulkhead_full", ignored);
+                return nextStep();
             }
             // tryAcquirePermission(), not getState(): it evaluates
             // Resilience4j's lazy OPEN -> HALF_OPEN transition, so a
@@ -729,6 +732,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 if (breaker.getState() == CircuitBreaker.State.OPEN) {
                     breakerJustOpened(member);
                 }
+                turnedAway(member, "circuit_open", ignored);
                 return nextStep();
             }
             UpstreamTimeouts memberLimits = limits.of(route, member);
@@ -861,6 +865,18 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     .thenMany(Flux.defer(() -> attempt(member, adapter, breaker, ignored, attemptNumber + 1)));
         }
 
+        /** Reports a provider that could not be called, as {@link #complete} does. */
+        private void turnedAway(ChainMember member, String reason, Set<RequestParameter> ignored) {
+            AttemptContext context = context(ignored);
+            context.start(member).ended(context.movedOn(reason, budget.isExhausted()));
+        }
+
+        /** A reader that stops before anything was settled is still told what had been done for it. */
+        private void givenUp() {
+            attribution.compareAndSet(null, new StreamAttribution(
+                    null, walk.membersTried(), walk.providersTried(), upstreamCalls.get(), walk.calledLast()));
+        }
+
         private Flux<ProviderResponse.StreamChunk> cancelledBeforeCalling(ChainMember member, int attemptNumber) {
             settle(member, null, attemptNumber, Set.of());
             ProviderResponse.ProviderError error = cancelledWhileCalling(member);
@@ -870,7 +886,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         private Flux<ProviderResponse.StreamChunk> allMembersFailed() {
             ProviderResponse.ProviderError error = limits.chainExhausted(request.model(), walk, walk.membersTried(), upstreamCalls.get(),
                     route, budget, Optional.ofNullable(lastCallTimedOut.get()), waits.shortest());
-            attribution.set(new StreamAttribution(null, error.attemptCount(), error.failoverChain(), error.upstreamAttempts(), error.endedBy()));
+            attribution.set(new StreamAttribution(null, walk.membersTried(), error.failoverChain(), error.upstreamAttempts(), error.endedBy()));
             return Flux.error(new ProviderStreamException(error.httpStatus(), error.errorCode(), error.message(), false, error.retryAfter()));
         }
 

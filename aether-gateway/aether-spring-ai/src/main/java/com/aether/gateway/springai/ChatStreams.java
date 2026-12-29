@@ -76,14 +76,11 @@ final class ChatStreams {
             return ended || toolCalls.isEmpty() ? Optional.empty() : Optional.of(response("", wholeToolCalls(), TOOL_CALLS, null));
         }
 
-        @SuppressWarnings("deprecation")
         private ProviderResponse.ProviderError errorOf(ProviderStreamException failure) {
-            Optional<StreamAttribution> attribution = attribution();
-            return new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(), failure.retryable(),
-                    attribution.map(StreamAttribution::attemptCount).orElse(1),
-                    attribution.map(StreamAttribution::failoverChain).orElse(List.of()),
-                    attribution.map(StreamAttribution::upstreamAttempts).orElse(1), failure.retryAfter())
-                    .withEndedBy(attribution.flatMap(StreamAttribution::endedBy));
+            return attribution().map(route -> route.errorOf(failure))
+                    .orElseGet(() -> new ProviderResponse.ProviderError(
+                            failure.errorCode(), failure.getMessage(), failure.httpStatus(), failure.retryable())
+                            .withRetryAfter(failure.retryAfter()));
         }
 
         private String finishReasonOf(StreamChunk last) {

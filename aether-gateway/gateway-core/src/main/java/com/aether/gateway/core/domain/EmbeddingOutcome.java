@@ -40,13 +40,12 @@ public sealed interface EmbeddingOutcome permits EmbeddingOutcome.Success, Embed
         }
 
         /**
-         * The same number as {@link #upstreamAttempts()}: for embeddings
-         * it always counted every provider call.
+         * The same number as {@link #upstreamAttempts()}.
          *
          * @deprecated use {@link #upstreamAttempts()}, the name shared with
-         *     {@link ProviderResponse.Completion}.
+         *     {@link ProviderResponse.Completion}. To be removed in 2.0.
          */
-        @Deprecated
+        @Deprecated(since = "1.7")
         public int attemptCount() {
             return upstreamAttempts;
         }

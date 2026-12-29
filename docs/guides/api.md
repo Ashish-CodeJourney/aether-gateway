@@ -353,7 +353,7 @@ providers:
 | `X-Aether-Cost-USD` | Real cost of a miss, `0` for a hit; absent on streams ([streamed cost](#cost-and-cache-usage-of-a-streamed-response)) |
 | `X-Aether-Cost-Unpriced` | `true` when the model has no usable price in `cost-model.yaml`, so cost `0` means unknown ([cost model](../design/cost-model.md#built-in-catalogue-and-unpriced-models)). Non-streamed chat, and embeddings |
 | `X-Aether-Provider` | Provider that served the request |
-| `X-Aether-Attempts` | Tries on that provider, retries included; tries on a provider the gateway failed over from are not counted. When no provider answered: the number of providers tried. On `/v1/embeddings`: every provider call made for the request |
+| `X-Aether-Attempts` | Calls made to providers for the request, retries and failovers included; `0` when none was, as on a cache hit ([attempt counts](routing.md#attempt-counts)) |
 | `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, e.g. `mock-primary,anthropic-main` |
 | `X-Aether-Ignored-Parameters` | Request parameters that did not reach the provider that answered, comma-separated: [which and why](#sampling-and-output-length). Absent when there are none |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget of the key |

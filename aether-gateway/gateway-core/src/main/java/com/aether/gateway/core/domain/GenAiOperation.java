@@ -3,6 +3,12 @@ package com.aether.gateway.core.domain;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * One model call as telemetry describes it.
+ *
+ * @param attemptCount calls made to providers for the request, retries and failovers included, zero
+ *     when none was made
+ */
 public record GenAiOperation(
         String operationName,
         String providerName,

@@ -154,7 +154,7 @@ class AttemptCountSurfacesTest {
     }
 
     private static AetherTestGateway gateway(Scripted primary, Scripted fallback) {
-        return AetherTestGateway.builder().providers(primary, fallback).route("smart", "primary", "fallback").build();
+        return AetherTestGateway.builder().providers(primary, fallback).route("smart", "primary", "fallback").maxRetriesPerProvider(1).build();
     }
 
     private record Scenario(String name, java.util.function.Supplier<AetherTestGateway> gateway, Consumer<AetherTestGateway> before,

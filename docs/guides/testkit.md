@@ -175,7 +175,7 @@ Defaults differ from production where that makes tests clearer: a provider is tr
 
 ### The call log
 
-Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall` has the model, the attempts in order (provider, upstream model, `SERVED`, `FAILED_OVER` or `FAILED`, error type), the provider that served it, the error code, token usage, the duration on the virtual clock and, when a price is known, the estimated cost. `gateway.providerInteractions()` lists every exchange with a provider adapter, request and response included.
+Every call is recorded: `gateway.calls()`, `gateway.lastCall()`. A `GatewayCall` has the model, the attempts in order (provider, upstream model, `SERVED`, `FAILED_OVER` or `FAILED`, error type), the provider that served it, `upstreamAttempts()` and `failoverChain()` as [the gateway reports them](routing.md#attempt-counts) (`attempts()` also lists providers passed over), the error code, token usage, the duration on the virtual clock and, when a price is known, the estimated cost. `gateway.providerInteractions()` lists every exchange with a provider adapter, request and response included.
 
 ### Budgets and quotas
 

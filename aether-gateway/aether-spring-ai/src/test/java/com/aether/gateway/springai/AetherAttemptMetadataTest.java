@@ -47,7 +47,7 @@ class AetherAttemptMetadataTest {
                 fallback.alwaysReplies("hi");
             }
             AetherTestGateway gateway = AetherTestGateway.builder().providers(primary, fallback)
-                    .route(Gateways.ROUTE, "primary", "fallback").build();
+                    .route(Gateways.ROUTE, "primary", "fallback").maxRetriesPerProvider(1).build();
             if (this == CIRCUIT_OPEN || this == EVERY_CIRCUIT_OPEN) {
                 gateway.openCircuit("primary");
             }

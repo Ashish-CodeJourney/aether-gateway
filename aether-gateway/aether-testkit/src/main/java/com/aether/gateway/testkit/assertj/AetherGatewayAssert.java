@@ -82,8 +82,10 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
 
     /**
      * The router tried exactly these providers, one entry per attempt, in
-     * this order. A retry repeats the provider's name. A provider skipped
-     * because its circuit was open still counts as an attempt.
+     * this order. A retry repeats the provider's name, and a provider that
+     * was passed over, for an open circuit say, is listed although nothing
+     * was sent to it; {@link GatewayCall#upstreamAttempts()} counts only
+     * the calls that were made.
      */
     public AetherGatewayAssert attempted(String... providersInOrder) {
         GatewayCall call = call();
