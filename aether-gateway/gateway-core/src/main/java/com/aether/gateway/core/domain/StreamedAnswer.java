@@ -30,7 +30,7 @@ final class StreamedAnswer {
     private boolean complete;
 
     void add(StreamChunk chunk) {
-        complete = complete || chunk.last() || chunk.finishReason() != null;
+        complete = complete || chunk.last();
         id = chunk.id() == null ? id : chunk.id();
         finishReason = chunk.finishReason() == null ? finishReason : chunk.finishReason();
         usage = chunk.usage() == null ? usage : chunk.usage();
@@ -41,18 +41,27 @@ final class StreamedAnswer {
         }
     }
 
-    /** Whether the provider has said that there is no more to come. A stream that merely stops has not said so. */
+    /** Whether the chunk marked last has arrived: there is no more to come, usage included. */
     boolean isComplete() {
         return complete;
     }
 
+    /**
+     * Whether nothing of what the model said is missing. That is so from
+     * the finish reason on, though the usage may still follow it. A
+     * stream that merely stops has said neither.
+     */
+    boolean hasEnded() {
+        return complete || finishReason != null;
+    }
+
     /** What the call would have returned had it not been streamed. */
     ProviderResponse whole(Optional<StreamAttribution> attribution) {
-        return whatIsWrong().<ProviderResponse>map(failure -> error(failure, attribution)).orElseGet(() -> completion(attribution));
+        return whatIsWrong().<ProviderResponse>map(failure -> error(failure.withUsage(Optional.ofNullable(usage)), attribution)).orElseGet(() -> completion(attribution));
     }
 
     private Optional<UpstreamFailure> whatIsWrong() {
-        if (!complete) {
+        if (!hasEnded()) {
             return Optional.of(UpstreamFailure.connectionLost("The provider's stream ended before the answer was complete"));
         }
         if (toolCalls.values().stream().anyMatch(ToolCallParts::isNameless)) {

@@ -15,7 +15,7 @@ import java.util.function.Supplier;
 
 /**
  * Reads a streamed answer: hands its text to a listener as it arrives and
- * returns, once the stream has ended, what the same call would have
+ * returns, once the answer is complete, what the same call would have
  * returned without streaming.
  *
  * <pre>{@code
@@ -29,6 +29,15 @@ import java.util.function.Supplier;
  * failure. A failure that is not a provider's, such as a bug in an
  * observer, is thrown.
  *
+ * <p><strong>A whole answer is never lost.</strong> The answer is complete
+ * with the chunk that is marked {@link StreamChunk#last() last}, which
+ * also has the usage. It is returned at once and the stream is cancelled:
+ * whether the provider then hangs up, keeps the connection open, loses it
+ * or goes on sending makes no difference. A publisher that gives a finish
+ * reason but marks no chunk last is read to its end, as the usage may
+ * still follow; if it fails or runs out of time instead, the answer is
+ * what had arrived.
+ *
  * <p><strong>Half an answer is never an answer.</strong> A stream that
  * ends without a chunk that is marked last or has a finish reason is a
  * {@code provider_connection_lost} error. A tool call whose arguments are
@@ -38,8 +47,8 @@ import java.util.function.Supplier;
  * <p>Only the name a provider gives its model is not in a stream:
  * {@code response().model()} is the model the provider was called with.
  *
- * <p><strong>Threads.</strong> {@link #collect} blocks until the stream
- * has ended and calls the listener on the calling thread, so it may
+ * <p><strong>Threads.</strong> {@link #collect} blocks until the answer
+ * is complete and calls the listener on the calling thread, so it may
  * block and may use thread-locals. {@link #collectAsync} returns at once
  * and calls the listener on whichever thread carries the stream: it must
  * not block there.
@@ -61,9 +70,6 @@ public final class StreamCollector {
     private static final int CLIENT_CLOSED_REQUEST = 499;
     private static final int GATEWAY_TIMEOUT = 504;
 
-    /** A provider that has sent its last chunk gets at least this long to end the stream, before it is taken as ended. */
-    private static final Duration TO_HANG_UP = Duration.ofSeconds(1);
-
     private final Consumer<String> listener;
     private final Optional<Duration> limit;
 
@@ -83,12 +89,13 @@ public final class StreamCollector {
     }
 
     /**
-     * Allows the stream this long, from being asked for to its end. One
+     * Allows the stream this long, from being asked for to its last chunk. One
      * that takes longer is cancelled, and the result is a
      * {@code stream_timeout} error. Unless set there is no limit of this
      * kind; the router's own, on the wait for the first chunk and on the
-     * silence between two, hold either way. A stream whose last chunk has
-     * arrived is never a timeout, however long the listener takes over it.
+     * silence between two, hold either way. An answer whose last chunk has
+     * been handed to the listener is never a timeout, however long the
+     * listener takes over it.
      */
     public StreamCollector within(Duration wholeStream) {
         if (wholeStream == null || !wholeStream.isPositive()) {
@@ -98,7 +105,7 @@ public final class StreamCollector {
     }
 
     /**
-     * Reads the stream to its end, waiting for it.
+     * Reads the stream until the answer is complete, waiting for it.
      *
      * @return the answer, or the error the stream failed with. A thread that is interrupted while it waits
      *     gets a {@code request_cancelled} error and stays interrupted
@@ -110,19 +117,23 @@ public final class StreamCollector {
         stream.subscribe(mailbox);
         try {
             while (true) {
-                switch (mailbox.next(timeLeft(startedAt, answer))) {
+                switch (mailbox.next(timeLeft(startedAt))) {
                     case Signal.Next(StreamChunk chunk) -> {
-                        accept(chunk, answer);
+                        answer.add(chunk);
+                        handOver(chunk);
+                        if (answer.isComplete()) {
+                            return whole(answer, stream);
+                        }
                         mailbox.requestNext();
                     }
                     case Signal.Completed() -> {
-                        return answer.whole(AttributedStream.attributionOf(stream));
+                        return whole(answer, stream);
                     }
                     case Signal.Failed(Throwable failure) -> {
-                        return errorOrThrow(failure, stream);
+                        return afterAFailure(failure, answer, stream);
                     }
                     case Signal.OutOfTime() -> {
-                        return answer.isComplete() ? answer.whole(AttributedStream.attributionOf(stream)) : outOfTime(stream);
+                        return answer.hasEnded() ? whole(answer, stream) : outOfTime(stream);
                     }
                 }
             }
@@ -155,14 +166,8 @@ public final class StreamCollector {
     }
 
     /** Empty when there is no limit. */
-    private Optional<Duration> timeLeft(long startedAt, StreamedAnswer answer) {
-        return limit.map(allowed -> allowed.minusNanos(System.nanoTime() - startedAt))
-                .map(left -> answer.isComplete() && left.compareTo(TO_HANG_UP) < 0 ? TO_HANG_UP : left);
-    }
-
-    private void accept(StreamChunk chunk, StreamedAnswer answer) {
-        answer.add(chunk);
-        handOver(chunk);
+    private Optional<Duration> timeLeft(long startedAt) {
+        return limit.map(allowed -> allowed.minusNanos(System.nanoTime() - startedAt));
     }
 
     private void handOver(StreamChunk chunk) {
@@ -176,8 +181,13 @@ public final class StreamCollector {
                 GATEWAY_TIMEOUT, true, stream);
     }
 
-    private static ProviderResponse errorOrThrow(Throwable failure, Flow.Publisher<StreamChunk> stream) {
+    private static ProviderResponse whole(StreamedAnswer answer, Flow.Publisher<StreamChunk> stream) {
+        return answer.whole(AttributedStream.attributionOf(stream));
+    }
+
+    private static ProviderResponse afterAFailure(Throwable failure, StreamedAnswer answer, Flow.Publisher<StreamChunk> stream) {
         return switch (failure) {
+            case ProviderStreamException provider when answer.hasEnded() -> whole(answer, stream);
             case ProviderStreamException provider ->
                     StreamedAnswer.error(UpstreamFailure.from(provider), AttributedStream.attributionOf(stream));
             case RuntimeException unchecked -> throw unchecked;
@@ -291,7 +301,8 @@ public final class StreamCollector {
         private final CompletableFuture<ProviderResponse> result;
         private final long startedAt;
         private final StreamedAnswer answer = new StreamedAnswer();
-        private volatile boolean lastChunkArrived;
+        private volatile boolean answerHasEnded;
+        private volatile ProviderResponse inHand;
 
         private Reader(Flow.Publisher<StreamChunk> stream, CompletableFuture<ProviderResponse> result, long startedAt) {
             this.stream = stream;
@@ -299,16 +310,23 @@ public final class StreamCollector {
             this.startedAt = startedAt;
         }
 
-        /** Once the last chunk is here the answer is on its way: the listener may still be busy with it. */
+        /** An answer that has ended is no timeout. The listener may still be busy with its end; onNext then settles it afterwards. */
         private void timeIsUp() {
-            if (!lastChunkArrived) {
+            if (!answerHasEnded) {
                 result.complete(outOfTime(stream));
+            } else if (inHand != null) {
+                result.complete(inHand);
             }
         }
 
-        private void endWithoutTheProviderIfNeedBe() {
-            ProviderResponse whole = answer.whole(AttributedStream.attributionOf(stream));
-            timeLeft(startedAt, answer).ifPresent(left -> result.completeOnTimeout(whole, left.toNanos(), TimeUnit.NANOSECONDS));
+        private boolean isOutOfTime() {
+            return timeLeft(startedAt).filter(left -> !left.isPositive()).isPresent();
+        }
+
+        /** Cancels first: whoever waits for the answer may look at what was recorded about the call right away. */
+        private void finish(ProviderResponse whole) {
+            cancelUnlessEnded();
+            result.complete(whole);
         }
 
         @Override
@@ -318,10 +336,14 @@ public final class StreamCollector {
             }
             try {
                 answer.add(chunk);
-                lastChunkArrived = answer.isComplete();
+                answerHasEnded = answer.hasEnded();
                 handOver(chunk);
-                if (lastChunkArrived && limit.isPresent()) {
-                    endWithoutTheProviderIfNeedBe();
+                if (answerHasEnded) {
+                    inHand = whole(answer, stream);
+                }
+                if (answer.isComplete() || answerHasEnded && isOutOfTime()) {
+                    finish(inHand);
+                    return;
                 }
             } catch (Throwable listenerFailed) {
                 result.completeExceptionally(listenerFailed);
@@ -333,13 +355,13 @@ public final class StreamCollector {
         @Override
         public void onError(Throwable failure) {
             markEnded();
-            settle(() -> errorOrThrow(failure, stream));
+            settle(() -> afterAFailure(failure, answer, stream));
         }
 
         @Override
         public void onComplete() {
             markEnded();
-            settle(() -> answer.whole(AttributedStream.attributionOf(stream)));
+            settle(() -> whole(answer, stream));
         }
 
         private void settle(Supplier<ProviderResponse> outcome) {

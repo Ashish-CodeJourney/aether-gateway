@@ -137,6 +137,22 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void aFinishReasonIsNotTheEndWhenMoreOfTheAnswerFollows() {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"finishReason":"STOP","index":0}]}
+
+                data: {"candidates":[{"content":{"parts":[{"text":" you"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11}}
+
+                """));
+
+        var chunks = streamed(new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), true));
+
+        assertThat(chunks).containsExactly(
+                new ProviderResponse.StreamChunk(chunks.getFirst().id(), 0, "Hi", false),
+                new ProviderResponse.StreamChunk(chunks.getFirst().id(), 1, " you", true, List.of(), "stop", Usage.of(8, 3)));
+    }
+
+    @Test
     void reportsTheLatestRunningUsageMetadataOnlyOnceTheStreamFinishes() {
         // Gemini repeats a running usageMetadata on every chunk; only the
         // final, complete count belongs to the response.
