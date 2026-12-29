@@ -5,13 +5,12 @@ import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.core.sigv4.SigV4Request;
 import com.aether.gateway.core.sigv4.SigV4Scope;
 import com.aether.gateway.core.sigv4.SigV4Signer;
+import com.aether.gateway.providers.cloudauth.CredentialFirst;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
 import java.time.Instant;
@@ -55,15 +54,11 @@ final class BedrockTransport {
     }
 
     /**
-     * The messages of a streamed call. It is signed when it is
-     * subscribed to and away from the subscriber's thread, because
-     * signing may first fetch credentials over the network: that wait is
-     * part of the stream, held to its limits and given up on with it.
+     * The messages of a streamed call, signed when it is subscribed to,
+     * because signing may first fetch credentials over the network.
      */
     static Flux<EventStreamDecoder.Message> stream(WebClient webClient, Callable<SignedCall> signing) {
-        return messages(Mono.fromCallable(signing)
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(call -> webClient.post()
+        return messages(CredentialFirst.stream(signing, call -> webClient.post()
                         .uri(call.uri())
                         .headers(headers -> call.headers().forEach(headers::set))
                         .contentType(MediaType.APPLICATION_JSON)

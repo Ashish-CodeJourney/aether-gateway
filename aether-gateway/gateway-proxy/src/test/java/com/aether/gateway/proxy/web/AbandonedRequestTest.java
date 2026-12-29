@@ -62,6 +62,85 @@ class AbandonedRequestTest {
         assertThat(bench.quota.usedTokens()).isZero();
     }
 
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void aRequestNobodySubscribesToReservesNothing(Endpoint endpoint) {
+        bench.response(endpoint);
+
+        assertThat(bench.quota.calls).isEmpty();
+        assertThat(bench.spend.calls).isEmpty();
+        assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void eachSubscriptionIsARequestOfItsOwnSettledOnce(Endpoint endpoint) {
+        Mono<ResponseEntity<Object>> response = bench.response(endpoint);
+
+        read(response).blockLast(SettlementBench.SOON);
+        read(response).blockLast(SettlementBench.SOON);
+
+        bench.awaitCalls(6, 4);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 42", "free the slot", "reserve", "settle at 42", "free the slot");
+        assertThat(bench.spend.calls).containsExactly("hold", "release", "hold", "release");
+        assertThat(bench.quota.wrong).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = {"CHAT_STREAMED", "MESSAGES_STREAMED", "RESPONSES_STREAMED"})
+    void aStreamedAnswerReadTwiceIsSettledOnce(Endpoint endpoint) {
+        Flux<?> body = (Flux<?>) bench.response(endpoint).block(SettlementBench.SOON).getBody();
+
+        body.blockLast(SettlementBench.SOON);
+        body.onErrorResume(failed -> Mono.empty()).blockLast(SettlementBench.SOON);
+
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 42", "free the slot");
+        assertThat(bench.spend.calls).containsExactly("hold", "release");
+    }
+
+    /** The controller has reserved and has its stream, which does nothing until it is subscribed to. */
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = {"CHAT_STREAMED", "MESSAGES_STREAMED", "RESPONSES_STREAMED"})
+    void aClientThatLeavesBeforeTheStreamIsSubscribedToIsChargedNothing(Endpoint endpoint) {
+        CountDownLatch streamGiven = new CountDownLatch(1);
+        CountDownLatch clientLeft = new CountDownLatch(1);
+        bench.streamUseCase = router -> request -> {
+            var stream = router.stream(request);
+            streamGiven.countDown();
+            boolean left = false;
+            while (!left) {
+                try {
+                    left = clientLeft.await(1, TimeUnit.MINUTES);
+                } catch (InterruptedException ofTheCancelledRequest) {
+                    // its thread goes on until the client is known to be gone
+                }
+            }
+            return stream;
+        };
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(streamGiven);
+
+        client.dispose();
+        clientLeft.countDown();
+
+        bench.awaitCalls(3, 2);
+        assertLoggedAsAbandoned(0, List.of());
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertThat(bench.spend.calls).containsExactly("hold", "release");
+        assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    /** So nothing of the request's thread, its interrupt or its context, can keep a reservation from being settled. */
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void theStoresAreNeverCalledOnAThreadOfTheRequest(Endpoint endpoint) {
+        read(bench.response(endpoint)).blockLast(SettlementBench.SOON);
+
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calledOn).isNotEmpty().allSatisfy(thread -> assertThat(thread).startsWith("aether-quota-"));
+    }
+
     /** What a tenant sees: one impatient client does not lock the key out. */
     @ParameterizedTest
     @EnumSource(Endpoint.class)

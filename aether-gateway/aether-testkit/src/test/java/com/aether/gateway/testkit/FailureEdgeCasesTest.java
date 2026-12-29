@@ -76,14 +76,40 @@ class FailureEdgeCasesTest {
         assertThat(tokensChargedForAStreamCancelledAfter(1)).isPositive();
     }
 
-    private static long tokensChargedForAStreamCancelledAfter(int chunks) {
+    /** Each subscription reserves and settles on its own: one given up at once adds nothing to one read to its end. */
+    @Test
+    void eachSubscriptionOfAStreamIsSettledOnItsOwn() {
         TestQuota quota = TestQuota.enforcingBudgets();
-        AetherTestGateway gateway = AetherTestGateway.builder()
+        var stream = streamingWith(quota).stream(Requests.user("hi"));
+        assertThat(quota.usedTokens("key")).as("not subscribed to").isZero();
+
+        subscribeAndCancelAfter(0, stream);
+        assertThat(quota.usedTokens("key")).as("given up at once").isZero();
+        StreamResult.of(stream);
+        long once = quota.usedTokens("key");
+        StreamResult.of(stream);
+
+        assertThat(once).isPositive();
+        assertThat(quota.usedTokens("key")).isEqualTo(2 * once);
+    }
+
+    private static AetherTestGateway streamingWith(TestQuota quota) {
+        return AetherTestGateway.builder()
                 .provider(MockLlm.named("only").alwaysReplies("several words to stream"))
                 .quota(quota)
                 .apiKey(new ApiKeyContext("key", 100, 10, 1_000_000L))
                 .build();
-        gateway.stream(Requests.user("hi")).subscribe(new java.util.concurrent.Flow.Subscriber<>() {
+    }
+
+    private static long tokensChargedForAStreamCancelledAfter(int chunks) {
+        TestQuota quota = TestQuota.enforcingBudgets();
+        subscribeAndCancelAfter(chunks, streamingWith(quota).stream(Requests.user("hi")));
+        return quota.usedTokens("key");
+    }
+
+    private static void subscribeAndCancelAfter(
+            int chunks, java.util.concurrent.Flow.Publisher<com.aether.gateway.core.domain.ProviderResponse.StreamChunk> stream) {
+        stream.subscribe(new java.util.concurrent.Flow.Subscriber<>() {
             private java.util.concurrent.Flow.Subscription subscription;
 
             @Override
@@ -109,7 +135,6 @@ class FailureEdgeCasesTest {
             public void onComplete() {
             }
         });
-        return quota.usedTokens("key");
     }
 
     private record MockAnswer(Failure failure, boolean streamed) {

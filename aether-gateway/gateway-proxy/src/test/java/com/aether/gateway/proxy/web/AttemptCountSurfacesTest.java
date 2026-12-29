@@ -35,6 +35,8 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.router.routing.RoutingSource;
 import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.Reply;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -185,7 +187,14 @@ class AttemptCountSurfacesTest {
         return new Scripted("fallback", Set.of(), then);
     }
 
-    private static AetherTestGateway gateway(Scripted primary, Scripted fallback) {
+    private static final Duration LONGER_THAN_ANY_LIMIT = Duration.ofMinutes(6);
+
+    /** Answers, but later than a call that is not streamed or a stream's first chunk may take. A provider that timed out is not tried again. */
+    private static MockLlm tooSlow() {
+        return MockLlm.named("primary").alwaysReplies(Reply.text("late").after(LONGER_THAN_ANY_LIMIT));
+    }
+
+    private static AetherTestGateway gateway(ProviderAdapter primary, ProviderAdapter fallback) {
         return AetherTestGateway.builder().providers(primary, fallback).route("smart", "primary", "fallback").maxRetriesPerProvider(1).build();
     }
 
@@ -231,6 +240,10 @@ class AttemptCountSurfacesTest {
                 Scenario.of("served first try", () -> gateway(primary(Does.SERVES), fallback(Does.SERVES)), 1, "primary"),
                 Scenario.of("retried and served", () -> gateway(primary(Does.SERVES, Does.FAILS), fallback(Does.SERVES)), 2, "primary"),
                 Scenario.of("failed over", () -> gateway(primary(Does.FAILS), fallback(Does.SERVES)), 3, "primary", "fallback"),
+                Scenario.of("cut at its limit and failed over", () -> gateway(tooSlow(), fallback(Does.SERVES)), 2, "primary", "fallback"),
+                Scenario.of("cut at its limit on every provider", () -> AetherTestGateway.builder()
+                        .providers(tooSlow(), MockLlm.named("fallback").alwaysReplies(Reply.text("late").after(LONGER_THAN_ANY_LIMIT)))
+                        .route("smart", "primary", "fallback").timeoutBudget(Duration.ofHours(1)).build(), 2, "primary", "fallback"),
                 Scenario.of("came back after a wait", () -> gateway(primary(Does.SERVES, Does.ASKS_TO_WAIT), fallback(Does.SERVES)),
                         2, "primary", "fallback", "primary").after(ready -> ready.openCircuit("fallback")),
                 Scenario.of("every provider failed", () -> gateway(primary(Does.FAILS), fallback(Does.FAILS)), 4, "primary", "fallback"),

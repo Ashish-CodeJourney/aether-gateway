@@ -49,9 +49,10 @@ class KeyOfCallerThroughWrappersTest {
     void throughAProviderBuiltAfterTheFileWasLoaded() {
         AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
         ProviderAdapter deferred = new DeferredProviderAdapter("p", () -> KEY_1_BRINGS_ITS_OWN, now::get, warning -> { }, "not resolved");
-        assertThat(deferred.usesKeyOfCaller("key-1")).isFalse();
+        assertThat(deferred.usesKeyOfCaller("key-2")).as("nobody can say yet, so it may").isTrue();
 
         now.set(Instant.EPOCH.plus(Duration.ofHours(1)));
+        deferred.countInputTokens(null);
 
         assertThat(deferred.usesKeyOfCaller("key-1")).isTrue();
         assertThat(deferred.usesKeyOfCaller("key-2")).isFalse();

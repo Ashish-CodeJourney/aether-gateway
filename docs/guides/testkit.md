@@ -181,6 +181,8 @@ A streamed tool call arrives as real providers send it: a chunk with its id and 
 
 `Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `truncateAfter(n)` ends it without a finish reason, and `failAfter(n, failure)` takes any failure in the last column above. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
 
+A stream is a call once it is subscribed to. Each subscription to the publisher `stream(request)` returns is a call of its own in `calls()`, with its own attempts and quota reservation; a stream nobody subscribes to is no call.
+
 ### Time
 
 Nothing in the TestKit sleeps. Latency, timeouts and chunk delays advance a `VirtualClock` shared by the gateway and its mocks, and the router's timeout budget and the circuit breakers read the same clock. A test of a 30 second timeout takes milliseconds. The timeout budget for one call, across every provider it tries, is ten minutes, as in the starter, unless `timeoutBudget(...)` sets another. That 30 second timeout therefore fails over; under a budget of 10 seconds it uses the budget up, and no further provider is tried. Likewise, `gateway.clock().advance(...)` moves time forward to let an open circuit half-open.

@@ -32,8 +32,13 @@ import java.util.function.Supplier;
  * build runs the same checks it ran at load, so a token endpoint that
  * turns out to be on a forbidden address is still refused. One caller
  * at a time tries the build; the others are answered at once.
+ *
+ * <p>Only a call builds the provider, because only a call has a limit in
+ * time. Before it is built, nobody can say which parameters it ignores,
+ * so whoever reports them asks again after the call, and a strict request
+ * is checked here, once the provider is built and before it is called.
  */
-final class DeferredProviderAdapter implements ProviderAdapter {
+final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstCall {
 
     private final String providerName;
     private final Supplier<ProviderAdapter> build;
@@ -84,12 +89,22 @@ final class DeferredProviderAdapter implements ProviderAdapter {
         Instant nextAttempt = now.plus(ProviderAddressGuard.RETRY_AFTER);
         try {
             built = build.get();
-        } catch (UnresolvableProviderHostException e) {
-            pending = new Pending(ProviderProblem.Kind.ADDRESS_UNVERIFIED, e.getMessage(), nextAttempt);
-        } catch (SsrfProtectionException e) {
-            stillNotBuilt(ProviderProblem.Kind.ADDRESS_REFUSED, e.getMessage(), nextAttempt);
         } catch (RuntimeException e) {
-            stillNotBuilt(ProviderProblem.Kind.ADDRESS_UNVERIFIED, "Provider '" + providerName + "' could not be built: " + e, nextAttempt);
+            // The build of a call that was given up on says nothing about
+            // the provider, so the next call may try at once.
+            if (!Thread.currentThread().isInterrupted()) {
+                stillNotBuilt(e, nextAttempt);
+            }
+        }
+    }
+
+    private void stillNotBuilt(RuntimeException failure, Instant nextAttempt) {
+        switch (failure) {
+            case UnresolvableProviderHostException e ->
+                    pending = new Pending(ProviderProblem.Kind.ADDRESS_UNVERIFIED, e.getMessage(), nextAttempt);
+            case SsrfProtectionException e -> stillNotBuilt(ProviderProblem.Kind.ADDRESS_REFUSED, e.getMessage(), nextAttempt);
+            default -> stillNotBuilt(ProviderProblem.Kind.ADDRESS_UNVERIFIED,
+                    "Provider '" + providerName + "' could not be built: " + failure, nextAttempt);
         }
     }
 
@@ -112,18 +127,52 @@ final class DeferredProviderAdapter implements ProviderAdapter {
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        return adapter().map(adapter -> adapter.invoke(request)).orElseGet(() -> unreachable().asProviderError());
+        return adapterFor(request).map(adapter -> adapter.invoke(request)).orElseGet(() -> unreachable().asProviderError());
     }
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        return adapter().map(adapter -> adapter.invokeStreaming(request))
+        return mayBuildNow()
+                ? PreparedStream.after(() -> adapterFor(request), adapter -> stream(request, adapter))
+                : stream(request, adapterFor(request));
+    }
+
+    private boolean mayBuildNow() {
+        return built == null && !clock.instant().isBefore(pending.nextAttempt()) && !building.isLocked();
+    }
+
+    private Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, Optional<ProviderAdapter> callable) {
+        return callable.map(adapter -> adapter.invokeStreaming(request))
                 .orElseGet(() -> JdkFlowAdapter.publisherToFlowPublisher(Flux.error(() -> unreachable().asStreamException())));
     }
 
     @Override
     public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
-        return adapter().map(adapter -> adapter.ignoredParameters(request)).orElseGet(Set::of);
+        ProviderAdapter adapter = built;
+        return adapter == null ? Set.of() : adapter.ignoredParameters(request);
+    }
+
+    @Override
+    public boolean isYetToBeBuilt() {
+        return built == null;
+    }
+
+    /** The adapter to make this call with, if there is one by now. */
+    private Optional<ProviderAdapter> adapterFor(ChatCompletionRequest request) {
+        Optional<ProviderAdapter> adapter = adapter();
+        if (request.options().strict() && adapter.filter(found -> !ignoresNothing(found, request)).isPresent()) {
+            throw new WouldIgnoreParameterException(providerName);
+        }
+        return adapter;
+    }
+
+    /** An adapter that cannot say fails the call itself, with the real reason. */
+    private static boolean ignoresNothing(ProviderAdapter adapter, ChatCompletionRequest request) {
+        try {
+            return RequestParameter.askedForBy(request).isEmpty() || adapter.ignoredParameters(request).isEmpty();
+        } catch (RuntimeException unknown) {
+            return true;
+        }
     }
 
     @Override
@@ -146,8 +195,10 @@ final class DeferredProviderAdapter implements ProviderAdapter {
         return adapter().flatMap(adapter -> adapter.batches(apiKeyId));
     }
 
+    /** True while nobody can say, so that a wait asked of one caller is not taken for everybody's. */
     @Override
     public boolean usesKeyOfCaller(String apiKeyId) {
-        return adapter().map(adapter -> adapter.usesKeyOfCaller(apiKeyId)).orElse(false);
+        ProviderAdapter adapter = built;
+        return adapter == null || adapter.usesKeyOfCaller(apiKeyId);
     }
 }

@@ -7,6 +7,7 @@ import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import java.net.URI;
 import java.util.Optional;
+import com.aether.gateway.providers.cloudauth.CredentialFirst;
 import com.aether.gateway.providers.gemini.GeminiMessages;
 import com.aether.gateway.providers.gemini.GeminiParameters;
 import com.aether.gateway.providers.gemini.wire.WireGeminiRequest;
@@ -30,8 +31,6 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.OptionalInt;
 import java.util.Set;
@@ -127,9 +126,7 @@ public class VertexAdapter implements ProviderAdapter {
                     400, AnthropicMessages.RESPONSE_FORMAT_NOT_SUPPORTED, unsupportedFormat.get(), false)));
         }
         byte[] requestBody = body(request, true);
-        Flux<WireAnthropicStreamEvent> events = Mono.fromCallable(this::accessToken)
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(token -> webClient.post()
+        Flux<WireAnthropicStreamEvent> events = CredentialFirst.stream(this::accessToken, token -> webClient.post()
                         .uri(settings.modelUri(request.model(), "streamRawPredict"))
                         .headers(headers -> headers.setBearerAuth(token))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -198,9 +195,7 @@ public class VertexAdapter implements ProviderAdapter {
             return JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
         }
         byte[] body = GeminiMessages.mapper().writeValueAsBytes(wireRequest);
-        Flux<WireGeminiResponse> responses = Mono.fromCallable(this::accessToken)
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(token -> webClient.post()
+        Flux<WireGeminiResponse> responses = CredentialFirst.stream(this::accessToken, token -> webClient.post()
                         .uri(URI.create(settings.modelUri(request.model(), "streamGenerateContent") + "?alt=sse"))
                         .headers(headers -> headers.setBearerAuth(token))
                         .contentType(MediaType.APPLICATION_JSON)

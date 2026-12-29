@@ -631,6 +631,12 @@ Give every entry both prices, and write `0` for a price of nothing; only an embe
 
 To use only your own prices, define your own `CostModelPort` bean. If you have several, mark one `@Primary`; without one there is no `CostEstimator` bean unless you define it. The file format, prompt-cache prices included, is described in [Cost model](design/cost-model.md). The estimate covers the call that answered, at the standard rate: not failed attempts, batch or service-tier rates, or taxes.
 
+A stream is a call only once it is subscribed to. Until then no provider is called, nothing is counted and no limit runs, and each subscription is a request of its own. A request that cannot be made, such as one with tools for a provider that has none, fails the subscription; `stream(...)` itself does not throw for it, and a `StreamCollector` returns it as a `ProviderError`.
+
+### Tracing
+
+Calls to providers run on threads of their own. The span or observation that is current where you call `complete(...)`, or where you subscribe to a stream, is current there too, on every retry and failover, so the spans of a tracing agent or of an instrumented HTTP client join your trace. This works with Micrometer Observation and with OpenTelemetry, if your application has it, and needs no setting. If you subscribe on a thread that does not have the span, bring it there first, with `spring.reactor.context-propagation=auto` for instance.
+
 ### Watching attempts
 
 To log or count every attempt at a provider, retries and failovers included, pass a `ProviderAttemptObserver`. You do not need one to learn who answered or what it cost.

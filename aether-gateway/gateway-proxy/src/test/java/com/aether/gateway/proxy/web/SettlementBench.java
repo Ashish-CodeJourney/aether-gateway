@@ -226,12 +226,14 @@ final class SettlementBench {
         final java.util.Set<String> open = java.util.concurrent.ConcurrentHashMap.newKeySet();
         final java.util.Set<String> slots = java.util.concurrent.ConcurrentHashMap.newKeySet();
         final List<String> wrong = new CopyOnWriteArrayList<>();
+        final java.util.Set<String> calledOn = java.util.concurrent.ConcurrentHashMap.newKeySet();
         volatile long estimate;
         volatile Runnable beforeReserving = () -> { };
         volatile Runnable beforeSettling = () -> { };
 
         @Override
         public QuotaDecision checkAndReserve(ApiKeyContext key, String requestId, long estimatedTokens) {
+            calledOn.add(Thread.currentThread().getName());
             beforeReserving.run();
             QuotaDecision decision = quota.checkAndReserve(key, requestId, estimatedTokens);
             if (decision instanceof QuotaDecision.Allowed) {
@@ -245,6 +247,7 @@ final class SettlementBench {
 
         @Override
         public void reconcile(String keyId, String requestId, long actualTokens) {
+            calledOn.add(Thread.currentThread().getName());
             calls.add("settle at " + actualTokens);
             if (!open.remove(requestId)) {
                 wrong.add("settled without a reservation: " + requestId);
@@ -325,6 +328,7 @@ final class SettlementBench {
     RetryRules retries = new RetryRules(new RetryBackoff(0, 0), 0);
     Scheduler scheduler = Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor());
     Optional<ChatCompletionUseCase> chatUseCase = Optional.empty();
+    java.util.function.UnaryOperator<ChatStreamUseCase> streamUseCase = router -> router;
     com.aether.gateway.core.domain.injection.InjectionMode toolScreening = com.aether.gateway.core.domain.injection.InjectionMode.OFF;
     String messages = "{\"role\":\"user\",\"content\":\"mail me at jane@example.com\"}";
     final Ledger quota = new Ledger();
@@ -375,7 +379,7 @@ final class SettlementBench {
         };
 
         ResilientRouter router = new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), roomForAll(), retries, limits, null);
-        ChatStreamUseCase streams = router;
+        ChatStreamUseCase streams = streamUseCase.apply(router);
         var chat = new ChatCompletionController(chatUseCase.orElse(router), streams, keys, quota, mock(IpRateLimitPort.class),
                 new TokenEstimator(12), cache, routing, metrics, log, costs, mock(PromptRegistryPort.class), keyId -> pii.policyFor(keyId),
                 new ChatCompletionDtoMapper(), scheduler, false, 0.94, TestSessionGates.unguarded(),

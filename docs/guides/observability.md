@@ -101,6 +101,8 @@ Each chat request produces a client span `chat {model}` following the [OpenTelem
 
 The histograms `gen_ai.client.token.usage` (`gen_ai.token.type=input|output`) and `gen_ai.client.operation.duration` appear in Prometheus as `gen_ai_client_token_usage__token__*` and `gen_ai_client_operation_duration_seconds_*`.
 
+The gateway makes no span for the HTTP call to a provider. With the OpenTelemetry Java agent attached, the agent's spans for those calls belong to the trace of the client's request, on every retry and failover, and the provider receives its `traceparent`.
+
 Spans are exported over OTLP only when an endpoint is set (standard Spring Boot variables); otherwise nothing leaves the process:
 
 ```bash

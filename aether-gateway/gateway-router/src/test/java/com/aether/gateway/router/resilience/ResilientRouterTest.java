@@ -346,7 +346,7 @@ class ResilientRouterTest {
         var router = buildRouter(Map.of("gemini-main", primary), route);
 
         var request = new ChatCompletionRequest("gemini", List.of(new ChatMessage("user", "hi")), true);
-        router.stream(request);
+        reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(router.stream(request)).blockLast(java.time.Duration.ofSeconds(5));
 
         assertThat(primary.lastReceivedModel.get()).isEqualTo("gemini-flash-latest");
     }
@@ -379,7 +379,7 @@ class ResilientRouterTest {
         var router = buildRouter(Map.of("gemini-main", primary), route);
         var request = toolCallingRequest(true);
 
-        router.stream(request);
+        reactor.adapter.JdkFlowAdapter.flowPublisherToFlux(router.stream(request)).blockLast(java.time.Duration.ofSeconds(5));
 
         assertThat(primary.lastReceivedRequest.get()).isEqualTo(request.withModel("gemini-flash-latest"));
     }

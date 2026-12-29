@@ -11,6 +11,7 @@ import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.router.routing.BuiltByItsFirstCall;
 import com.aether.gateway.router.routing.RoutingSource;
 import reactor.adapter.JdkFlowAdapter;
 
@@ -73,7 +74,7 @@ public final class CredentialWatch implements RoutingSource {
         return routing.timeoutsFor(providerName);
     }
 
-    private final class Watched implements ProviderAdapter {
+    private final class Watched implements ProviderAdapter, BuiltByItsFirstCall {
 
         private final ProviderAdapter adapter;
 
@@ -86,6 +87,11 @@ public final class CredentialWatch implements RoutingSource {
             if (failure.retryable() && UpstreamFailure.AUTH_FAILED.equals(failure.errorCode())) {
                 onRefusal.accept(new Refusal(providerName(), failure.httpStatus(), failure.providerCode()));
             }
+        }
+
+        @Override
+        public boolean isYetToBeBuilt() {
+            return BuiltByItsFirstCall.isYetToBeBuilt(adapter);
         }
 
         @Override

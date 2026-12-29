@@ -1933,12 +1933,11 @@ public class ChatCompletionController {
             long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, CanaryGuard canary) {
         QuotaHolds.Hold hold = inFlight.hold();
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
-        // Resolved before streamStarted() and before any response
-        // headers exist, so a provider refusing the request (e.g.
-        // ToolsNotSupportedException) still surfaces as a plain 4xx.
+        // Nothing is sent before the subscription below; a refusal arrives as
+        // the stream's first signal. Whoever comes first, that signal or the
+        // end of a request that never had one, settles the request. For a
+        // client that has left by then no provider is called.
         Flow.Publisher<ProviderResponse.StreamChunk> upstream = chatStreamUseCase.stream(canary.outbound(domainRequest), span);
-        // Whoever comes first, the provider's first signal or the end of a
-        // request that never had one, settles the request.
         AtomicBoolean begun = new AtomicBoolean();
         // The response is held until the provider's first signal: a
         // provider that rejects or fails the request before sending
@@ -1946,16 +1945,16 @@ public class ChatCompletionController {
         // error (as a non-streaming request would be), not a 200 stream
         // or a generic 500. switchOnFirst must not cancel the source when
         // the response Mono completes - the body subscribes to it later.
-        return JdkFlowAdapter.flowPublisherToFlux(upstream)
+        return Flux.defer(() -> inFlight.isOver() ? Flux.<ProviderResponse.StreamChunk>empty() : JdkFlowAdapter.flowPublisherToFlux(upstream))
                 .<ResponseEntity<Object>>switchOnFirst((first, chunks) -> {
                     if (!begun.compareAndSet(false, true)) {
                         return Mono.empty();
                     }
-                    StreamAttribution attribution = attributionOf(upstream);
                     try {
-                        return first.isOnError() && first.getThrowable() instanceof ProviderStreamException failure
+                        StreamAttribution attribution = attributionOf(upstream);
+                        return first.isOnError()
                                 ? WorkToTheEnd.run(virtualThreadScheduler, () -> streamFailedBeforeFirstChunk(
-                                        inFlight, session, failure, attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span))
+                                        inFlight, session, asStreamFailure(first.getThrowable()), attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span))
                                 : Mono.just(streamingBody(inFlight, session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup,
                                         requestStartNanos, vault, span, canary));
                     } catch (RuntimeException | Error e) {
@@ -1983,6 +1982,28 @@ public class ChatCompletionController {
         recordObservability(session, domainRequest, key, ServingModel.NONE, cacheLookup.decision().headerValue(), false, null,
                 NO_USAGE, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), CANCELLED, REQUEST_CANCELLED, null,
                 List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+    }
+
+    /**
+     * What a stream that failed before its first chunk is answered with
+     * when its adapter threw instead of reporting a provider failure: a
+     * request it cannot accept is the client's error, as it is for a call
+     * that is not streamed; anything else is a fault of the adapter, whose
+     * message is for the operator's log and not for the client.
+     */
+    private static ProviderStreamException asStreamFailure(Throwable failure) {
+        return switch (failure) {
+            case ProviderStreamException reported -> reported;
+            case ToolsNotSupportedException refused -> new ProviderStreamException(
+                    HttpStatus.BAD_REQUEST.value(), ToolsNotSupportedException.ERROR_CODE, refused.getMessage(), false);
+            case IllegalArgumentException refused -> new ProviderStreamException(
+                    HttpStatus.BAD_REQUEST.value(), "invalid_request", refused.getMessage(), false);
+            default -> {
+                log.error("A stream failed before its first chunk with an unexpected exception", failure);
+                yield new ProviderStreamException(HttpStatus.INTERNAL_SERVER_ERROR.value(), "internal_error",
+                        "The stream failed before it began because of an unexpected error in the gateway", false);
+            }
+        };
     }
 
     /**

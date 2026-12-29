@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.router.routing.BuiltByItsFirstCall;
 import com.aether.gateway.router.routing.RoutingSource;
 
 import java.util.List;
@@ -22,6 +23,25 @@ final class ParameterSupport {
 
     ParameterSupport(RoutingSource routingSource) {
         this.routingSource = routingSource;
+    }
+
+    /**
+     * What a provider is known to ignore of a request. {@code guessed}
+     * when the provider was yet to be built, which its first call does:
+     * it then had to be taken to ignore nothing.
+     */
+    record Ignored(Set<RequestParameter> parameters, boolean guessed) {
+    }
+
+    /** Whether it is a guess is looked at first: a provider that is built between the two questions gives a true answer. */
+    Ignored asFarAsKnown(ProviderAdapter adapter, ChainMember member, ChatCompletionRequest request) {
+        boolean guessed = BuiltByItsFirstCall.isYetToBeBuilt(adapter);
+        return new Ignored(ignoredBy(adapter, member, request), guessed);
+    }
+
+    /** Asked again only after a guess: the call made since may have built the provider. */
+    Ignored nowThatItWasCalled(Ignored before, ProviderAdapter adapter, ChainMember member, ChatCompletionRequest request) {
+        return before.guessed() ? asFarAsKnown(adapter, member, request) : before;
     }
 
     /**

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -276,5 +277,87 @@ class RefreshingCacheTest {
         }
 
         assertThat(cache.get()).isEqualTo("value-1");
+    }
+
+    /** A source whose first fetch ends, when the test says so, as {@code first} does; every later fetch finds a value at once. */
+    private static final class HeldOnce implements Supplier<Expiring<String>> {
+        private final AtomicInteger fetches = new AtomicInteger();
+        private final CountDownLatch letGo = new CountDownLatch(1);
+        private final RuntimeException failure;
+
+        private HeldOnce(RuntimeException failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public Expiring<String> get() {
+            if (fetches.incrementAndGet() > 1) {
+                return new Expiring<>("found", NOW.plus(Duration.ofHours(1)));
+            }
+            try {
+                letGo.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            throw failure;
+        }
+    }
+
+    private static List<Caller> callersWaitingBehindTheFetchOf(HeldOnce source, RefreshingCache<String> cache, int count) throws InterruptedException {
+        List<Caller> waiting = Stream.generate(() -> new Caller(cache)).limit(count).toList();
+        awaitUntil("every other caller waits for the fetch that is under way",
+                () -> waiting.stream().allMatch(caller -> caller.thread.getState() == Thread.State.WAITING));
+        assertThat(source.fetches).hasValue(1);
+        return waiting;
+    }
+
+    @Test
+    void aFailedFetchFailsEveryCallerThatWasWaitingForItInsteadOfBeingRepeatedByEachOfThem() throws InterruptedException {
+        IllegalStateException down = new IllegalStateException("token endpoint down");
+        HeldOnce source = new HeldOnce(down);
+        var cache = new RefreshingCache<>(source, new MovableClock(NOW), Runnable::run);
+        Caller fetching = new Caller(cache);
+        awaitUntil("the first caller is fetching", () -> source.fetches.get() == 1);
+        List<Caller> waiting = callersWaitingBehindTheFetchOf(source, cache, 20);
+
+        source.letGo.countDown();
+
+        assertThat(fetching.endedWithin(Duration.ofSeconds(10))).isTrue();
+        assertThat(fetching.failure.get()).isSameAs(down);
+        for (Caller caller : waiting) {
+            assertThat(caller.endedWithin(Duration.ofSeconds(10))).isTrue();
+            assertThat(caller.failure.get()).isSameAs(down);
+        }
+        assertThat(source.fetches).as("one failing fetch was made for all of them").hasValue(1);
+    }
+
+    @Test
+    void aCallerThatComesAfterAFailedFetchFetchesAgain() {
+        HeldOnce source = new HeldOnce(new IllegalStateException("token endpoint down"));
+        source.letGo.countDown();
+        var cache = new RefreshingCache<>(source, new MovableClock(NOW), Runnable::run);
+        assertThatThrownBy(cache::get).hasMessage("token endpoint down");
+
+        assertThat(cache.get()).isEqualTo("found");
+        assertThat(source.fetches).hasValue(2);
+    }
+
+    @Test
+    void aFetchThatWasGivenUpOnIsNoFailureForTheCallersWaitingForItAndOneOfThemFetches() throws InterruptedException {
+        HeldOnce source = new HeldOnce(new IllegalStateException("closed by the interrupt"));
+        var cache = new RefreshingCache<>(source, new MovableClock(NOW), Runnable::run);
+        Caller fetching = new Caller(cache);
+        awaitUntil("the first caller is fetching", () -> source.fetches.get() == 1);
+        List<Caller> waiting = callersWaitingBehindTheFetchOf(source, cache, 5);
+
+        fetching.thread.interrupt();
+
+        assertThat(fetching.endedWithin(Duration.ofSeconds(10))).isTrue();
+        assertThat(fetching.failure.get()).isInstanceOf(CancellationException.class);
+        for (Caller caller : waiting) {
+            assertThat(caller.endedWithin(Duration.ofSeconds(10))).isTrue();
+            assertThat(caller.value).hasValue("found");
+        }
+        assertThat(source.fetches).hasValue(2);
     }
 }

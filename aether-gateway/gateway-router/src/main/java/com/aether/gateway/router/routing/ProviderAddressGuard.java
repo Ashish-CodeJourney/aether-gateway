@@ -97,6 +97,14 @@ final class ProviderAddressGuard {
         }
     }
 
+    /** The verdict a call would get without waiting for a lookup; empty when the call would make one. Never waits. */
+    Optional<Verdict> withoutLookup() {
+        Checked current = last;
+        return clock.instant().isBefore(current.nextCheck()) || rechecking.isLocked()
+                ? Optional.of(current.verdict())
+                : Optional.empty();
+    }
+
     Optional<ProviderProblem> problem() {
         Verdict verdict = check();
         return switch (verdict.state()) {

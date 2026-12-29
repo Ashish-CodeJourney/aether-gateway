@@ -24,7 +24,7 @@ import java.util.concurrent.Flow;
  * over like any other unreachable provider, and the provider offers no
  * batch API.
  */
-public final class AddressCheckedProviderAdapter implements ProviderAdapter {
+public final class AddressCheckedProviderAdapter implements ProviderAdapter, BuiltByItsFirstCall {
 
     private final ProviderAdapter delegate;
     private final ProviderAddressGuard guard;
@@ -40,6 +40,11 @@ public final class AddressCheckedProviderAdapter implements ProviderAdapter {
     }
 
     @Override
+    public boolean isYetToBeBuilt() {
+        return BuiltByItsFirstCall.isYetToBeBuilt(delegate);
+    }
+
+    @Override
     public String providerName() {
         return delegate.providerName();
     }
@@ -52,7 +57,12 @@ public final class AddressCheckedProviderAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        ProviderAddressGuard.Verdict verdict = guard.check();
+        return guard.withoutLookup()
+                .map(verdict -> stream(request, verdict))
+                .orElseGet(() -> PreparedStream.after(guard::check, verdict -> stream(request, verdict)));
+    }
+
+    private Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAddressGuard.Verdict verdict) {
         return verdict.allowsCalls()
                 ? delegate.invokeStreaming(request)
                 : JdkFlowAdapter.publisherToFlowPublisher(Flux.error(() -> unreachable(verdict).asStreamException()));

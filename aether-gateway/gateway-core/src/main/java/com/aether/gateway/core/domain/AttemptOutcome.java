@@ -24,18 +24,26 @@ public record AttemptOutcome(String outcome, Optional<String> errorType, Optiona
      */
     public static final String WAITING_RETRY_AFTER = "waiting_retry_after";
 
+    /**
+     * The error type of an attempt that ended when the provider, built
+     * for this very request, turned out to ignore a parameter the request
+     * does not allow to be ignored. It was not called.
+     */
+    public static final String WOULD_IGNORE_PARAMETER = "would_ignore_parameter";
+
     public AttemptOutcome(String outcome, Optional<String> errorType) {
         this(outcome, errorType, Optional.empty());
     }
 
     private static final Set<String> NOTHING_WAS_SENT = Set.of("circuit_open", "bulkhead_full", UpstreamFailure.CREDENTIALS_MISSING,
-            WAITING_RETRY_AFTER, EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED);
+            WAITING_RETRY_AFTER, WOULD_IGNORE_PARAMETER, EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED);
 
     /**
      * Whether this attempt was a call to a provider, which is what
      * {@code upstreamAttempts} counts. It is false for a provider that was
      * passed over: an open circuit, a full bulkhead, no credentials, no
-     * embeddings API, or a wait it had asked an earlier request for.
+     * embeddings API, a parameter it would ignore, or a wait it had asked
+     * an earlier request for.
      */
     public boolean reachedAProvider() {
         return errorType.filter(NOTHING_WAS_SENT::contains).isEmpty();

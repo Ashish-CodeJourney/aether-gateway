@@ -119,6 +119,46 @@ class ChatCompletionControllerStreamingErrorTest {
                 .jsonPath("$.detail").value(detail -> assertThat(detail.toString()).contains("api.anthropic.com"));
     }
 
+    private WebTestClient.BodyContentSpec answerWhenTheStreamFailsAtOnceWith(Throwable failure, int status) {
+        when(chatStreamUseCase.stream(any())).thenReturn(reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(
+                reactor.core.publisher.Flux.<ProviderResponse.StreamChunk>error(failure)));
+
+        WebTestClient.BodyContentSpec body = anonymousClient().post()
+                .uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(streamingRequest())
+                .exchange()
+                .expectStatus().isEqualTo(status)
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectHeader().exists("X-Aether-Attempts")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(status);
+        verify(metricsPort, never()).streamStarted();
+        verify(requestLogPort).log(any());
+        return body;
+    }
+
+    @Test
+    void anAdapterThatHasNoToolsRefusesAStreamAsAClientErrorWhereverItSaysSo() {
+        answerWhenTheStreamFailsAtOnceWith(new com.aether.gateway.core.domain.ToolsNotSupportedException("custom"), 400)
+                .jsonPath("$.title").isEqualTo("tools_not_supported")
+                .jsonPath("$.detail").value(detail -> assertThat(detail.toString()).contains("custom"));
+    }
+
+    @Test
+    void aRequestAnAdapterCannotAcceptIsAClientErrorBeforeAnyStreamStarts() {
+        answerWhenTheStreamFailsAtOnceWith(new IllegalArgumentException("no such voice"), 400)
+                .jsonPath("$.title").isEqualTo("invalid_request")
+                .jsonPath("$.detail").isEqualTo("no such voice");
+    }
+
+    @Test
+    void anAdapterThatBreaksBeforeItsFirstChunkIsAServerErrorThatDoesNotSayWhy() {
+        answerWhenTheStreamFailsAtOnceWith(new IllegalStateException("password=hunter2"), 500)
+                .jsonPath("$.title").isEqualTo("internal_error")
+                .jsonPath("$.detail").value(detail -> assertThat(detail.toString()).doesNotContain("hunter2"));
+    }
+
     @Test
     void endsTheStreamWithAnOpenAiStyleErrorEventWhenTheProviderFailsMidStream() {
         var chunks = reactor.core.publisher.Flux.just(new ProviderResponse.StreamChunk("s", 0, "Hel", false, List.of(), null))

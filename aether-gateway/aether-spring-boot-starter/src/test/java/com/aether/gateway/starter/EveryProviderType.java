@@ -58,6 +58,10 @@ final class EveryProviderType {
 
     /** Every model costs one dollar per million tokens in and two per million out. */
     static void withStarter(Path dir, Dispatcher standIns, Check check) throws IOException {
+        withStarter(dir, standIns, new String[0], check);
+    }
+
+    static void withStarter(Path dir, Dispatcher standIns, String[] settings, Check check) throws IOException {
         try (MockWebServer server = new MockWebServer()) {
             server.setDispatcher(standIns);
             server.start();
@@ -72,6 +76,7 @@ final class EveryProviderType {
                     .withConfiguration(AutoConfigurations.of(AetherAutoConfiguration.class))
                     .withPropertyValues("aether.routing.location=file:" + routing, "aether.cost-model.location=file:" + prices,
                             "aether.security.allowed-provider-hosts=localhost")
+                    .withPropertyValues(settings)
                     .withBean(ProviderAdapterContext.class, () -> ProviderAdapterResolver.systemContext()
                             .withUserHome(dir.resolve("empty-home"))
                             .withEnvironment(Map.of("AWS_ACCESS_KEY_ID", "AKID", "AWS_SECRET_ACCESS_KEY", "secret",
