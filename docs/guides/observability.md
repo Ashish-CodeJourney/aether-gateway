@@ -82,11 +82,11 @@ The audit counters exist only when audit export is enabled.
 
 [Beta](feature-status.md#beta) · OTLP export is not tested against a collector.
 
-Each chat request produces a client span `chat {model}` following the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), with child spans `attempt {provider}` per provider call. `POST /v1/embeddings` produces an `embeddings {model}` span.
+Each chat request produces a client span `chat {model}` following the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), with child spans `attempt {provider}` per provider call, and one for each provider passed over (its `error.type` says why, such as `circuit_open`). `POST /v1/embeddings` produces an `embeddings {model}` span.
 
 | Span | Attributes |
 |---|---|
-| `chat {model}` | `gen_ai.operation.name`, `gen_ai.provider.name` (and older `gen_ai.system`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons` (from the final chunk when streamed), `gen_ai.request.temperature`, plus `aether.cost_usd`, `aether.cache.status`, `aether.failover.attempt_count`, `aether.failover.chain`, `aether.status` |
+| `chat {model}` | `gen_ai.operation.name`, `gen_ai.provider.name` (and older `gen_ai.system`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons` (from the final chunk when streamed), `gen_ai.request.temperature`, plus `aether.cost_usd`, `aether.cache.status`, `aether.failover.attempt_count`, `aether.failover.chain`, `aether.status`. `attempt_count` is the [number of calls made to providers](routing.md#attempt-counts), so it can be lower than the number of `attempt` spans |
 | `attempt {provider}` | `aether.failover.attempt` (1-based, across retries and failovers), `aether.upstream.model`, `aether.attempt.outcome` (`served`, `failed_over`, `failed`), `error.type` on failure |
 
 The histograms `gen_ai.client.token.usage` (`gen_ai.token.type=input|output`) and `gen_ai.client.operation.duration` appear in Prometheus as `gen_ai_client_token_usage__token__*` and `gen_ai_client_operation_duration_seconds_*`.

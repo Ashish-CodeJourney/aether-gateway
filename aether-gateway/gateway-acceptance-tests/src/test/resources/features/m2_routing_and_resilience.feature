@@ -19,7 +19,7 @@ Feature: Routing and resilience: failover to a healthy provider
     Given the mock provider is configured to fail every request with a 503
     When a client sends a streaming chat completion request through the gateway
     Then the stream is delivered in full
-    And the stream was served by "mock-fallback" after 1 attempt
+    And the stream was served by "mock-fallback" after 3 attempts
 
   @m2 @F3.2 @issue-187
   Scenario: A 500 from the primary provider fails over like a 503

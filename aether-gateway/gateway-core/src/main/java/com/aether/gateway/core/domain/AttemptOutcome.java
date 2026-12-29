@@ -2,6 +2,7 @@ package com.aether.gateway.core.domain;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * How one attempt at a provider ended.
@@ -25,6 +26,19 @@ public record AttemptOutcome(String outcome, Optional<String> errorType, Optiona
 
     public AttemptOutcome(String outcome, Optional<String> errorType) {
         this(outcome, errorType, Optional.empty());
+    }
+
+    private static final Set<String> NOTHING_WAS_SENT = Set.of("circuit_open", "bulkhead_full", UpstreamFailure.CREDENTIALS_MISSING,
+            WAITING_RETRY_AFTER, EmbeddingOutcome.EMBEDDINGS_NOT_SUPPORTED);
+
+    /**
+     * Whether this attempt was a call to a provider, which is what
+     * {@code upstreamAttempts} counts. It is false for a provider that was
+     * passed over: an open circuit, a full bulkhead, no credentials, no
+     * embeddings API, or a wait it had asked an earlier request for.
+     */
+    public boolean reachedAProvider() {
+        return errorType.filter(NOTHING_WAS_SENT::contains).isEmpty();
     }
 
     public static AttemptOutcome served() {

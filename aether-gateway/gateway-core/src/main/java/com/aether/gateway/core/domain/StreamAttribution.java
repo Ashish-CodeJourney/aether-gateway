@@ -77,22 +77,31 @@ public record StreamAttribution(String servedByProvider, int attemptCount, List<
                 Optional.ofNullable(reported), cacheHit, ignoredParameters, endedBy);
     }
 
+    /**
+     * The error that a stream ending on this route with {@code failure}
+     * amounts to, saying about the route what the error of a call that is
+     * not streamed says.
+     */
+    public ProviderResponse.ProviderError errorOf(ProviderStreamException failure) {
+        return new ProviderResponse.ProviderError(failure.errorCode(), failure.getMessage(), failure.httpStatus(), failure.retryable(),
+                attemptCount, failoverChain, upstreamAttempts, failure.retryAfter(), failure.usage().or(() -> usage),
+                failure.providerCode(), endedBy);
+    }
+
     /** An attribution whose total number of provider calls is not stated: taken to be {@code attemptCount}. */
     public StreamAttribution(String servedByProvider, int attemptCount, List<String> failoverChain) {
         this(servedByProvider, attemptCount, failoverChain, attemptCount);
     }
 
     /**
-     * Tries made on the provider that served the stream, retries
-     * included, or how many providers were tried when none did. This is
-     * the number the gateway sends as {@code X-Aether-Attempts} and stores
-     * as {@code attempt_count} for a streamed chat completion.
+     * Tries made on the provider that served the stream, retries included,
+     * or how many providers were tried when none did. Up to 1.6.0 the gateway
+     * sent this number as {@code X-Aether-Attempts}.
      *
-     * @deprecated the name promises more than the number holds. Use
-     *     {@link #upstreamAttempts()} for every provider call made for the
-     *     stream.
+     * @deprecated use {@link #upstreamAttempts()}, every provider call made
+     *     for the stream. To be removed in 2.0.
      */
-    @Deprecated
+    @Deprecated(since = "1.7")
     @Override
     public int attemptCount() {
         return attemptCount;

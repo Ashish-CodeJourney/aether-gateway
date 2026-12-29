@@ -5,7 +5,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** One row of the structured request log, matching db/migrations' request_log table exactly. */
+/**
+ * One row of the structured request log, matching db/migrations' request_log table exactly.
+ *
+ * @param attemptCount calls made to providers for the request, retries and failovers included,
+ *     zero when none was made (a cache hit, a refusal). The row of an MCP
+ *     tool call says 1, whether or not the call was allowed. Rows written up
+ *     to 1.6.0 hold the older per-endpoint number
+ */
 public record RequestLogEntry(
         UUID id,
         UUID apiKeyId,
