@@ -21,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.ContextConfiguration;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 
 import java.nio.file.Path;
@@ -119,7 +120,7 @@ class EarlierAnswersOfAModelTest {
     }
 
     private static void saysWhatToDoAndTellsNothing(Throwable refusal) {
-        assertThat(refusal).isInstanceOf(AssertionError.class).hasMessageContaining("maskPersonalData = false").hasMessageContaining("one conversation per test")
+        assertThat(Exceptions.unwrap(refusal)).isInstanceOf(AssertionError.class).hasMessageContaining("maskPersonalData = false").hasMessageContaining("one conversation per test")
                 .message().doesNotContain("example.com", "address");
     }
 

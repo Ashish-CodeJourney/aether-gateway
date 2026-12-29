@@ -1,6 +1,5 @@
 package com.aether.gateway.testkit.cassette;
 
-import com.aether.gateway.core.domain.Attachment;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
@@ -8,8 +7,8 @@ import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
-import com.aether.gateway.testkit.cassette.EarlierAnswers.Exchange;
-import com.aether.gateway.testkit.cassette.EarlierAnswers.Kind;
+import com.aether.gateway.testkit.internal.EarlierAnswers;
+import com.aether.gateway.testkit.internal.EarlierAnswers.Exchange;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,62 +18,54 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /** Puts the live provider's own answers back into a request the application built from masked ones. */
 final class LiveReplies {
 
-    private record Content(String role, String content, List<ToolCall> toolCalls, String toolCallId, List<Attachment> attachments) {
-        static Content of(ChatMessage message) {
-            return new Content(message.role(), message.content(), message.toolCalls(), message.toolCallId(), message.attachments());
+    /** All that the application was given. What it adds to an answer itself, such as a mark for the provider's cache, is not part of it. */
+    private record Whole(String content, List<ToolCall> toolCalls, List<ThinkingBlock> thinking) {
+        static Whole of(ChatMessage message) {
+            return new Whole(message.content(), message.toolCalls(), message.thinkingBlocks());
         }
     }
 
-    private final EarlierAnswers<ChatMessage> answers = new EarlierAnswers<>(LiveReplies::kindOf, Content::of);
+    private final EarlierAnswers<ChatMessage> answers = new EarlierAnswers<>(new EarlierAnswers.View<>(message -> null, Whole::of, LiveReplies::texts));
 
-    void remember(ChatCompletionRequest asked, ProviderResponse live, ProviderResponse masked) {
+    void remember(ProviderResponse live, ProviderResponse masked) {
         if (live instanceof ProviderResponse.Completion said && masked instanceof ProviderResponse.Completion given) {
-            IntStream.range(0, Math.min(said.response().choices().size(), given.response().choices().size())).forEach(index -> answers.remember(
-                    asked.messages(), given.response().choices().get(index).message(), said.response().choices().get(index).message()));
+            IntStream.range(0, Math.min(said.response().choices().size(), given.response().choices().size())).forEach(index ->
+                    remember(given.response().choices().get(index).message(), said.response().choices().get(index).message()));
         }
     }
 
-    void remember(ChatCompletionRequest asked, List<StreamChunk> live, List<StreamChunk> masked) {
-        answers.remember(asked.messages(), joined(masked), joined(live));
+    void remember(List<StreamChunk> live, List<StreamChunk> masked) {
+        remember(joined(masked), joined(live));
+    }
+
+    private void remember(ChatMessage given, ChatMessage said) {
+        answers.remember(given, said, Whole.of(said));
     }
 
     ChatCompletionRequest restoredIn(ChatCompletionRequest request) {
         List<ChatMessage> messages = request.messages();
-        List<Optional<Exchange<ChatMessage>>> earlier = IntStream.range(0, messages.size())
-                .mapToObj(index -> "assistant".equals(messages.get(index).role()) ? answers.at(index, messages) : Optional.<Exchange<ChatMessage>>empty())
-                .toList();
+        List<Optional<Exchange<ChatMessage>>> earlier = messages.stream()
+                .map(message -> "assistant".equals(message.role()) ? answers.of(message) : Optional.<Exchange<ChatMessage>>empty()).toList();
         List<ChatMessage> restored = IntStream.range(0, messages.size()).mapToObj(index -> messages.get(index).toolCallId() == null
-                ? earlier.get(index).map(exchange -> restored(messages.get(index), exchange)).orElse(messages.get(index))
+                ? earlier.get(index).map(exchange -> restored(messages.get(index), exchange.said())).orElse(messages.get(index))
                 : answering(callAnsweredAt(index, messages, earlier), messages.get(index))).toList();
         return restored.equals(messages) ? request : request.withMessages(restored);
     }
 
-    private static Kind kindOf(ChatMessage message) {
-        return switch (message.role()) {
-            case "system", "developer" -> Kind.SYSTEM;
-            case "assistant" -> message.toolCalls().isEmpty() ? Kind.ANSWER : Kind.TOOL_CALLS;
-            case "tool" -> Kind.TOOL_RESULTS;
-            default -> Kind.USER;
-        };
+    private static List<String> texts(ChatMessage message) {
+        return Stream.of(Stream.of(message.content()), message.toolCalls().stream().map(ToolCall::argumentsJson),
+                        message.thinkingBlocks().stream().flatMap(block -> Stream.of(block.thinking(), block.signature(), block.data())))
+                .flatMap(texts -> texts).map(text -> Objects.requireNonNullElse(text, "")).toList();
     }
 
-    /** What the application left out of its answer, such as the thinking, stays out. */
-    private static ChatMessage restored(ChatMessage sent, Exchange<ChatMessage> exchange) {
-        ChatMessage said = exchange.said();
-        return new ChatMessage(sent.role(), said.content(), said.toolCalls(), sent.toolCallId(), sent.cacheControl(),
-                thinking(sent.thinkingBlocks(), exchange.given().thinkingBlocks(), said.thinkingBlocks()), sent.attachments());
-    }
-
-    private static List<ThinkingBlock> thinking(List<ThinkingBlock> sent, List<ThinkingBlock> given, List<ThinkingBlock> said) {
-        return IntStream.range(0, sent.size()).mapToObj(index -> {
-            ThinkingBlock block = sent.get(index);
-            int place = index < given.size() && given.get(index).equals(block) ? index : given.indexOf(block);
-            return place < 0 || place >= said.size() ? block : said.get(place);
-        }).toList();
+    /** All of it together: the thinking with the signature that is its own. */
+    private static ChatMessage restored(ChatMessage sent, ChatMessage said) {
+        return new ChatMessage(sent.role(), said.content(), said.toolCalls(), sent.toolCallId(), sent.cacheControl(), said.thinkingBlocks(), sent.attachments());
     }
 
     /** The id the provider gave the call this result is for: the nth result with an id is for the nth call with it. */

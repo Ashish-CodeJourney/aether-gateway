@@ -125,6 +125,7 @@ class EarlierAnswersTest {
         assertThatThrownBy(session::close).isInstanceOf(AssertionError.class).hasMessageContaining("was not written")
                 .satisfies(EarlierAnswersTest::saysWhatToDoAndTellsNothing);
         assertThat(store.read("earlier")).isEmpty();
+        provider.answers.clear();
     }
 
     private static void saysWhatToDoAndTellsNothing(Throwable refusal) {

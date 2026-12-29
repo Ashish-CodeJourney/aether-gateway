@@ -9,7 +9,6 @@ import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -52,8 +51,12 @@ final class CassetteChatModel implements ChatModel {
                         throw failure;
                     }
                 }));
-        Optional.ofNullable(said.get()).ifPresent(answer -> current.liveMessages().remember(prompt, answer, given));
-        return given;
+        if (said.get() == null) {
+            return given;
+        }
+        ChatResponse marked = LiveMessages.marked(LiveMessages.newMark(), given);
+        current.liveMessages().remember(said.get(), marked);
+        return marked;
     }
 
     @Override
@@ -69,8 +72,9 @@ final class CassetteChatModel implements ChatModel {
                             .index().map(numbered -> RecordedAnswers.chunk(numbered.getT1().intValue(), numbered.getT2()))
                             .doOnError(current::notRecorded))));
             Flux<ChatResponse> answer = chunks.map(RecordedAnswers::response);
+            String mark = LiveMessages.newMark();
             return current.session().recording()
-                    ? answer.doOnNext(given::add).doOnComplete(() -> current.liveMessages().remember(prompt, said, given))
+                    ? answer.map(piece -> LiveMessages.marked(mark, piece)).doOnNext(given::add).doOnComplete(() -> current.liveMessages().remember(said, given))
                     : answer;
         });
     }

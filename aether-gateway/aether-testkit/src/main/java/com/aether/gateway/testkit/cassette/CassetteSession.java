@@ -209,7 +209,7 @@ public final class CassetteSession implements AutoCloseable {
         if (!answersAsReplayed) {
             return response;
         }
-        replies.remember(asked.request(), response, stored.response());
+        replies.remember(response, stored.response());
         return AsReplayed.answer(response, stored.response());
     }
 
@@ -235,7 +235,7 @@ public final class CassetteSession implements AutoCloseable {
         long startedAt = now();
         Flow.Publisher<StreamChunk> upstream = live.get();
         return subscriber -> upstream.subscribe(new RecordingSubscriber(
-                answersAsReplayed ? new HeldBack(subscriber, slot, asked) : subscriber, slot, provider, asked, startedAt, ignored.get()));
+                answersAsReplayed ? new HeldBack(subscriber, slot) : subscriber, slot, provider, asked, startedAt, ignored.get()));
     }
 
     /** What the provider ignored when the answer this request would get next was recorded; nothing when there is none. */
@@ -593,11 +593,9 @@ public final class CassetteSession implements AutoCloseable {
     private final class HeldBack implements Flow.Subscriber<StreamChunk> {
         private final Flow.Subscriber<? super StreamChunk> downstream;
         private final int slot;
-        private final AskedRequest asked;
         private final List<StreamChunk> chunks = new CopyOnWriteArrayList<>();
 
-        private HeldBack(Flow.Subscriber<? super StreamChunk> downstream, int slot, AskedRequest asked) {
-            this.asked = asked;
+        private HeldBack(Flow.Subscriber<? super StreamChunk> downstream, int slot) {
             this.downstream = downstream;
             this.slot = slot;
         }
@@ -624,7 +622,7 @@ public final class CassetteSession implements AutoCloseable {
 
         private void passOn(Optional<Throwable> failure) {
             RecordedInteraction.Stream stored = storedStream(slot);
-            replies.remember(asked.request(), chunks, stored.chunks());
+            replies.remember(chunks, stored.chunks());
             new ReplayedStream(stored, Optional.empty(), failure.map(live -> AsReplayed.failure(live, stored.end()))).subscribe(downstream);
         }
     }

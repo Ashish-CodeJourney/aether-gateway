@@ -1,24 +1,28 @@
 package com.aether.gateway.testkit.spring;
 
-import com.aether.gateway.testkit.cassette.EarlierAnswers;
-import com.aether.gateway.testkit.cassette.EarlierAnswers.Exchange;
-import com.aether.gateway.testkit.cassette.EarlierAnswers.Kind;
+import com.aether.gateway.testkit.internal.EarlierAnswers;
+import com.aether.gateway.testkit.internal.EarlierAnswers.Exchange;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.content.Media;
 import reactor.core.publisher.Flux;
 
+import java.nio.ByteBuffer;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Puts a model's own earlier messages back into a prompt while recording:
@@ -34,48 +38,82 @@ final class LiveMessages {
         }
     }
 
-    private record Content(MessageType type, String text, List<Call> calls, List<ToolResponse> results, List<Object> media) {
-        static Content of(Message message) {
-            return new Content(message.getMessageType(), textOrEmpty(message.getText()),
-                    message instanceof AssistantMessage answer ? answer.getToolCalls().stream().map(Call::of).toList() : List.of(),
-                    message instanceof ToolResponseMessage results ? results.getResponses() : List.of(),
-                    message instanceof UserMessage question ? question.getMedia().stream().map(Media::getData).toList() : List.of());
+    /** All that the application was given. */
+    private record Whole(String text, List<Call> calls) {
+        static Whole of(AssistantMessage message) {
+            return new Whole(textOrEmpty(message.getText()), message.getToolCalls().stream().map(Call::of).toList());
         }
     }
 
-    private final EarlierAnswers<Message> answers = new EarlierAnswers<>(LiveMessages::kindOf, Content::of);
+    /** Travels with an answer: in the message itself, in a copy with its metadata, and in one put together from the pieces of a stream. */
+    private static final String MARK = "aether-testkit.answer";
 
-    void remember(Prompt asked, ChatResponse live, ChatResponse given) {
-        IntStream.range(0, Math.min(live.getResults().size(), given.getResults().size())).forEach(index -> answers.remember(
-                asked.getInstructions(), given.getResults().get(index).getOutput(), live.getResults().get(index).getOutput()));
+    private final EarlierAnswers<AssistantMessage> answers = new EarlierAnswers<>(
+            new EarlierAnswers.View<>(message -> (String) message.getMetadata().get(MARK), Whole::of, LiveMessages::texts));
+
+    /** A mark for one answer of this recording. */
+    static String newMark() {
+        return UUID.randomUUID().toString();
+    }
+
+    static ChatResponse marked(String mark, ChatResponse given) {
+        List<Generation> results = given.getResults();
+        return new ChatResponse(IntStream.range(0, results.size()).mapToObj(index -> {
+            AssistantMessage message = results.get(index).getOutput();
+            Map<String, Object> metadata = new HashMap<>(message.getMetadata());
+            metadata.put(MARK, mark + "#" + index);
+            return new Generation(AssistantMessage.builder().content(message.getText()).toolCalls(message.getToolCalls()).media(message.getMedia())
+                    .properties(metadata).build(), results.get(index).getMetadata());
+        }).toList(), given.getMetadata());
+    }
+
+    void remember(ChatResponse live, ChatResponse given) {
+        IntStream.range(0, Math.min(live.getResults().size(), given.getResults().size())).forEach(index -> {
+            AssistantMessage said = live.getResults().get(index).getOutput();
+            answers.remember(given.getResults().get(index).getOutput(), said, original(said, live.getMetadata().getId()));
+        });
     }
 
     /** As an application puts a streamed answer together. */
-    void remember(Prompt asked, List<ChatResponse> live, List<ChatResponse> given) {
-        remember(asked, joined(live), joined(given));
+    void remember(List<ChatResponse> live, List<ChatResponse> given) {
+        remember(joined(live), joined(given));
     }
 
     Prompt restoredIn(Prompt prompt) {
         List<Message> messages = prompt.getInstructions();
-        List<Optional<Exchange<Message>>> earlier = IntStream.range(0, messages.size())
-                .mapToObj(index -> messages.get(index) instanceof AssistantMessage ? answers.at(index, messages) : Optional.<Exchange<Message>>empty())
-                .toList();
-        return prompt.mutate().messages(IntStream.range(0, messages.size()).mapToObj(index -> messages.get(index) instanceof ToolResponseMessage results
+        List<Optional<Exchange<AssistantMessage>>> earlier = messages.stream()
+                .map(message -> message instanceof AssistantMessage answer ? answers.of(answer) : Optional.<Exchange<AssistantMessage>>empty()).toList();
+        return prompt.mutate().messages(IntStream.range(0, messages.size()).<Message>mapToObj(index -> messages.get(index) instanceof ToolResponseMessage results
                 ? restored(index, results, messages, earlier)
-                : earlier.get(index).map(Exchange::said).orElse(messages.get(index))).toList()).build();
+                : earlier.get(index).<Message>map(Exchange::said).orElse(messages.get(index))).toList()).build();
     }
 
-    private static Kind kindOf(Message message) {
-        return switch (message.getMessageType()) {
-            case SYSTEM -> Kind.SYSTEM;
-            case ASSISTANT -> message instanceof AssistantMessage answer && answer.hasToolCalls() ? Kind.TOOL_CALLS : Kind.ANSWER;
-            case TOOL -> Kind.TOOL_RESULTS;
-            default -> Kind.USER;
+    private static List<String> texts(AssistantMessage message) {
+        return Stream.concat(Stream.of(textOrEmpty(message.getText())), message.getToolCalls().stream().map(call -> textOrEmpty(call.arguments()))).toList();
+    }
+
+    /** With what only this provider's message has, such as a signature, but not the number every response has of its own. */
+    private static Object original(AssistantMessage said, String responseId) {
+        Map<String, Object> metadata = new HashMap<>(said.getMetadata());
+        metadata.values().removeIf(value -> value instanceof String text && !text.isBlank() && text.equals(responseId));
+        return List.of(Whole.of(said), comparable(metadata), List.copyOf(said.getMedia()));
+    }
+
+    /** Arrays are equal here when what is in them is. */
+    private static Object comparable(Object value) {
+        return switch (value) {
+            case null -> "";
+            case byte[] bytes -> ByteBuffer.wrap(bytes);
+            case Object[] array -> Stream.of(array).map(LiveMessages::comparable).toList();
+            case Collection<?> values -> values.stream().map(LiveMessages::comparable).toList();
+            case Map<?, ?> map -> map.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, entry -> comparable(entry.getValue())));
+            default -> value;
         };
     }
 
     /** With the ids the provider gave its calls: the nth result with an id is for the nth call with it. */
-    private static ToolResponseMessage restored(int index, ToolResponseMessage results, List<Message> messages, List<Optional<Exchange<Message>>> earlier) {
+    private static ToolResponseMessage restored(int index, ToolResponseMessage results, List<Message> messages,
+                                                List<Optional<Exchange<AssistantMessage>>> earlier) {
         int calling = IntStream.iterate(index - 1, at -> at >= 0, at -> at - 1)
                 .filter(at -> messages.get(at) instanceof AssistantMessage answer && answer.hasToolCalls()).findFirst().orElse(-1);
         if (calling < 0 || earlier.get(calling).isEmpty()) {
