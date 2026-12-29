@@ -604,6 +604,50 @@ class StreamCollectorTest {
         assertThat(silent.isCancelled()).isTrue();
     }
 
+    /** A stream that knows which providers were tried only once it is given up, and whose connection answers a cancel with a failure. */
+    private static final class SettledWhenCancelled implements AttributedStream {
+        private final AtomicReference<StreamAttribution> attribution = new AtomicReference<>();
+
+        @Override
+        public Optional<StreamAttribution> attribution() {
+            return Optional.ofNullable(attribution.get());
+        }
+
+        @Override
+        public void subscribe(Flow.Subscriber<? super StreamChunk> subscriber) {
+            subscriber.onSubscribe(new Flow.Subscription() {
+                @Override
+                public void request(long count) {
+                }
+
+                @Override
+                public void cancel() {
+                    attribution.set(SERVED);
+                    subscriber.onError(new ProviderStreamException(502, "provider_invalid_response", "the call was cancelled", true));
+                }
+            });
+        }
+    }
+
+    @Test
+    void aStreamThatIsGivenUpSaysWhichProvidersWereTriedUntilThen() {
+        StreamCollector limited = StreamCollector.ignoringText().within(Duration.ofMillis(50));
+        ProviderResponse waited = limited.collect(new SettledWhenCancelled());
+        ProviderResponse notWaited = inTime(limited.collectAsync(new SettledWhenCancelled()));
+        Thread.currentThread().interrupt();
+        ProviderResponse interrupted = StreamCollector.ignoringText().collect(new SettledWhenCancelled());
+
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(List.of(waited, notWaited, interrupted)).extracting(response -> ((ProviderError) response).errorCode())
+                .containsExactly("stream_timeout", "stream_timeout", "request_cancelled");
+        assertThat(List.of(waited, notWaited, interrupted)).allSatisfy(response ->
+                assertThat(response).isInstanceOfSatisfying(ProviderError.class, error -> {
+                    assertThat(error.upstreamAttempts()).isEqualTo(3);
+                    assertThat(error.failoverChain()).containsExactly("backup", "primary");
+                    assertThat(error.endedBy()).isEqualTo(SERVED.endedBy());
+                }));
+    }
+
     @Test
     void theTimeAllowedMustBePositive() {
         assertThatIllegalArgumentException().isThrownBy(() -> StreamCollector.ignoringText().within(Duration.ZERO));
