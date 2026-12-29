@@ -68,6 +68,16 @@ final class ProviderOnASocket implements AutoCloseable {
         return events.append(event("{}", "\"stop\"", "{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}")).append("data: [DONE]\n\n").toString();
     }
 
+    static String streamedToolCall(String function, String argumentsInJson, String... textBefore) {
+        StringBuilder events = new StringBuilder();
+        for (String piece : textBefore) {
+            events.append(event("{\"content\":\"" + piece + "\"}", "null", "null"));
+        }
+        return events.append(event("{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"" + function
+                        + "\",\"arguments\":\"" + argumentsInJson.replace("\"", "\\\"") + "\"}}]}", "null", "null"))
+                .append(event("{}", "\"tool_calls\"", "null")).append("data: [DONE]\n\n").toString();
+    }
+
     private static String completion(String message, String finishReason) {
         return "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"gpt-5-mini-2026-01-01\",\"choices\":[{\"index\":0,"
                 + "\"message\":" + message + ",\"finish_reason\":\"" + finishReason + "\"}],"

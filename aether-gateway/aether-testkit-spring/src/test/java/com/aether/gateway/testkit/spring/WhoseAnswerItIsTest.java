@@ -470,4 +470,123 @@ class WhoseAnswerItIsTest {
                 assertThat(failure).isInstanceOf(IllegalStateException.class).hasMessageContaining("asked for in a test that has ended"));
         assertThat(DESK.asked).hasSize(1);
     }
+
+    static final class Directory {
+        @Tool
+        public String find(String email) {
+            return "Its owner is Bob";
+        }
+    }
+
+    /** Text before a tool call in pieces of its own, as providers stream it. */
+    private static ProviderOnASocket looksUp(String owner) {
+        return new ProviderOnASocket(body -> body.contains("tool_call_id") || body.contains("and again?")
+                ? ProviderOnASocket.streamed("The owner is ", owner, " indeed")
+                : ProviderOnASocket.streamedToolCall("find", "{\"email\":\"" + owner + "\"}", "Let me ", "look. "));
+    }
+
+    private static void asksTwiceStreamed(ChatClient.Builder client) {
+        ChatMemory memory = MessageWindowChatMemory.builder().build();
+        Stream.of("Who is it?", "and again?").forEach(question -> client.clone().build().prompt().user(question).tools(new Directory())
+                .advisors(MessageChatMemoryAdvisor.builder(memory).build()).advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, "one"))
+                .stream().content().collectList().block(SOON));
+    }
+
+    @Fixture
+    @SpringAiCassettes
+    @Execution(ExecutionMode.SAME_THREAD)
+    @SpringBootTest(classes = OrderAssistantApplication.class, properties = {"spring.ai.model.chat=openai", "spring.ai.openai.api-key=not-a-real-key"})
+    static class StreamsALoopWithNothingToMask {
+        static final ProviderOnASocket PROVIDER = looksUp("order 42");
+
+        @DynamicPropertySource
+        static void provider(DynamicPropertyRegistry properties) {
+            properties.add("spring.ai.openai.base-url", PROVIDER::baseUrl);
+        }
+
+        @Test
+        void masking(@Autowired ChatClient.Builder client) {
+            asksTwiceStreamed(client);
+        }
+
+        @Test
+        @AetherCassette(maskPersonalData = false)
+        void notMasking(@Autowired ChatClient.Builder client) {
+            asksTwiceStreamed(client);
+        }
+    }
+
+    @Fixture
+    @SpringAiCassettes
+    @Execution(ExecutionMode.SAME_THREAD)
+    @SpringBootTest(classes = OrderAssistantApplication.class, properties = {"spring.ai.model.chat=openai", "spring.ai.openai.api-key=not-a-real-key"})
+    static class StreamsALoopWithAnAddress {
+        static final ProviderOnASocket PROVIDER = looksUp("bob@example.com");
+
+        @DynamicPropertySource
+        static void provider(DynamicPropertyRegistry properties) {
+            properties.add("spring.ai.openai.base-url", PROVIDER::baseUrl);
+        }
+
+        @Test
+        @AetherCassette(maskPersonalData = false)
+        void notMasking(@Autowired ChatClient.Builder client) {
+            asksTwiceStreamed(client);
+        }
+
+        @Test
+        void masking(@Autowired ChatClient.Builder client) {
+            asksTwiceStreamed(client);
+        }
+    }
+
+    /** Spring AI's chat memory joins what is streamed before and after a tool call into one message, which nobody was given like that. */
+    @Test
+    void aStreamedToolLoopInAChatMemoryIsRecordedAndReplayedWhenNothingIsMasked() {
+        assertThat(failuresOf("record", StreamsALoopWithNothingToMask.class)).isEmpty();
+        List<ProviderOnASocket.Received> recorded = StreamsALoopWithNothingToMask.PROVIDER.received();
+        assertThat(recorded).hasSize(6).filteredOn(request -> request.body().contains("and again?")).hasSize(2)
+                .allSatisfy(request -> assertThat(request.body()).contains("Let me look. The owner is order 42 indeed"));
+
+        assertThat(failuresOf("replay", StreamsALoopWithNothingToMask.class)).isEmpty();
+        assertThat(StreamsALoopWithNothingToMask.PROVIDER.received()).hasSize(6);
+    }
+
+    @Test
+    void aStreamedToolLoopInAChatMemoryIsRefusedWhenItHoldsAMaskedValueUnlessTheMaskingIsOff() {
+        assertThat(failuresOf("record", StreamsALoopWithAnAddress.class)).singleElement().satisfies(refusal -> assertThat(Exceptions.unwrap(refusal))
+                .isInstanceOf(AssertionError.class).hasMessageContaining("whose text is not what the test was given").hasMessageContaining("[EMAIL_")
+                .hasMessageContaining("Spring AI joins").message().doesNotContain("bob@"));
+        assertThat(StreamsALoopWithAnAddress.PROVIDER.received()).noneMatch(request -> request.body().contains("[EMAIL_") && request.body().contains("and again?"));
+    }
+
+    @Fixture
+    @TestMethodOrder(MethodOrderer.MethodName.class)
+    static class SendsBackWhatHoldsNoMaskedValue extends WithTheDesk {
+        static final AtomicReference<AssistantMessage> KEPT = new AtomicReference<>();
+
+        @Test
+        void first(@Autowired ChatModel model) {
+            AssistantMessage given = told(model, "I am Bert:reasoned");
+            KEPT.set(given);
+            model.call(prompt(new UserMessage("I am Bert"), AssistantMessage.builder().content(given.getText().strip()).properties(given.getMetadata()).build(),
+                    new UserMessage("go on")));
+        }
+
+        @Test
+        void second(@Autowired ChatModel model) {
+            model.call(prompt(new UserMessage("I am Bert"), KEPT.get(), new UserMessage("go on")));
+        }
+    }
+
+    @Test
+    void anAlteredAnswerOrOneFromAnotherTestIsSentAsItIsWhenItHoldsNoMaskedValue() {
+        DESK.asked.clear();
+
+        assertThat(failuresOf("record", SendsBackWhatHoldsNoMaskedValue.class)).isEmpty();
+
+        assertThat(DESK.asked).filteredOn(asked -> asked.getInstructions().size() == 3).extracting(asked -> asked.getInstructions().get(1))
+                .allSatisfy(sent -> assertThat(sent.getMetadata()).doesNotContainKey("reasoningContent"))
+                .extracting(Message::getText).containsExactly("Done.", "Done.\n");
+    }
 }

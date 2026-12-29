@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.Flow;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -131,11 +132,15 @@ class EarlierAnswersTest {
     }
 
     private void refused(CassetteSession session, Runnable asking) {
+        refused(session, asking, EarlierAnswersTest::saysWhatToDoAndTellsNothing);
+    }
+
+    private void refused(CassetteSession session, Runnable asking, Consumer<Throwable> says) {
         int before = provider.asked.size();
-        assertThatThrownBy(asking::run).isInstanceOf(AssertionError.class).satisfies(EarlierAnswersTest::saysWhatToDoAndTellsNothing);
+        assertThatThrownBy(asking::run).isInstanceOf(AssertionError.class).satisfies(says::accept);
         assertThat(provider.asked).hasSize(before);
         assertThatThrownBy(session::close).isInstanceOf(AssertionError.class).hasMessageContaining("was not written")
-                .satisfies(EarlierAnswersTest::saysWhatToDoAndTellsNothing);
+                .satisfies(says::accept);
         assertThat(store.read("earlier")).isEmpty();
         provider.answers.clear();
     }
@@ -252,6 +257,19 @@ class EarlierAnswersTest {
         assertThat(lastAsked()).containsExactly(user("I am B"), assistant("Done."), user("Go on"));
     }
 
+    /** An application that cannot see it does not send it, and one whose framework never sends it must not either. */
+    @Test
+    void thinkingThatWasLeftOutIsNotPutBackEvenIntoTheMessageThatWasGiven() {
+        try (CassetteSession session = recording("response.choices[*].message.thinking")) {
+            ChatMessage given = ask(session, false, List.of(user("Where?")), thoughtful("Your address is a@example.com", "It is a", "signature-a"));
+            assertThat(given.thinkingBlocks()).isEmpty();
+
+            ask(session, false, List.of(user("Where?"), given, user("Go on")), assistant("Fine"));
+        }
+
+        assertThat(lastAsked()).containsExactly(user("Where?"), assistant("Your address is a@example.com"), user("Go on"));
+    }
+
     @Test
     void anAnswerWhoseThinkingOrToolCallWasDroppedIsNotTakenForAnotherCustomers() {
         CassetteSession session = recording();
@@ -317,7 +335,8 @@ class EarlierAnswersTest {
         ChatMessage given = ask(session, false, List.of(user("Find")),
                 new ChatMessage("assistant", "", List.of(new ToolCall("id-1", "function", "find", "{}")), null));
 
-        refused(session, () -> ask(session, false, List.of(user("Find"), copyOf(given), result(given.toolCalls().getFirst().id(), "one")), assistant("Done")));
+        refused(session, () -> ask(session, false, List.of(user("Find"), copyOf(given), result(given.toolCalls().getFirst().id(), "one")), assistant("Done")),
+                refusal -> assertThat(refusal).hasMessageContaining("[REDACTED]").hasMessageContaining("excludeFields").message().doesNotContain("id-1", "maskPersonalData"));
     }
 
     static Stream<Arguments> textsNoValueWasMaskedIn() {
@@ -344,17 +363,19 @@ class EarlierAnswersTest {
 
     static Stream<Arguments> textsAValueMayHaveBeenMaskedIn() {
         return Stream.of(
-                Arguments.of(Redaction.defaults().withoutPii(), "The key is [SECRET_1]"),
-                Arguments.of(Redaction.defaults().pii(PiiCategory.EMAIL), "Write to [EMAIL_1]"),
-                Arguments.of(Redaction.defaults().pattern("CUSTOMER", Pattern.compile("c-\\d+")), "You are [CUSTOMER_12]"),
-                Arguments.of(Redaction.defaults().excludeFields("response.choices[*].message.content"), "[REDACTED]"));
+                Arguments.of(Redaction.defaults().withoutPii(), "The key is [SECRET_1]", "maskPersonalData = false does not change that"),
+                Arguments.of(Redaction.defaults().pii(PiiCategory.EMAIL), "Write to [EMAIL_1]", "Turn the masking of personal data off"),
+                Arguments.of(Redaction.defaults().pattern("CUSTOMER", Pattern.compile("c-\\d+")), "You are [CUSTOMER_12]", "Redaction.pattern"),
+                Arguments.of(Redaction.defaults().excludeFields("response.choices[*].message.content"), "[REDACTED]", "excludeFields"));
     }
 
     @ParameterizedTest
     @MethodSource("textsAValueMayHaveBeenMaskedIn")
-    void anAnswerWithAPlaceholderOfThisRecordingIsRefused(Redaction redaction, String answer) {
+    void anAnswerWithAPlaceholderOfThisRecordingIsRefusedWithWhatHelps(Redaction redaction, String answer, String advice) {
         CassetteSession session = recording(redaction);
 
-        refused(session, () -> ask(session, false, List.of(user("Tell me"), assistant(answer), user("Go on")), assistant("Done")));
+        refused(session, () -> ask(session, false, List.of(user("Tell me"), assistant(answer), user("Go on")), assistant("Done")),
+                refusal -> assertThat(refusal).hasMessageContaining(advice).hasMessageContaining("message object")
+                        .message().containsPattern("holds \\[[A-Z]+(_\\d+)?] ").matches(text -> advice.startsWith("Turn") == text.contains("Turn the masking of personal data off")));
     }
 }
