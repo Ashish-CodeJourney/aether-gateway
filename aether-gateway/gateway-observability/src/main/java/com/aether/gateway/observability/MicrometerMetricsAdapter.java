@@ -159,6 +159,14 @@ public class MicrometerMetricsAdapter implements MetricsPort {
     }
 
     @Override
+    public void recordProviderAuthFailed(String provider) {
+        Counter.builder("aether_gateway_provider_auth_failures_total")
+                .tag("provider", nullToUnknown(provider))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
     public void recordProviderPassedOver(String provider) {
         Counter.builder("aether_gateway_provider_passed_over_total")
                 .tag("provider", nullToUnknown(provider))

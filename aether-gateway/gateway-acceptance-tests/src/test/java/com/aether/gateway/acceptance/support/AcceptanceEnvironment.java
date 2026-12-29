@@ -573,6 +573,60 @@ public final class AcceptanceEnvironment {
                     chain:
                       - provider: mock-primary
                         model: mock-busy-alone
+                  - alias: edge-first-chunk
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-first-chunk
+                      - provider: mock-fallback
+                        model: mock-edge-first-chunk
+                  - alias: edge-mid-error
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-mid-error
+                      - provider: mock-fallback
+                        model: mock-edge-mid-error
+                  - alias: edge-truncated
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-truncated
+                      - provider: mock-fallback
+                        model: mock-edge-truncated
+                  - alias: edge-mid-block
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-mid-block
+                      - provider: mock-fallback
+                        model: mock-edge-mid-block
+                  - alias: edge-block
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-block
+                      - provider: mock-fallback
+                        model: mock-edge-block
+                  - alias: edge-401
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-401
+                      - provider: mock-fallback
+                        model: mock-edge-401
+                  - alias: edge-403
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-403
+                      - provider: mock-fallback
+                        model: mock-edge-403
+                  - alias: edge-520
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-520
+                      - provider: mock-fallback
+                        model: mock-edge-520
+                  - alias: edge-499
+                    chain:
+                      - provider: mock-primary
+                        model: mock-edge-499
+                      - provider: mock-fallback
+                        model: mock-edge-499
                 """.formatted(mockPrimaryPort, mockFallbackPort);
         Path path = Files.createTempFile("aether-routing-", ".yaml");
         Files.writeString(path, yaml);

@@ -198,7 +198,11 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         }
         try {
             ProviderResponse response = router.complete(request, call.observing(attempts));
-            Usage usage = response instanceof ProviderResponse.Completion completion ? usageOrNone(completion.response().usage()) : NO_USAGE;
+            Usage usage = switch (response) {
+                case ProviderResponse.Completion completion -> usageOrNone(completion.response().usage());
+                case ProviderResponse.ProviderError blocked -> blocked.usage().orElse(NO_USAGE);
+                case StreamChunk chunk -> NO_USAGE;
+            };
             reservation.ifPresent(reserved -> reserved.settle(usage.totalTokens()));
             call.finish(call.attempts(), servedBy(response), errorCode(response), usage, this::costOf);
             return response;
@@ -233,11 +237,12 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             Flow.Publisher<StreamChunk> routed = router.stream(request, call.observing(attempts));
             return new LoggedStream(routed, end -> {
                 Usage usage = end.usage().orElse(NO_USAGE);
-                reservation.ifPresent(reserved -> reserved.settle(end.usage().map(Usage::totalTokens).orElse((int) reserved.estimatedTokens())));
+                reservation.ifPresent(reserved -> reserved.settle(end.usage().map(usageReported -> (long) usageReported.totalTokens())
+                        .orElse(end.failedBeforeItsFirstChunk() ? 0 : reserved.estimatedTokens())));
                 Optional<String> servedBy = routed instanceof AttributedStream attributed
                         ? attributed.attribution().map(StreamAttribution::servedByProvider)
                         : Optional.empty();
-                call.finish(call.attempts(), servedBy, end.errorCode(), end.errorCode().isEmpty() ? usage : NO_USAGE, this::costOf);
+                call.finish(call.attempts(), servedBy, end.errorCode(), usage, this::costOf);
             });
         } catch (RuntimeException | Error failure) {
             reservation.ifPresent(reserved -> reserved.settle(0));
@@ -421,7 +426,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         }
     }
 
-    private record StreamEnd(Optional<String> errorCode, Optional<Usage> usage) {
+    private record StreamEnd(Optional<String> errorCode, Optional<Usage> usage, boolean failedBeforeItsFirstChunk) {
     }
 
     /** Passes a routed stream through and logs the call when it ends, by completion, failure or cancellation. */
@@ -443,10 +448,17 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         public void subscribe(Flow.Subscriber<? super StreamChunk> subscriber) {
             List<StreamChunk> seen = new CopyOnWriteArrayList<>();
             AtomicBoolean logged = new AtomicBoolean();
+            Consumer<Throwable> failed = failure -> {
+                if (logged.compareAndSet(false, true)) {
+                    whenEnded.accept(failure instanceof ProviderStreamException provider
+                            ? new StreamEnd(Optional.of(provider.errorCode()), provider.usage(), seen.isEmpty())
+                            : new StreamEnd(Optional.of(failure.getClass().getSimpleName()), Optional.empty(), seen.isEmpty()));
+                }
+            };
             Consumer<Optional<String>> end = errorCode -> {
                 if (logged.compareAndSet(false, true)) {
                     Optional<Usage> usage = seen.stream().map(StreamChunk::usage).filter(Objects::nonNull).reduce((first, later) -> later);
-                    whenEnded.accept(new StreamEnd(errorCode, usage));
+                    whenEnded.accept(new StreamEnd(errorCode, usage, false));
                 }
             };
             routed.subscribe(new Flow.Subscriber<>() {
@@ -474,9 +486,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
 
                 @Override
                 public void onError(Throwable failure) {
-                    end.accept(Optional.of(failure instanceof ProviderStreamException provider
-                            ? provider.errorCode()
-                            : failure.getClass().getSimpleName()));
+                    failed.accept(failure);
                     subscriber.onError(failure);
                 }
 

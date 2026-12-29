@@ -94,7 +94,7 @@ class MockLlmFailureTest {
             assertThat(chatError(Failure.status(status)).retryable()).isTrue();
             assertProviderStreamFailure(streamError(Failure.status(status)), status, "provider_error", true);
         });
-        assertThat(List.of(400, 401, 403, 404, 422)).allSatisfy(status -> {
+        assertThat(List.of(400, 404, 422, 499)).allSatisfy(status -> {
             assertThat(chatError(Failure.status(status)).retryable()).isFalse();
             assertProviderStreamFailure(streamError(Failure.status(status)), status, "provider_error", false);
         });

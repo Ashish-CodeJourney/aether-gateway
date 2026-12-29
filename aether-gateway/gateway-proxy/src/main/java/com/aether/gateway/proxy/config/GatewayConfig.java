@@ -30,11 +30,13 @@ import com.aether.gateway.router.RouterBreakerStatus;
 import com.aether.gateway.router.RouterModelCatalog;
 import com.aether.gateway.router.resilience.BreakerHintGateway;
 import com.aether.gateway.router.resilience.ChainTokenCounter;
+import com.aether.gateway.router.resilience.CredentialWatch;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import com.aether.gateway.router.resilience.RetryRules;
 import com.aether.gateway.router.routing.ResilienceSettings;
 import com.aether.gateway.router.routing.RoutingPolicyRepository;
+import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -249,15 +251,22 @@ public class GatewayConfig {
             ResilienceSettings resilience,
             UpstreamTimeouts upstreamTimeouts,
             ObjectProvider<BreakerHintGateway> breakerHintGateway,
-            MetricsPort metrics) {
+            MetricsPort metricsPort) {
         return new ResilientRouter(
-                routingPolicyRepository,
+                watchingCredentials(routingPolicyRepository, metricsPort),
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, resilience.retriesPerProvider(), resilience.maxRetryAfterWait()),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable(),
-                metrics::recordProviderPassedOver);
+                metricsPort::recordProviderPassedOver);
+    }
+
+    private static RoutingSource watchingCredentials(RoutingSource routing, MetricsPort metricsPort) {
+        return new CredentialWatch(routing, refusal -> {
+            org.slf4j.LoggerFactory.getLogger(CredentialWatch.class).error(refusal.message());
+            metricsPort.recordProviderAuthFailed(refusal.provider());
+        });
     }
 
     @Bean
@@ -281,15 +290,15 @@ public class GatewayConfig {
             ResilienceSettings resilience,
             UpstreamTimeouts upstreamTimeouts,
             ObjectProvider<BreakerHintGateway> breakerHintGateway,
-            MetricsPort metrics) {
+            MetricsPort metricsPort) {
         return new ResilientEmbeddingRouter(
-                routingPolicyRepository,
+                watchingCredentials(routingPolicyRepository, metricsPort),
                 circuitBreakerRegistry,
                 bulkheadRegistry,
                 new RetryRules(retryBackoff, resilience.retriesPerProvider(), resilience.maxRetryAfterWait()),
                 upstreamTimeouts,
                 breakerHintGateway.getIfAvailable(),
-                metrics::recordProviderPassedOver);
+                metricsPort::recordProviderPassedOver);
     }
 
     @Bean

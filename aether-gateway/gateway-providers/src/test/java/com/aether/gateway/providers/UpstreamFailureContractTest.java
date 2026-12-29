@@ -7,6 +7,7 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.FailureClassifier;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.provider.BuiltInProviderTypes;
 import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 import com.aether.gateway.core.domain.timeout.UpstreamLimit;
@@ -77,8 +78,13 @@ class UpstreamFailureContractTest {
 
     private static final Set<Call> EVERY_CALL = EnumSet.allOf(Call.class);
     private static final Set<Call> NOT_STREAMED = EnumSet.of(Call.CHAT, Call.EMBEDDINGS);
+    private static final Set<Call> NOT_EMBEDDINGS = EnumSet.of(Call.CHAT, Call.STREAM);
     private static final Set<Call> STREAMED = EnumSet.of(Call.STREAM);
 
+    private static final String CONTENT_FILTER = "content filter: ";
+    private static final String REFUSED_KEY = "the provider's own answer to a key it refuses";
+    /** Stands in the table for the status a type's refusal is reported with, which is 401 unless it answers 403. */
+    private static final String STATUS_OF_A_REFUSED_KEY = "KEY";
     private static final String NOT_APPLICABLE = "-";
     private static final String EMBEDDINGS_NOT_SUPPORTED = "not supported";
     private static final String EVERY_PROVIDER_TYPE = "every provider type";
@@ -104,10 +110,20 @@ class UpstreamFailureContractTest {
             HTTP 524                                          | retryable 524 provider_error            | retryable 524 provider_error                          | retryable 524 provider_error
             HTTP 529                                          | retryable 529 provider_error            | retryable 529 provider_error                          | retryable 529 provider_error
             HTTP 400                                          | terminal 400 provider_error             | terminal 400 provider_error                           | terminal 400 provider_error
-            HTTP 401                                          | terminal 401 provider_error             | terminal 401 provider_error                           | terminal 401 provider_error
-            HTTP 403                                          | terminal 403 provider_error             | terminal 403 provider_error                           | terminal 403 provider_error
+            HTTP 401                                          | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed
+            HTTP 403                                          | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed
             HTTP 404                                          | terminal 404 provider_error             | terminal 404 provider_error                           | terminal 404 provider_error
             HTTP 422                                          | terminal 422 provider_error             | terminal 422 provider_error                           | terminal 422 provider_error
+            HTTP 520 | retryable 520 provider_error | retryable 520 provider_error | retryable 520 provider_error
+            HTTP 521 | retryable 521 provider_error | retryable 521 provider_error | retryable 521 provider_error
+            HTTP 522 | retryable 522 provider_error | retryable 522 provider_error | retryable 522 provider_error
+            HTTP 523 | retryable 523 provider_error | retryable 523 provider_error | retryable 523 provider_error
+            HTTP 525 | retryable 525 provider_error | retryable 525 provider_error | retryable 525 provider_error
+            HTTP 526 | retryable 526 provider_error | retryable 526 provider_error | retryable 526 provider_error
+            HTTP 527 | retryable 527 provider_error | retryable 527 provider_error | retryable 527 provider_error
+            HTTP 530 | retryable 530 provider_error | retryable 530 provider_error | retryable 530 provider_error
+            HTTP 418 | terminal 418 provider_error | terminal 418 provider_error | terminal 418 provider_error
+            HTTP 499 | terminal 499 provider_error | terminal 499 provider_error | terminal 499 provider_error
             429 with Retry-After in seconds                   | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s
             429 with Retry-After as a date                    | retryable 429 provider_error, wait 3600s | retryable 429 provider_error, wait 3600s | retryable 429 provider_error, wait 3600s
             503 with Retry-After in seconds                   | retryable 503 provider_error, wait 20s | retryable 503 provider_error, wait 20s | retryable 503 provider_error, wait 20s
@@ -120,6 +136,11 @@ class UpstreamFailureContractTest {
             429 with a negative Retry-After                   | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
             429 with a Retry-After of two days                | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
             400 with Retry-After in seconds                   | terminal 400 provider_error | terminal 400 provider_error | terminal 400 provider_error
+            403 with Retry-After in seconds                   | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed | retryable 403 provider_auth_failed
+            401 with Retry-After in seconds                   | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed | retryable 401 provider_auth_failed
+            the provider's own answer to a key it refuses     | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed
+            the same answer inside an array                   | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed | retryable KEY provider_auth_failed
+            200 with the provider's own error object          | retryable 500 provider_error | - | retryable 500 provider_error
             connection refused                                | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection reset before the response              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection attempt is never answered              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
@@ -134,6 +155,11 @@ class UpstreamFailureContractTest {
             stream: connection dropped after the first chunk  | -                                       | 1 chunk, then retryable 502 provider_connection_lost  | -
             stream: stalls before the first chunk             | -                                       | retryable 504 provider_timeout                        | -
             stream: stalls after the first chunk              | -                                       | 1 chunk, then retryable 504 provider_timeout          | -
+            stream: error object before the first chunk        | - | retryable 500 provider_error | -
+            stream: error object after the first chunk         | - | 1 chunk, then retryable 500 provider_error | -
+            stream: ends after the first chunk without saying it is complete | - | 1 chunk, then retryable 502 provider_connection_lost | -
+            content filter: the answer is blocked              | terminal 400 content_filtered | terminal 400 content_filtered | -
+            content filter: blocked after the first chunk      | - | 1 chunk, then terminal 400 content_filtered | -
             """;
 
     /** A stand-in for the provider, failing in one way, that the adapter under test is pointed at. */
@@ -256,6 +282,16 @@ class UpstreamFailureContractTest {
             FailureCase.status(403),
             FailureCase.status(404),
             FailureCase.status(422),
+            FailureCase.status(520),
+            FailureCase.status(521),
+            FailureCase.status(522),
+            FailureCase.status(523),
+            FailureCase.status(525),
+            FailureCase.status(526),
+            FailureCase.status(527),
+            FailureCase.status(530),
+            FailureCase.status(418),
+            FailureCase.status(499),
             FailureCase.hinted(429, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
             FailureCase.hinted(429, "Retry-After as a date", response -> response.setHeader("Retry-After",
                     DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC).plusHours(1)))),
@@ -273,6 +309,13 @@ class UpstreamFailureContractTest {
             FailureCase.hinted(429, "a negative Retry-After", response -> response.setHeader("Retry-After", "-20")),
             FailureCase.hinted(429, "a Retry-After of two days", response -> response.setHeader("Retry-After", "172800")),
             FailureCase.hinted(400, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
+            FailureCase.hinted(403, "Retry-After in seconds", response -> response.setHeader("Retry-After", "5")),
+            FailureCase.hinted(401, "Retry-After in seconds", response -> response.setHeader("Retry-After", "5")),
+            FailureCase.of(REFUSED_KEY, EVERY_CALL, (server, fixture, call) -> server.enqueue(refusalOfTheKey(fixture))),
+            FailureCase.of("the same answer inside an array", EVERY_CALL, (server, fixture, call) -> server.enqueue(
+                    refusalOfTheKey(fixture).setBody("[" + fixture.refusedKey().body() + "]"))),
+            FailureCase.of("200 with the provider's own error object", NOT_STREAMED,
+                    (server, fixture, call) -> server.enqueue(ok(fixture, call).setBody(new Buffer().write(fixture.wire().errorAnswer())))),
             new FailureCase("connection refused", EVERY_CALL, null, (fixture, call) -> upstream("http://127.0.0.1:1", () -> { })),
             FailureCase.of("connection reset before the response", EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))),
@@ -309,7 +352,48 @@ class UpstreamFailureContractTest {
             FailureCase.silent("stream: stalls before the first chunk", STREAMED, UpstreamLimit.FIRST_CHUNK,
                     (fixture, call) -> StallingProvider.thatStallsBeforeTheFirstChunk(fixture.wire().contentType())),
             FailureCase.silent("stream: stalls after the first chunk", STREAMED, UpstreamLimit.STREAM_IDLE,
-                    (fixture, call) -> StallingProvider.thatStallsAfter(fixture.wire().contentType(), fixture.wire().chunk())));
+                    (fixture, call) -> StallingProvider.thatStallsAfter(fixture.wire().contentType(), fixture.wire().chunk())),
+            FailureCase.of("stream: error object before the first chunk", STREAMED,
+                    (server, fixture, call) -> server.enqueue(stream(fixture, fixture.wire().errorChunk()))),
+            FailureCase.of("stream: error object after the first chunk", STREAMED,
+                    (server, fixture, call) -> server.enqueue(chunkThen(fixture, fixture.wire().errorChunk()))),
+            FailureCase.of("stream: ends after the first chunk without saying it is complete", STREAMED,
+                    (server, fixture, call) -> server.enqueue(stream(fixture, fixture.wire().chunk()))),
+            FailureCase.of(CONTENT_FILTER + "the answer is blocked", NOT_EMBEDDINGS,
+                    (server, fixture, call) -> server.enqueue(call == Call.STREAM
+                            ? stream(fixture, fixture.wire().filteredEnding())
+                            : ok(fixture, call).setBody(new Buffer().write(fixture.wire().filteredAnswer())))),
+            FailureCase.of(CONTENT_FILTER + "blocked after the first chunk", STREAMED,
+                    (server, fixture, call) -> server.enqueue(chunkThen(fixture, fixture.wire().filteredEnding()))));
+
+    private static MockResponse refusalOfTheKey(Fixture fixture) {
+        UpstreamFailureFixtures.RefusedKey refusal = fixture.refusedKey();
+        MockResponse response = new MockResponse()
+                .setResponseCode(refusal.status())
+                .setHeader("Content-Type", "application/json")
+                .setBody(refusal.body());
+        refusal.headers().forEach(response::setHeader);
+        return response;
+    }
+
+    /** What the provider wrote may quote the key; its name for the error is kept for the operator. */
+    @TestFactory
+    Stream<DynamicNode> whatAProviderSaysAboutAKeyItRefusesIsWithheldExceptItsNameForTheError() {
+        FailureCase refusal = FAILURES.stream().filter(failure -> failure.label().equals(REFUSED_KEY)).findFirst().orElseThrow();
+        return UpstreamFailureFixtures.all().stream().map(fixture -> DynamicTest.dynamicTest(fixture.type(), () -> {
+            try (Upstream upstream = refusal.scenario().start(fixture, Call.CHAT)) {
+                UpstreamHttp http = UpstreamHttp.of(PATIENT);
+                var error = (ProviderResponse.ProviderError) fixture.adapter(upstream.baseUrl(), http.rest(), http.web()).invoke(request(false));
+
+                assertThat(error.message()).isEqualTo(UpstreamFailure.credentialsRefused(fixture.refusedKey().reportedAs()).message());
+                assertThat(error.providerCode()).isEqualTo(fixture.refusedKey().code());
+            }
+        }));
+    }
+
+    private static MockResponse chunkThen(Fixture fixture, byte[] ending) {
+        return stream(fixture, fixture.wire().chunk(), ending).throttleBody(fixture.wire().chunk().length, 100, TimeUnit.MILLISECONDS);
+    }
 
     private static MockResponse ok(Fixture fixture, Call call) {
         return new MockResponse()
@@ -362,7 +446,7 @@ class UpstreamFailureContractTest {
     Stream<DynamicNode> everyProviderTypeClassifiesEachUpstreamFailureAsTheTableSays() {
         Map<String, Map<String, Map<Call, String>>> expected = parse(EXPECTED);
         return UpstreamFailureFixtures.all().stream().map(fixture -> DynamicContainer.dynamicContainer(fixture.type(),
-                FAILURES.stream().flatMap(failure -> failure.calls().stream().map(call -> DynamicTest.dynamicTest(
+                FAILURES.stream().filter(failure -> canHappen(fixture, failure)).flatMap(failure -> failure.calls().stream().map(call -> DynamicTest.dynamicTest(
                         failure.label() + " / " + call.name().toLowerCase(),
                         () -> assertThat(observe(fixture, failure, call))
                                 .as("%s, %s, %s", fixture.type(), failure.label(), call)
@@ -379,6 +463,19 @@ class UpstreamFailureContractTest {
         Files.writeString(Path.of("build", "upstream-failure-table.txt"), render());
     }
 
+    /** The one exception to "every row for every type", and it is about what a provider can say, not how the gateway reads it. */
+    @Test
+    void theOnlyTypesWithoutContentFilterRowsAreTheOnesWhoseApiHasNoSuchAnswer() {
+        assertThat(UpstreamFailureFixtures.all().stream()
+                .filter(fixture -> !FAILURES.stream().allMatch(failure -> canHappen(fixture, failure)))
+                .map(Fixture::type))
+                .containsExactlyInAnyOrderElementsOf(UpstreamFailureFixtures.WITHOUT_A_CONTENT_FILTER.keySet());
+    }
+
+    private static boolean canHappen(Fixture fixture, FailureCase failure) {
+        return !failure.label().startsWith(CONTENT_FILTER) || !UpstreamFailureFixtures.WITHOUT_A_CONTENT_FILTER.containsKey(fixture.type());
+    }
+
     private static String expectedCell(Map<String, Map<String, Map<Call, String>>> expected, Fixture fixture, FailureCase failure, Call call) {
         if (call == Call.EMBEDDINGS && !fixture.embeddings()) {
             return EMBEDDINGS_NOT_SUPPORTED;
@@ -386,7 +483,8 @@ class UpstreamFailureContractTest {
         Map<String, Map<Call, String>> rows = expected.getOrDefault(fixture.type(), expected.get(EVERY_PROVIDER_TYPE));
         assertThat(rows).as("a table section for provider type %s", fixture.type()).isNotNull();
         assertThat(rows).as("a row for '%s'", failure.label()).containsKey(failure.label());
-        return rows.get(failure.label()).get(call);
+        return rows.get(failure.label()).get(call)
+                .replace(STATUS_OF_A_REFUSED_KEY, String.valueOf(fixture.refusedKey().reportedAs()));
     }
 
     private String observe(Fixture fixture, FailureCase failure, Call call) throws IOException {
@@ -508,7 +606,7 @@ class UpstreamFailureContractTest {
         for (FailureCase failure : FAILURES) {
             List<String> row = new ArrayList<>(List.of(failure.label()));
             for (Call call : Call.values()) {
-                row.add(failure.calls().contains(call) ? observeUnchecked(fixture, failure, call) : NOT_APPLICABLE);
+                row.add(failure.calls().contains(call) && canHappen(fixture, failure) ? observeUnchecked(fixture, failure, call) : NOT_APPLICABLE);
             }
             rows.add(row);
         }

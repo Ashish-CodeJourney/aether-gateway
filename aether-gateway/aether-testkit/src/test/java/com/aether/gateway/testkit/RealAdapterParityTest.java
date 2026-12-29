@@ -151,7 +151,7 @@ class RealAdapterParityTest {
     // #187: every status follows the one rule in FailureClassifier, the same
     // for a non-streamed call and a stream.
     @ParameterizedTest
-    @ValueSource(ints = {400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 529})
+    @ValueSource(ints = {400, 404, 408, 422, 429, 499, 500, 502, 503, 504, 520, 529})
     void everyStatusIsClassifiedTheSameForBothKindsOfCall(int code) {
         boolean retryable = FailureClassifier.isRetryable(code);
 
@@ -248,5 +248,47 @@ class RealAdapterParityTest {
 
         assertThat(mockStreamFault(Streaming.byWord().dropAfter(2))).isEqualTo(realStreamFault(cutShort))
                 .isEqualTo(new StreamFault(2, true, "provider_connection_lost", 502, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403})
+    void refusedCredentials(int code) {
+        assertThat(mockChatFault(Failure.status(code))).isEqualTo(realChatFault(status(code)))
+                .isEqualTo(new ChatFault("provider_auth_failed", code, true));
+        assertThat(mockStreamFault(Failure.status(code))).isEqualTo(realStreamFault(status(code)));
+        assertThat(mockChatFault(Failure.credentialsRefused())).isEqualTo(realChatFault(status(401)));
+    }
+
+    @Test
+    void contentTheProviderFiltered() {
+        MockResponse blocked = new MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+                .setBody("{\"error\":{\"code\":\"content_filter\",\"message\":\"filtered\"}}");
+        String blockedEnding = "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n";
+
+        assertThat(mockChatFault(Failure.contentFiltered())).isEqualTo(realChatFault(blocked))
+                .isEqualTo(new ChatFault("content_filtered", 400, false));
+        assertThat(mockStreamFault(Failure.contentFiltered())).isEqualTo(realStreamFault(blocked));
+        assertThat(mockStreamFault(Streaming.byWord().failAfter(1, Failure.contentFiltered("violence"))))
+                .isEqualTo(realStreamFault(eventStream(CHUNK + blockedEnding)))
+                .isEqualTo(new StreamFault(1, true, "content_filtered", 400, false));
+    }
+
+    @Test
+    void anErrorObjectInsideAStream() {
+        String error = "data: {\"error\":{\"code\":503,\"message\":\"overloaded\"}}\n\n";
+
+        assertThat(mockStreamFault(Failure.errorInStream(503))).isEqualTo(realStreamFault(eventStream(error)))
+                .isEqualTo(new StreamFault(0, true, "provider_error", 503, true));
+        assertThat(mockStreamFault(Streaming.byWord().failAfter(2, Failure.errorInStream(503))))
+                .isEqualTo(realStreamFault(eventStream(CHUNK + CHUNK + error)))
+                .isEqualTo(new StreamFault(2, true, "provider_error", 503, true));
+    }
+
+    @Test
+    void aStreamThatEndsWithoutBeingComplete() {
+        assertThat(mockStreamFault(Streaming.byWord().truncateAfter(2))).isEqualTo(realStreamFault(eventStream(CHUNK + CHUNK)))
+                .isEqualTo(new StreamFault(2, true, "provider_connection_lost", 502, true));
+        assertThat(mockStreamFault(Streaming.byWord().truncateAfter(0))).isEqualTo(realStreamFault(eventStream("")))
+                .isEqualTo(new StreamFault(0, true, "provider_invalid_response", 502, true));
     }
 }

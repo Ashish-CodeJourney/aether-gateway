@@ -2,6 +2,8 @@ package com.aether.gateway.providers.anthropic;
 
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.FailureClassifier;
+import com.aether.gateway.providers.GuardrailIntervention;
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.ParameterSupport;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.core.domain.ChatCompletionChoice;
@@ -14,6 +16,7 @@ import com.aether.gateway.providers.anthropic.wire.WireAnthropicTool;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ThinkingConfig;
 import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicContentBlock;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicRequest;
@@ -21,6 +24,7 @@ import com.aether.gateway.providers.anthropic.wire.WireAnthropicResponse;
 import com.aether.gateway.providers.anthropic.wire.WireAnthropicUsage;
 import com.aether.gateway.providers.anthropic.wire.WireThinking;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -32,6 +36,8 @@ public final class AnthropicMessages {
 
     public static final String JSON_OUTPUT_TOOL = "aether_json_output";
     public static final String RESPONSE_FORMAT_NOT_SUPPORTED = "response_format_not_supported";
+    private static final String REFUSAL = "refusal";
+    static final String GUARDRAIL_INTERVENED = "INTERVENED";
     private static final String OUTPUT_TOOL_DESCRIPTION = "Return the answer by calling this tool with JSON that matches its input schema.";
 
     private static final JsonMapper MAPPER = JsonMapper.builder()
@@ -58,10 +64,39 @@ public final class AnthropicMessages {
      * status said.
      */
     public static ProviderResponse.Completion completion(WireAnthropicResponse wire) {
-        if (UpstreamFailures.requireBody(wire).content() == null) {
+        ReportedErrors.requireNone(UpstreamFailures.requireBody(wire).error());
+        Optional<Usage> usage = reported(wire.usage());
+        requireNotRefused(wire.stopReason(), wire.stopDetails(), usage);
+        boolean withheld = wire.content() == null;
+        guardrailIntervention(wire.guardrailAction(), wire.guardrailTrace())
+                .ifPresent(did -> requireNotBlocked(withheld ? GuardrailIntervention.BLOCKED : did, usage));
+        if (withheld) {
             throw UpstreamFailures.unusable("The provider's response has no content");
         }
         return UpstreamFailures.completion(toDomainResponse(wire));
+    }
+
+    /** Claude's own refusal. */
+    static void requireNotRefused(String stopReason, JsonNode stopDetails, Optional<Usage> usage) {
+        if (REFUSAL.equals(stopReason)) {
+            throw UpstreamFailure.contentFiltered(Optional.ofNullable(stopDetails)
+                    .map(details -> details.path("category").asString(null))).withUsage(usage).asStreamException();
+        }
+    }
+
+    static void requireNotBlocked(GuardrailIntervention intervention, Optional<Usage> usage) {
+        if (intervention == GuardrailIntervention.BLOCKED) {
+            throw UpstreamFailure.contentFiltered(Optional.of("guardrail_intervened")).withUsage(usage).asStreamException();
+        }
+    }
+
+    /** What a Bedrock guardrail did to the answer, when Bedrock says that one intervened. */
+    private static Optional<GuardrailIntervention> guardrailIntervention(String action, JsonNode trace) {
+        return GUARDRAIL_INTERVENED.equals(action) ? Optional.of(GuardrailIntervention.in(trace)) : Optional.empty();
+    }
+
+    static Optional<Usage> reported(WireAnthropicUsage usage) {
+        return Optional.ofNullable(usage).filter(counts -> !counts.isEmpty()).map(WireAnthropicUsage::toUsage);
     }
 
     /** What a Claude model takes of a request's optional parameters, wherever it is served through the Messages API. */
@@ -141,7 +176,8 @@ public final class AnthropicMessages {
                 .toList();
         var choice = new ChatCompletionChoice(
                 0, new ChatMessage("assistant", text, toolCalls, null, null, thinking),
-                jsonOutput.isPresent() ? "stop" : mapStopReason(wire.stopReason()));
+                finishReason(guardrailIntervention(wire.guardrailAction(), wire.guardrailTrace()),
+                        jsonOutput.isPresent() ? "stop" : mapStopReason(wire.stopReason())));
         Usage usage = (wire.usage() == null ? WireAnthropicUsage.NONE : wire.usage()).toUsage();
         return new ChatCompletionResponse(
                 wire.id(), "chat.completion", System.currentTimeMillis() / 1000,
@@ -156,6 +192,11 @@ public final class AnthropicMessages {
         };
     }
 
+    /** An answer a guardrail changed, without a trace that says how, is marked as filtered: it may be the guardrail's own text. */
+    static String finishReason(Optional<GuardrailIntervention> guardrail, String otherwise) {
+        return guardrail.filter(GuardrailIntervention.UNKNOWN::equals).map(unknown -> "content_filter").orElse(otherwise);
+    }
+
     static String mapStopReason(String stopReason) {
         if (stopReason == null) {
             return null;
@@ -163,6 +204,7 @@ public final class AnthropicMessages {
         return switch (stopReason) {
             case "max_tokens" -> "length";
             case "tool_use" -> "tool_calls";
+            case REFUSAL -> "content_filter";
             default -> "stop";
         };
     }

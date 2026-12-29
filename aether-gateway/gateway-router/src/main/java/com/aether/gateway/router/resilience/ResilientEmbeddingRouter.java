@@ -404,7 +404,7 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 // provider with no credentials was never called: it is not
                 // counted, and its breaker is left as it was.
                 outcome = calls.call(() -> adapter.embed(downstreamRequest), bulkhead, breaker, limit.duration(),
-                        ResilientEmbeddingRouter::blamedOnTheProvider, ResilientEmbeddingRouter::hasNoCredentials);
+                        ResilientEmbeddingRouter::blamedOnTheProvider, ResilientEmbeddingRouter::saysNothingAboutTheProvidersHealth);
                 if (!hasNoCredentials(outcome)) {
                     attempts.calls.incrementAndGet();
                 }
@@ -482,6 +482,10 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
     private static EmbeddingOutcome.Failure cancelledWhileCalling(ChainMember member, Attempts attempts) {
         return failure("request_cancelled", "The request was cancelled while waiting for provider " + member.provider(),
                 499, attempts.walk.providersTried(), attempts.calls.get(), Optional.of(EndedBy.of(member)));
+    }
+
+    private static boolean saysNothingAboutTheProvidersHealth(EmbeddingOutcome outcome) {
+        return outcome instanceof EmbeddingOutcome.Failure failure && FailureClassifier.saysNothingAboutTheProvidersHealth(failure.error());
     }
 
     private static Optional<Throwable> blamedOnTheProvider(EmbeddingOutcome outcome) {

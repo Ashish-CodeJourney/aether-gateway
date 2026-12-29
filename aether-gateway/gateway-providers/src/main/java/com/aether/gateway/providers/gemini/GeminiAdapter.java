@@ -2,6 +2,7 @@ package com.aether.gateway.providers.gemini;
 
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.providers.ReportedErrors;
 import com.aether.gateway.providers.UpstreamFailures;
 import com.aether.gateway.providers.AttachmentSupport;
 import com.aether.gateway.providers.StreamFailures;
@@ -115,7 +116,7 @@ public class GeminiAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireGeminiResponse.class));
-            return UpstreamFailures.completion(GeminiMessages.toDomainResponse(providerName, request.model(), wireResponse));
+            return GeminiMessages.completion(providerName, request.model(), wireResponse);
         } catch (RuntimeException e) {
             return UpstreamFailures.classify(e).asProviderError();
         }
@@ -192,6 +193,7 @@ public class GeminiAdapter implements ProviderAdapter {
                     .body(wireRequest)
                     .retrieve()
                     .body(WireGeminiBatchEmbedResponse.class));
+            ReportedErrors.requireNone(wireResponse.error());
             List<Embedding> data = IntStream.range(0, wireResponse.embeddings().size())
                     .mapToObj(i -> new Embedding(i, wireResponse.embeddings().get(i).values()))
                     .toList();

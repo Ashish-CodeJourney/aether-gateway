@@ -11,10 +11,12 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
+import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -33,6 +35,8 @@ import java.util.stream.Stream;
  *   <li>the provider answered with an error status: that status, retryable
  *       by {@link com.aether.gateway.core.domain.FailureClassifier}, with the
  *       wait the provider asked for when it is retryable;</li>
+ *   <li>its content filter blocked the request: {@code 400 content_filtered}, never retried elsewhere;</li>
+ *   <li>it refused the credentials (401, 403, or a 400 that says so): {@code provider_auth_failed}, retryable with another provider;</li>
  *   <li>no answer in time: {@code 504 provider_timeout};</li>
  *   <li>no connection (refused, or not made within the connect limit), or it closed before any answer:
  *       {@code 502 provider_unreachable};</li>
@@ -41,6 +45,9 @@ import java.util.stream.Stream;
  * </ul>
  */
 public final class UpstreamFailures {
+
+    /** Statuses a provider also uses for blocked content or a refused key, which only the body tells. */
+    private static final Set<Integer> MAY_BE_ABOUT_SOMETHING_ELSE = Set.of(400, 401, 403);
 
     private UpstreamFailures() {
     }
@@ -75,9 +82,17 @@ public final class UpstreamFailures {
 
     /** A wait the provider asks for belongs to a failure that may pass; on any other it means nothing. */
     private static UpstreamFailure answeredWith(int status, String message, HttpHeaders headers, Supplier<String> body) {
+        HttpHeaders sent = headers == null ? HttpHeaders.EMPTY : headers;
+        if (MAY_BE_ABOUT_SOMETHING_ELSE.contains(status)) {
+            JsonNode error = ReportedErrors.bodyOf(body.get());
+            Optional<UpstreamFailure> recognised = ReportedErrors.contentFilteredIn(error).or(() -> RefusedKeys.in(status, sent, error));
+            if (recognised.isPresent()) {
+                return recognised.get();
+            }
+        }
         UpstreamFailure failure = UpstreamFailure.httpStatus(status, message);
         return failure.retryable()
-                ? failure.withRetryAfter(RetryHints.in(status, headers == null ? HttpHeaders.EMPTY : headers, body.get(), Instant.now()))
+                ? failure.withRetryAfter(RetryHints.in(status, sent, body.get(), Instant.now()))
                 : failure;
     }
 

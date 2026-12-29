@@ -70,7 +70,11 @@ public final class Reply {
         return new Reply(text, toolRequests, Optional.of(reported), finishReason, model, latency, streaming);
     }
 
-    /** The finish reason, for example {@code length} or {@code content_filter}. */
+    /**
+     * The finish reason, for example {@code length}. An answer that a
+     * provider's filter blocked does not reach an application as a reply:
+     * simulate it with {@link Failure#contentFiltered()}.
+     */
     public Reply finishReason(String reason) {
         return new Reply(text, toolRequests, usage, Optional.of(reason), model, latency, streaming);
     }
