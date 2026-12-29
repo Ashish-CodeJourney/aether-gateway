@@ -31,6 +31,7 @@ final class LiveReplies {
     }
 
     private final Map<Turn, Turn> turns = new ConcurrentHashMap<>();
+    private final Map<String, String> callIds = new ConcurrentHashMap<>();
     private final Map<ThinkingBlock, ThinkingBlock> thinking = new ConcurrentHashMap<>();
 
     void remember(ProviderResponse live, ProviderResponse masked) {
@@ -41,7 +42,7 @@ final class LiveReplies {
     }
 
     void remember(List<StreamChunk> live, List<StreamChunk> masked) {
-        turns.put(joined(masked), joined(live));
+        remember(joined(live), joined(masked));
     }
 
     ChatCompletionRequest restoredIn(ChatCompletionRequest request) {
@@ -50,12 +51,23 @@ final class LiveReplies {
     }
 
     private void remember(ChatMessage said, ChatMessage given) {
-        turns.put(Turn.of(given), Turn.of(said));
+        remember(Turn.of(said), Turn.of(given));
         IntStream.range(0, Math.min(said.thinkingBlocks().size(), given.thinkingBlocks().size()))
                 .forEach(index -> thinking.put(given.thinkingBlocks().get(index), said.thinkingBlocks().get(index)));
     }
 
+    private void remember(Turn said, Turn given) {
+        turns.put(given, said);
+        IntStream.range(0, Math.min(said.toolCalls().size(), given.toolCalls().size()))
+                .filter(index -> said.toolCalls().get(index).id() != null && given.toolCalls().get(index).id() != null)
+                .forEach(index -> callIds.put(given.toolCalls().get(index).id(), said.toolCalls().get(index).id()));
+    }
+
     private ChatMessage restored(ChatMessage message) {
+        if (message.toolCallId() != null) {
+            return new ChatMessage(message.role(), message.content(), message.toolCalls(), callIds.getOrDefault(message.toolCallId(), message.toolCallId()),
+                    message.cacheControl(), message.thinkingBlocks(), message.attachments());
+        }
         if (!"assistant".equals(message.role())) {
             return message;
         }

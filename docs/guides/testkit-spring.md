@@ -70,6 +70,12 @@ class SupportAssistantTest {
 
 There is no routing to copy into the test. The slice reads the file `aether.routing.location` names, keeps its aliases, chains and model names, and takes retries, circuit breaker, bulkhead, timeouts and prices from your configuration. Only the providers are replaced, whatever their `type` is. Their keys are not needed and their hosts are not looked up, so the routing file of a production profile can be tested as it is: add `@ActiveProfiles("...")`.
 
+:::caution[A host name is not checked for where it leads]
+In production the starter looks up each provider's host and refuses one that leads to a private address, unless `aether.security.allowed-provider-hosts` allows it. A test does not look it up. So a routing file can pass its tests and be refused in production. An address written as a number is checked in both.
+:::
+
+No provider is called, whichever way your application takes. A bean that asks `RoutingPolicyRepository` for a provider's adapter and calls it past the router gets the error `No provider is called under @AetherSpringTest`. An application that defines an `AetherRouter` bean of its own cannot be tested this way, and its context does not start; beans that wrap the `AetherRouter` or the use cases they are given are fine. A [recording run](#record-and-replay) does call the providers.
+
 ### What a test can take
 
 | Type | As | What it is |
@@ -82,6 +88,9 @@ There is no routing to copy into the test. The slice reads the file `aether.rout
 Parameters work in test, `@BeforeEach` and `@AfterEach` methods. Everything you can script on a `MockLlm` is in the [TestKit guide](testkit.md); the usual outages are:
 
 ```java
+import com.aether.gateway.testkit.Failure;
+import java.time.Duration;
+
 primary.alwaysFails(Failure.rateLimited());                      // 429
 primary.alwaysFails(Failure.timeout(Duration.ofSeconds(30)));    // on the virtual clock: the test does not wait
 primary.alwaysFails(Failure.connectionReset());
@@ -104,7 +113,10 @@ These keep their state between tests, because they are your application's own be
 A mock answers what you thought a model would say. A cassette holds what one did say. Put `@AetherCassette` on the class or the method and the providers answer from a recording:
 
 ```java
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.aether.gateway.testkit.spring.AetherCassette;
+import org.junit.jupiter.api.Test;
 
 @Test
 @AetherCassette("support/opening-hours")
@@ -160,7 +172,7 @@ Inject the interface `ChatModel` or a `ChatClient`, not a provider's class such 
 
    This calls the real provider, and costs what those calls cost. If the test passes, it writes `src/test/resources/aether-cassettes/OrderAssistantTest/cancelsAnOrder.json`.
 2. **Read the file, then commit it.** It holds the prompts and the answers in plain JSON.
-3. **Replay.** Every other run. This is the default; nothing is ever recorded unless you ask, and with the `CI` environment variable set recording is refused.
+3. **Replay.** Every other run. This is the default; nothing is ever recorded unless you ask, and on a CI service recording is refused. One is recognised by `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, `TF_BUILD`, `BUILDKITE`, `CIRCLECI` or `TEAMCITY_VERSION` in the environment.
 4. **Record again** when you change a prompt, a tool or the model. The failing test shows the difference.
 
 Set the mode with the property or the variable, not in `junit-platform.properties`: Spring needs to know it before JUnit's settings reach it.
@@ -169,12 +181,13 @@ Set the mode with the property or the variable, not in `junit-platform.propertie
 
 | Attribute | Default | |
 |---|---|---|
-| `value` | the class's and method's name | The cassette's name on a method; the directory of its tests' cassettes on a class |
+| `value` | the class's and method's name | The cassette's name on a method; the directory of its tests' cassettes on a class. Each invocation of a repeated or parameterized test adds its number, also to a name you give: `colours-1`, `colours-2` |
 | `dir` | `src/test/resources/aether-cassettes` | Where cassettes are kept. `aether.testkit.cassettes.dir` changes it for a whole run |
 | `mode` | `REPLAY` | What to do when the command line says nothing. Leave it alone in code you commit |
 | `ignore` | none | Request fields left out of matching: `{"temperature", "messages[0].content"}` |
 | `matchProvider` | `false` | Also match the provider's name, or the name of the `ChatModel` bean |
 | `excludeFields` | none | Fields never written to the cassette: `{"response.id"}` |
+| `maskPersonalData` | `true` | Replace email addresses, phone numbers and the like by placeholders. [Keys are masked regardless](#keys-and-personal-data-in-cassettes) |
 
 ### What is recorded
 
@@ -185,11 +198,44 @@ Set the mode with the property or the variable, not in `junit-platform.propertie
 | Failures | `@AetherSpringTest`: yes, and replayed | `@SpringAiCassettes`: no, because the provider's own exception could not be thrown again. A test in which a live call failed writes no cassette |
 | Other models | Embeddings through Aether's starter | Spring AI embedding, image and audio models: they are left as they are and would call their provider |
 
-So that both runs see the same thing, a recording run already gives your application the answer in the recorded form, without the parts in the last column.
+A recording run sends the provider what production sends. That includes what only this provider's messages have, such as DeepSeek's reasoning or Gemini's thought signatures, which the model needs back with the result of a tool. Your application gets the answer in the recorded form, without the parts in the last column, so that it does the same when it replays. A streamed answer reaches it when it is complete.
 
-### Keys in cassettes
+Options are recorded as you set them, also values Aether's own router would refuse, such as `num-predict: -1` for no limit.
 
-Headers are never recorded. In text, the recorder masks the value of every property and environment variable whose name says it is a credential (`...api-key`, `...password`, `...token`, `...secret`), wherever it turns up: in a prompt, a tool's arguments or result, or an answer, also when a stream splits it. Everything the [TestKit masks](testkit.md#record-and-replay) by its shape is masked too. It cannot know that a customer's address is confidential, so read a new cassette before you commit it.
+:::caution[A cassette does not notice every change]
+Only the second column of this table is compared. Two requests replay the same recording when they differ only in
+
+- an option one provider has and others do not, such as a reasoning effort, a thinking budget or a safety setting;
+- the reasoning or signatures sent back with an earlier answer, or other message metadata;
+- the name of the tool a tool result belongs to, when the result has a call id.
+
+If you change one of these, record again: a passing replay says nothing about it.
+:::
+
+### Keys and personal data in cassettes
+
+Headers are never recorded. In text, the recorder masks the value of every property and environment variable whose name has a word for a credential in it: `spring.ai.openai.api-key`, `db.password`, `backup.api-key-2`, `openai.key`, `CRM_TOKEN`. Such a value is found wherever it turns up: in a prompt, a tool's arguments or result, or an answer, also inside JSON and when a stream splits it. Everything the [TestKit masks](testkit.md#what-is-masked) by its shape is masked too.
+
+- **A secret needs at least 6 characters.** A shorter one would match ordinary words, so it is not masked. Give test systems longer ones, or `excludeFields` the field it is in.
+- **A name can miss.** A property called `crm.pin` is not recognised.
+- **A refused key.** If a provider refuses the key during a recording, no cassette is written: such an answer often repeats part of the key. Any other error text loses each run of 6 or more characters that begins or ends a known secret.
+
+**Personal data** becomes placeholders as well, and your application sees them while it records, exactly as it will on replay. If the model calls `findOwner("bob@example.com")`, your tool is given `[EMAIL_1]`; the provider gets its own words back. When a tool must work with the real value, use test data that belongs to nobody and turn the masking off for that test:
+
+```java
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.aether.gateway.testkit.spring.AetherCassette;
+import org.junit.jupiter.api.Test;
+
+@Test
+@AetherCassette(maskPersonalData = false)
+void findsTheOwnerOfAnAddress() {
+    assertThat(assistant.ask("Who owns bob@example.com?")).isEqualTo("Nobody: bob@example.com is an example.");
+}
+```
+
+The recorder cannot know that a customer's name is confidential, so read a new cassette before you commit it.
 
 ## Shared contexts and parallel tests
 
@@ -210,6 +256,10 @@ Calls your application makes on other threads belong to the test that is running
 | `No cassette "OrderAssistantTest/cancelsAnOrder"` | The test has not been recorded. Run it in [record mode](#record-and-replay) and commit the file |
 | A `CassetteMismatchError`, or `A request matched no recording in the cassette, and the test did not fail on it` | The application now asks something else than when it was recorded. The message lists what was asked and what is recorded. Record again, or `ignore` a field that changes on every run, such as a date in the system prompt |
 | `The cassette was not written: a live model call failed` | The provider refused or was not reachable; its error follows. `This context was started to replay` means the mode was set in a place Spring cannot see: use the system property or the environment variable |
+| `Cassette "..." was not written: provider "..." refused the key` | The key is wrong or has no access to the model. Set one the provider accepts and record again |
+| `line 12: part of a configured secret value` | A prompt or an answer holds a long piece of a key. Take it out of what your application sends |
+| `No provider is called under @AetherSpringTest` | The application calls a provider's adapter itself. Call the use cases, or replace that bean in the test |
+| `The application defines its own AetherRouter` | Leave that bean out of the test, for instance with a profile, or wrap the `AetherRouter` it is given |
 | `The cassette was not written: provider "..." has no credentials on this machine` | Set the variable `apiKeyEnvVar` names in the routing file |
 | `A MockLlm received a request that no scripted rule matches` | Script the mock for that provider. Often it is the fallback, reached because the primary failed |
 | `The application called Aether's router` or `a chat model` outside a test | Something calls a model while the application starts, or after the test ended. Nothing can answer it then |
@@ -220,7 +270,7 @@ Calls your application makes on other threads belong to the test that is running
 ## Not there yet
 
 - Recorded [timings](testkit.md#record-and-replay) are not replayed in Spring tests.
-- The wait between retries is not simulated on the virtual clock.
+- The wait between retries that a provider does not ask for is not simulated. One it asks for with `Retry-After` passes on the virtual clock.
 - Spring AI embedding, image and audio models are not recorded.
 - The cache, quotas and guardrails of the gateway server are not part of the starter, and so not of these tests.
 

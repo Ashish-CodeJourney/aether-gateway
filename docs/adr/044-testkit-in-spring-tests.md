@@ -39,13 +39,20 @@ do not depend on each other.
    timeouts and prices build an `AetherTestGateway`, new for each test,
    on a virtual clock. The starter's `AetherRouter` bean is replaced by
    one that delegates to the gateway of the test that is running, so
-   application beans that wrap the use cases still work.
+   application beans that wrap the use cases still work. The application's
+   `RoutingPolicyRepository` is replaced too: the adapters it hands out
+   refuse to be called, and the real one is created only for a recording.
+   A second `AetherRouter` bean stops the context, because calls through
+   it would reach real providers unseen.
 2. **`@SpringAiCassettes` puts the cassette of ADR-036 in front of every
    `ChatModel` bean.** The provider's bean is still created, since its
    options are part of the request, with a stand-in for each API key
    property listed in the configuration metadata on the classpath. No
-   provider is named in the code. The answer passes through the
-   recorded form in a recording run too, so both runs see the same.
+   provider is named in the code. A recording run gives the application
+   the answer in its recorded form, masked values included, so both runs
+   see the same. The provider's own message objects are kept for the
+   recording and put back into the next request, so the provider is asked
+   what production asks.
 3. **`@AetherCassette` names a cassette for either.** Replay needs the
    annotation in the slice; it is not switched on by a file that happens
    to exist, because a test must not change its meaning when a file is
@@ -66,7 +73,17 @@ Three additive seams elsewhere: `RoutingLoadOptions.withoutResolvingHosts()`,
 limits and timeouts on `AetherTestGateway.Builder`, and
 `AetherRouter.of(...)` with the starter's bean backing off for one.
 
+A recording is refused as a whole when a provider refused its key, and
+text that begins or ends a known secret is removed from errors. Both, the
+masked answers and the CI check live in the TestKit's cassette engine, so
+that the two modules cannot differ.
+
 ## Alternatives considered
+
+- **Unmasking on replay.** The values would have to be in the cassette.
+- **Placeholders numbered over a whole session.** Tests may call in
+  parallel, so the numbers would depend on timing. A request is numbered
+  from its own text alone, after the placeholders already in it.
 
 - **Mocks through the factory on the starter's own router.** No virtual
   clock, breakers shared between tests, and unset keys bypass the mocks.
@@ -87,6 +104,10 @@ limits and timeouts on `AetherTestGateway.Builder`, and
   routes it ships.
 - Options that only one provider has are not in a cassette and do not
   take part in matching. The guide lists them.
+- A tool sees placeholders for personal data in a recording. A test that
+  needs the values turns that masking off, never that of credentials.
+- Host names are not checked for where they lead, so a routing file can
+  pass a test and be refused in production.
 - A failed live call of a Spring AI model cannot be recorded, because
   the provider's exception cannot be created again.
 - A routing file with a type that is neither built in nor supplied by a

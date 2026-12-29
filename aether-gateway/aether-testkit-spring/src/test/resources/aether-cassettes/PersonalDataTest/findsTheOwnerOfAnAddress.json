@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "anthropicChatModel",
+      "operation": "chat",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You help with orders."
+          },
+          {
+            "role": "user",
+            "content": "Who owns bob@example.com?"
+          }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Cancels an order",
+              "name": "cancelOrder",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "additionalProperties": false,
+                "properties": {
+                  "orderId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "orderId"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "response": {
+        "id": "msg_1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "claude-haiku-5-5",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Nobody: bob@example.com is an example."
+            },
+            "finishReason": "end_turn"
+          }
+        ],
+        "usage": {
+          "promptTokens": 11,
+          "completionTokens": 7,
+          "totalTokens": 18
+        }
+      }
+    }
+  ]
+}

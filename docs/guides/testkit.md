@@ -256,7 +256,7 @@ class OrderAssistantReplayTest {
 - **Replay is the default, and replay never touches the network.** No adapter is called, the class named in `live` is not even instantiated, and no API key is needed. `madeNoExternalProviderCalls()` passes on a replaying gateway and fails on a recording one.
 - **A test without a cassette fails.** The message gives the path it looked at and how to record.
 - **One cassette per test.** The file is `<TestClass>/<method>.json`, and a nested class is `Outer.Inner`. `cassette` on a method names its cassette, on a class it names the directory, and `dir` moves the root. Each test has its own session, so tests can run in parallel.
-- **Repeated and parameterized tests** have one cassette per invocation, numbered in the order JUnit runs them: `method-1.json`, `method-2.json`. In a parameterized class the class's number comes first: `method-2-1.json`. The number is a position, not the argument, so inserting an argument in the middle moves the later invocations to other cassettes; the mismatch diff shows it, and `record-missing` fills the gap after you rename the files.
+- **Repeated and parameterized tests** have one cassette per invocation, numbered in the order JUnit runs them: `method-1.json`, `method-2.json`. A name you give gets the number too: `cassette = "colours"` becomes `colours-1.json`. In a parameterized class the class's number comes first: `method-2-1.json`. The number is a position, not the argument, so inserting an argument in the middle moves the later invocations to other cassettes; the mismatch diff shows it, and `record-missing` fills the gap after you rename the files.
 - **Two test methods with the same name** in one class would share a cassette, so the extension refuses them until each names its own: `@AetherReplay(cassette = "...")` on the method.
 - **The working directory does not matter for replay.** A cassette that is not found in the directory is read from the test classpath (`aether-cassettes/<name>.json` for the default directory), where the build copies it. An IDE that runs a module's tests from the project root therefore still finds it. A not-found message lists both places.
 - **Provider names and retries** come from `@AetherTest` when the class has it too. `@AetherMock` cannot be combined with `@AetherReplay`: a provider answers from a mock or from a cassette, not both.
@@ -312,7 +312,7 @@ Any `ProviderAdapter` can be recorded, whichever provider type it speaks to. The
 
 - **Where a recording goes.** Always to the directory, never to the classpath copy. A relative directory is resolved against the JVM's working directory, so each recording publishes a JUnit report entry with the absolute path it wrote: `Recorded cassette "OrderAssistantReplayTest/cancelsAnOrder" to /home/you/shop/src/test/resources/aether-cassettes/OrderAssistantReplayTest/cancelsAnOrder.json`. If that is not your module, set `aether.testkit.cassettes.dir` to an absolute path.
 - **A cassette is written only when its test passes.** A failing test leaves the previous cassette as it was. The file is replaced in one step (written beside the target, then moved over it), so a parallel reader never sees half of one.
-- **CI only replays.** When the `CI` environment variable is set, as CI services set it, `record` and a `record-missing` that would record are refused with an error. `-Daether.testkit.record-in-ci=true` or `AETHER_TESTKIT_RECORD_IN_CI=true` overrides that, for a scheduled job whose purpose is to refresh cassettes.
+- **CI only replays.** When an environment variable a CI service sets is there (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, `TF_BUILD`, `BUILDKITE`, `CIRCLECI`, `TEAMCITY_VERSION`), `record` and a `record-missing` that would record are refused with an error. `-Daether.testkit.record-in-ci=true` or `AETHER_TESTKIT_RECORD_IN_CI=true` overrides that, for a scheduled job whose purpose is to refresh cassettes.
 - **`mode` on the annotation** is what a test does when the command line says nothing. Leave it at `replay` in code you commit.
 - **Model names.** Like `@AetherTest`, `@AetherReplay` sends a model name unchanged to every provider. When providers need different upstream model names, build the gateway with its builder and `route(...)`, as shown under [Without JUnit](#without-junit).
 - **Read the diff before you commit.** A cassette holds the prompts your application sent and the answers it got. Masking, below, removes what it can recognise; it cannot know that a paragraph of text is confidential.
@@ -347,12 +347,12 @@ The error is an `AssertionError` (`CassetteMismatchError`). If the application c
 
 ### What is masked
 
-Masking happens while recording, before anything is written. A masked value becomes a placeholder such as `[EMAIL_1]` or `[SECRET_2]`, and within one interaction the same value always gets the same placeholder, so an answer that repeats an address from the prompt still reads correctly.
+Masking happens while recording, before anything is written. A masked value becomes a placeholder such as `[EMAIL_1]` or `[SECRET_2]`, and within one interaction the same value always gets the same placeholder, so an answer that repeats an address from the prompt still reads correctly. A placeholder that is already in a request, because an earlier answer was masked, keeps its number to itself.
 
 | Masked | How it is recognised |
 |---|---|
 | API keys and tokens | By shape: `sk-...`, `sk-ant-...`, AWS access key ids, GitHub tokens, JWTs, private key blocks, Google, Groq, xAI, Hugging Face and Slack keys, and whatever follows `Bearer` |
-| Your own secrets | The exact values from `LiveProviders.secrets()` or `Redaction.secrets(...)` |
+| Your own secrets | The exact values from `LiveProviders.secrets()` or `Redaction.secrets(...)`, of 6 characters or more, also where they are written inside JSON |
 | Personal data | The gateway's own PII detector: email addresses, phone numbers, card numbers, IBANs, US social security numbers and IP addresses |
 | Anything else you name | `Redaction.pattern("CUSTOMER", Pattern.compile("cust_\\d+"))` |
 
@@ -360,6 +360,8 @@ Masking happens while recording, before anything is written. A masked value beco
 - **Leaving fields out.** `excludeFields = {"response.id", "request.messages[*].attachments[*].data"}` on the annotation, or `Redaction.excludeFields(...)`. A text value becomes `[REDACTED]`; anything else is removed. An excluded request field takes no part in matching.
 - **Headers are never stored.** A cassette holds the gateway's request and response types, which have no headers, so an `Authorization` header or an `x-api-key` cannot be recorded.
 - **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The answer it gets is the masked one: `Refund approved for [EMAIL_1].` While recording, the test sees the provider's real answer.
+- **Answers as on replay.** `CassetteSession.builder().answeringAsReplayed()` gives the test the masked answer while recording too, so that a tool loop asks the same on replay. The provider still gets its own words back. `@AetherReplay` does not do this.
+- **Parts of a key.** In an error's text, each run of 6 or more characters that begins or ends a configured secret is masked as well, because providers repeat part of a key they refuse.
 - **Choosing the personal data.** `Redaction.defaults().pii(PiiCategory.EMAIL)` masks only those kinds and `withoutPii()` none. Keys and configured secrets are masked regardless. Replay a cassette with the redaction it was recorded with.
 
 Masking rewrites text. It cannot rewrite a field name or a number, so the finished cassette is searched once more before it is written. If a configured secret or key-shaped text is still there, the recording fails and no file is written:
@@ -369,6 +371,8 @@ Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a se
   line 18: text shaped like an API key or token
 Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
 ```
+
+A long part of a configured secret stops the recording in the same way. So does a real provider that refused its key: nothing is written, and the message names the provider. A failure you script on a `MockLlm` is recorded.
 
 The message names the line and never repeats the secret. Personal data is masked but not checked for again; the check is for credentials.
 
@@ -428,7 +432,7 @@ A system property wins over the environment variable. For the mode, both win ove
 | System property | Environment variable | Default | Meaning |
 |---|---|---|---|
 | `aether.testkit.mode` | `AETHER_TESTKIT_MODE` | `replay` | `replay`, `record` or `record-missing` |
-| `aether.testkit.record-in-ci` | `AETHER_TESTKIT_RECORD_IN_CI` | `false` | `true` allows recording when `CI` is set |
+| `aether.testkit.record-in-ci` | `AETHER_TESTKIT_RECORD_IN_CI` | `false` | `true` allows recording on a CI service |
 | `aether.testkit.cassettes.dir` | `AETHER_TESTKIT_CASSETTES_DIR` | `src/test/resources/aether-cassettes` | The directory cassettes are kept in; `dir` on the annotation wins over it |
 
 ### Cassette format, version 2

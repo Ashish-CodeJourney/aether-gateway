@@ -1,13 +1,19 @@
 package com.aether.gateway.testkit.cassette;
 
+import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
 import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.ThinkingBlock;
+import com.aether.gateway.core.domain.ToolCall;
+import com.aether.gateway.core.domain.ToolCallDelta;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.port.ProviderAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -174,6 +180,58 @@ class CassetteSafetyTest {
             assertThat(text(replay.chat("primary", Recorded.ask("Who?"), () -> null))).isEqualTo(chatted);
             assertThat(read(replay.stream("primary", Recorded.askStreaming("Who?"), () -> null))).isEqualTo(streamed);
         }
+    }
+
+    private static final class RemembersWhatItWasAsked implements ProviderAdapter {
+
+        private final List<ChatCompletionRequest> asked = new ArrayList<>();
+        private final ChatMessage said = new ChatMessage("assistant", "Mail bob@example.com",
+                List.of(new ToolCall("call_1", "function", "mail", "{\"to\":\"bob@example.com\"}")), null, null,
+                List.of(new ThinkingBlock("thinking", "It is bob@example.com", "signed", null)));
+
+        @Override
+        public String providerName() {
+            return "primary";
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            asked.add(request);
+            return new ProviderResponse.Completion(new ChatCompletionResponse("1", "chat.completion", 0, "m",
+                    List.of(new ChatCompletionChoice(0, said, "tool_calls")), null));
+        }
+
+        @Override
+        public Flow.Publisher<StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            asked.add(request);
+            return live(List.of(
+                    new StreamChunk("1", 0, "Mail bob@", false, List.of(), null, null),
+                    new StreamChunk("1", 1, "example.com", false, List.of(new ToolCallDelta(0, "call_1", "mail", "{\"to\":\"bob@")), null, null),
+                    new StreamChunk("1", 2, "", true, List.of(new ToolCallDelta(0, null, null, "example.com\"}")), "tool_calls", null)), null);
+        }
+    }
+
+    @Test
+    void theProviderGetsItsOwnWordsBackAlthoughTheApplicationSawThemMasked() {
+        RemembersWhatItWasAsked provider = new RemembersWhatItWasAsked();
+        try (CassetteSession session = session(CassetteMode.RECORD, Redaction.defaults()).answeringAsReplayed().open()) {
+            CassetteLlm recorded = session.provider(provider);
+            ChatMessage given = ((ProviderResponse.Completion) recorded.invoke(Recorded.ask("Who?"))).response().choices().getFirst().message();
+            assertThat(given.toString()).contains("[EMAIL_1]").doesNotContain("bob");
+            recorded.invoke(new ChatCompletionRequest("m", List.of(new ChatMessage("user", "Who?"), given,
+                    new ChatMessage("tool", "sent to [EMAIL_1]", List.of(), "call_1")), false));
+
+            read(recorded.invokeStreaming(Recorded.askStreaming("Who?")));
+            read(recorded.invokeStreaming(new ChatCompletionRequest("m", List.of(new ChatMessage("assistant", "Mail [EMAIL_1]",
+                    List.of(new ToolCall("call_1", "function", "mail", "{\"to\":\"[EMAIL_1]\"}")), null)), true)));
+        }
+
+        assertThat(provider.asked.get(1).messages()).extracting(ChatMessage::content).containsExactly("Who?", "Mail bob@example.com", "sent to [EMAIL_1]");
+        assertThat(provider.asked.get(1).messages().get(1)).isEqualTo(provider.said);
+        assertThat(provider.asked.get(3).messages().getFirst()).satisfies(message -> {
+            assertThat(message.content()).isEqualTo("Mail bob@example.com");
+            assertThat(message.toolCalls()).isEqualTo(provider.said.toolCalls());
+        });
     }
 
     @Test

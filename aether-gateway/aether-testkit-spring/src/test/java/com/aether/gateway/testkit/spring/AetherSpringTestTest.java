@@ -1,6 +1,8 @@
 package com.aether.gateway.testkit.spring;
 
 import com.aether.gateway.core.domain.BreakerState;
+import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.EmbeddingUseCase;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
@@ -20,13 +22,16 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.TestPropertySource;
 import reactor.adapter.JdkFlowAdapter;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 
 import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+import static com.aether.gateway.testkit.RequestMatchers.anyRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** What a developer gets from the annotation, on an application whose routing file names real providers. */
@@ -111,6 +116,38 @@ class AetherSpringTestTest {
         assertThat(streamed).isEqualTo("piece by piece");
         assertThat(embeddings.embed(new EmbeddingRequest("search", List.of("text"), null))).isInstanceOf(EmbeddingOutcome.Success.class);
         assertThat(gateway.calls()).hasSize(2);
+    }
+
+    /** The only provider of its route, so that there is nobody else to ask instead of waiting. */
+    private static ProviderResponse askTheSpare(ChatCompletionUseCase chat) {
+        return chat.complete(new ChatCompletionRequest("search", List.of(new ChatMessage("user", "hi")), false));
+    }
+
+    @Test
+    void theWaitAProviderAsksForPassesOnTheTestsClock(
+            @Autowired ChatCompletionUseCase chat, AetherTestGateway gateway, VirtualClock clock, @AetherMock("spare") MockLlm spare) {
+        spare.when(anyRequest()).thenFail(Failure.rateLimited(Duration.ofSeconds(1))).thenReply("after the wait");
+        Instant before = clock.instant();
+
+        assertThat(askTheSpare(chat)).isInstanceOf(ProviderResponse.Completion.class);
+
+        assertThatAether(gateway).attempted("spare", "spare");
+        assertThat(Duration.between(before, clock.instant())).isEqualTo(Duration.ofSeconds(1));
+    }
+
+    @Nested
+    @TestPropertySource(properties = "aether.routing.retry-after.max-wait=500ms")
+    class WithAShorterLongestWait {
+
+        @Test
+        void aProviderThatAsksForMoreIsNotAskedAgain(
+                @Autowired ChatCompletionUseCase chat, AetherTestGateway gateway, @AetherMock("spare") MockLlm spare) {
+            spare.when(anyRequest()).thenFail(Failure.rateLimited(Duration.ofSeconds(1))).thenReply("after the wait");
+
+            assertThat(askTheSpare(chat)).isInstanceOf(ProviderResponse.ProviderError.class);
+
+            assertThatAether(gateway).attempted("spare");
+        }
     }
 
     @Nested

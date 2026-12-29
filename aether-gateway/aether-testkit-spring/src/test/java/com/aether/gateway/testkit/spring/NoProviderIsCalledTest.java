@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.platform.testkit.engine.EngineExecutionResults;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -112,7 +113,7 @@ class NoProviderIsCalledTest {
 
     static class GoesPastTheRouter extends OnTheSlice {
         @Test
-        void throughTheRoutingRepository(@Autowired RoutingPolicyRepository repository) {
+        void throughTheRoutingRepository(@Autowired RoutingPolicyRepository repository, @Autowired ConfigurableListableBeanFactory beans) {
             ProviderAdapter provider = repository.adapterFor("openai").orElseThrow();
 
             assertThat(provider.providerName()).isEqualTo("openai");
@@ -124,6 +125,8 @@ class NoProviderIsCalledTest {
             assertThatThrownBy(() -> provider.embed(new EmbeddingRequest("m", List.of("hi"), null))).hasMessageContaining("No provider is called");
             assertThatThrownBy(() -> provider.countInputTokens(ask("m", "hi", false))).hasMessageContaining("No provider is called");
             assertThatThrownBy(provider::batches).hasMessageContaining("No provider is called");
+            repository.reload();
+            assertThat(beans.containsSingleton("aetherRoutingPolicyRepository.aether-testkit-real")).isFalse();
         }
     }
 
