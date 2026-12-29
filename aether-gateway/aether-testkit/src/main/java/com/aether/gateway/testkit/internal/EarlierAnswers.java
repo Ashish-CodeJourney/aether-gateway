@@ -84,7 +84,7 @@ public final class EarlierAnswers<M> {
             }
             return Optional.empty();
         }
-        if (alike.stream().map(Remembered::original).distinct().count() > 1 || !standForOneValue(message)) {
+        if (alike.stream().map(Remembered::original).distinct().count() > 1 || couldBeCutFromAnother(message, alike.getLast())) {
             throw new AssertionError("This request cannot be recorded: it holds an earlier answer that looks the same as another one that was different "
                     + "before its values were masked, so it cannot be known which of them it is." + WAYS_OUT);
         }
@@ -92,18 +92,16 @@ public final class EarlierAnswers<M> {
     }
 
     /**
-     * Whether each masked text of the message was the same in every answer
-     * it is in. An application may have taken the end of a line or the
-     * markup away, and then it is another answer that it equals, so only
-     * letters and digits count here.
+     * Whether another answer has a masked text of the message in it that
+     * stood for something else there. An application may have taken a
+     * greeting, the end of a line or the markup away, and then it is
+     * another answer that it equals, so only letters and digits count.
      */
-    private boolean standForOneValue(M message) {
+    private boolean couldBeCutFromAnother(M message, Remembered<M> candidate) {
         List<String> texts = view.texts().apply(message);
-        List<String> plain = plain(message);
-        return IntStream.range(0, texts.size()).filter(index -> holdsAPlaceholder(texts.get(index))).allMatch(index -> answers.stream()
-                .flatMap(answer -> IntStream.range(0, Math.min(answer.given().size(), answer.said().size()))
-                        .filter(at -> answer.given().get(at).equals(plain.get(index))).mapToObj(at -> answer.said().get(at)))
-                .distinct().count() <= 1);
+        return IntStream.range(0, texts.size()).filter(index -> holdsAPlaceholder(texts.get(index))).anyMatch(index -> answers.stream()
+                .anyMatch(answer -> IntStream.range(0, Math.min(answer.given().size(), answer.said().size()))
+                        .anyMatch(at -> answer.given().get(at).contains(candidate.given().get(index)) && !answer.said().get(at).contains(candidate.said().get(index)))));
     }
 
     private List<String> plain(M message) {
