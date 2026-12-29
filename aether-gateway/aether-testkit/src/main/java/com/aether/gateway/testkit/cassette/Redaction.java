@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.UnaryOperator;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -240,9 +241,10 @@ public final class Redaction {
         return ToldFailure.of(failure, inOneMessage());
     }
 
-    /** Whether a text holds a placeholder this redaction can have put into an answer, and not only something written like one. */
-    boolean canHaveMasked(String text) {
-        return ownPlaceholders.matcher(text).find() || leavesOutPartOfAnAnswer() && text.contains(EXCLUDED);
+    /** The placeholders in a text that this redaction can have put into an answer, and nothing that is only written like one. */
+    List<String> placeholdersIn(String text) {
+        Stream<String> masked = ownPlaceholders.matcher(text).results().map(MatchResult::group);
+        return Stream.concat(masked, leavesOutPartOfAnAnswer() && text.contains(EXCLUDED) ? Stream.of(EXCLUDED) : Stream.empty()).distinct().toList();
     }
 
     private boolean leavesOutPartOfAnAnswer() {

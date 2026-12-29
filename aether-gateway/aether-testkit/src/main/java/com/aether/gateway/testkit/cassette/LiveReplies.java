@@ -8,6 +8,7 @@ import com.aether.gateway.testkit.internal.EarlierAnswers;
 import com.aether.gateway.testkit.internal.EarlierAnswers.Exchange;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.IntStream;
@@ -21,10 +22,14 @@ import java.util.stream.Stream;
  */
 final class LiveReplies {
 
+    private static final String HOW_TO_KEEP_ANSWERS = "Send back the message object you were given. A copy is not known, nor what a chat memory stored, "
+            + "nor an answer put together from a stream.";
+
     private final EarlierAnswers<ChatMessage> answers;
 
     LiveReplies(Redaction redaction) {
-        this.answers = new EarlierAnswers<>(new EarlierAnswers.View<>(message -> null, message -> message, LiveReplies::texts), redaction::canHaveMasked);
+        this.answers = new EarlierAnswers<>(new EarlierAnswers.View<>(message -> null, message -> Map.of("message", message), LiveReplies::texts),
+                redaction::placeholdersIn, HOW_TO_KEEP_ANSWERS);
     }
 
     void remember(ProviderResponse live, ProviderResponse masked) {
@@ -51,9 +56,14 @@ final class LiveReplies {
                 .flatMap(texts -> texts).filter(Objects::nonNull);
     }
 
-    /** All of it together: the thinking with the signature that is its own. */
+    /**
+     * All of it together: the thinking with the signature that is its own.
+     * An application that was given none, because the recording leaves it
+     * out, does not send any, so none is added.
+     */
     private static ChatMessage restored(ChatMessage sent, ChatMessage said) {
-        return new ChatMessage(sent.role(), said.content(), said.toolCalls(), sent.toolCallId(), sent.cacheControl(), said.thinkingBlocks(), sent.attachments());
+        return new ChatMessage(sent.role(), said.content(), said.toolCalls(), sent.toolCallId(), sent.cacheControl(),
+                sent.thinkingBlocks().isEmpty() ? List.of() : said.thinkingBlocks(), sent.attachments());
     }
 
     /** The id the provider gave the call this result is for: the nth result with an id is for the nth call with it. */

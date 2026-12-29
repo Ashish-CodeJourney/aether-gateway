@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -36,21 +36,19 @@ final class LiveMessages {
         }
     }
 
-    /** What the application was given to see. */
-    private record Visible(String text, List<Call> calls) {
-        static Visible of(AssistantMessage message) {
-            return new Visible(textOrEmpty(message.getText()), message.getToolCalls().stream().map(Call::of).toList());
-        }
-    }
-
     /** Travels with an answer: in the message itself, in a copy with its metadata, and in one put together from the pieces of a stream. */
     private static final String MARK = "aether-testkit.answer";
+    private static final String HOW_TO_KEEP_ANSWERS = "Send back that message object, or a copy with its metadata; a chat memory that stores only text loses it.";
 
     private final EarlierAnswers<AssistantMessage> answers;
 
-    /** {@code holdsAPlaceholder} tells whether a value of this recording can have been masked in a text. */
-    LiveMessages(Predicate<String> holdsAPlaceholder) {
-        this.answers = new EarlierAnswers<>(new EarlierAnswers.View<>(LiveMessages::markOf, Visible::of, LiveMessages::texts), holdsAPlaceholder);
+    /** {@code placeholdersIn} gives the placeholders in a text that a value of this recording can have been masked with. */
+    LiveMessages(Function<String, List<String>> placeholdersIn) {
+        this.answers = new EarlierAnswers<>(new EarlierAnswers.View<>(LiveMessages::markOf, LiveMessages::visible, LiveMessages::texts), placeholdersIn, HOW_TO_KEEP_ANSWERS);
+    }
+
+    private static Map<String, Object> visible(AssistantMessage message) {
+        return Map.of("text", textOrEmpty(message.getText()), "tool calls", message.getToolCalls().stream().map(Call::of).toList());
     }
 
     /** A mark for one answer of this recording. */

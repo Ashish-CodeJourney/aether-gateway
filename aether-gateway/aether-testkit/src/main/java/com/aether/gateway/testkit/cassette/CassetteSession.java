@@ -330,12 +330,12 @@ public final class CassetteSession implements AutoCloseable {
     }
 
     /**
-     * Whether this text holds a placeholder that the redaction of this
-     * session can have put there: of a kind of value it masks, or
-     * {@code [REDACTED]} if it leaves a field of an answer out.
+     * The placeholders in this text that the redaction of this session can
+     * have put there: of the kinds of value it masks, and {@code [REDACTED]}
+     * if it leaves a field of an answer out.
      */
-    public boolean canHaveMasked(String text) {
-        return redaction.canHaveMasked(text);
+    public List<String> placeholdersIn(String text) {
+        return redaction.placeholdersIn(text);
     }
 
     /**
