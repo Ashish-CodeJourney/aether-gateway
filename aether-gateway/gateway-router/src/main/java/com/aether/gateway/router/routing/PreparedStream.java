@@ -26,10 +26,24 @@ final class PreparedStream {
     static <T> Flow.Publisher<StreamChunk> after(Callable<T> preparation, Function<T, Flow.Publisher<StreamChunk>> call) {
         return JdkFlowAdapter.publisherToFlowPublisher(Flux.defer(() -> {
             CallerContext caller = CallerContext.capture();
-            return Mono.fromCallable(() -> caller.call(preparation))
+            return Mono.fromCallable(() -> prepared(caller, preparation, call))
                     .subscribeOn(Schedulers.boundedElastic())
-                    .flatMapMany(prepared -> JdkFlowAdapter.flowPublisherToFlux(
-                            caller.around(caller.get(() -> call.apply(prepared)))));
+                    .flatMapMany(Function.identity());
         }));
+    }
+
+    /**
+     * A failure is handed on inside a stream, never thrown and never as a
+     * bare error: Reactor cancels the task for either, and a cancellation
+     * that comes late interrupts whatever the thread does next, which is
+     * to call the next provider.
+     */
+    private static <T> Flux<StreamChunk> prepared(CallerContext caller, Callable<T> preparation, Function<T, Flow.Publisher<StreamChunk>> call) {
+        try {
+            T prepared = caller.call(preparation);
+            return Flux.defer(() -> JdkFlowAdapter.flowPublisherToFlux(caller.around(caller.get(() -> call.apply(prepared)))));
+        } catch (Exception failure) {
+            return Flux.defer(() -> Flux.error(failure));
+        }
     }
 }
