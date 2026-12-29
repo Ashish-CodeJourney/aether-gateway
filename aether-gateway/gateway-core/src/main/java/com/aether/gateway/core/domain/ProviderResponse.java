@@ -1,6 +1,8 @@
 package com.aether.gateway.core.domain;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -25,7 +27,8 @@ public sealed interface ProviderResponse permits
      *
      * @param servedByProvider the provider that answered
      * @param attemptCount see {@link #attemptCount()}; use {@code upstreamAttempts}
-     * @param failoverChain the providers the router turned to, in order, ending with the one that answered
+     * @param failoverChain the providers that were tried, in the order they were tried, ending with the one that answered. A
+     *     provider the request came back to is there twice; one that was passed over is not there
      * @param upstreamAttempts how many calls were made to providers for this request, on every
      *     provider tried: retries and failovers included. A provider that was skipped because its
      *     circuit was open or its bulkhead full was not called and is not counted.
@@ -61,6 +64,17 @@ public sealed interface ProviderResponse permits
         public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
                           int upstreamAttempts) {
             this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, null, false);
+        }
+
+        /** A completion that was not cached. */
+        public Completion(ChatCompletionResponse response, String servedByProvider, int attemptCount, List<String> failoverChain,
+                          int upstreamAttempts, String servedModel) {
+            this(response, servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, false);
+        }
+
+        /** The provider that answered and the model it was called with; empty when no provider was called or no router was involved. */
+        public Optional<EndedBy> endedBy() {
+            return Optional.ofNullable(servedByProvider).map(provider -> new EndedBy(provider, servedModel));
         }
 
         /** An answer taken from a cache: no provider, no attempts. Its usage is what the original call used. */
@@ -137,15 +151,73 @@ public sealed interface ProviderResponse permits
      * {@code unknown_route}).
      *
      * @param attemptCount see {@link #attemptCount()}; use {@code upstreamAttempts}
-     * @param failoverChain the providers the router turned to, in order
+     * @param failoverChain the providers that were tried, in the order they were tried
      * @param upstreamAttempts how many calls were made to providers for this request, on every
      *     provider tried: retries and failovers included, zero when no provider was called
+     * @param retryAfter how long to wait before the next request, empty when nobody said. From an
+     *     adapter it is what the provider asked for. From the router, once every provider has
+     *     failed, it is the shortest such wait among them, and the gateway sends it as
+     *     {@code Retry-After}. A refused key never has one
+     * @param usage what the provider reported it had used although it gave no answer, as it may for
+     *     blocked content; empty when it reported none
+     * @param providerCode the provider's own name for the error when it refused the credentials, such
+     *     as {@code invalid_api_key}. For the operator's log only: it is not sent to a client
+     * @param endedBy the provider this failure is from. For {@code no_healthy_provider} it is the last
+     *     one that was called; empty when none was, and in an error straight from an adapter
      */
     record ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
-                         int upstreamAttempts)
+                         int upstreamAttempts, Optional<Duration> retryAfter, Optional<Usage> usage, Optional<String> providerCode,
+                         Optional<EndedBy> endedBy)
             implements ProviderResponse {
         public ProviderError {
             failoverChain = failoverChain == null ? List.of() : List.copyOf(failoverChain);
+            retryAfter = RetryAfter.usable(errorCode, retryAfter);
+            usage = usage == null ? Optional.empty() : usage;
+            providerCode = ProviderErrorCode.usable(errorCode, providerCode);
+            endedBy = endedBy == null ? Optional.empty() : endedBy;
+        }
+
+        /** An error of a provider that reported no usage and gave no name of its own for it. */
+        public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
+                             int upstreamAttempts, Optional<Duration> retryAfter) {
+            this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter, Optional.empty());
+        }
+
+        /** An error that ended on a provider which reported no usage and gave no name of its own for it. */
+        public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
+                             int upstreamAttempts, Optional<Duration> retryAfter, Optional<EndedBy> endedBy) {
+            this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter, Optional.empty(), Optional.empty(),
+                    endedBy);
+        }
+
+        /** An error with no word on when to come back. */
+        public ProviderError(String errorCode, String message, int httpStatus, boolean retryable, int attemptCount, List<String> failoverChain,
+                             int upstreamAttempts) {
+            this(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, Optional.empty());
+        }
+
+        /** This error with the wait to observe before the next request. */
+        public ProviderError withRetryAfter(Optional<Duration> hint) {
+            return new ProviderError(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, hint,
+                    usage, providerCode, endedBy);
+        }
+
+        /** This error with what the provider reported it had used. */
+        public ProviderError withUsage(Optional<Usage> reported) {
+            return new ProviderError(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter,
+                    reported, providerCode, endedBy);
+        }
+
+        /** This error with the provider's own name for it. */
+        public ProviderError withProviderCode(Optional<String> name) {
+            return new ProviderError(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter,
+                    usage, name, endedBy);
+        }
+
+        /** This error with the provider it ended on. */
+        public ProviderError withEndedBy(Optional<EndedBy> provider) {
+            return new ProviderError(errorCode, message, httpStatus, retryable, attemptCount, failoverChain, upstreamAttempts, retryAfter,
+                    usage, providerCode, provider);
         }
 
         /** An error whose total number of provider calls is not stated: taken to be {@code attemptCount}. */

@@ -112,6 +112,7 @@ curl -X PUT localhost:8080/admin/api-keys/$KEY_ID/provider-credentials -H "X-Aet
 - Covers chat (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`), embeddings, `count_tokens` and batches. A batch whose mapped credential is missing is refused with `400`.
 - Same provider types as `credentialsRef`; cloud providers ignore mappings.
 - A mapping to a deleted credential fails that attempt (and fails over) rather than falling back to the gateway's key.
+- A mapped key that the provider refuses (`401`, `403`) ends the request with `provider_auth_failed`; it is [not retried with another key](routing.md#when-a-provider-refuses-the-gateways-key).
 - Changes apply within `AETHER_CREDENTIALS_CACHE_TTL` on other replicas.
 
 ### Secrets in logs

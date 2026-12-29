@@ -2,7 +2,9 @@ package com.aether.gateway.springai;
 
 import com.aether.gateway.core.domain.ProviderResponse;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * What both exceptions of this module carry: the gateway's own error,
@@ -27,5 +29,10 @@ public interface AetherFailure {
     /** Every provider tried, in order; empty when the failure happened before any was. */
     default List<String> failoverChain() {
         return error().failoverChain();
+    }
+
+    /** How long the providers asked to be left alone, when that is worth waiting for before trying again. */
+    default Optional<Duration> retryAfter() {
+        return error().retryAfter();
     }
 }

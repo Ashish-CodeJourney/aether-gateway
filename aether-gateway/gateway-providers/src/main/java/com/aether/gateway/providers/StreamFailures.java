@@ -2,10 +2,12 @@ package com.aether.gateway.providers;
 
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The streaming side of {@link UpstreamFailures}: every failure of an
@@ -27,11 +29,23 @@ public final class StreamFailures {
     /**
      * An adapter's chunks as the port's publisher, with its failures
      * classified. A stream that ends without a single chunk is a failure
-     * too: the provider answered 200 and then said nothing.
+     * too: the provider answered 200 and then said nothing. So is one
+     * that ends without a last chunk: the connection closed cleanly, but
+     * the provider never said the answer was complete.
      */
     public static Flow.Publisher<ProviderResponse.StreamChunk> publish(Flux<ProviderResponse.StreamChunk> chunks) {
-        return JdkFlowAdapter.publisherToFlowPublisher(chunks
-                .switchIfEmpty(Flux.error(() -> UpstreamFailures.unusable("The provider ended the stream without sending anything")))
+        return JdkFlowAdapter.publisherToFlowPublisher(failingUnlessComplete(chunks
+                .switchIfEmpty(Flux.error(() -> UpstreamFailures.unusable("The provider ended the stream without sending anything"))))
                 .onErrorMap(StreamFailures::translate));
+    }
+
+    private static Flux<ProviderResponse.StreamChunk> failingUnlessComplete(Flux<ProviderResponse.StreamChunk> chunks) {
+        return Flux.defer(() -> {
+            AtomicBoolean complete = new AtomicBoolean();
+            return chunks
+                    .doOnNext(chunk -> complete.compareAndSet(false, chunk.last()))
+                    .concatWith(Flux.defer(() -> complete.get() ? Flux.empty() : Flux.error(UpstreamFailure.connectionLost(
+                            "The provider's stream ended before the answer was complete").asStreamException())));
+        });
     }
 }

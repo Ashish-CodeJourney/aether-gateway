@@ -1,5 +1,13 @@
 package com.aether.gateway.router.credentials;
 
+import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import reactor.core.publisher.Flux;
+import reactor.adapter.JdkFlowAdapter;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.EmbeddingOutcome;
@@ -38,7 +46,7 @@ class BringYourOwnKeyProviderAdapterTest {
         @Override
         public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
             keysUsed.add(apiKey);
-            return null;
+            return reactor.adapter.JdkFlowAdapter.publisherToFlowPublisher(reactor.core.publisher.Flux.empty());
         }
 
         @Override
@@ -135,5 +143,104 @@ class BringYourOwnKeyProviderAdapterTest {
     void batchesForAKeyMappedToAMissingCredentialAreRefused() {
         assertThatThrownBy(() -> adapter().batches("key-gone")).isInstanceOf(ProviderCredentialUnavailableException.class);
         assertThat(keysUsed).isEmpty();
+    }
+
+    @Test
+    void saysWhichCallersUseAKeyOfTheirOwn() {
+        BringYourOwnKeyProviderAdapter adapter = adapter();
+
+        assertThat(adapter.usesKeyOfCaller("key-a")).isTrue();
+        assertThat(adapter.usesKeyOfCaller("key-b")).isFalse();
+        assertThat(adapter.usesKeyOfCaller(null)).isFalse();
+    }
+
+    enum Call { CHAT, STREAM, EMBEDDINGS }
+
+    /** Always refuses its key, or always answers. */
+    private record Answering(boolean refuses) implements ProviderAdapter {
+
+        private static final UpstreamFailure REFUSED = UpstreamFailure.httpStatus(401, "no");
+
+        @Override
+        public String providerName() {
+            return "p";
+        }
+
+        @Override
+        public ProviderResponse invoke(ChatCompletionRequest request) {
+            return refuses ? REFUSED.asProviderError() : new ProviderResponse.Completion(null);
+        }
+
+        @Override
+        public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+            return JdkFlowAdapter.publisherToFlowPublisher(refuses
+                    ? Flux.error(REFUSED.asStreamException())
+                    : Flux.just(new ProviderResponse.StreamChunk("s", 0, "hi", true)));
+        }
+
+        @Override
+        public EmbeddingOutcome embed(EmbeddingRequest request) {
+            return refuses ? REFUSED.asEmbeddingFailure() : new EmbeddingOutcome.Success(null);
+        }
+    }
+
+    /** Whether a refused key was reported as the gateway's own, which is retryable; empty when the call was answered. */
+    private static Optional<Boolean> refusedAsTheGateways(ProviderAdapter adapter, Call call) {
+        return switch (call) {
+            case CHAT -> adapter.invoke(requestFrom("key-a")) instanceof ProviderResponse.ProviderError error
+                    ? Optional.of(error.retryable()) : Optional.empty();
+            case STREAM -> {
+                try {
+                    JdkFlowAdapter.flowPublisherToFlux(adapter.invokeStreaming(requestFrom("key-a"))).blockLast();
+                    yield Optional.empty();
+                } catch (ProviderStreamException failure) {
+                    yield Optional.of(failure.retryable());
+                }
+            }
+            case EMBEDDINGS -> adapter.embed(new EmbeddingRequest("m", List.of("x"), null).forApiKey("key-a")) instanceof EmbeddingOutcome.Failure failure
+                    ? Optional.of(failure.error().retryable()) : Optional.empty();
+        };
+    }
+
+    private static Supplier<Optional<String>> unavailable() {
+        return () -> {
+            throw new IllegalStateException("the database is down");
+        };
+    }
+
+    /** What the lookup says the first time and every time after. */
+    private static ProviderAdapter whoseMappingChanges(ProviderAdapter gateways, ProviderAdapter callers,
+                                                       Supplier<Optional<String>> first, Supplier<Optional<String>> afterwards) {
+        AtomicInteger lookups = new AtomicInteger();
+        return new BringYourOwnKeyProviderAdapter(gateways,
+                (apiKeyId, provider) -> (lookups.getAndIncrement() == 0 ? first : afterwards).get(),
+                name -> Optional.of("sk-team-a"), key -> callers);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aKeyOfTheCallersThatWasRefusedIsTheCallersEvenWhenItsMappingIsRemovedDuringTheCall(Call call) {
+        ProviderAdapter adapter = whoseMappingChanges(new Answering(false), new Answering(true),
+                () -> Optional.of("team-a-openai"), Optional::empty);
+
+        assertThat(refusedAsTheGateways(adapter, call)).contains(false);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aKeyOfTheGatewaysThatWasRefusedIsTheGatewaysEvenWhenAMappingIsAddedDuringTheCall(Call call) {
+        ProviderAdapter adapter = whoseMappingChanges(new Answering(true), new Answering(false),
+                Optional::empty, () -> Optional.of("team-a-openai"));
+
+        assertThat(refusedAsTheGateways(adapter, call)).contains(true);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aRequestTheProviderAnsweredDoesNotFailBecauseTheMappingCannotBeReadAgain(Call call) {
+        ProviderAdapter adapter = whoseMappingChanges(new Answering(false), new Answering(false),
+                () -> Optional.of("team-a-openai"), unavailable());
+
+        assertThat(refusedAsTheGateways(adapter, call)).isEmpty();
     }
 }

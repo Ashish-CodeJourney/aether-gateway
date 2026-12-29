@@ -1,6 +1,7 @@
 package com.aether.gateway.proxy.web;
 
 import com.aether.gateway.core.domain.ChainMember;
+import com.aether.gateway.core.domain.EndedBy;
 import com.aether.gateway.core.domain.ModelPricing;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RouteConfig;
@@ -21,11 +22,16 @@ record ServingModel(String provider, String model) {
     static final ServingModel NONE = new ServingModel(null, null);
 
     static ServingModel of(ProviderResponse.Completion completion) {
-        return new ServingModel(completion.servedByProvider(), completion.servedModel());
+        return of(completion.endedBy());
     }
 
     static ServingModel of(StreamAttribution attribution) {
-        return new ServingModel(attribution.servedByProvider(), attribution.servedModel());
+        return of(attribution.endedBy());
+    }
+
+    /** The attempt that ended a request, by its answer or by its failure, as the router states it. */
+    static ServingModel of(Optional<EndedBy> endedBy) {
+        return endedBy.map(ended -> new ServingModel(ended.provider(), ended.model())).orElse(NONE);
     }
 
     /**

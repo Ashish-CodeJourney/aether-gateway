@@ -43,7 +43,7 @@ docker run -p 8080:8080 \
   ashishvaghelaa/aether-gateway-proxy:lite
 ```
 
-Then send the step 2 request with `"model":"gpt"`. `GEMINI_API_KEY` (model `gemini`) and `ANTHROPIC_API_KEY` (model `claude`) work the same way. Without the key, the provider's own `401` comes back as `provider_error`.
+Then send the step 2 request with `"model":"gpt"`. `GEMINI_API_KEY` (model `gemini`) and `ANTHROPIC_API_KEY` (model `claude`) work the same way. Without the key, the answer is `401 provider_credentials_missing`; with a wrong one, `502 no_healthy_provider`, and the gateway log says that the provider refused it.
 
 ### Your own providers and routes
 

@@ -33,25 +33,30 @@ record RequestLimits(UpstreamTimeouts global, Duration requestBudget, RoutingSou
      * request. It is {@code 504 provider_timeout} when the request ran
      * out of time or the last provider called did not answer in time,
      * and {@code 502 no_healthy_provider} for every other way a chain
-     * runs out.
+     * runs out, which is the one that passes on {@code retryAfter}: how
+     * long the providers asked to be left alone.
      */
-    ProviderResponse.ProviderError chainExhausted(String model, List<String> attempted, int attemptCount, int upstreamAttempts,
+    ProviderResponse.ProviderError chainExhausted(String model, ChainWalk walk, int attemptCount, int upstreamAttempts,
                                                   RouteConfig route, TimeoutBudget budget,
-                                                  Optional<ProviderResponse.ProviderError> lastCallTimedOut) {
+                                                  Optional<ProviderResponse.ProviderError> lastCallTimedOut,
+                                                  Optional<Duration> retryAfter) {
+        List<String> attempted = walk.providersTried();
         if (lastCallTimedOut.isPresent()) {
             return new ProviderResponse.ProviderError(AttemptLimit.ERROR_CODE,
                     lastCallTimedOut.get().message() + "; no provider answered for model " + model + " (attempted: " + attempted + ")",
-                    504, false, attemptCount, attempted, upstreamAttempts);
+                    504, false, attemptCount, attempted, upstreamAttempts).withEndedBy(walk.calledLast());
         }
         if (budget.isExhausted()) {
             return new ProviderResponse.ProviderError(AttemptLimit.ERROR_CODE,
                     "The request for model " + model + " ran out of time: its " + AttemptLimit.text(requestBudgetOf(route))
                             + " were used up before a provider answered (timeouts.request) (attempted: " + attempted + ")",
-                    504, false, attemptCount, attempted, upstreamAttempts);
+                    504, false, attemptCount, attempted, upstreamAttempts).withEndedBy(walk.calledLast());
         }
         return new ProviderResponse.ProviderError("no_healthy_provider",
                 "All providers unavailable for model " + model + " (attempted: " + attempted + ")",
-                502, false, attemptCount, attempted, upstreamAttempts);
+                502, false, attemptCount, attempted, upstreamAttempts)
+                .withRetryAfter(retryAfter)
+                .withEndedBy(walk.calledLast());
     }
 
     static Optional<ProviderResponse.ProviderError> timeoutIn(ProviderResponse.ProviderError failure) {

@@ -1,5 +1,11 @@
 package com.aether.gateway.proxy.web;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import java.util.concurrent.Flow;
+import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.StreamAttribution;
+import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.CacheDecision;
 import com.aether.gateway.core.domain.ChainMember;
@@ -43,6 +49,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -59,6 +66,7 @@ class ChatCompletionControllerStreamUsageTest {
     private static final long ESTIMATED_TOKENS = 50;
 
     private final ChatStreamUseCase chatStreamUseCase = mock(ChatStreamUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+    private final ChatCompletionUseCase chatCompletionUseCase = mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ApiKeyLookupPort apiKeyLookupPort = mock(ApiKeyLookupPort.class);
     private final QuotaPort quotaPort = mock(QuotaPort.class);
     private final TokenEstimator tokenEstimator = mock(TokenEstimator.class);
@@ -81,7 +89,7 @@ class ChatCompletionControllerStreamUsageTest {
         when(costModelPort.pricingFor("anthropic-main", "claude-haiku-5-5")).thenReturn(Optional.of(new ModelPricing(
                 "anthropic-main", "claude-haiku-5-5", new BigDecimal("0.10"), new BigDecimal("0.50"))));
         var controller = new ChatCompletionController(
-                mock(ChatCompletionUseCase.class, org.mockito.Mockito.CALLS_REAL_METHODS),
+                chatCompletionUseCase,
                 chatStreamUseCase,
                 apiKeyLookupPort,
                 quotaPort,
@@ -219,5 +227,85 @@ class ChatCompletionControllerStreamUsageTest {
         var stored = new ChatCompletionDtoMapper().responseFromJson(storedJson.getValue());
         assertThat(stored.choices().get(0).message().content()).isEqualTo("Hi");
         assertThat(stored.usage()).isEqualTo(new UsageDto(30, 12, 42));
+    }
+
+    private static final UpstreamFailure BLOCKED = UpstreamFailure.contentFiltered(Optional.of("violence"));
+    private static final UpstreamFailure BLOCKED_WITH_USAGE = BLOCKED.withUsage(Optional.of(Usage.of(1_000_000, 1_000_000)));
+
+    private void askClaude(boolean stream) {
+        authenticatedClientOnClaudeRoute(new CacheDecision.Bypass("no-cache")).post()
+                .uri("/v1/chat/completions")
+                .header("Authorization", "Bearer aeth_real")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(new ChatCompletionRequestDto("claude", List.of(new ChatMessageDto("user", "hi")), stream, null, null, null))
+                .exchange()
+                .returnResult(String.class)
+                .getResponseBody()
+                .collectList()
+                .block(Duration.ofSeconds(5));
+    }
+
+    private void providerBlocks(UpstreamFailure blocked, ProviderResponse.StreamChunk... before) {
+        ProviderResponse.ProviderError error = new ProviderResponse.ProviderError(
+                blocked.errorCode(), blocked.message(), blocked.httpStatus(), false, 1, List.of("anthropic-main")).withUsage(blocked.usage());
+        when(chatCompletionUseCase.complete(any())).thenReturn(error);
+        AttributedStream stream = mock(AttributedStream.class);
+        Flow.Publisher<ProviderResponse.StreamChunk> chunks = JdkFlowAdapter.publisherToFlowPublisher(
+                Flux.just(before).concatWith(Flux.error(blocked.asStreamException())));
+        doAnswer(call -> {
+            chunks.subscribe(call.getArgument(0));
+            return null;
+        }).when(stream).subscribe(any());
+        when(stream.attribution()).thenReturn(Optional.of(new StreamAttribution(
+                before.length == 0 ? null : "anthropic-main", 1, List.of("anthropic-main"), 1)));
+        when(chatStreamUseCase.stream(any())).thenReturn(stream);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anAnswerTheProviderBlockedIsChargedAtTheUsageItReported(boolean stream) {
+        providerBlocks(BLOCKED_WITH_USAGE);
+
+        askClaude(stream);
+
+        verify(quotaPort, timeout(1000)).reconcile(KEY_ID, "req-1", 2_000_000);
+        var entry = loggedRequest();
+        assertThat(entry.status()).isEqualTo("FAILED");
+        assertThat(entry.errorCode()).isEqualTo("content_filtered");
+        assertThat(entry.provider()).isEqualTo("anthropic-main");
+        assertThat(entry.inputTokens()).isEqualTo(1_000_000);
+        assertThat(entry.outputTokens()).isEqualTo(1_000_000);
+        assertThat(entry.costUsd()).isEqualByComparingTo("0.60");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anAnswerBlockedBeforeItStartedCostsNothingWhenTheProviderReportedNoUsage(boolean stream) {
+        providerBlocks(BLOCKED);
+
+        askClaude(stream);
+
+        verify(quotaPort, timeout(1000)).reconcile(KEY_ID, "req-1", 0);
+        assertThat(loggedRequest().costUsd()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void aStreamBlockedPartWayIsChargedAtTheUsageTheProviderReported() {
+        providerBlocks(BLOCKED_WITH_USAGE, new ProviderResponse.StreamChunk("s", 0, "Hi", false));
+
+        askClaude(true);
+
+        verify(quotaPort, timeout(1000)).reconcile(KEY_ID, "req-1", 2_000_000);
+        assertThat(loggedRequest().costUsd()).isEqualByComparingTo("0.60");
+    }
+
+    @Test
+    void aStreamBlockedPartWayIsChargedAtTheEstimateWhenTheProviderReportedNoUsage() {
+        providerBlocks(BLOCKED, new ProviderResponse.StreamChunk("s", 0, "Hi", false));
+
+        askClaude(true);
+
+        verify(quotaPort, timeout(1000)).reconcile(KEY_ID, "req-1", ESTIMATED_TOKENS);
+        assertThat(loggedRequest().outputTokens()).isEqualTo((int) ESTIMATED_TOKENS);
     }
 }

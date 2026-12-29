@@ -131,6 +131,25 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
     }
 
     /**
+     * This provider asked the gateway to leave it alone for {@code wait}
+     * when it failed this call or, if the call passed it over, had this
+     * much left of the wait it asked an earlier one for.
+     */
+    public AetherGatewayAssert askedToWait(String provider, Duration wait) {
+        GatewayCall call = call();
+        List<Duration> asked = call.attempts().stream()
+                .filter(attempt -> attempt.provider().equals(provider))
+                .flatMap(attempt -> attempt.retryAfter().stream())
+                .toList();
+        if (!asked.contains(wait)) {
+            fail("Expected provider " + quoted(provider) + " to ask " + name(call) + " to wait " + format(wait) + ", but it asked for "
+                    + (asked.isEmpty() ? "no wait" : asked.stream().map(AetherGatewayAssert::format).distinct().collect(Collectors.joining(", ")))
+                    + ".", call);
+        }
+        return this;
+    }
+
+    /**
      * Every provider adapter this gateway has invoked, in any call, was a
      * TestKit {@code MockLlm} or a cassette in replay. It fails if the
      * gateway was given another adapter, or a cassette that is recording,
@@ -277,7 +296,9 @@ public class AetherGatewayAssert extends AbstractAssert<AetherGatewayAssert, Aet
             case FAILED_OVER -> "failed over";
             case FAILED -> "failed";
         };
-        return attempt.provider() + "/" + attempt.model() + " -> " + result + attempt.errorType().map(type -> " (" + type + ")").orElse("");
+        return attempt.provider() + "/" + attempt.model() + " -> " + result + attempt.errorType()
+                .map(type -> " (" + type + attempt.retryAfter().map(wait -> ", retry after " + format(wait)).orElse("") + ")")
+                .orElse("");
     }
 
     private static String describe(ProviderInteraction interaction) {

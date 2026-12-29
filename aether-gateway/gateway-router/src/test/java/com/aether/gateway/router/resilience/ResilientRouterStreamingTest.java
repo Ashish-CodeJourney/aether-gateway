@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.AttributedStream;
 import com.aether.gateway.core.domain.ChainMember;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.EndedBy;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.RetryBackoff;
@@ -269,7 +270,8 @@ class ResilientRouterStreamingTest {
             assertThat(failure.errorCode()).isEqualTo("no_healthy_provider");
             assertThat(failure.getMessage()).contains("mock-primary", "mock-fallback");
         });
-        assertThat(attributionOf(publisher)).isEqualTo(new StreamAttribution(null, 2, List.of("mock-primary", "mock-fallback"), 4));
+        assertThat(attributionOf(publisher)).isEqualTo(new StreamAttribution(null, 2, List.of("mock-primary", "mock-fallback"), 4,
+                Optional.of(new EndedBy("mock-fallback", "mock"))));
     }
 
     @Test

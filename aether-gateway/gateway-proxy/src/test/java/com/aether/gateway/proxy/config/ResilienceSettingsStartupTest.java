@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RetryBackoff;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAdapterFactory;
 import com.aether.gateway.proxy.AetherGatewayApplication;
@@ -16,6 +17,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -25,6 +27,7 @@ import org.springframework.context.annotation.Configuration;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Flow;
@@ -57,7 +60,8 @@ class ResilienceSettingsStartupTest {
                 @Override
                 public ProviderResponse invoke(ChatCompletionRequest request) {
                     CALLS.incrementAndGet();
-                    return new ProviderResponse.ProviderError("provider_error", "down", 503, true);
+                    UpstreamFailure down = UpstreamFailure.httpStatus(503, "down");
+                    return (request.model().equals("asks-for-100ms") ? down.withRetryAfter(Optional.of(Duration.ofMillis(100))) : down).asProviderError();
                 }
 
                 @Override
@@ -77,6 +81,7 @@ class ResilienceSettingsStartupTest {
                   only: { type: down }
                 routes:
                   - { alias: smart, chain: [ { provider: only, model: m } ] }
+                  - { alias: patient, chain: [ { provider: only, model: asks-for-100ms } ] }
                 """);
         String[] arguments = Stream.concat(
                 Stream.of("--server.port=0", "--aether.routing.config-path=" + routing, "--aether.cost-model.config-path=../cost-model.yaml",
@@ -98,17 +103,31 @@ class ResilienceSettingsStartupTest {
                 "aether.routing.retries.per-provider=3", "aether.routing.retries.backoff-base=0s",
                 "aether.routing.circuit-breaker.window=20", "aether.routing.circuit-breaker.minimum-calls=10",
                 "aether.routing.bulkhead.max-concurrent-calls=7")) {
-            OneProviderThatIsDown.CALLS.set(0);
-            context.getBean("resilientRouter", ResilientRouter.class)
-                    .complete(new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), false));
-
-            assertThat(OneProviderThatIsDown.CALLS).hasValue(4);
+            assertThat(callsFor("smart", context)).isEqualTo(4);
             CircuitBreakerConfig breaker = context.getBean(CircuitBreakerRegistry.class).circuitBreaker("only:m").getCircuitBreakerConfig();
             assertThat(breaker.getSlidingWindowSize()).isEqualTo(20);
             assertThat(breaker.getMinimumNumberOfCalls()).isEqualTo(10);
             assertThat(context.getBean(BulkheadRegistry.class).bulkhead("only").getBulkheadConfig().getMaxConcurrentCalls()).isEqualTo(7);
             assertThat(context.getBean(RetryBackoff.class).delayMillis(5, new java.util.Random())).isZero();
         }
+    }
+
+    /** The provider asks for 100ms, and one failure opens its circuit. */
+    @ParameterizedTest
+    @CsvSource({"1, 20ms, 2", "1, 5s, 1", "1, 1h, 1", "0, 20ms, 1"})
+    void aProvidersWaitIsMadeOnlyWithinTheConfiguredRetriesAndIfTheCircuitIsOpenForLess(int retries, String openTime, int calls) throws IOException {
+        try (ConfigurableApplicationContext context = gateway("aether.routing.retries.per-provider=" + retries,
+                "aether.routing.circuit-breaker.window=1", "aether.routing.circuit-breaker.minimum-calls=1",
+                "aether.routing.circuit-breaker.open-time=" + openTime)) {
+            assertThat(callsFor("patient", context)).isEqualTo(calls);
+        }
+    }
+
+    private static int callsFor(String route, ConfigurableApplicationContext context) {
+        OneProviderThatIsDown.CALLS.set(0);
+        context.getBean("resilientRouter", ResilientRouter.class)
+                .complete(new ChatCompletionRequest(route, List.of(new ChatMessage("user", "hi")), false));
+        return OneProviderThatIsDown.CALLS.get();
     }
 
     @ParameterizedTest

@@ -82,9 +82,9 @@ public final class Streaming {
      * fails before its first chunk, which the router treats like a failed
      * request and may fail over. After the first chunk the router is
      * committed to the provider, so the failure reaches the caller.
-     * Only {@link Failure#connectionReset()}, {@link Failure#timeout} and
-     * {@link Failure#malformedResponse()} can happen once a stream has
-     * started.
+     * A failure that is an HTTP status cannot happen once a stream has
+     * started; {@link Failure#errorInStream} is the same failure reported
+     * inside it.
      */
     public Streaming failAfter(int chunks, Failure midStreamFailure) {
         if (chunks < 0) {
@@ -93,7 +93,7 @@ public final class Streaming {
         if (chunks > 0 && midStreamFailure.isHttpStatus()) {
             throw new IllegalArgumentException(
                     "A provider cannot send an HTTP status after its stream has started. "
-                            + "Use Failure.connectionReset(), Failure.timeout(...) or Failure.malformedResponse(), or fail after 0 chunks.");
+                            + "Use Failure.errorInStream(...), Failure.connectionReset(), Failure.timeout(...) or Failure.malformedResponse(), or fail after 0 chunks.");
         }
         return new Streaming(split, amount, delayBetweenChunks, Optional.of(midStreamFailure), chunks, wholeToolCalls);
     }
@@ -101,6 +101,15 @@ public final class Streaming {
     /** The connection is lost after {@code chunks} chunks: {@code failAfter(chunks, Failure.connectionReset())}. */
     public Streaming dropAfter(int chunks) {
         return failAfter(chunks, Failure.connectionReset());
+    }
+
+    /**
+     * The stream ends after {@code chunks} chunks as if nothing were
+     * wrong, without a finish reason. The gateway reports it as
+     * {@code provider_connection_lost}, never as a complete answer.
+     */
+    public Streaming truncateAfter(int chunks) {
+        return failAfter(chunks, Failure.incompleteStream());
     }
 
     Duration delayBetweenChunks() {

@@ -27,7 +27,7 @@ public sealed interface EmbeddingOutcome permits EmbeddingOutcome.Success, Embed
      * @param servedModel the model that provider was asked for
      * @param upstreamAttempts how many calls were made to providers for this request, on every
      *     provider tried: retries and failovers included
-     * @param failoverChain the providers the router turned to, in order, ending with the one that answered
+     * @param failoverChain the providers that were tried, in the order they were tried, ending with the one that answered
      */
     record Success(EmbeddingResponse response, String servedByProvider, String servedModel, int upstreamAttempts, List<String> failoverChain)
             implements EmbeddingOutcome {

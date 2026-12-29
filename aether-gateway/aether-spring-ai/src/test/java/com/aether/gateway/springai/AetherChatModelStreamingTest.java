@@ -310,6 +310,17 @@ class AetherChatModelStreamingTest {
     }
 
     @Test
+    void aStreamNobodyCouldServeSaysHowLongTheProvidersAskedToWait() {
+        MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7)));
+        AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
+
+        StepVerifier.create(model.stream(new Prompt("hello")))
+                .expectErrorSatisfies(failure -> assertThat(failure).isInstanceOfSatisfying(AetherTransientAiException.class,
+                        busy -> assertThat(busy.retryAfter()).contains(Duration.ofSeconds(7))))
+                .verify(TIMEOUT);
+    }
+
+    @Test
     void aStreamTheProviderRejectsFailsWithANonTransientError() {
         MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.status(400).message("messages: too long"));
         AetherChatModel model = chatModelOn(AetherTestGateway.of(primary));
