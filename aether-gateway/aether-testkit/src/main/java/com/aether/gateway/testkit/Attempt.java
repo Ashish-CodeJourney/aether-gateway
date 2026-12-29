@@ -9,11 +9,13 @@ import java.util.Optional;
  * One try at one provider within a call, as the router reported it.
  * {@code model} is the upstream model sent to that provider.
  * {@code errorType} is the provider error code, or {@code circuit_open},
- * {@code bulkhead_full} or {@code waiting_retry_after} when the router did
- * not call the provider at all, in which case {@code interaction} is
- * empty; {@link #reachedAProvider()} tells the two apart. {@code retryAfter} is the wait the provider asked for with its
- * failure or, for {@code waiting_retry_after}, what was left of the wait
- * it had asked an earlier call for.
+ * {@code bulkhead_full}, {@code waiting_retry_after} or
+ * {@code would_ignore_parameter} when the router did not call the provider
+ * at all, in which case {@code interaction} is empty;
+ * {@link #reachedAProvider()} tells the two apart. {@code retryAfter} is
+ * the wait the provider asked for with its failure or, for
+ * {@code waiting_retry_after}, what was left of the wait it had asked an
+ * earlier call for.
  */
 public record Attempt(int number, String provider, String model, Outcome outcome, Optional<String> errorType,
                       Optional<ProviderInteraction> interaction, Optional<Duration> retryAfter) {
@@ -26,7 +28,16 @@ public record Attempt(int number, String provider, String model, Outcome outcome
 
     /** Whether a provider was called, which is what {@link GatewayCall#upstreamAttempts()} counts. */
     public boolean reachedAProvider() {
-        return errorType.map(type -> AttemptOutcome.failed(type).reachedAProvider()).orElse(true);
+        return asReported().reachedAProvider();
+    }
+
+    /** Whether the provider is in the call's {@link GatewayCall#failoverChain()} because of this try. */
+    boolean triedTheProvider() {
+        return asReported().triedTheProvider();
+    }
+
+    private AttemptOutcome asReported() {
+        return errorType.map(AttemptOutcome::failed).orElseGet(AttemptOutcome::served);
     }
 
     public enum Outcome {
