@@ -77,6 +77,12 @@ public sealed interface ProviderResponse permits
             return Optional.ofNullable(servedByProvider).map(provider -> new EndedBy(provider, servedModel));
         }
 
+        /** This completion with another answer in place of its own, routed as this one was. */
+        public Completion withResponse(ChatCompletionResponse replacement) {
+            return new Completion(replacement, servedByProvider, attemptCount, failoverChain, upstreamAttempts, servedModel, cacheHit,
+                    ignoredParameters);
+        }
+
         /** An answer taken from a cache: no provider, no attempts. Its usage is what the original call used. */
         public static Completion fromCache(ChatCompletionResponse response) {
             return new Completion(response, null, 0, List.of(), 0, null, true);
@@ -92,18 +98,16 @@ public sealed interface ProviderResponse permits
         }
 
         /**
-         * Tries made on the provider that answered, retries included. It
-         * does not count the tries on providers the router gave up on
-         * before it: a call that tried the primary twice and was answered
-         * by the fallback at once reports 1. This is the number the
-         * gateway sends as {@code X-Aether-Attempts} and stores as
-         * {@code attempt_count} for chat completions.
+         * Tries made on the provider that answered, retries included; tries on
+         * providers the router gave up on before it are not counted. A call that
+         * tried the primary twice and was answered by the fallback at once
+         * reports 1. Up to 1.6.0 the gateway sent this number as
+         * {@code X-Aether-Attempts}.
          *
-         * @deprecated the name promises more than the number holds. Use
-         *     {@link #upstreamAttempts()} for every provider call made for
-         *     the request.
+         * @deprecated use {@link #upstreamAttempts()}, every provider call made
+         *     for the request. To be removed in 2.0.
          */
-        @Deprecated
+        @Deprecated(since = "1.7")
         @Override
         public int attemptCount() {
             return attemptCount;
@@ -230,17 +234,16 @@ public sealed interface ProviderResponse permits
         }
 
         /**
-         * Not one number: for an error a provider returned, the tries made
-         * on that provider; for {@code no_healthy_provider}, how many
-         * providers were tried. This is the number the gateway sends as
-         * {@code X-Aether-Attempts} and stores as {@code attempt_count}
-         * for a failed chat completion.
+         * Not one number: for an error a provider returned, the tries made on
+         * that provider; for {@code no_healthy_provider}, how many providers
+         * were tried. Up to 1.6.0 the gateway sent this number as
+         * {@code X-Aether-Attempts}.
          *
-         * @deprecated use {@link #upstreamAttempts()} for every provider
-         *     call made for the request, and {@link #failoverChain()} for
-         *     the providers tried.
+         * @deprecated use {@link #upstreamAttempts()} for every provider call
+         *     made for the request, and {@link #failoverChain()} for the providers
+         *     tried. To be removed in 2.0.
          */
-        @Deprecated
+        @Deprecated(since = "1.7")
         @Override
         public int attemptCount() {
             return attemptCount;

@@ -45,8 +45,8 @@ import java.util.function.LongSupplier;
  * <p>Two embeddings-specific rules: a chain member whose provider has no
  * embeddings API is skipped (not counted against its breaker), and if no
  * member supports embeddings at all the caller gets a 400 naming the
- * route, since retrying can never help. {@code attemptCount} counts every
- * provider call made across the whole chain.
+ * route, since retrying can never help. {@code upstreamAttempts} counts
+ * every provider call made across the whole chain.
  *
  * <p>Every call is bounded by the {@code response} limit and
  * by what is left of the request's budget, exactly as a chat call that
@@ -443,11 +443,9 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 // counted, and its breaker is left as it was.
                 outcome = calls.call(() -> adapter.embed(downstreamRequest), bulkhead, breaker, limit.duration(),
                         ResilientEmbeddingRouter::blamedOnTheProvider, ResilientEmbeddingRouter::saysNothingAboutTheProvidersHealth);
-                if (!hasNoCredentials(outcome)) {
-                    attempts.calls.incrementAndGet();
-                }
+                // a provider with no embeddings API is not sent anything either
                 if (!hasNoCredentials(outcome) && !isUnsupported(outcome)) {
-                    attempts.walk.called(member);
+                    attempts.called(member);
                 }
             } catch (UpstreamCalls.TimedOut e) {
                 attempts.called(member);

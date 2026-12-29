@@ -1,6 +1,7 @@
 package com.aether.gateway.springai;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.RequestParameter;
@@ -28,17 +29,24 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
+import java.lang.reflect.RecordComponent;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static com.aether.gateway.springai.Gateways.ROUTE;
 import static com.aether.gateway.springai.Gateways.chatModelOn;
 import static com.aether.gateway.testkit.RequestMatchers.request;
 import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class AetherChatModelStreamingTest {
@@ -392,6 +400,54 @@ class AetherChatModelStreamingTest {
         List<String> content = ChatClient.create(model).prompt().user("count").stream().content().collectList().block(TIMEOUT);
 
         assertThat(content).containsExactly("one ", "two ", "three");
+    }
+
+    @Test
+    void theErrorOfAStreamWithNoRouteToAttributeCarriesEveryComponentTheFailureKnows() {
+        ProviderStreamException refusedKey = new ProviderStreamException(401, "provider_auth_failed", "refused", true,
+                Optional.empty(), Optional.of(Usage.of(5, 1)), Optional.of("invalid_api_key"));
+        ProviderStreamException rateLimited = new ProviderStreamException(429, "rate_limited", "slow down", true,
+                Optional.of(Duration.ofSeconds(3)), Optional.of(Usage.of(5, 1)), Optional.empty());
+
+        assertThat(componentsOf(errorStreaming(refusedKey))).isEqualTo(unattributed("provider_auth_failed", "refused", 401,
+                Optional.empty(), Optional.of("invalid_api_key")));
+        assertThat(componentsOf(errorStreaming(rateLimited))).isEqualTo(unattributed("rate_limited", "slow down", 429,
+                Optional.of(Duration.ofSeconds(3)), Optional.empty()));
+    }
+
+    private static ProviderResponse.ProviderError errorStreaming(ProviderStreamException failure) {
+        Throwable thrown = catchThrowable(() -> modelStreaming(Flux.error(failure)).stream(new Prompt("hi")).blockLast(TIMEOUT));
+        return ((AetherFailure) thrown).error();
+    }
+
+    /** Keyed by component name, so that a component added to the record fails the test until it is given a value here. */
+    private static Map<String, Object> unattributed(String errorCode, String message, int httpStatus, Optional<Duration> retryAfter,
+                                                    Optional<String> providerCode) {
+        return Map.ofEntries(
+                entry("errorCode", errorCode),
+                entry("message", message),
+                entry("httpStatus", httpStatus),
+                entry("retryable", true),
+                entry("attemptCount", 1),
+                entry("failoverChain", List.of()),
+                entry("upstreamAttempts", 1),
+                entry("retryAfter", retryAfter),
+                entry("usage", Optional.of(Usage.of(5, 1))),
+                entry("providerCode", providerCode),
+                entry("endedBy", Optional.empty()));
+    }
+
+    private static Map<String, Object> componentsOf(ProviderResponse.ProviderError error) {
+        return Stream.of(ProviderResponse.ProviderError.class.getRecordComponents())
+                .collect(Collectors.toMap(RecordComponent::getName, component -> read(component, error)));
+    }
+
+    private static Object read(RecordComponent component, ProviderResponse.ProviderError error) {
+        try {
+            return component.getAccessor().invoke(error);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test

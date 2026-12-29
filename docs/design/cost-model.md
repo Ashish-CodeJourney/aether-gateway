@@ -235,7 +235,7 @@ the `aether_gateway_provider_cache_savings_usd_total` counter (tagged
   except a streamed miss, whose cost is only known once the stream
   ends (`0` for a cache hit). `X-Aether-Provider`,
   `X-Aether-Attempts` and `X-Aether-Failover-Chain` carry the
-  `servedByProvider`/`attemptCount` attribution `ResilientRouter`
+  `servedByProvider`/`upstreamAttempts`/`failoverChain` attribution `ResilientRouter`
   threads back through `ProviderResponse.Completion`/`ProviderError`,
   so a client can see *which* provider won and how many attempts it
   took.
