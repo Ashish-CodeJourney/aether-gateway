@@ -36,8 +36,8 @@ final class AetherContextCustomizerFactory implements ContextCustomizerFactory {
         if (slice) {
             require(STARTER, "@AetherSpringTest", "aether-spring-boot-starter",
                     "For a Spring AI application without it, use @SpringAiCassettes.");
-            return new GatewaySliceCustomizer(!mayRecord(testClass)
-                    && !TestContextAnnotationUtils.findMergedAnnotation(testClass, AetherSpringTest.class).allowOwnSpringAiModels());
+            return new GatewaySliceCustomizer(
+                    !TestContextAnnotationUtils.findMergedAnnotation(testClass, AetherSpringTest.class).allowOwnSpringAiModels());
         }
         if (springAi) {
             require(SPRING_AI, "@SpringAiCassettes", "Spring AI (spring-ai-model)",

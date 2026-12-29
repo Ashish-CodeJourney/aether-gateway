@@ -38,27 +38,53 @@ import java.util.stream.Stream;
  * and configured secrets are always masked; {@link #pii} and
  * {@link #withoutPii()} only choose the personal data.
  *
- * <p>Of a configured secret, a cassette holds no run of twelve or more
- * characters taken from anywhere in it, and the text of a provider's
- * error no run of six or more, because a provider that refuses a key
- * often repeats part of it. A secret shorter than twelve characters is
- * masked where all of it appears. Upper and lower case count as the same,
- * and a secret is also recognised written inside JSON, encoded for a URL,
- * and in base64, alone or as HTTP's Basic authentication sends it with a
- * user name. What can remain is a shorter run: up to eleven characters of
- * a secret in a prompt or an answer, up to five in an error, such as the
- * last four a provider shows of a key.
+ * <p>Of a configured secret, no field of a cassette holds a run of
+ * twelve or more characters, and the text of a provider's error none of
+ * six or more, because a provider that refuses a key often repeats part
+ * of it. A secret shorter than twelve characters is masked where all of
+ * it appears. Upper and lower case count as the same, and a secret is
+ * also recognised written inside JSON, encoded for a URL, and in
+ * base64, alone or as HTTP's Basic authentication sends it with a user
+ * name.
  *
  * <p>Masking rewrites what was written by a person, a model or a tool,
- * and the arguments of a tool call, including a text a provider streamed
- * in pieces. It never changes the words of the format and names: roles,
- * finish reasons, types, ids, model, provider and tool names, field
- * names, and numbers. When the session closes, the finished cassette is
- * searched once more, those included, for the same runs and for
- * key-shaped text, and if any is left nothing is written
- * ({@link CassetteSecretException}). There, a secret shorter than twelve
- * characters is not looked for, as it may be an ordinary word, except
- * that no number may be one.
+ * and the arguments of a tool call, including a text a provider
+ * streamed in pieces. In a text that is JSON, what is masked is masked
+ * inside its strings, so that it is JSON of the same shape. A
+ * placeholder already in a text is not searched. Masking never changes
+ * the words of the format and names: roles, finish reasons, types, ids,
+ * model, provider and tool names, field names, and numbers. When the
+ * session closes, every field of the finished cassette is searched once
+ * more, those included, for the same runs and for key-shaped text, and
+ * if any is left nothing is written ({@link CassetteSecretException}).
+ *
+ * <p>What masking does not find:
+ * <ul>
+ *   <li>Short pieces: a secret of fewer than 6 characters is ignored,
+ *       and a run of fewer than 12 characters of a longer one stays. In
+ *       the text of a provider's error a run of fewer than 6 stays,
+ *       such as the last four characters a provider shows of a
+ *       key.</li>
+ *   <li>Names: they are never rewritten. A secret of 6 to 11 characters
+ *       that is also the name of a tool or a model, a call id or a
+ *       value of a schema's enum stays; one of 12 or more refuses the
+ *       file. The name of a field inside a JSON text is masked for a
+ *       secret of 12 or more and for personal data, and keeps a shorter
+ *       secret.</li>
+ *   <li>Numbers in JSON: they are never rewritten. A numeric secret of
+ *       fewer than 12 characters stays where it is a JSON number, and
+ *       so does personal data; a secret of 12 or more refuses the
+ *       file.</li>
+ *   <li>Other transformations: HTML entities, hexadecimal, a secret
+ *       broken up by spaces or invisible characters, or written
+ *       backwards.</li>
+ *   <li>Pieces in different places: a run is searched within each
+ *       field, joined across the chunks of one streamed field, and not
+ *       across two messages.</li>
+ *   <li>JSON inside other text, such as in a Markdown code block or a
+ *       provider's error: it is masked as text, and may not be JSON
+ *       afterwards.</li>
+ * </ul>
  *
  * <p>HTTP headers are never part of a cassette: it holds the gateway's
  * request and response types, which have none.

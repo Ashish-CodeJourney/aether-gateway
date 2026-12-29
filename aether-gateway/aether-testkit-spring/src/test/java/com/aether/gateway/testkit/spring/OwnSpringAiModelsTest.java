@@ -66,6 +66,7 @@ class OwnSpringAiModelsTest {
 
     @Fixture
     @AetherSpringTest
+    @TestPropertySource(properties = "context=of-its-own")
     static class RecordsWithItsOwnModel extends WithItsOwnModel {
         @Test
         @AetherCassette(value = "own-model", mode = CassetteMode.RECORD)

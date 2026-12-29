@@ -528,25 +528,24 @@ Masking happens while recording, before anything is written. A masked value beco
 | Personal data | The gateway's own PII detector: email addresses, phone numbers, card numbers, IBANs, US social security numbers and IP addresses |
 | Anything else you name | `Redaction.pattern("CUSTOMER", Pattern.compile("cust_\\d+"))` |
 
-- **Where.** The free text of the request, the response, an error and each stream chunk: message contents, tool arguments and results, thinking, descriptions, attachments. Ids, roles, model, provider and tool names, finish reasons, field names and numbers are never rewritten. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
+- **Where.** The free text of the request, the response, an error and each stream chunk: message contents, tool arguments and results, thinking, descriptions, attachments. Ids, roles, model, provider and tool names, finish reasons, field names and numbers are never rewritten. Placeholders already in a text are not searched. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
+- **JSON stays JSON.** In a text that is JSON, such as the arguments of a tool call or a structured answer, what is masked is masked inside its strings: `{"orderId":998877,"note":"pin [SECRET_1]"}`. If a text would still not be JSON afterwards, the recording fails.
 - **Leaving fields out.** `excludeFields = {"response.id", "request.messages[*].attachments[*].data"}` on the annotation, or `Redaction.excludeFields(...)`. A text value becomes `[REDACTED]`; anything else is removed. An excluded request field takes no part in matching.
 - **Headers are never stored.** A cassette holds the gateway's request and response types, which have no headers, so an `Authorization` header or an `x-api-key` cannot be recorded.
-- **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The answer it gets is the masked one: `Refund approved for [EMAIL_1].`
+- **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The recorded request is compared as it is in the file, so a request written into a cassette by hand has to have its placeholders. The answer it gets is the masked one: `Refund approved for [EMAIL_1].`
 - **Recording shows what replay will show.** With `@AetherReplay` a test gets the masked answer while it records too, so that its assertions and its next request, such as the result of a tool, are the same in both runs. A stream is passed on once it has ended. With a session of your own, ask for it: `CassetteSession.builder().answeringAsReplayed()`.
-- **The provider gets its own words back.** When the test sends an earlier answer with its next request, the provider gets what it really said. Different answers can look the same once they are masked, so an answer is known by the conversation it was given in: the messages before it, or their end if the history was shortened. System messages may change and tool calls may be left out. If more than one answer fits, or none, the recording fails rather than send one customer's data into the conversation of another. An answer in which nothing was masked is sent as the test sends it.
+- **The provider gets its own words back.** When the test sends an earlier answer with its next request, the provider gets what it really said, provided the message is the very one the test was given or every answer of this recording that looks the same was the same. If two answers were different and only look the same once they are masked, or a masked answer comes back altered, the recording fails instead of guessing: a guess could send one customer's data into the conversation of another. The ways out are to turn the masking of personal data off for that test, with test data that belongs to nobody (`Redaction.withoutPii()`, or `maskPersonalData = false` in a [Spring test](testkit-spring.md)), or to have one conversation per test and send its answers back as they were given.
 - **Choosing the personal data.** `Redaction.defaults().pii(PiiCategory.EMAIL)` masks only those kinds and `withoutPii()` none. Keys and configured secrets are masked regardless. Replay a cassette with the redaction it was recorded with.
 
 #### What of a secret is found
 
 - **The whole value**, if it has 6 characters or more. A shorter one would match ordinary words and is ignored.
-- **Any run of 12 or more consecutive characters** from anywhere in it, not only its beginning or end.
+- **Any run of 12 or more consecutive characters** of it within one field, not only its beginning or end.
 - **In the text of a provider's error, any run of 6 or more**, because providers repeat part of a key they refuse.
 
 Upper and lower case make no difference. A secret is also found URL-encoded, with JSON escapes, in Base64, and in the Base64 of `user:secret` after `Basic`. The pieces of a streamed field are searched as one text. Findings that overlap become one placeholder.
 
-What stays possible: a run shorter than 12 characters outside an error, a run shorter than 6 in one, such as the last four characters a provider shows of a key, and any other transformation, such as a secret written backwards. A secret shorter than 12 characters is found only as a whole, and one shorter than 12 inside the name of a JSON field is left there.
-
-Masking rewrites text. It cannot rewrite a field name or a number, so the finished cassette is searched once more before it is written. If a configured secret, a run of one as long as above, or key-shaped text is still there, the recording fails and no file is written:
+Masking rewrites text. It cannot rewrite a name or a number, so the finished cassette, every field of it, is searched once more before it is written. If a configured secret, a run of one as long as above, or key-shaped text is still there, the recording fails and no file is written:
 
 ```text
 Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a secret that masking could not remove.
@@ -557,6 +556,17 @@ Masking rewrites text values. A secret in a name, such as that of a field, a too
 A real provider that refused its key, or access with it, stops the recording too: nothing is written, and the message names the provider. A failure you script on a `MockLlm` is recorded.
 
 The message names the line and never repeats the secret. Personal data is masked but not checked for again; the check is for credentials.
+
+#### What masking does not find
+
+- Short pieces: a secret of fewer than 6 characters is ignored, and a run of fewer than 12 characters of a longer one stays. In the text of a provider's error a run of fewer than 6 stays, such as the last four characters a provider shows of a key.
+- Names: they are never rewritten. A secret of 6 to 11 characters that is also the name of a tool or a model, a call id or a value of a schema's enum stays; one of 12 or more refuses the file. The name of a field inside a JSON text is masked for a secret of 12 or more and for personal data, and keeps a shorter secret.
+- Numbers in JSON: they are never rewritten. A numeric secret of fewer than 12 characters stays where it is a JSON number, and so does personal data; a secret of 12 or more refuses the file.
+- Other transformations: HTML entities, hexadecimal, a secret broken up by spaces or invisible characters, or written backwards.
+- Pieces in different places: a run is searched within each field, joined across the chunks of one streamed field, and not across two messages.
+- JSON inside other text, such as in a Markdown code block or a provider's error: it is masked as text, and may not be JSON afterwards.
+
+Read a new cassette before you commit it.
 
 ### Without JUnit
 
@@ -690,7 +700,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 |---|---|
 | `version` | The format version, `2`. Always the first field |
 | `format` | Always `aether-cassette` |
-| `maskedSettings` | When there are any: the names of the settings, such as `cache.key`, whose values were masked while recording. Never a value |
+| `maskedSettings` | When there are any: the names of the settings, such as `cache.key`, whose values were masked while recording. Never a value; a part of a name that looks like a key, or holds a secret, is written as `[SECRET]` |
 | `interactions` | The exchanges, in the order the requests were made |
 | `interactions[].provider` | The name of the provider adapter that was called |
 | `interactions[].operation` | `chat`, `stream` or `embedding` |

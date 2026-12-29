@@ -20,8 +20,8 @@ import java.util.stream.Stream;
  * The values a recording must not hold: every property and environment
  * variable whose name has a word for a credential in it, such as
  * {@code db.password}, {@code backup.api-key-2} or {@code PGPASSWORD},
- * whichever provider or other service it is for, and the password in the
- * address any other one holds. A name that ends in what is said about a
+ * whichever provider or other service it is for, and the password or token
+ * in the address any other one holds. A name that ends in what is said about a
  * credential, such as {@code token-uri}, is not one.
  */
 final class Secrets {
@@ -37,7 +37,7 @@ final class Secrets {
     private static final Pattern WORD_FOR_ONE = Pattern.compile("password|passwd|passphrase|secret|apikey|accesskey|privatekey|token(?!iz)|credential|jwt|bearer"
             + "|connectionstring|authorization");
     /** Only as a word of its own, in lower case with hyphens between the words. A name that is only "pwd" is a shell's working directory. */
-    private static final Pattern SHORT_WORD_FOR_ONE = Pattern.compile("(.*-)?(pass|pat|auth|(?<=-)pwd|keys|(?!(monkey|donkey|turkey|hockey|jockey|whiskey)\\b)[a-z0-9]*key)(-.*)?");
+    private static final Pattern SHORT_WORD_FOR_ONE = Pattern.compile("(.*-)?pem|(.*-)?(pass|pat|auth|(?<=-)pwd|keys|(?!(monkey|donkey|turkey|hockey|jockey|whiskey)\\b)[a-z0-9]*key)(-.*)?");
     private static final Pattern ABOUT_ONE = Pattern.compile("(.*-)?(uri|url|endpoint|host|path|dir|directory|folder|file|location|type|name|username|alias|header|prefix|format|encoder"
             + "|algorithm|policy|limit|count|length|size|ttl|timeout|expiry|expiration|lifetime|validity|enabled|required|serializer|deserializer|class"
             + "|column|generator|provider|store|sock|socket|realm|mode|method|scheme|strategy|issuer|audience|scopes?)"
@@ -47,6 +47,8 @@ final class Secrets {
 
     /** The part between the user name and the host of {@code scheme://user:password@host}. */
     private static final Pattern IN_AN_ADDRESS = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://[^/?#\\s:@]*:([^/?#\\s]+)@");
+    /** A token in place of a user name, with no password or with one that says nothing: {@code https://token@host}. */
+    private static final Pattern FOR_A_USER = Pattern.compile("(?i)https?://([^/?#\\s:@]+)(?::(?:x-oauth-basic)?)?@");
     private static final Pattern IN_AN_ORACLE_ADDRESS = Pattern.compile("jdbc:oracle:[a-z0-9]+:[^/@\\s]+/([^@\\s]+)@");
     private static final Pattern BETWEEN_PARAMETERS = Pattern.compile("[;&?\\s]+");
     private static final Pattern BETWEEN_PARAMETERS_WITH_COMMAS = Pattern.compile("[;&?,\\s]+");
@@ -94,19 +96,33 @@ final class Secrets {
     Secrets chosenBy(AetherCassette cassette, boolean recording) {
         List<String> notSecret = Arrays.stream(cassette.notSecret()).map(Secrets::sameName).toList();
         Stream<Secret> kept = secrets.stream().filter(secret -> secret.certain() || !notSecret.contains(sameName(secret.setting())));
-        Stream<Secret> named = Arrays.stream(cassette.alsoSecret()).map(entry -> settings.apply(entry)
-                .map(value -> new Secret(entry, value.strip(), true))
-                .orElseGet(() -> new Secret(null, entry.strip(), true)));
-        List<Secret> added = named.toList();
         if (recording) {
-            added.stream().filter(secret -> secret.value().length() < Redaction.SHORTEST_SECRET).findFirst().ifPresent(secret -> {
-                throw new ExtensionConfigurationException("@AetherCassette(alsoSecret = ...) has "
-                        + (secret.setting() == null ? "a value" : "the setting \"" + secret.setting() + "\", whose value is one")
-                        + " that is too short to mask: it would match ordinary text. A secret needs at least " + Redaction.SHORTEST_SECRET
-                        + " characters. Give the test a longer one, or leave the field it is in out with excludeFields.");
-            });
+            refuseWhatIsNotSet(cassette.alsoSecret());
+        }
+        List<Secret> added = Stream.concat(
+                Arrays.stream(cassette.alsoSecret()).flatMap(setting -> settings.apply(setting).stream().map(value -> new Secret(setting, value.strip(), true))),
+                Arrays.stream(cassette.alsoSecretValues()).map(value -> new Secret(null, value.strip(), true))).toList();
+        if (recording) {
+            refuseWhatIsTooShort(added);
         }
         return new Secrets(Stream.concat(kept, added.stream()).toList(), settings);
+    }
+
+    /** On another machine the setting may be missing, and nothing is lost: only a recording can leave the value somewhere. */
+    private void refuseWhatIsNotSet(String... names) {
+        Arrays.stream(names).filter(name -> settings.apply(name).isEmpty()).findFirst().ifPresent(name -> {
+            throw new ExtensionConfigurationException("@AetherCassette(alsoSecret = ...) names \"" + name + "\", and there is no property or environment "
+                    + "variable of that name, so its value could not be masked. Correct the name. A text that must not be in the cassette goes into alsoSecretValues.");
+        });
+    }
+
+    private static void refuseWhatIsTooShort(List<Secret> added) {
+        added.stream().filter(secret -> secret.value().length() < Redaction.SHORTEST_SECRET).findFirst().ifPresent(secret -> {
+            throw new ExtensionConfigurationException("@AetherCassette("
+                    + (secret.setting() == null ? "alsoSecretValues = ...) has a value" : "alsoSecret = ...) has the setting \"" + secret.setting() + "\", whose value is one")
+                    + " that is too short to mask: it would match ordinary text. A secret needs at least " + Redaction.SHORTEST_SECRET
+                    + " characters. Give the test a longer one, or leave the field it is in out with excludeFields.");
+        });
     }
 
     private static Stream<Secret> secretsOf(String name, String value) {
@@ -115,7 +131,7 @@ final class Secrets {
     }
 
     private static Stream<String> passwordsIn(String value) {
-        Stream<String> inAddresses = Stream.of(IN_AN_ADDRESS, IN_AN_ORACLE_ADDRESS)
+        Stream<String> inAddresses = Stream.of(IN_AN_ADDRESS, FOR_A_USER, IN_AN_ORACLE_ADDRESS)
                 .flatMap(address -> address.matcher(value).results().map(found -> found.group(1)));
         Stream<String> inParameters = Stream.of(BETWEEN_PARAMETERS, BETWEEN_PARAMETERS_WITH_COMMAS).flatMap(between -> between.splitAsStream(value))
                 .filter(parameter -> parameter.indexOf('=') > 0)

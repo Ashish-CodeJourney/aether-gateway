@@ -77,9 +77,10 @@ In production the starter looks up each provider's host and refuses one that lea
 Aether calls no provider in such a test, whichever way your application takes to it. A bean that asks `RoutingPolicyRepository` for a provider's adapter and calls it past the router gets the error `No provider is called under @AetherSpringTest`. An application that defines an `AetherRouter` bean of its own cannot be tested this way, and its context does not start; beans that wrap the `AetherRouter` or the use cases they are given are fine. A [recording run](#record-and-replay) does call the providers.
 
 :::caution[Only calls through Aether are answered]
-- **A Spring AI model of your own**, such as the `OpenAiChatModel` of a Spring AI starter, calls its provider past Aether. A context with a `ChatModel` or `EmbeddingModel` that is not Aether's does not start, and the message names the bean. Leave it out with `spring.ai.model.chat=none` or `spring.ai.model.embedding=none`. If the test mocks it, or it wraps Aether's, allow it: `@AetherSpringTest(allowOwnSpringAiModels = true)`. The check runs when the beans exist, so it does not stop a call made while one is created.
+- **A Spring AI model of your own**, such as the `OpenAiChatModel` of a Spring AI starter, calls its provider past Aether. A context with a `ChatModel` or `EmbeddingModel` that is not Aether's does not start, in a recording run either, and the message names the bean. Leave it out with `spring.ai.model.chat=none` or `spring.ai.model.embedding=none`. If the test mocks it, or it wraps Aether's, allow it: `@AetherSpringTest(allowOwnSpringAiModels = true)`.
+- **That check looks at the beans Spring knows as such models.** It does not see a bean or a factory whose declared type is `Object` or says nothing, unless Spring has created it by then, a bean registered after the context has started, a model your code creates with `new`, a call made while the application starts, or an image or audio model.
 - **Any other HTTP client** in your application is not seen. It reaches the network as in production: point its address at a local stub.
-- **In a recording run** calls that bypass Aether's router, by such a model or client, reach the real provider and are not in the cassette. The replay will not answer them.
+- **In a recording run** calls that bypass Aether's router, by an allowed model of your own or another client, reach the real provider and are not in the cassette. The replay will not answer them.
 :::
 
 ### What a test can take
@@ -194,7 +195,8 @@ Set the mode with the property or the variable, not in `junit-platform.propertie
 | `matchProvider` | `false` | Also match the provider's name, or the name of the `ChatModel` bean |
 | `excludeFields` | none | Fields never written to the cassette: `{"response.id"}` |
 | `notSecret` | none | Settings whose values are not secrets although their names sound like it: `{"cache.key"}`. A key a provider is called with stays masked |
-| `alsoSecret` | none | More secrets: names of settings, or texts that must not be in the cassette: `{"crm.pin", "Project Bluebird"}` |
+| `alsoSecret` | none | More settings whose values are secrets: `{"crm.pin"}`. A name that is not set stops a recording |
+| `alsoSecretValues` | none | Texts that must not be in the cassette, such as the name of a customer: `{"Project Bluebird"}`. Not for real keys, which do not belong in code |
 | `maskPersonalData` | `true` | Replace email addresses, phone numbers and the like by placeholders. [Keys are masked regardless](#keys-and-personal-data-in-cassettes) |
 
 ### What is recorded
@@ -224,11 +226,11 @@ If you change one of these, record again: a passing replay says nothing about it
 
 Headers are never recorded. In text, the recorder masks what your settings say is a secret, and everything the [TestKit masks](testkit.md#what-is-masked) by its shape:
 
-- **By name.** The value of every property and environment variable whose name has `password`, `passwd`, `passphrase`, `secret`, `token`, `api-key`, `credential`, `jwt`, `bearer`, `authorization` or `connection-string` anywhere in it, or `pass`, `pat`, `auth`, `pwd`, `key` or a word that ends in `key` as a word of its own: `spring.ai.openai.api-key`, `PGPASSWORD`, `SMTP_PASS`, `backup.api-key-2`, `OPENAI_KEY_PROD`. A name that only says something about a credential, such as `token-uri`, `key-serializer` or `max-tokens`, does not count.
-- **In an address.** The password in the value of any other setting: `scheme://user:password@host`, `...;password=...`, `...?password=...`.
+- **By name.** The value of every property and environment variable whose name has `password`, `passwd`, `passphrase`, `secret`, `token`, `api-key`, `credential`, `jwt`, `bearer`, `authorization` or `connection-string` anywhere in it, or `pass`, `pat`, `auth`, `pwd`, `key` or a word that ends in `key` as a word of its own, or `pem` as the last word: `spring.ai.openai.api-key`, `PGPASSWORD`, `SMTP_PASS`, `backup.api-key-2`, `OPENAI_KEY_PROD`. A name that only says something about a credential, such as `token-uri`, `key-serializer` or `max-tokens`, does not count.
+- **In an address.** The password in the value of any other setting: `scheme://user:password@host`, `...;password=...`, `...?password=...`, and a token in place of the user, as in `https://token@host`.
 - **By use.** Every key the routing file refers to, whatever it is called.
 
-A name can miss, and a name can mislead. A property called `crm.pin` is not recognised, and `cache.key=customer` makes every "customer" in a prompt a `[SECRET_1]`. Say so on the annotation, with the names of settings, or for `alsoSecret` also with a text that must not be in the file:
+A name can miss, and a name can mislead. A property called `crm.pin` is not recognised, and `cache.key=customer` makes every "customer" in a prompt a `[SECRET_1]`. Say so on the annotation, with the names of settings, or in `alsoSecretValues` with a text that must not be in the file:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -237,7 +239,7 @@ import com.aether.gateway.testkit.spring.AetherCassette;
 import org.junit.jupiter.api.Test;
 
 @Test
-@AetherCassette(notSecret = "cache.key", alsoSecret = {"crm.pin", "Project Bluebird"})
+@AetherCassette(notSecret = "cache.key", alsoSecret = "crm.pin", alsoSecretValues = "Project Bluebird")
 void findsACustomer() {
     assertThat(assistant.ask("Which customer has the PIN 998877?")).isEqualTo("The customer behind [SECRET_2] has it.");
 }
@@ -248,13 +250,17 @@ The cassette lists the names of the settings whose values were masked in it, nev
 **What of a secret is found**, in a prompt, a tool's arguments or result, an answer or its metadata, also when a stream splits it:
 
 - the whole value, if it has at least 6 characters. A shorter one would match ordinary words, so it is not masked. Give test systems longer ones, or `excludeFields` the field it is in;
-- any run of 12 or more consecutive characters from anywhere in it, and in the text of a provider's error any run of 6 or more.
+- any run of 12 or more consecutive characters of it within one field, and in the text of a provider's error any run of 6 or more.
 
-Upper and lower case, URL encoding, JSON escapes and Base64 make no difference, and the [TestKit guide](testkit.md#what-is-masked) has the rule in full. Shorter pieces stay: the last four characters a provider shows of a key can be in a cassette. If a provider refuses the key, or access with it, during a recording, no cassette is written.
+Upper and lower case, URL encoding, JSON escapes and Base64 make no difference, and the [TestKit guide](testkit.md#what-is-masked) has the rule in full, with [what it does not find](testkit.md#what-masking-does-not-find). Shorter pieces stay: the last four characters a provider shows of a key can be in a cassette, and so can a numeric secret of fewer than 12 digits where it is a number in JSON, such as `{"orderId":998877}`. If a provider refuses the key, or access with it, during a recording, no cassette is written.
 
-A failing test does not print secrets either: in its message, its causes and a mismatch, a run of 6 or more characters of a known secret is replaced. What your application logs itself is not changed.
+While recording, a failure of a test, `@BeforeEach` or `@AfterEach` method is shown without secrets: in its message and its causes, a run of 6 or more characters of a known secret is replaced. The messages for a request that matches no recording or no script are masked in every run. Not covered: failures that come from another JUnit extension, such as one that collects soft assertions, failures of a test that replays, and what your application logs itself.
 
-**Personal data** becomes placeholders as well, and your application sees them while it records, exactly as it will on replay. If the model calls `findOwner("bob@example.com")`, your tool is given `[EMAIL_1]`; the provider gets its own words back. When a tool must work with the real value, use test data that belongs to nobody and turn the masking off for that test:
+**Personal data** becomes placeholders as well, and your application sees them while it records, exactly as it will on replay. If the model calls `findOwner("bob@example.com")`, your tool is given `[EMAIL_1]`; the provider gets its own words back.
+
+That works when an earlier answer comes back as the message it was, with the metadata of the message if a chat memory stores it, or when every answer that looks the same was the same. If two answers were different and only look the same once they are masked, or one comes back altered, the recording fails instead of guessing whose it was. Then turn the masking off for that test as below, or have one conversation per test.
+
+When a tool must work with the real value, use test data that belongs to nobody and turn the masking off for that test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -275,7 +281,7 @@ The recorder cannot know that a customer's name is confidential, so read a new c
 
 Spring starts one application context for all test classes with the same configuration. These annotations keep that working:
 
-- **`@AetherSpringTest` classes share a context** when everything else Spring compares is the same: configuration classes, active profiles, properties, bean overrides, and slice annotations such as `@AutoConfigureMockMvc`. Which mocks you use and `@AetherCassette` make no difference, except that classes with `allowOwnSpringAiModels = true` or `mode = RECORD` in an annotation share only with their like.
+- **`@AetherSpringTest` classes share a context** when everything else Spring compares is the same: configuration classes, active profiles, properties, bean overrides, and slice annotations such as `@AutoConfigureMockMvc`. Which mocks you use and `@AetherCassette` make no difference, except that classes with `allowOwnSpringAiModels = true` share only with their like.
 - **`@SpringAiCassettes` classes share one too**, in a replay run. A class with `mode = RECORD` in its annotation gets a context of its own, because that one needs the real key.
 - **A class with one of these annotations and a class without never share one.**
 
@@ -292,6 +298,8 @@ Calls your application makes on other threads belong to the test that is running
 | `The cassette was not written: a live model call failed` | The provider refused or was not reachable; its error follows. `This context was started to replay` means the mode was set in a place Spring cannot see: use the system property or the environment variable |
 | `Cassette "..." was not written: provider "..." refused the key or denied access` | With status 401 the key is wrong. With 403 it may be right and have no access to the model, or the provider's policy or your region forbids the call. Nothing is recorded in either case |
 | `The application has Spring AI models that do not go through Aether` | [Leave them out, or allow them](#an-application-on-aethers-starter) |
+| `This request cannot be recorded: it holds an earlier answer ...` | Two masked answers look the same, or one was altered on its way back. Set `maskPersonalData = false` with test data that belongs to nobody, or have [one conversation per test](#keys-and-personal-data-in-cassettes) |
+| `@AetherCassette(alsoSecret = ...) names "...", and there is no property` | The name is misspelt or not set on this machine. A text goes into `alsoSecretValues` |
 | `line 12: part of a configured secret value` | A name or another place that cannot be masked holds 12 or more characters of a secret. Take it out of what your application sends |
 | `While recording, the values of these settings were masked as secrets: cache.key` | The setting has another value on this machine, or its value is an ordinary word. If it is no secret, name it in [`notSecret`](#keys-and-personal-data-in-cassettes) and record again |
 | `No provider is called under @AetherSpringTest` | The application calls a provider's adapter itself. Call the use cases, or replace that bean in the test |

@@ -65,9 +65,8 @@ import java.lang.annotation.Target;
  * <p>Only calls through Aether are answered. An HTTP client of the
  * application's own reaches the network as it does in production. A
  * Spring AI model that does not go through Aether would too, so a context
- * with one does not start: see {@link #allowOwnSpringAiModels()}. A
- * recording run has such models; what they are asked is not in the
- * cassette.
+ * with one does not start, for a recording either: see
+ * {@link #allowOwnSpringAiModels()}.
  *
  * <p>Tests that share a context share its beans, so in parallel execution
  * they take turns; tests on different contexts run at the same time.

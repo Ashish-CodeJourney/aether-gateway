@@ -125,12 +125,18 @@ final class GatewaySlice implements TestSlice {
                             + "and a recording of that would replay a failure. Set the key its entry in the routing file names, and record again."));
         }
 
-        /** A test on mocks calls nobody, but an unmatched request is shown as it was asked. */
+        /**
+         * The session of a cassette knows every secret there is, those the
+         * annotation names too. A test on mocks has none and calls nobody,
+         * but an unmatched request is shown as it was asked.
+         */
         @Override
         public Throwable asItMayBeShown(Throwable failure) {
-            boolean mayTell = session.map(CassetteSession::recording).orElseGet(() ->
-                    Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(LONGEST_CHAIN).anyMatch(UnmatchedRequestError.class::isInstance));
-            return mayTell ? secrets.addedTo(Redaction.defaults()).withoutSecrets(failure) : failure;
+            if (session.isPresent()) {
+                return session.get().recording() ? session.get().withoutSecrets(failure) : failure;
+            }
+            boolean unmatched = Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(LONGEST_CHAIN).anyMatch(UnmatchedRequestError.class::isInstance);
+            return unmatched ? secrets.addedTo(Redaction.defaults()).withoutSecrets(failure) : failure;
         }
 
         @Override
