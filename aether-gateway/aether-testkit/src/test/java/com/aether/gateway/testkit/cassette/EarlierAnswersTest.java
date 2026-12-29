@@ -158,7 +158,8 @@ class EarlierAnswersTest {
 
     /** B's answer was tidied up by the application, and now it is word for word what A was given. */
     @ParameterizedTest
-    @ValueSource(strings = {"Your address is b@example.com\n", "Your address is b@example.com.", "Your address is **b@example.com**"})
+    @ValueSource(strings = {"Your address is b@example.com\n", "Your address is b@example.com.", "Your address is **b@example.com**",
+            "Hello B! Your address is b@example.com", "Your address is b@example.com. Anything else?"})
     void anAnswerThatOnlyLooksLikeAnotherCustomersAfterItWasAlteredIsNotPutBack(String toB) {
         CassetteSession session = recording();
         ask(session, false, List.of(user("Where?")), assistant("Your address is a@example.com"));
