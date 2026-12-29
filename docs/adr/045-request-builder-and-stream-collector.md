@@ -29,27 +29,39 @@ version of their own.
 2. **The builder adds and replaces nothing.** The record and its constructors
    stay. The builder is immutable, so a common prefix can be kept in a
    constant, and it checks what the record leaves to the provider: the range of
-   the temperature, a tool that is not a JSON object, a tool choice without
-   tools. Missing parts are reported together by `build()`.
+   the temperature, a tool or its parameters that are not a JSON object, two
+   tools of one name, a tool result no earlier message asked for, a tool choice
+   without tools. What is wrong with the whole request is reported together by
+   `build()`. The JSON check is a small reader in `core.domain`, because the
+   module has no JSON library. When the messages change, what was derived from
+   the old ones is cleared, in the builder and in `withMessages`: the
+   registered prompt that keys the cache, and the flags on tool results.
 
 3. **A collected stream is a `ProviderResponse`**, the same `Completion` or
    `ProviderError` the call would have returned without streaming, and not a
    type of its own. Pricing, tool loops and error handling are then written
    once. A failure is an error value, as everywhere in this API, and the text
-   that arrived before it is with the listener. A test compares both forms on
-   every built-in provider type.
+   that arrived before it is with the listener. A test compares both forms,
+   answers and errors, on every built-in provider type.
 
-4. **`collect` runs the listener on the calling thread.** That thread waits
+4. **Half an answer is an error.** A stream is complete when a chunk is marked
+   last or has a finish reason; one that merely stops is
+   `provider_connection_lost`, as the adapters report it, whatever adapter it
+   came from. A tool call whose arguments are not complete JSON is
+   `provider_invalid_response`. A guessed finish reason would let an
+   application run a tool on half its arguments.
+
+5. **`collect` runs the listener on the calling thread.** That thread waits
    anyway, a listener that writes to a servlet response blocks, and the threads
    that carry a stream must not be blocked. The cost is one hand-over per
    chunk. `collectAsync`, for callers that must not wait, runs it on the
    stream's thread.
 
-5. **One chunk is asked for at a time**, when the listener is done with the one
+6. **One chunk is asked for at a time**, when the listener is done with the one
    before. The reader's own time therefore never counts as the provider's
    silence (ADR-038), and memory does not grow with a slow reader.
 
-6. **Guide examples are test sources.** Every Java block of the starter and
+7. **Guide examples are test sources.** Every Java block of the starter and
    TestKit guides has to be found, with its imports, in a source file of a
    `guide` test package, which the build compiles and runs.
 
@@ -60,6 +72,9 @@ version of their own.
   the stream ended.
 - A half-received tool call is lost when a stream breaks. That is intended: it
   must not be run.
+- Tool calls are told apart by index and, where a server sends the same index
+  or none for all of them, by id (`ToolCallNumbering`). The adapters for the
+  OpenAI format use it too, so every reader of a stream gets numbered calls.
 - `aether-spring-ai` keeps its own assembly, because Spring AI wants a response
   per chunk. The TestKit's `StreamResult` stays as it is, as it shows a test
   the chunks themselves.

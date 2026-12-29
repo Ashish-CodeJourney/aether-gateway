@@ -55,11 +55,22 @@ class SupportController {
             SupportAnswer answer = assistant.stream(question, piece -> send(emitter, "delta", new Delta(piece)));
             send(emitter, "summary", answer);
             emitter.complete();
+        } catch (UncheckedIOException clientGone) {
+            emitter.completeWithError(clientGone);
         } catch (AssistantUnavailableException e) {
-            send(emitter, "error", unavailable(e));
-            emitter.complete();
+            sendError(emitter, unavailable(e));
         } catch (RuntimeException e) {
-            emitter.completeWithError(e);
+            log.error("The answer failed part way", e);
+            sendError(emitter, problem("stream_failed", "The answer could not be completed. Please try again."));
+        }
+    }
+
+    private static void sendError(SseEmitter emitter, ProblemDetail problem) {
+        try {
+            send(emitter, "error", problem);
+            emitter.complete();
+        } catch (UncheckedIOException clientGone) {
+            emitter.completeWithError(clientGone);
         }
     }
 
@@ -75,10 +86,13 @@ class SupportController {
     @ExceptionHandler(AssistantUnavailableException.class)
     ProblemDetail unavailable(AssistantUnavailableException failure) {
         log.warn("Assistant unavailable ({}): {}", failure.code(), failure.getMessage());
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.SERVICE_UNAVAILABLE, "No model provider could answer. Please try again shortly.");
+        return problem(failure.code(), "No model provider could answer. Please try again shortly.");
+    }
+
+    private static ProblemDetail problem(String code, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, detail);
         problem.setTitle("Assistant unavailable");
-        problem.setProperty("code", failure.code());
+        problem.setProperty("code", code);
         return problem;
     }
 

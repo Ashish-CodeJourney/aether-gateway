@@ -385,7 +385,7 @@ record Assistant(ChatCompletionUseCase chat) {
 
 ### Building a request
 
-A request needs a model and at least one message; `build()` throws an `IllegalStateException` that says what is missing. A value out of range is refused by the method that sets it. What you leave out is not sent, and the provider's default applies.
+A request needs a model and at least one message; `build()` throws an `IllegalStateException` that says what is missing, and refuses two tools of one name and a tool result that no earlier message asked for. A value out of range, and a tool or parameters schema that is not JSON, is refused by the method that sets it. What you leave out is not sent, and the provider's default applies.
 
 | To set | Call |
 |---|---|
@@ -430,8 +430,9 @@ record StreamingAssistant(ChatStreamUseCase chatStream) {
 
 - **Threads.** `collect` blocks until the stream has ended and calls the listener on the calling thread, so the listener may block and may use thread-locals. `collectAsync(stream)` returns a `CompletableFuture<ProviderResponse>` at once and calls the listener on the thread that carries the stream, where it must not block.
 - **Pace.** The next chunk is asked for when the listener returns. A slow listener slows the stream down; nothing piles up in memory, and its time does not count as the provider's silence.
-- **A failure part way.** Once text has arrived the router cannot fail over. The listener has the text so far, and the result is a `ProviderError`, for example `provider_connection_lost`. Tool calls that were cut short are dropped, so you never run one on half its arguments.
-- **Stopping early.** The provider call is cancelled, which also stops the tokens it would bill, when the listener throws (the exception reaches your code), when the time set with `within` is over (`stream_timeout`), when the thread in `collect` is interrupted (`request_cancelled`; the thread stays interrupted), and when the future of `collectAsync` is cancelled.
+- **A failure part way.** Once text has arrived the router cannot fail over. The listener has the text so far, and the result is a `ProviderError`, for example `provider_connection_lost`. The error has all that `complete` would say about it, such as the `retryAfter()` a provider asked for and who it `endedBy()`.
+- **Half an answer is never an answer.** A stream that stops without saying that it is complete is a `provider_connection_lost` error, whatever had arrived. A tool call whose arguments are not complete JSON, for example because the answer reached its token limit, is a `provider_invalid_response` error, so you never run a tool on half its arguments.
+- **Stopping early.** The provider call is cancelled, which also stops the tokens it would bill, when the listener throws (the exception reaches your code), when the time set with `within` is over before the last chunk has arrived (`stream_timeout`), when the thread in `collect` is interrupted (`request_cancelled`; the thread stays interrupted), and when the future of `collectAsync` is cancelled.
 - **The model's name.** Streams do not say what the provider calls its model, so `response().model()` is the same as `servedModel()`.
 - **Reactor.** The starter has Reactor at run time only. To compose streams with it, add `io.projectreactor:reactor-core` to your own dependencies and use `JdkFlowAdapter.flowPublisherToFlux(stream)`.
 
@@ -516,7 +517,7 @@ class OrderAssistant {
 
 - **Every call needs a result.** An answer can hold several calls, and providers refuse a conversation in which one is left without a result. `toolResults` adds the answer and one result for each of its calls. If you gather results in another way, add the answer with `message(answer.message())` and then one `toolResult(call, json)` per call.
 - **Pass the answer's message on as it is.** It can hold signed reasoning that the provider wants back.
-- **A failed tool is a result too.** Send the problem back, and the model can explain it or try again.
+- **A failed tool is a result too.** Send the problem back, and the model can explain it or try again. A tool function that returns null is refused by name.
 - **Limit the rounds**, as above. `toolChoice(ToolChoice.REQUIRED)` on a request that is repeated in a loop never lets the model finish.
 - **Both forms give the same answer.** `ask` and `askStreamed` differ only in how one request is made.
 
