@@ -1,14 +1,15 @@
-package com.aether.gateway.testkit.junit;
+package com.aether.gateway.testkit.guide;
 
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.Failure;
 import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.junit.AetherMock;
+import com.aether.gateway.testkit.junit.AetherTest;
 import org.junit.jupiter.api.Test;
 
 import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The first example in docs/guides/testkit.md, kept compiling and passing here. */
 @AetherTest
 class RefundAssistantTest {
 

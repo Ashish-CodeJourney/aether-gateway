@@ -12,6 +12,8 @@ import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.ProviderAdapterContractTest;
 import okhttp3.mockwebserver.MockResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
@@ -304,13 +306,18 @@ class OllamaAdapterContractTest extends ProviderAdapterContractTest {
                 .containsExactly(new ToolCallDelta(1, "call_1_get_weather", "get_weather", "{\"city\":\"Rome\"}"));
     }
 
-    @Test
-    void leavesTheFinishReasonToTheCallerWhenAStreamEndsWithoutAToolCall() {
-        server.enqueue(streamingResponse());
+    @ParameterizedTest
+    @CsvSource({"stop, stop", "length, length", "load, stop"})
+    void saysWhyTheAnswerEndedStreamedOrNot(String doneReason, String finishReason) {
+        String body = "{\"model\":\"llama3\",\"message\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"done\":true,\"done_reason\":\"" + doneReason + "\"}";
+        server.enqueue(ndjsonResponse(body + "\n"));
+        server.enqueue(ndjsonResponse(body).setHeader("Content-Type", "application/json"));
 
         var chunks = streamed(new ChatCompletionRequest("llama3", List.of(new ChatMessage("user", "hi")), true));
+        var whole = (ProviderResponse.Completion) adapter.invoke(new ChatCompletionRequest("llama3", List.of(new ChatMessage("user", "hi")), false));
 
-        assertThat(chunks.getLast().finishReason()).isNull();
+        assertThat(chunks.getLast().finishReason()).isEqualTo(finishReason);
+        assertThat(whole.response().choices().getFirst().finishReason()).isEqualTo(finishReason);
     }
 
     @Test

@@ -15,6 +15,16 @@ sidebar:
 ## A first test
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.junit.AetherMock;
+import com.aether.gateway.testkit.junit.AetherTest;
+import org.junit.jupiter.api.Test;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+import static org.assertj.core.api.Assertions.assertThat;
+
 @AetherTest
 class RefundAssistantTest {
 
@@ -64,6 +74,13 @@ Keep it in the test scope. It does not need the starter: an application that cal
 A `MockLlm` is a provider adapter whose answers you write. Rules are checked in the order they were added and the first match wins.
 
 ```java
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.Reply;
+
+import static com.aether.gateway.testkit.RequestMatchers.anyRequest;
+import static com.aether.gateway.testkit.RequestMatchers.request;
+
 MockLlm llm = MockLlm.named("primary");
 
 llm.when(request().lastUserMessageContains("refund")).thenReply("Refund approved");
@@ -81,7 +98,7 @@ llm.when(anyRequest())
 - **Reported model**: a mock reports the model name it was called with. A real provider often reports a dated one, so `reportsModel("gpt-5-mini-2025-08-07")` catches code that looks a price up by `response().model()`; prices are listed by the model called, which is `servedModel()` on `ChatResult`, `StreamResult` and `GatewayCall`.
 - **Shortcuts**: `alwaysReplies(...)` and `alwaysFails(...)` are `when(anyRequest())` rules.
 - **Embeddings**: `embeds(dimensions)` returns deterministic vectors, `embedsWith(function)` your own, `embeddingsFail(failure)` an error.
-- **Missing parameters**: `ignores(RequestParameter.SEED)` stands for a provider that has no `seed`. `ignoredParameters()` on `ChatResult` and `StreamResult` then names it when a request sets one, and a [strict](../spring-boot-starter.md#calling-a-use-case) request passes the mock over. A mock supports everything unless told otherwise.
+- **Missing parameters**: `ignores(RequestParameter.SEED)` stands for a provider that has no `seed`. `ignoredParameters()` on `ChatResult` and `StreamResult` then names it when a request sets one, and a [strict](../spring-boot-starter.md#parameters-a-provider-lacks) request passes the mock over. A mock supports everything unless told otherwise.
 
 A request that no rule matches is never answered with a default. It throws `UnmatchedRequestError`, an `AssertionError` that prints the request and every scripted rule:
 
@@ -122,6 +139,14 @@ This is the gateway's [one failover rule](routing.md#which-failures-fail-over), 
 Modifiers: `after(duration)` for latency before the failure, `retryable(true)` to mark a terminal status retryable the way an adapter does for a signal of its own provider, `message(text)`, and `retryAfter(duration)` for the wait a provider asks for with its `Retry-After` header; `rateLimited(duration)` is short for `rateLimited().retryAfter(duration)`. The gateway [honours it](routing.md#when-a-provider-says-how-long-to-wait) as it does in production: the call moves on to the next provider at once, or waits that long on the [virtual clock](#time) if there is none, later calls try the others first until then, and the error of a call nobody could serve carries it.
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+
+import java.time.Duration;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+
 MockLlm primary = MockLlm.named("primary").alwaysFails(Failure.rateLimited(Duration.ofSeconds(7)));
 AetherTestGateway gateway = AetherTestGateway.of(primary, MockLlm.named("fallback").alwaysReplies("hi"));
 
@@ -137,10 +162,19 @@ gateway.clock().advance(Duration.ofSeconds(7));  // now it may be called again
 ### Streams
 
 ```java
-llm.alwaysReplies(Reply.text("one two three four").streamedAs(
-        Streaming.byWord().delayBetweenChunks(Duration.ofSeconds(2))));
-llm.streamsAs(Streaming.chunks(3).dropAfter(2));
-llm.streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.Reply;
+import com.aether.gateway.testkit.Streaming;
+
+import java.time.Duration;
+
+MockLlm slow = MockLlm.named("slow").alwaysReplies(Reply.text("one two three four")
+        .streamedAs(Streaming.byWord().delayBetweenChunks(Duration.ofSeconds(2))));
+MockLlm dropping = MockLlm.named("dropping").alwaysReplies("one two three four")
+        .streamsAs(Streaming.chunks(3).dropAfter(2));
+MockLlm garbling = MockLlm.named("garbling").alwaysReplies("one two three four")
+        .streamsAs(Streaming.chunkSize(8).failAfter(1, Failure.malformedResponse()));
 ```
 
 A streamed tool call arrives as real providers send it: a chunk with its id and function name, then its arguments in fragments that carry neither. Code that keeps only the last fragment fails here as it would in production. The arguments are cut as the text is, or 8 characters at a time with `byWord`; `wholeToolCalls()` sends each call in one chunk.
@@ -158,6 +192,17 @@ The gateway's [limits on upstream calls](routing.md#timeouts) apply on that cloc
 `AetherTestGateway.of(primary, fallback)` routes every model name to those providers in that order. The builder gives more control:
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.CircuitSettings;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.Reply;
+
+import java.time.Duration;
+
+MockLlm openai = MockLlm.named("openai").alwaysReplies("from openai");
+MockLlm anthropic = MockLlm.named("anthropic").alwaysReplies(Reply.text("from anthropic").usage(1_000, 500));
+MockLlm local = MockLlm.named("local").alwaysReplies("from local");
+
 AetherTestGateway gateway = AetherTestGateway.builder()
         .providers(openai, anthropic, local)
         .route("smart", "anthropic", "openai")
@@ -237,11 +282,31 @@ Attempts:
 `@AetherTest` on a class, or on one test method to override the class, creates the gateway. `AetherTestGateway` and `@AetherMock("name") MockLlm` can be parameters of test, `@BeforeEach` and `@AfterEach` methods, or instance fields.
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.Failure;
+import com.aether.gateway.testkit.MockLlm;
+import com.aether.gateway.testkit.junit.AetherMock;
+import com.aether.gateway.testkit.junit.AetherTest;
+import org.junit.jupiter.api.Test;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+
 @AetherTest(providers = {"openai", "anthropic", "local"}, maxRetriesPerProvider = 1)
 class RoutingTest {
 
     AetherTestGateway gateway;
     @AetherMock("openai") MockLlm openai;
+    @AetherMock("anthropic") MockLlm anthropic;
+
+    @Test
+    void aProviderIsTriedAgainBeforeTheNextOne() {
+        openai.alwaysFails(Failure.serviceUnavailable());
+        anthropic.alwaysReplies("Hello");
+
+        gateway.chat("gpt-4o", "Hi");
+
+        assertThatAether(gateway).attempted("openai", "openai", "anthropic");
+    }
 }
 ```
 
@@ -328,6 +393,13 @@ Without JUnit 5, create the gateway with `AetherTestGateway.of(...)` or the buil
 A **cassette** is a JSON file of exchanges with real providers: each request the router sent to a provider and what came back, including streamed chunks, tool calls, token usage and errors. A test that replays a cassette sees real provider behaviour, runs offline and gives the same result every time. Mocks stay the better tool for outages and timeouts, which a real provider does not produce on demand.
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.junit.AetherReplay;
+import org.junit.jupiter.api.Test;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+import static org.assertj.core.api.Assertions.assertThat;
+
 @AetherReplay(live = LiveModels.class)
 class OrderAssistantReplayTest {
 
@@ -369,6 +441,16 @@ AETHER_TESTKIT_MODE=record ./gradlew test --tests OrderAssistantReplayTest --rer
 A recording run calls the real providers, which `live` creates:
 
 ```java
+import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.providers.anthropic.AnthropicAdapter;
+import com.aether.gateway.providers.openai.OpenAiCompatibleAdapter;
+import com.aether.gateway.testkit.junit.LiveProviders;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import java.util.List;
+import java.util.Objects;
+
 public class LiveModels implements LiveProviders {
 
     private final String openAiKey = Objects.requireNonNull(System.getenv("OPENAI_API_KEY"), "OPENAI_API_KEY is not set");
@@ -467,6 +549,19 @@ The message names the line and never repeats the secret. Personal data is masked
 `@AetherReplay` is a thin layer over `CassetteSession`, which needs no JUnit:
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.cassette.CassetteMode;
+import com.aether.gateway.testkit.cassette.CassetteSession;
+import com.aether.gateway.testkit.cassette.CassetteStore;
+import com.aether.gateway.testkit.cassette.MatchRules;
+import com.aether.gateway.testkit.cassette.RecordingEnvironment;
+import com.aether.gateway.testkit.cassette.Redaction;
+
+import java.nio.file.Path;
+
+import static com.aether.gateway.testkit.assertj.AetherAssertions.assertThatAether;
+import static org.assertj.core.api.Assertions.assertThat;
+
 try (CassetteSession session = CassetteSession.builder()
         .store(CassetteStore.directory(Path.of("src/test/resources/aether-cassettes")))
         .name("OrderAssistantReplayTest/cancelsAnOrderOnTheFallbackWhenThePrimaryIsDown")
@@ -494,6 +589,8 @@ try (CassetteSession session = CassetteSession.builder()
 A session can also record around a call that is not a provider adapter. Give it the request in the gateway's types and a function that makes the live call:
 
 ```java
+import com.aether.gateway.core.domain.ProviderResponse;
+
 ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(request));
 ```
 
@@ -502,6 +599,10 @@ ProviderResponse answer = session.chat("my-client", request, () -> callTheModel(
 **Timings** are not recorded by default, because they differ on every run and would turn each re-recording into a diff. `recordTimings()` stores how long each call and each stream chunk took. Replay is instant unless the session is given the gateway's clock, in which case the recorded time passes on it and a test can assert on latency and timeouts. The gateway's [limits on upstream calls](routing.md#timeouts) hold on that clock: a call recorded as slower than a limit replays as a `provider_timeout`. `@AetherReplay(timings = true)` does both. With a session of your own:
 
 ```java
+import com.aether.gateway.testkit.AetherTestGateway;
+import com.aether.gateway.testkit.VirtualClock;
+import com.aether.gateway.testkit.cassette.CassetteSession;
+
 VirtualClock clock = new VirtualClock();
 CassetteSession session = CassetteSession.builder()
         .store(store)
@@ -584,7 +685,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 | `interactions[].response` | A completion: `id`, `object`, `created`, `model`, `choices` (`index`, `message`, `finishReason`), `usage`, then when set: `servedBy`, `attempts`, `failoverChain`. An embedding result: `model`, `data` (`index`, `vector`), `promptTokens`, then when set: `servedBy`, `servedModel`, `attempts`, `failoverChain` |
 | `interactions[].error` | A failed chat or embedding, in place of `response`: `code`, `message`, `status`, `retryable`, then when set: `attempts`, `failoverChain` |
 | `interactions[].chunks` | A stream's chunks in order: `id`, `index`, `content`, then when set: `last`, `toolCalls` (`index`, `id`, `name`, `arguments`), `finishReason`, `usage`, `thinking` |
-| `interactions[].end` | How a stream ended: `completed`, `cancelled` by the caller, or `failed`, which adds an `error`: `code`, `message`, `status`, `retryable` for a provider's failure, `exception`, `message` for any other |
+| `interactions[].end` | How a stream ended: `completed`, `cancelled` by the caller before its last chunk, or `failed`, which adds an `error`: `code`, `message`, `status`, `retryable` for a provider's failure, `exception`, `message` for any other |
 | `latencyMs`, `delaysMs` | Only with `recordTimings()` or `timings = true`: the time a call took, and the time before each chunk |
 
 - **Provider-neutral.** These are the gateway's own domain types, not any provider's wire format. Nothing in a cassette says which API produced it.

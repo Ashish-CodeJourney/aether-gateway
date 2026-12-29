@@ -85,7 +85,7 @@ final class RecordingAdapter implements ProviderAdapter {
 
                         @Override
                         public void cancel() {
-                            ended.accept(new StreamEnd(Optional.empty(), true));
+                            ended.accept(new StreamEnd(Optional.empty(), chunks.stream().noneMatch(StreamChunk::last)));
                             subscription.cancel();
                         }
                     });
