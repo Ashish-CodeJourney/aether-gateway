@@ -90,12 +90,25 @@ final class CallRecorder {
                 Target target = new Target.OneAttempt(open);
                 waiting.set(target);
                 ProviderAttemptObserver.InFlightAttempt downstream = contained.started(attempt);
-                return outcome -> {
-                    open.outcome = outcome;
-                    if (waiting.get() == target) {
-                        waiting.remove();
+                return new ProviderAttemptObserver.InFlightAttempt() {
+                    @Override
+                    public void ended(AttemptOutcome outcome) {
+                        close(outcome);
+                        downstream.ended(outcome);
                     }
-                    downstream.ended(outcome);
+
+                    @Override
+                    public void endedEarlier(AttemptOutcome outcome, Duration ago) {
+                        close(outcome);
+                        downstream.endedEarlier(outcome, ago);
+                    }
+
+                    private void close(AttemptOutcome outcome) {
+                        open.outcome = outcome;
+                        if (waiting.get() == target) {
+                            waiting.remove();
+                        }
+                    }
                 };
             };
         }
