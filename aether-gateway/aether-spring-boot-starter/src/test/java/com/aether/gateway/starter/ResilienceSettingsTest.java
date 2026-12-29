@@ -131,7 +131,7 @@ class ResilienceSettingsTest {
 
     /** What the guide tells a test to do between two scenarios. */
     @Test
-    void aTestCanCloseEveryBreakerThroughTheRegistryBean() throws IOException {
+    void aTestCanHaveTheRouterForgetTheFailuresOfTheOneBefore() throws IOException {
         starter().run(context -> {
             ChatCompletionUseCase chat = context.getBean(ChatCompletionUseCase.class);
             for (int i = 0; i < 5; i++) {
@@ -139,7 +139,7 @@ class ResilienceSettingsTest {
             }
             int callsUntilItOpened = provider.calls.get();
 
-            context.getBean(CircuitBreakerRegistry.class).getAllCircuitBreakers().forEach(CircuitBreaker::reset);
+            context.getBean(AetherRouter.class).forgetFailures();
             ask(chat);
 
             assertThat(callsUntilItOpened).isEqualTo(3);

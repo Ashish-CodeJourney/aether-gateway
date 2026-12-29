@@ -80,7 +80,6 @@ version of their own.
   The router counts that as served. The TestKit's log and cassettes show a
   stream cancelled after its last chunk as completed. An HTTP/1.1 connection
   whose response had not ended by then is closed and not reused.
-
 - A stream does not carry the name the provider gives its model or a time
   stamp, so `response().model()` is the routed model and `created()` the time
   the stream ended.

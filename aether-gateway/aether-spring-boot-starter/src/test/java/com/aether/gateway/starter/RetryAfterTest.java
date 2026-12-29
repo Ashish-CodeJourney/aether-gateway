@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RetryAfterTest {
 
     private static final Duration ASKS_FOR = Duration.ofMillis(100);
+    private volatile Duration asksFor = ASKS_FOR;
 
     private final AtomicInteger calls = new AtomicInteger();
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
@@ -49,7 +50,7 @@ class RetryAfterTest {
             @Override
             public ProviderResponse invoke(ChatCompletionRequest request) {
                 calls.incrementAndGet();
-                return UpstreamFailure.httpStatus(429, "busy").withRetryAfter(Optional.of(ASKS_FOR)).asProviderError();
+                return UpstreamFailure.httpStatus(429, "busy").withRetryAfter(Optional.of(asksFor)).asProviderError();
             }
 
             @Override
@@ -113,6 +114,33 @@ class RetryAfterTest {
             chat(context.getBean(ChatCompletionUseCase.class));
 
             assertThat(calls).hasValue(1);
+        });
+    }
+
+    /** What the guide tells a test to do between two scenarios. */
+    @Test
+    void aTestCanHaveTheRouterForgetTheWaitAProviderAskedFor() throws IOException {
+        String twoProviders = "aether.routing.location=file:" + Files.writeString(tempDir.resolve("two.yaml"), """
+                providers:
+                  busy:
+                    type: busy-test
+                  other:
+                    type: echo
+                routes:
+                  - alias: busy
+                    chain:
+                      - { provider: busy, model: m1 }
+                      - { provider: other, model: m1 }
+                """);
+        asksFor = Duration.ofSeconds(9);
+        runner.withPropertyValues(twoProviders).run(context -> {
+            ChatCompletionUseCase chat = context.getBean(ChatCompletionUseCase.class);
+            chat(chat);
+
+            context.getBean(AetherRouter.class).forgetFailures();
+            chat(chat);
+
+            assertThat(calls).hasValue(2);
         });
     }
 }
