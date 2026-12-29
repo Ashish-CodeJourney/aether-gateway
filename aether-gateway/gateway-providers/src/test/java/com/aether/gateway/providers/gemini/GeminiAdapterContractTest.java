@@ -117,6 +117,26 @@ class GeminiAdapterContractTest extends ProviderAdapterContractTest {
     }
 
     @Test
+    void theLastChunkIsTheOneWithTheUsageAlsoWhenThatFollowsTheFinishReason() {
+        server.enqueue(sseResponse("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":1,"totalTokenCount":9}}
+
+                data: {"candidates":[{"content":{"parts":[{"text":" you"}],"role":"model"},"finishReason":"MAX_TOKENS","index":0}]}
+
+                data: {"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11}}
+
+                """));
+
+        var chunks = streamed(new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), true));
+
+        assertThat(chunks).extracting(ProviderResponse.StreamChunk::deltaContent).filteredOn(text -> !text.isEmpty()).containsExactly("Hi", " you");
+        assertThat(chunks).filteredOn(ProviderResponse.StreamChunk::last).containsExactly(chunks.getLast());
+        assertThat(chunks.getLast().finishReason()).isEqualTo("length");
+        assertThat(chunks.getLast().usage()).isEqualTo(Usage.of(8, 3));
+        assertThat(chunks).filteredOn(chunk -> !chunk.last()).allSatisfy(chunk -> assertThat(chunk.finishReason()).isNull());
+    }
+
+    @Test
     void reportsTheLatestRunningUsageMetadataOnlyOnceTheStreamFinishes() {
         // Gemini repeats a running usageMetadata on every chunk; only the
         // final, complete count belongs to the response.

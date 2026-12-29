@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Timeout;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -17,10 +18,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -65,6 +69,10 @@ class StreamCollectorTest {
 
         Source onItsOwnThread() {
             return new Source(chunks, ending, true, attribution);
+        }
+
+        Source again() {
+            return new Source(chunks, ending, threaded, attribution);
         }
 
         Source notRouted() {
@@ -273,6 +281,14 @@ class StreamCollectorTest {
     }
 
     @Test
+    void anErrorForAToolCallThatCannotBeRunSaysWhatItUsed() {
+        assertThat(errorOf(Source.of(tools(new ToolCallDelta(0, "call_1", "refund", "{\"id\":4")), last("length"))).usage()).contains(USAGE);
+        assertThat(errorOf(Source.of(tools(new ToolCallDelta(0, "call_1", null, "{}")), last("tool_calls"))).usage()).contains(USAGE);
+        assertThat(errorOf(Source.of(tools(new ToolCallDelta(0, "call_1", "refund", "{\"id\":4")),
+                new StreamChunk("c1", 0, "", true)).notRouted()).usage()).isEmpty();
+    }
+
+    @Test
     void parallelCallsThatAProviderDoesNotNumberStayApart() {
         Completion answer = completionOf(Source.of(
                 tools(new ToolCallDelta(0, "c_a", "lookup_order", "{\"id\":42}")),
@@ -364,6 +380,114 @@ class StreamCollectorTest {
         assertThat(limited.collectAsync(stillOpenToo).join()).isInstanceOf(Completion.class);
         assertThat(stillOpen.isCancelled()).isTrue();
         assertThat(stillOpenToo.isCancelled()).isTrue();
+    }
+
+    private static final List<StreamCollector> WITH_AND_WITHOUT_A_LIMIT = List.of(
+            StreamCollector.ignoringText(), StreamCollector.ignoringText().within(Duration.ofSeconds(10)));
+
+    /** Unlike join, it ends when the answer never comes. */
+    private static ProviderResponse inTime(CompletableFuture<ProviderResponse> answer) {
+        return answer.orTimeout(10, TimeUnit.SECONDS).join();
+    }
+
+    /** What becomes of {@code source}, read by every kind of collector, waiting and not waiting. */
+    private static List<ProviderResponse> readInEveryWay(Supplier<Source> source) {
+        return WITH_AND_WITHOUT_A_LIMIT.stream()
+                .flatMap(collector -> Stream.of(source.get(), source.get().onItsOwnThread())
+                        .flatMap(stream -> Stream.of(collector.collect(stream), inTime(collector.collectAsync(stream.again())))))
+                .toList();
+    }
+
+    private static void assertTheAnswerIs(String text, Supplier<Source> source) {
+        assertThat(readInEveryWay(source)).hasSize(8).allSatisfy(response -> assertThat(response).isInstanceOfSatisfying(Completion.class, answer -> {
+            assertThat(answer.message().content()).isEqualTo(text);
+            assertThat(answer.response().choices().getFirst().finishReason()).isEqualTo("stop");
+            assertThat(answer.response().usage()).isEqualTo(USAGE);
+        }));
+    }
+
+    @Test
+    void theAnswerIsReturnedWithItsLastChunkAndTheStreamCancelledWhetherOrNotTheProviderHangsUp() {
+        assertTheAnswerIs("Hi", () -> Source.of(text("Hi"), last("stop")).endingWith(subscriber -> { }));
+
+        Source waited = Source.of(text("Hi"), last("stop")).endingWith(subscriber -> { });
+        Source notWaited = Source.of(text("Hi"), last("stop")).endingWith(subscriber -> { });
+        StreamCollector.ignoringText().collect(waited);
+        inTime(StreamCollector.ignoringText().collectAsync(notWaited));
+        assertThat(List.of(waited, notWaited)).allSatisfy(source -> assertThat(source.isCancelled()).isTrue());
+    }
+
+    @Test
+    void aFailureAfterTheLastChunkDoesNotTakeTheAnswerAway() {
+        List.of(new ProviderStreamException(502, "provider_connection_lost", "reset", true), new IllegalStateException("closed twice")).forEach(late ->
+                assertTheAnswerIs("Hi", () -> Source.of(text("Hi"), last("stop")).endingWith(subscriber -> subscriber.onError(late))));
+    }
+
+    @Test
+    void whatAProviderSendsAfterItsLastChunkIsNotPartOfTheAnswer() {
+        StringBuilder shown = new StringBuilder();
+        StreamChunk[] goingOn = Stream.concat(Stream.of(text("Hi"), last("stop")), Stream.generate(() -> text("!")).limit(1_000)).toArray(StreamChunk[]::new);
+
+        assertTheAnswerIs("Hi", () -> Source.of(goingOn));
+        StreamCollector.onText(shown::append).collect(Source.of(goingOn));
+        assertThat(shown).hasToString("Hi");
+    }
+
+    /** Whoever waits for the future may look at what was recorded about the call right away. */
+    @Test
+    void theStreamIsCancelledBeforeTheFutureIsCompleted() {
+        AtomicReference<CompletableFuture<ProviderResponse>> answer = new AtomicReference<>();
+        AtomicBoolean doneWhenCancelled = new AtomicBoolean(true);
+        Flow.Publisher<StreamChunk> onAsking = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+            @Override
+            public void request(long count) {
+                Thread.ofVirtual().start(() -> {
+                    while (answer.get() == null) {
+                        Thread.onSpinWait();
+                    }
+                    subscriber.onNext(last("stop"));
+                });
+            }
+
+            @Override
+            public void cancel() {
+                doneWhenCancelled.compareAndSet(true, answer.get().isDone());
+            }
+        });
+
+        answer.set(StreamCollector.ignoringText().collectAsync(onAsking));
+
+        assertThat(inTime(answer.get())).isInstanceOf(Completion.class);
+        assertThat(doneWhenCancelled).isFalse();
+    }
+
+    private static final StreamChunk FINISHED_BUT_NOT_LAST = new StreamChunk("c1", 0, "Hi", false, List.of(), "stop");
+
+    @Test
+    void theUsageThatFollowsAFinishReasonIsStillCollected() {
+        assertTheAnswerIs("Hi", () -> Source.of(FINISHED_BUT_NOT_LAST, last(null)).endingWith(subscriber -> { }));
+        assertTheAnswerIs("Hi", () -> Source.of(FINISHED_BUT_NOT_LAST, new StreamChunk("c1", 0, "", false, List.of(), null, USAGE)));
+    }
+
+    @Test
+    void anAnswerWithAFinishReasonIsNotLostWhenItsStreamBreaksOrOutlastsTheTimeAllowed() {
+        StreamCollector limited = StreamCollector.ignoringText().within(Duration.ofMillis(100));
+        Supplier<Source> broken = () -> Source.of(FINISHED_BUT_NOT_LAST).endingWith(
+                subscriber -> subscriber.onError(new ProviderStreamException(502, "provider_connection_lost", "reset", true)));
+        Supplier<Source> open = () -> Source.of(FINISHED_BUT_NOT_LAST).endingWith(subscriber -> { });
+        Supplier<Source> goingOn = () -> new Source(Collections.nCopies(1_000_000, FINISHED_BUT_NOT_LAST), subscriber -> { }, true, Optional.empty());
+
+        assertTheAnswerIs("Hi", broken);
+        assertThat(List.of(limited.collect(open.get()), inTime(limited.collectAsync(open.get())),
+                limited.collect(goingOn.get()), inTime(limited.collectAsync(goingOn.get()))))
+                .allSatisfy(response -> assertThat(response).isInstanceOf(Completion.class));
+    }
+
+    @Test
+    void aFailureThatIsNotTheProvidersIsStillThrownAfterAFinishReason() {
+        IllegalStateException bug = new IllegalStateException("bug");
+
+        assertThatThrownBy(() -> completionOf(Source.of(FINISHED_BUT_NOT_LAST).endingWith(subscriber -> subscriber.onError(bug)))).isSameAs(bug);
     }
 
     @Test
