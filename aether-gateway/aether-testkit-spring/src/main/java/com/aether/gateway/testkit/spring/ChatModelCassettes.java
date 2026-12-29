@@ -34,7 +34,7 @@ final class ChatModelCassettes implements TestSlice, BeanPostProcessor {
     }
 
     @Override
-    public Running begin(Optional<Function<List<String>, CassetteSession>> cassette) {
+    public Running begin(Optional<Function<Secrets, CassetteSession>> cassette) {
         Tape tape = new Tape(cassette.orElseThrow().apply(Secrets.in(environment)), onlyReplays);
         current.begin(tape);
         return new RunningTest(tape);

@@ -51,12 +51,8 @@ final class GatewaySlice implements TestSlice {
         try {
             return reading.get();
         } catch (RuntimeException failure) {
-            throw (RuntimeException) redaction(Secrets.in(context.getEnvironment())).withoutSecrets(failure);
+            throw (RuntimeException) Secrets.in(context.getEnvironment()).addedTo(Redaction.defaults()).withoutSecrets(failure);
         }
-    }
-
-    private static Redaction redaction(List<String> secrets) {
-        return Redaction.defaults().secrets(secrets.toArray(String[]::new));
     }
 
     AetherRouter router() {
@@ -74,7 +70,7 @@ final class GatewaySlice implements TestSlice {
     }
 
     @Override
-    public Running begin(Optional<Function<List<String>, CassetteSession>> cassette) {
+    public Running begin(Optional<Function<Secrets, CassetteSession>> cassette) {
         ApplicationRouting application = routing.get();
         Optional<CassetteSession> session = cassette.map(opener -> opener.apply(application.secrets()));
         Function<String, ProviderAdapter> provider = session.<Function<String, ProviderAdapter>>map(open -> open.recording()
@@ -95,9 +91,9 @@ final class GatewaySlice implements TestSlice {
 
         private final AetherTestGateway gateway;
         private final Optional<CassetteSession> session;
-        private final List<String> secrets;
+        private final Secrets secrets;
 
-        private RunningTest(AetherTestGateway gateway, Optional<CassetteSession> session, List<String> secrets) {
+        private RunningTest(AetherTestGateway gateway, Optional<CassetteSession> session, Secrets secrets) {
             this.secrets = secrets;
             this.gateway = gateway;
             this.session = session;
@@ -134,7 +130,7 @@ final class GatewaySlice implements TestSlice {
         public Throwable asItMayBeShown(Throwable failure) {
             boolean mayTell = session.map(CassetteSession::recording).orElseGet(() ->
                     Stream.iterate(failure, Objects::nonNull, Throwable::getCause).limit(LONGEST_CHAIN).anyMatch(UnmatchedRequestError.class::isInstance));
-            return mayTell ? redaction(secrets).withoutSecrets(failure) : failure;
+            return mayTell ? secrets.addedTo(Redaction.defaults()).withoutSecrets(failure) : failure;
         }
 
         @Override

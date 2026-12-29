@@ -43,7 +43,7 @@ final class AetherSpringExtension implements BeforeEachCallback, AfterEachCallba
     @Override
     public void beforeEach(ExtensionContext test) {
         TestSlice slice = sliceOf(test);
-        Optional<Function<List<String>, CassetteSession>> cassette = slice.alwaysOnCassettes() || Cassettes.settingsOf(test).isPresent()
+        Optional<Function<Secrets, CassetteSession>> cassette = slice.alwaysOnCassettes() || Cassettes.settingsOf(test).isPresent()
                 ? Optional.of(secrets -> Cassettes.open(test, secrets))
                 : Optional.empty();
         test.getStore(NAMESPACE).put(TestSlice.Running.class, slice.begin(cassette));

@@ -1,5 +1,6 @@
 package com.aether.gateway.testkit.spring;
 
+import com.aether.gateway.testkit.cassette.CassetteMode;
 import com.aether.gateway.testkit.cassette.CassetteSession;
 import com.aether.gateway.testkit.cassette.CassetteStore;
 import com.aether.gateway.testkit.cassette.MatchRules;
@@ -15,7 +16,6 @@ import org.springframework.test.context.TestContextAnnotationUtils;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -35,20 +35,24 @@ final class Cassettes {
         return AnnotationSupport.findAnnotation(test.getRequiredTestMethod(), AetherCassette.class).or(() -> onClass(test));
     }
 
-    static CassetteSession open(ExtensionContext test, List<String> secrets) {
+    static CassetteSession open(ExtensionContext test, Secrets secrets) {
         AetherCassette settings = settingsOf(test).orElse(DEFAULTS);
         RecordingEnvironment environment = RecordingEnvironment.of(key -> test.getConfigurationParameter(key).orElse(null), System::getenv);
         Path directory = settings.dir().isEmpty()
                 ? environment.cassetteDirectory().orElse(Path.of(DEFAULT_DIRECTORY))
                 : Path.of(settings.dir());
         MatchRules rules = MatchRules.defaults().ignoring(settings.ignore());
+        CassetteStore store = CassetteStore.directory(directory);
+        String name = nameFor(test);
+        CassetteMode mode = environment.mode(settings.mode());
+        boolean records = mode == CassetteMode.RECORD || mode == CassetteMode.RECORD_MISSING && store.read(name).isEmpty();
+        Redaction masking = (settings.maskPersonalData() ? Redaction.defaults() : Redaction.defaults().withoutPii()).excludeFields(settings.excludeFields());
         return CassetteSession.builder()
-                .store(CassetteStore.directory(directory))
-                .name(nameFor(test))
-                .mode(environment.mode(settings.mode()))
+                .store(store)
+                .name(name)
+                .mode(mode)
                 .matching(settings.matchProvider() ? rules.matchingProvider() : rules)
-                .redaction((settings.maskPersonalData() ? Redaction.defaults() : Redaction.defaults().withoutPii())
-                        .excludeFields(settings.excludeFields()).secrets(secrets.toArray(String[]::new)))
+                .redaction(secrets.chosenBy(settings, records).addedTo(masking))
                 .environment(environment)
                 .answeringAsReplayed()
                 .open();

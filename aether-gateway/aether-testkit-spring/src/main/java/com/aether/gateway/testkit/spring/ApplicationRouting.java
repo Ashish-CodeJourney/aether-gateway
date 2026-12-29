@@ -31,7 +31,7 @@ import java.util.stream.Stream;
  */
 record ApplicationRouting(List<ProviderDefinition> providers, Map<String, RouteConfig> routes, Map<String, TimeoutOverrides> timeouts,
                           AetherProperties settings, CircuitSettings circuit, int maxConcurrentCalls, Optional<CostModelPort> prices,
-                          List<String> secrets) {
+                          Secrets secrets) {
 
     static ApplicationRouting of(ApplicationContext context, TestRouting file) {
         AetherProperties settings = context.getBean(AetherProperties.class);
@@ -65,15 +65,15 @@ record ApplicationRouting(List<ProviderDefinition> providers, Map<String, RouteC
                 Duration.ofMillis(config.getWaitIntervalFunctionInOpenState().apply(1)), config.getPermittedNumberOfCallsInHalfOpenState());
     }
 
-    private static List<String> secretsOf(ApplicationContext context, List<ProviderDefinition> providers) {
+    private static Secrets secretsOf(ApplicationContext context, List<ProviderDefinition> providers) {
         Map<String, String> variables = context.getBeanProvider(ProviderAdapterContext.class).stream().findFirst()
                 .map(ProviderAdapterContext::environment)
                 .orElseGet(System::getenv);
-        Stream<String> named = providers.stream().flatMap(ApplicationRouting::credentialVariables).map(variables::get);
-        Stream<String> stored = providers.stream().map(ProviderDefinition::credentialsRef).filter(Objects::nonNull)
-                .flatMap(reference -> storedCredential(context, reference).stream());
-        Stream<String> settings = Secrets.in((ConfigurableEnvironment) context.getEnvironment()).stream();
-        return Secrets.usable(Stream.of(named, stored, settings, Secrets.in(variables).stream()).flatMap(Function.identity()));
+        Secrets settings = Secrets.in((ConfigurableEnvironment) context.getEnvironment()).andIn(variables);
+        Secrets withKeys = providers.stream().flatMap(ApplicationRouting::credentialVariables).distinct()
+                .reduce(settings, (all, name) -> all.andCredential(name, variables.get(name)), (first, second) -> second);
+        return providers.stream().map(ProviderDefinition::credentialsRef).filter(Objects::nonNull).distinct()
+                .reduce(withKeys, (all, reference) -> all.andCredential(reference, storedCredential(context, reference).orElse(null)), (first, second) -> second);
     }
 
     /** Empty when it cannot be read on this machine: then no provider can be called with it either, so no recording can hold it. */

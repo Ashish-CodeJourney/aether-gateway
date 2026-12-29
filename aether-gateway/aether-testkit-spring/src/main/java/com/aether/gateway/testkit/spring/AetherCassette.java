@@ -71,4 +71,21 @@ public @interface AetherCassette {
      * test needs as it is. Keys and other secrets are masked regardless.
      */
     boolean maskPersonalData() default true;
+
+    /**
+     * Settings that are not secrets although their names sound like it,
+     * such as {@code cache.key} or {@code CACHE_KEY}: their values stay in
+     * the cassette and in what the application sees. A key the
+     * application calls its providers with through Aether is masked
+     * regardless.
+     */
+    String[] notSecret() default {};
+
+    /**
+     * More secrets to mask: the name of a property or an environment
+     * variable, such as {@code crm.pin}, or a text that must not be in the
+     * cassette, such as the name of a customer. An entry that is no
+     * setting's name is such a text. Each needs 6 characters or more.
+     */
+    String[] alsoSecret() default {};
 }

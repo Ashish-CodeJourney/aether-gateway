@@ -440,19 +440,28 @@ Masking happens while recording, before anything is written. A masked value beco
 | Masked | How it is recognised |
 |---|---|
 | API keys and tokens | By shape: `sk-...`, `sk-ant-...`, AWS access key ids, GitHub tokens, JWTs, private key blocks, Google, Groq, xAI, Hugging Face and Slack keys, and whatever follows `Bearer` |
-| Your own secrets | The exact values from `LiveProviders.secrets()` or `Redaction.secrets(...)`, of 6 characters or more, also where they are written inside JSON |
+| Your own secrets | The values from `LiveProviders.secrets()`, `Redaction.secrets(...)` or `Redaction.secretOf(setting, value)`, of 6 characters or more, and parts of them: see [What of a secret is found](#what-of-a-secret-is-found) |
 | Personal data | The gateway's own PII detector: email addresses, phone numbers, card numbers, IBANs, US social security numbers and IP addresses |
 | Anything else you name | `Redaction.pattern("CUSTOMER", Pattern.compile("cust_\\d+"))` |
 
-- **Where.** Every text value of the request, the response, an error and each stream chunk. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
+- **Where.** The free text of the request, the response, an error and each stream chunk: message contents, tool arguments and results, thinking, descriptions, attachments. Ids, roles, model, provider and tool names, finish reasons, field names and numbers are never rewritten. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
 - **Leaving fields out.** `excludeFields = {"response.id", "request.messages[*].attachments[*].data"}` on the annotation, or `Redaction.excludeFields(...)`. A text value becomes `[REDACTED]`; anything else is removed. An excluded request field takes no part in matching.
 - **Headers are never stored.** A cassette holds the gateway's request and response types, which have no headers, so an `Authorization` header or an `x-api-key` cannot be recorded.
 - **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The answer it gets is the masked one: `Refund approved for [EMAIL_1].` While recording, the test sees the provider's real answer.
 - **Answers as on replay.** `CassetteSession.builder().answeringAsReplayed()` gives the test the masked answer while recording too, so that a tool loop asks the same on replay. The provider still gets its own words back. `@AetherReplay` does not do this.
-- **Parts of a key.** In an error's text, each run of 6 or more characters that begins or ends a configured secret is masked as well, because providers repeat part of a key they refuse.
 - **Choosing the personal data.** `Redaction.defaults().pii(PiiCategory.EMAIL)` masks only those kinds and `withoutPii()` none. Keys and configured secrets are masked regardless. Replay a cassette with the redaction it was recorded with.
 
-Masking rewrites text. It cannot rewrite a field name or a number, so the finished cassette is searched once more before it is written. If a configured secret or key-shaped text is still there, the recording fails and no file is written:
+#### What of a secret is found
+
+- **The whole value**, if it has 6 characters or more. A shorter one would match ordinary words and is ignored.
+- **Any run of 12 or more consecutive characters** from anywhere in it, not only its beginning or end.
+- **In the text of a provider's error, any run of 6 or more**, because providers repeat part of a key they refuse.
+
+Upper and lower case make no difference. A secret is also found URL-encoded, with JSON escapes, in Base64, and in the Base64 of `user:secret` after `Basic`. The pieces of a streamed field are searched as one text. Findings that overlap become one placeholder.
+
+What stays possible: a run shorter than 12 characters outside an error, a run shorter than 6 in one, such as the last four characters a provider shows of a key, and any other transformation, such as a secret written backwards. A secret shorter than 12 characters is found only as a whole, and one shorter than 12 inside the name of a JSON field is left there.
+
+Masking rewrites text. It cannot rewrite a field name or a number, so the finished cassette is searched once more before it is written. If a configured secret, a run of one as long as above, or key-shaped text is still there, the recording fails and no file is written:
 
 ```text
 Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a secret that masking could not remove.
@@ -460,7 +469,7 @@ Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a se
 Masking rewrites text values. A secret in a name, such as that of a field, a tool or a model, or in a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
 ```
 
-A long part of a configured secret stops the recording in the same way. So does a real provider that refused its key: nothing is written, and the message names the provider. A failure you script on a `MockLlm` is recorded.
+A real provider that refused its key, or access with it, stops the recording too: nothing is written, and the message names the provider. A failure you script on a `MockLlm` is recorded.
 
 The message names the line and never repeats the secret. Personal data is masked but not checked for again; the check is for credentials.
 
@@ -577,6 +586,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 |---|---|
 | `version` | The format version, `2`. Always the first field |
 | `format` | Always `aether-cassette` |
+| `maskedSettings` | When there are any: the names of the settings, such as `cache.key`, whose values were masked while recording. Never a value |
 | `interactions` | The exchanges, in the order the requests were made |
 | `interactions[].provider` | The name of the provider adapter that was called |
 | `interactions[].operation` | `chat`, `stream` or `embedding` |
@@ -593,7 +603,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 - **Tool definitions, tool choice and response schemas** are written as JSON with sorted keys. A tool call's `arguments` stay a string, exactly as the provider produced them, because that is what the application receives.
 - **Strict JSON.** The file is read as RFC 8259 JSON and nothing looser: no comments, trailing commas, unescaped control characters or repeated field names, nesting at most 200 deep. Every refusal names the line and column, for example `Field "status" at interactions[0].error (line 15, column 63) must be a number.` A character that cannot stand alone in UTF-8, such as half of an emoji a provider split across two chunks, is written as a `\uXXXX` escape.
 - **Not stored:** HTTP headers, the wait a provider asked for (`Retry-After`), the tokens a failed call used and the provider's own code for the failure, whether the request was strict, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
-- **Versions.** Version 2 added the penalties, `logitBias`, `parallelToolCalls` and `ignoredParameters`; version 1 cassettes replay unchanged. A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
+- **Versions.** Version 2 added the penalties, `logitBias`, `parallelToolCalls`, `ignoredParameters` and `maskedSettings`; version 1 cassettes replay unchanged. A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
 
 ## What it does not do yet
 

@@ -187,6 +187,8 @@ Set the mode with the property or the variable, not in `junit-platform.propertie
 | `ignore` | none | Request fields left out of matching: `{"temperature", "messages[0].content"}` |
 | `matchProvider` | `false` | Also match the provider's name, or the name of the `ChatModel` bean |
 | `excludeFields` | none | Fields never written to the cassette: `{"response.id"}` |
+| `notSecret` | none | Settings whose values are not secrets although their names sound like it: `{"cache.key"}`. A key a provider is called with stays masked |
+| `alsoSecret` | none | More secrets: names of settings, or texts that must not be in the cassette: `{"crm.pin", "Project Bluebird"}` |
 | `maskPersonalData` | `true` | Replace email addresses, phone numbers and the like by placeholders. [Keys are masked regardless](#keys-and-personal-data-in-cassettes) |
 
 ### What is recorded
@@ -214,11 +216,37 @@ If you change one of these, record again: a passing replay says nothing about it
 
 ### Keys and personal data in cassettes
 
-Headers are never recorded. In text, the recorder masks the value of every property and environment variable whose name has a word for a credential in it: `spring.ai.openai.api-key`, `db.password`, `backup.api-key-2`, `openai.key`, `CRM_TOKEN`. Such a value is found wherever it turns up: in a prompt, a tool's arguments or result, or an answer, also inside JSON and when a stream splits it. Everything the [TestKit masks](testkit.md#what-is-masked) by its shape is masked too.
+Headers are never recorded. In text, the recorder masks what your settings say is a secret, and everything the [TestKit masks](testkit.md#what-is-masked) by its shape:
 
-- **A secret needs at least 6 characters.** A shorter one would match ordinary words, so it is not masked. Give test systems longer ones, or `excludeFields` the field it is in.
-- **A name can miss.** A property called `crm.pin` is not recognised.
-- **A refused key.** If a provider refuses the key during a recording, no cassette is written: such an answer often repeats part of the key. Any other error text loses each run of 6 or more characters that begins or ends a known secret.
+- **By name.** The value of every property and environment variable whose name has `password`, `passwd`, `passphrase`, `secret`, `token`, `api-key`, `credential`, `jwt`, `bearer`, `authorization` or `connection-string` anywhere in it, or `pass`, `pat`, `auth`, `pwd`, `key` or a word that ends in `key` as a word of its own: `spring.ai.openai.api-key`, `PGPASSWORD`, `SMTP_PASS`, `backup.api-key-2`, `OPENAI_KEY_PROD`. A name that only says something about a credential, such as `token-uri`, `key-serializer` or `max-tokens`, does not count.
+- **In an address.** The password in the value of any other setting: `scheme://user:password@host`, `...;password=...`, `...?password=...`.
+- **By use.** Every key the routing file refers to, whatever it is called.
+
+A name can miss, and a name can mislead. A property called `crm.pin` is not recognised, and `cache.key=customer` makes every "customer" in a prompt a `[SECRET_1]`. Say so on the annotation, with the names of settings, or for `alsoSecret` also with a text that must not be in the file:
+
+```java
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.aether.gateway.testkit.spring.AetherCassette;
+import org.junit.jupiter.api.Test;
+
+@Test
+@AetherCassette(notSecret = "cache.key", alsoSecret = {"crm.pin", "Project Bluebird"})
+void findsACustomer() {
+    assertThat(assistant.ask("Which customer has the PIN 998877?")).isEqualTo("The customer behind [SECRET_2] has it.");
+}
+```
+
+The cassette lists the names of the settings whose values were masked in it, never the values. If a replay on another machine does not match, the message compares them with the settings masked there.
+
+**What of a secret is found**, in a prompt, a tool's arguments or result, an answer or its metadata, also when a stream splits it:
+
+- the whole value, if it has at least 6 characters. A shorter one would match ordinary words, so it is not masked. Give test systems longer ones, or `excludeFields` the field it is in;
+- any run of 12 or more consecutive characters from anywhere in it, and in the text of a provider's error any run of 6 or more.
+
+Upper and lower case, URL encoding, JSON escapes and Base64 make no difference, and the [TestKit guide](testkit.md#what-is-masked) has the rule in full. Shorter pieces stay: the last four characters a provider shows of a key can be in a cassette. If a provider refuses the key, or access with it, during a recording, no cassette is written.
+
+A failing test does not print secrets either: in its message, its causes and a mismatch, a run of 6 or more characters of a known secret is replaced. What your application logs itself is not changed.
 
 **Personal data** becomes placeholders as well, and your application sees them while it records, exactly as it will on replay. If the model calls `findOwner("bob@example.com")`, your tool is given `[EMAIL_1]`; the provider gets its own words back. When a tool must work with the real value, use test data that belongs to nobody and turn the masking off for that test:
 
@@ -257,7 +285,8 @@ Calls your application makes on other threads belong to the test that is running
 | A `CassetteMismatchError`, or `A request matched no recording in the cassette, and the test did not fail on it` | The application now asks something else than when it was recorded. The message lists what was asked and what is recorded. Record again, or `ignore` a field that changes on every run, such as a date in the system prompt |
 | `The cassette was not written: a live model call failed` | The provider refused or was not reachable; its error follows. `This context was started to replay` means the mode was set in a place Spring cannot see: use the system property or the environment variable |
 | `Cassette "..." was not written: provider "..." refused the key` | The key is wrong or has no access to the model. Set one the provider accepts and record again |
-| `line 12: part of a configured secret value` | A prompt or an answer holds a long piece of a key. Take it out of what your application sends |
+| `line 12: part of a configured secret value` | A name or another place that cannot be masked holds 12 or more characters of a secret. Take it out of what your application sends |
+| `While recording, the values of these settings were masked as secrets: cache.key` | The setting has another value on this machine, or its value is an ordinary word. If it is no secret, name it in [`notSecret`](#keys-and-personal-data-in-cassettes) and record again |
 | `No provider is called under @AetherSpringTest` | The application calls a provider's adapter itself. Call the use cases, or replace that bean in the test |
 | `The application defines its own AetherRouter` | Leave that bean out of the test, for instance with a profile, or wrap the `AetherRouter` it is given |
 | `The cassette was not written: provider "..." has no credentials on this machine` | Set the variable `apiKeyEnvVar` names in the routing file |

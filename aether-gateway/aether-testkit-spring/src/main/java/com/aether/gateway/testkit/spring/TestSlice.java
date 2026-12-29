@@ -3,7 +3,6 @@ package com.aether.gateway.testkit.spring;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.cassette.CassetteSession;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -13,9 +12,9 @@ interface TestSlice {
     /**
      * Gives the context's stand-ins to this test, until {@link Running#end}.
      *
-     * @param cassette opens the test's cassette given the secrets it must never hold; empty when the test has none
+     * @param cassette opens the test's cassette given the settings of the application it must never hold; empty when the test has none
      */
-    Running begin(Optional<Function<List<String>, CassetteSession>> cassette);
+    Running begin(Optional<Function<Secrets, CassetteSession>> cassette);
 
     /** Whether a test without a cassette annotation has a cassette too. */
     boolean alwaysOnCassettes();

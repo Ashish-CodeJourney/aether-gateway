@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -64,6 +66,8 @@ public final class CassetteSession implements AutoCloseable {
 
     private static final String HOW_TO_RECORD = "-D" + RecordingEnvironment.MODE_PROPERTY + "=record or " + RecordingEnvironment.MODE_VARIABLE + "=record";
 
+    private static final Pattern NUMBERS_OF_INVOCATIONS = Pattern.compile("(-\\d+)+$");
+
     private static final class Recording {
         private final int number;
         private final RecordedInteraction interaction;
@@ -94,6 +98,7 @@ public final class CassetteSession implements AutoCloseable {
     private final Optional<LongSupplier> timer;
     private final List<Recording> recordings;
     private final Map<Integer, RecordedInteraction> recorded = new TreeMap<>();
+    private final Set<String> maskedSettings = new TreeSet<>();
     private final List<CassetteMismatchError> mismatches = new CopyOnWriteArrayList<>();
     private final Set<String> simulatedProviders = ConcurrentHashMap.newKeySet();
     private final List<String> refusals = new CopyOnWriteArrayList<>();
@@ -102,7 +107,7 @@ public final class CassetteSession implements AutoCloseable {
     private int reserved;
     private boolean closed;
 
-    private CassetteSession(Builder builder, boolean recording, List<RecordedInteraction> cassette) {
+    private CassetteSession(Builder builder, boolean recording, Cassette cassette) {
         this.name = builder.name;
         this.store = builder.store;
         this.rules = builder.rules;
@@ -111,8 +116,10 @@ public final class CassetteSession implements AutoCloseable {
         this.answersAsReplayed = builder.answersAsReplayed;
         this.replayClock = Optional.ofNullable(builder.replayClock);
         this.timer = Optional.ofNullable(builder.timer);
-        this.recordings = IntStream.range(0, cassette.size())
-                .mapToObj(index -> new Recording(index + 1, cassette.get(index), rules.view(redaction.masked(requestOf(cassette.get(index))))))
+        this.maskedSettings.addAll(cassette.maskedSettings());
+        List<RecordedInteraction> interactions = cassette.interactions();
+        this.recordings = IntStream.range(0, interactions.size())
+                .mapToObj(index -> new Recording(index + 1, interactions.get(index), rules.view(redaction.masked(requestOf(interactions.get(index))))))
                 .toList();
     }
 
@@ -332,7 +339,7 @@ public final class CassetteSession implements AutoCloseable {
                     + ".\nSuch an answer often repeats part of the key, and a recording of it would not test the application. "
                     + "Set a key the provider accepts and record again.");
         }
-        String json = Cassette.of(List.copyOf(recorded.values())).toJson();
+        String json = new Cassette(List.copyOf(recorded.values()), List.copyOf(maskedSettings)).toJson();
         List<String> leaks = redaction.leaksIn(json);
         if (!leaks.isEmpty()) {
             throw new CassetteSecretException("Cassette \"" + name + "\" was not written: it would contain a secret that masking could not remove.\n"
@@ -356,7 +363,8 @@ public final class CassetteSession implements AutoCloseable {
             next.get().recording().used = true;
             return next.get().recording().interaction;
         }
-        CassetteMismatchError mismatch = new CassetteMismatchError(mismatchMessage(operation, provider, candidates, matches), name, provider);
+        CassetteMismatchError mismatch = new CassetteMismatchError(mismatchMessage(
+                operation, provider, candidates, matches, redaction.maskedRequest(request).settings()), name, provider);
         mismatches.add(mismatch);
         throw mismatch;
     }
@@ -384,7 +392,8 @@ public final class CassetteSession implements AutoCloseable {
         return new Candidate(held, differences, accepted);
     }
 
-    private String mismatchMessage(Operation operation, String provider, List<Candidate> candidates, List<Candidate> matches) {
+    private String mismatchMessage(Operation operation, String provider, List<Candidate> candidates, List<Candidate> matches,
+                                   Set<String> maskedHere) {
         String what = "this " + InteractionCodec.name(operation) + " request to provider \"" + provider + "\"";
         String footer = "\n\nThe cassette holds " + counted(recordings.size(), "interaction") + ", "
                 + recordings.stream().filter(held -> held.used).count() + " of them replayed so far. Replay never calls a provider:\n"
@@ -407,9 +416,23 @@ public final class CassetteSession implements AutoCloseable {
         List<RequestDiff.Difference> differences = closest.get().differences();
         String rejected = rules.custom().isPresent() && operation != Operation.EMBEDDING ? "which the custom matcher rejected and " : "";
         String closestIs = "Closest is interaction #" + closest.get().recording().number + ", " + rejected;
+        String described = RequestDiff.describe(differences, redaction.inOneMessage());
         return header + (differences.isEmpty()
                 ? closestIs + "whose fields are the same."
-                : closestIs + "which differs in " + counted(differences.size(), "field") + ":\n" + RequestDiff.describe(differences, redaction.inOneMessage())) + footer;
+                : closestIs + "which differs in " + counted(differences.size(), "field") + ":\n" + described) + maskedIn(described, maskedHere) + footer;
+    }
+
+    /** Settings differ between machines, and with them what is masked. */
+    private String maskedIn(String differences, Set<String> maskedHere) {
+        if (!differences.contains(Redaction.SECRET_PLACEHOLDER) || maskedSettings.isEmpty() && maskedHere.isEmpty()) {
+            return "";
+        }
+        return "\n\nWhile recording, the values of these settings were masked as secrets: " + listed(maskedSettings) + ". In this run: " + listed(maskedHere)
+                + ".\nA setting whose value is no secret can be taken out: in a Spring test with @AetherCassette(notSecret = \"...\"). Then record the cassette again.";
+    }
+
+    private static String listed(Set<String> settings) {
+        return settings.isEmpty() ? "none" : String.join(", ", settings);
     }
 
     private synchronized int reserve() {
@@ -421,10 +444,11 @@ public final class CassetteSession implements AutoCloseable {
 
     private RecordedInteraction file(int slot, RecordedInteraction interaction) {
         Map<String, Object> json = InteractionCodec.encode(interaction);
-        redaction.mask(json);
+        Set<String> settings = redaction.mask(json);
         RecordedInteraction stored = InteractionCodec.decode(json, "interaction");
         synchronized (this) {
             recorded.put(slot, stored);
+            maskedSettings.addAll(settings);
         }
         return stored;
     }
@@ -691,6 +715,14 @@ public final class CassetteSession implements AutoCloseable {
             return this;
         }
 
+        /** A test that became a parameterized or repeated one asks for a number after the name its cassette had. */
+        private String unnumbered() {
+            String before = NUMBERS_OF_INVOCATIONS.matcher(name).replaceFirst("");
+            return before.equals(name) || before.isEmpty() || store.read(before).isEmpty() ? ""
+                    : "\nThere is a cassette \"" + before + "\" at " + store.locate(before) + ". If it was recorded before this test ran more than once, "
+                            + "rename it to \"" + name + "\".";
+        }
+
         public CassetteSession open() {
             if (store == null || name == null) {
                 throw new IllegalStateException("A cassette session needs a store and a name: builder().store(...).name(...)");
@@ -704,14 +736,14 @@ public final class CassetteSession implements AutoCloseable {
                             + "and a CI run must only replay.\nRecord on a developer machine and commit the cassette. To record here on purpose, set -D"
                             + RecordingEnvironment.RECORD_IN_CI_PROPERTY + "=true or " + RecordingEnvironment.RECORD_IN_CI_VARIABLE + "=true.");
                 }
-                return new CassetteSession(this, true, List.of());
+                return new CassetteSession(this, true, Cassette.of(List.of()));
             }
             String json = content.orElseThrow(() -> new CassetteNotFoundException(
                     "No cassette \"" + name + "\" at " + store.searched(name) + ".\n"
                             + "Replay never calls a provider, so there is nothing to answer with. "
-                            + "Record the cassette by running this test once with " + HOW_TO_RECORD + "."));
+                            + "Record the cassette by running this test once with " + HOW_TO_RECORD + "." + unnumbered()));
             try {
-                return new CassetteSession(this, false, Cassette.parse(json).interactions());
+                return new CassetteSession(this, false, Cassette.parse(json));
             } catch (CassetteFormatException unreadable) {
                 throw new CassetteFormatException(
                         "Cassette \"" + name + "\" at " + store.locate(name) + " cannot be read. " + unreadable.getMessage(), unreadable);

@@ -11,9 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -67,6 +69,9 @@ import java.util.stream.Stream;
  */
 public final class Redaction {
 
+    /** How every placeholder of a secret begins. */
+    static final String SECRET_PLACEHOLDER = "[SECRET_";
+
     /** A configured secret has at least this many characters; a shorter one would match ordinary text. */
     public static final int SHORTEST_SECRET = 6;
 
@@ -114,6 +119,7 @@ public final class Redaction {
     private static final class Placeholders {
         private final Map<String, String> byValue = new HashMap<>();
         private final Map<String, Integer> lastNumber = new HashMap<>();
+        private final Set<String> settings = new TreeSet<>();
 
         void keep(Object node) {
             if (node instanceof String text) {
@@ -144,7 +150,7 @@ public final class Redaction {
 
     /** Masks key-shaped text and every kind of personal data the gateway detects. */
     public static Redaction defaults() {
-        return new Redaction(new KnownSecrets(List.of()), List.of(), EnumSet.allOf(PiiCategory.class), List.of());
+        return new Redaction(KnownSecrets.none(), List.of(), EnumSet.allOf(PiiCategory.class), List.of());
     }
 
     /**
@@ -155,12 +161,26 @@ public final class Redaction {
      * as it is.
      */
     public Redaction secrets(String... values) {
+        return withSecrets(Set.of(), values);
+    }
+
+    /**
+     * As {@link #secrets}, for the value of a setting of the application.
+     * A cassette the value was masked in keeps the setting's name, never
+     * its value, so that a mismatch on a machine where the setting is
+     * another one can say what was masked.
+     */
+    public Redaction secretOf(String setting, String value) {
+        return withSecrets(setting == null ? Set.of() : Set.of(setting), value);
+    }
+
+    private Redaction withSecrets(Set<String> settings, String... values) {
         List<String> given = Stream.of(values == null ? new String[0] : values).filter(value -> value != null && !value.isBlank()).toList();
         given.stream().filter(value -> value.length() < SHORTEST_SECRET).findFirst().ifPresent(value -> {
             throw new IllegalArgumentException("A secret of " + value.length() + " characters is too short to mask: "
                     + "it would match ordinary text. Secrets need at least " + SHORTEST_SECRET + " characters.");
         });
-        return new Redaction(secrets.and(given), excluded, categories, patterns);
+        return new Redaction(secrets.and(given, settings), excluded, categories, patterns);
     }
 
     /**
@@ -227,19 +247,36 @@ public final class Redaction {
         };
     }
 
-    /** Masks an interaction's JSON in place, request first so that replay numbers a request's placeholders the same way. */
-    void mask(Map<String, Object> interaction) {
+    /**
+     * Masks an interaction's JSON in place, request first so that replay
+     * numbers a request's placeholders the same way. Gives the names of
+     * the settings whose values it masked.
+     */
+    Set<String> mask(Map<String, Object> interaction) {
         excluded.forEach(path -> path.forEach(interaction, Redaction::exclude));
         Placeholders placeholders = new Placeholders();
         placeholders.keep(interaction.get(REQUEST));
         maskIn(REQUEST, interaction, placeholders);
         ANSWER_PARTS.forEach(part -> placeholders.keep(interaction.get(part)));
         ANSWER_PARTS.forEach(part -> maskIn(part, interaction, placeholders));
+        return nameable(placeholders.settings);
     }
 
-    /** A request's JSON as a recording of it would hold it. */
-    @SuppressWarnings("unchecked")
+    /** Without a name that holds a secret itself, as that of a setting for each key can. */
+    private Set<String> nameable(Set<String> settings) {
+        return settings.stream().filter(name -> secretsIn(name, Passage.Kind.ERROR).isEmpty()).collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    /** A request's JSON as a recording of it would hold it, and the names of the settings whose values are masked in it. */
+    record MaskedRequest(Map<String, Object> json, Set<String> settings) {
+    }
+
     Map<String, Object> masked(Map<String, Object> request) {
+        return maskedRequest(request).json();
+    }
+
+    @SuppressWarnings("unchecked")
+    MaskedRequest maskedRequest(Map<String, Object> request) {
         Map<String, Object> copy = (Map<String, Object>) Json.copy(request);
         excluded.stream()
                 .filter(path -> path.root().equals(REQUEST))
@@ -247,14 +284,18 @@ public final class Redaction {
         Placeholders placeholders = new Placeholders();
         placeholders.keep(copy);
         maskIn(REQUEST, Map.of(REQUEST, copy), placeholders);
-        return copy;
+        return new MaskedRequest(copy, nameable(placeholders.settings));
     }
 
     private void maskIn(String part, Map<String, Object> interaction, Placeholders placeholders) {
         if (interaction.containsKey(part)) {
             Passage.of(interaction.get(part), part).stream()
                     .filter(passage -> MASKED.contains(passage.kind()))
-                    .forEach(passage -> passage.rewrite(spread(passage.texts(), findingsIn(passage.text(), passage.kind()), placeholders)));
+                    .forEach(passage -> {
+                        List<Finding> findings = findingsIn(passage.text(), passage.kind());
+                        findings.stream().filter(Finding::configured).forEach(finding -> placeholders.settings.addAll(secrets.settingsOf(finding.value())));
+                        passage.rewrite(spread(passage.texts(), findings, placeholders));
+                    });
         }
     }
 

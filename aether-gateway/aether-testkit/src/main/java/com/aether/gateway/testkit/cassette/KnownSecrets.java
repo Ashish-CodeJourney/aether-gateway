@@ -6,12 +6,16 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -64,18 +68,29 @@ final class KnownSecrets {
     private static final Pattern BASIC = Pattern.compile("(?i)\\bbasic\\s+([a-z0-9+/_-]{8,}={0,2})");
     private static final String BASE64_SIGNS = "+/_-";
 
-    private final List<String> values;
+    /** Each secret, and the settings it is the value of. */
+    private final Map<String, Set<String>> values;
     private final List<Form> forms;
-    private final Map<Integer, List<Runs>> indexes;
+    private final Map<Integer, List<Runs>> indexes = new ConcurrentHashMap<>();
 
-    KnownSecrets(List<String> values) {
+    private KnownSecrets(Map<String, Set<String>> values) {
         this.values = values;
-        this.forms = values.stream().flatMap(KnownSecrets::formsOf).distinct().toList();
-        this.indexes = Map.of(SHORTEST_RUN, index(SHORTEST_RUN), SHORTEST_TELLING_RUN, index(SHORTEST_TELLING_RUN));
+        this.forms = values.keySet().stream().flatMap(KnownSecrets::formsOf).distinct().toList();
     }
 
-    KnownSecrets and(List<String> more) {
-        return new KnownSecrets(Stream.concat(values.stream(), more.stream()).distinct().toList());
+    static KnownSecrets none() {
+        return new KnownSecrets(Map.of());
+    }
+
+    KnownSecrets and(List<String> more, Set<String> settings) {
+        Map<String, Set<String>> all = new LinkedHashMap<>(values);
+        more.forEach(value -> all.merge(value, settings, (before, now) -> Stream.concat(before.stream(), now.stream()).collect(Collectors.toUnmodifiableSet())));
+        return new KnownSecrets(all);
+    }
+
+    /** The names of the settings that have this secret as their value. */
+    Set<String> settingsOf(String secret) {
+        return values.getOrDefault(secret, Set.of());
     }
 
     /**
@@ -103,14 +118,14 @@ final class KnownSecrets {
 
     /** As a number is written, so that a long number is not taken for the short secret that happens to be in it. */
     boolean isOne(String number) {
-        return values.contains(number);
+        return values.containsKey(number);
     }
 
     private List<Place> runs(String read, int shortest) {
         String text = folded(read);
         Map<Integer, int[]> open = new TreeMap<>();
         List<Place> places = new ArrayList<>();
-        for (Runs runs : indexes.get(shortest)) {
+        for (Runs runs : indexes.computeIfAbsent(shortest, this::index)) {
             for (int at = 0; at + runs.length() <= text.length(); at++) {
                 int end = at + runs.length();
                 for (int form : runs.at(text, at)) {
