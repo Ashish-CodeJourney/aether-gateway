@@ -145,9 +145,11 @@ class SettingsThatAreSecretsTest {
     }
 
     @Test
-    void aSettingThatIsMaskedOnlyInTheReplayStillFindsTheRecording() {
+    void aSettingThatIsMaskedOnlyInTheReplayIsNamedInTheMismatch() {
         assertThat(failuresOf("record", WhereItIsNot.class)).isEmpty();
-        assertThat(failuresOf("replay", WhereTheSettingIsSet.class)).isEmpty();
+
+        assertThat(failureOf("replay", WhereTheSettingIsSet.class)).isInstanceOf(CassetteMismatchError.class)
+                .hasMessageContaining("masked as secrets: none. In this run: cache.key.");
     }
 
     @Test
