@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.StreamCollector;
 import com.aether.gateway.testkit.cassette.CassetteMode;
 import com.aether.gateway.testkit.cassette.CassetteSession;
 import com.aether.gateway.testkit.cassette.CassetteStore;
+import com.aether.gateway.testkit.cassette.RecordingEnvironment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -53,7 +54,8 @@ class CollectedStreamInTheLogTest {
     void aCollectedStreamIsRecordedAsCompleted(boolean waiting) {
         CassetteStore store = CassetteStore.inMemory();
         MockLlm live = MockLlm.named("primary").alwaysReplies("On its way");
-        try (CassetteSession session = CassetteSession.builder().store(store).name("collected").mode(CassetteMode.RECORD).open()) {
+        try (CassetteSession session = CassetteSession.builder().store(store).name("collected").mode(CassetteMode.RECORD)
+                .environment(RecordingEnvironment.of(key -> null, key -> null)).open()) {
             collect(session.stream("primary", question(), () -> live.invokeStreaming(question())), waiting);
         }
 
