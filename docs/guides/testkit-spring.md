@@ -109,7 +109,7 @@ The application context is shared, as in any Spring test, but every test starts 
 
 A request that no script matches fails the test, also when your application caught the error and answered with an apology. A test that sends one on purpose calls `gateway.expectUnmatchedRequests()`, and then fails if none came.
 
-These keep their state between tests, because they are your application's own beans: a `CircuitBreakerRegistry`, cache, quota or request log you inject yourself. The router under test does not use them.
+These keep their state between tests, because they are your application's own beans: a `CircuitBreakerRegistry`, cache, quota or request log you inject yourself. The router under test does not use them. A chat memory bean keeps conversations between tests too: clear it for each test when recording, or [an answer from another test](#keys-and-personal-data-in-cassettes) stops the recording.
 
 ### Test slices and Spring AI
 
@@ -258,7 +258,15 @@ While recording, a failure of a test, `@BeforeEach` or `@AfterEach` method is sh
 
 **Personal data** becomes placeholders as well, and your application sees them while it records, exactly as it will on replay. If the model calls `findOwner("bob@example.com")`, your tool is given `[EMAIL_1]`; the provider gets its own words back.
 
-That works when an earlier answer comes back as the message it was, with the metadata of the message if a chat memory stores it, or when every answer that looks the same was the same. If two answers were different and only look the same once they are masked, or one comes back altered, the recording fails instead of guessing whose it was. Then turn the masking off for that test as below, or have one conversation per test.
+A card number or another personal value that is a bare number in JSON, such as `{"card":4111111111111111}`, stays as it is. Written as a string, it is masked.
+
+Two customers' answers can look the same once they are masked, so an earlier answer is never recognised by how it looks. While recording, three rules decide what the model is sent:
+
+1. The very message object your application was given goes back as the model said it.
+2. So does a copy that kept the message's metadata and still has the same text and tool calls. A chat memory that stores the metadata makes such copies, and so does Spring AI for a streamed answer. If the text was altered, or the answer came from another test, the recording fails.
+3. Any other message is sent exactly as your application built it. If it holds a placeholder, the recording fails, because nobody can know whose value it was.
+
+**The cost:** an application whose chat memory stores only text, or that tidies up an answer before it sends it back, cannot record answers in which something was masked. Neither can one that reaches Aether through Spring AI under `@AetherSpringTest`, since every message is translated on the way. Turn the masking off for those tests, as below. A conversation in which nothing was masked is not affected, and replay never is.
 
 When a tool must work with the real value, use test data that belongs to nobody and turn the masking off for that test:
 
@@ -298,7 +306,7 @@ Calls your application makes on other threads belong to the test that is running
 | `The cassette was not written: a live model call failed` | The provider refused or was not reachable; its error follows. `This context was started to replay` means the mode was set in a place Spring cannot see: use the system property or the environment variable |
 | `Cassette "..." was not written: provider "..." refused the key or denied access` | With status 401 the key is wrong. With 403 it may be right and have no access to the model, or the provider's policy or your region forbids the call. Nothing is recorded in either case |
 | `The application has Spring AI models that do not go through Aether` | [Leave them out, or allow them](#an-application-on-aethers-starter) |
-| `This request cannot be recorded: it holds an earlier answer ...` | Two masked answers look the same, or one was altered on its way back. Set `maskPersonalData = false` with test data that belongs to nobody, or have [one conversation per test](#keys-and-personal-data-in-cassettes) |
+| `This request cannot be recorded: it holds an earlier answer ...` | The message goes on to say why. From another test: clear the chat memory before each test. With masked values or altered: [send the message back as it was given](#keys-and-personal-data-in-cassettes), or set `maskPersonalData = false` with test data that belongs to nobody |
 | `@AetherCassette(alsoSecret = ...) names "...", and there is no property` | The name is misspelt or not set on this machine. A text goes into `alsoSecretValues` |
 | `line 12: part of a configured secret value` | A name or another place that cannot be masked holds 12 or more characters of a secret. Take it out of what your application sends |
 | `While recording, the values of these settings were masked as secrets: cache.key` | The setting has another value on this machine, or its value is an ordinary word. If it is no secret, name it in [`notSecret`](#keys-and-personal-data-in-cassettes) and record again |

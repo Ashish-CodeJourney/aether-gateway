@@ -41,8 +41,9 @@ import java.lang.annotation.Target;
  * <p>While recording, a test is given what it will be given on replay:
  * masked values as their placeholders, excluded fields left out, and a
  * stream once it has ended. The provider still gets its own words back
- * when the test sends an earlier answer with its next request; if it
- * cannot be told which answer that was, the recording fails.
+ * when the test sends an earlier answer back as the message object it
+ * was given. Any other message is sent as it is, and if it holds a
+ * placeholder, the recording fails.
  *
  * <p>The provider names and retry count come from {@link AetherTest}
  * when it is present too. On a test method the annotation replaces the

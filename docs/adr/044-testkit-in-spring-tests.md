@@ -57,10 +57,13 @@ do not depend on each other.
    the answer in its recorded form, masked values included, so both runs
    see the same. The provider's own message objects are kept for the
    recording and put back into the next request, so the provider is asked
-   what production asks. An answer is put back when the application
-   returns the very message, or its metadata, or when every answer that
-   looks the same once masked was the same. Otherwise the recording
-   fails: two customers' answers can look the same.
+   what production asks. An answer is known by being the very message, or
+   by a mark in its metadata together with the same text and tool calls.
+   A mark that is unknown, or on altered content, fails the recording.
+   Any other message is sent as the application built it, and fails the
+   recording if it holds a placeholder. In the TestKit's own engine only
+   the very message counts: a gateway message has no field for a mark
+   that would not be sent.
 3. **`@AetherCassette` names a cassette for either.** Replay needs the
    annotation in the slice; it is not switched on by a file that happens
    to exist, because a test must not change its meaning when a file is
@@ -112,10 +115,11 @@ TestKit's cassette engine, so that the two modules cannot differ.
 - **Unmasking on replay.** The values would have to be in the cassette.
 - **Masking any run of 6 characters everywhere.** Ordinary words such as
   "password" are part of many secrets, and prompts would become unreadable.
-- **Taking the latest answer that looks the same**, or the one whose
-  conversation looks most like the request's. Both sent one customer's
-  address into the conversation of another: applications trim, summarise
-  and rewrite the history, so it does not say whose answer it is.
+- **Recognising an answer by how it looks**: the latest that looks the
+  same, the one whose conversation is most like the request's, or the
+  only one it could be. Each sent one customer's address into the
+  conversation of another. Applications trim, tidy up and rewrite what
+  they store, and a chat memory can bring an answer from another test.
 - **Placeholders numbered over a whole session.** Tests may call in
   parallel, so the numbers would depend on timing. A request is numbered
   from its own text alone, after the placeholders already in it.
@@ -141,6 +145,8 @@ TestKit's cassette engine, so that the two modules cannot differ.
   take part in matching. The guide lists them.
 - A tool sees placeholders for personal data in a recording. A test that
   needs the values turns that masking off, never that of credentials.
+- A chat memory that stores only text cannot record a conversation in
+  which an answer was masked, unless the test turns that masking off.
 - Host names are not checked for where they lead, so a routing file can
   pass a test and be refused in production.
 - A failed live call of a Spring AI model cannot be recorded, because
