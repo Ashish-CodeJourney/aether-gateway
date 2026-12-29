@@ -43,7 +43,10 @@ do not depend on each other.
    `RoutingPolicyRepository` is replaced too: the adapters it hands out
    refuse to be called, and the real one is created only for a recording.
    A second `AetherRouter` bean stops the context, because calls through
-   it would reach real providers unseen.
+   it would reach real providers unseen. So does a Spring AI `ChatModel`
+   or `EmbeddingModel` that is not Aether's, unless the test allows it.
+   An HTTP client of the application's own cannot be seen from here; the
+   guide says so.
 2. **`@SpringAiCassettes` puts the cassette of ADR-036 in front of every
    `ChatModel` bean.** The provider's bean is still created, since its
    options are part of the request, with a stand-in for each API key
@@ -52,7 +55,10 @@ do not depend on each other.
    the answer in its recorded form, masked values included, so both runs
    see the same. The provider's own message objects are kept for the
    recording and put back into the next request, so the provider is asked
-   what production asks.
+   what production asks. An answer is put back by the conversation it was
+   given in, never by its text: two customers' answers can look the same
+   once masked. If the conversation does not settle it, the recording
+   fails.
 3. **`@AetherCassette` names a cassette for either.** Replay needs the
    annotation in the slice; it is not switched on by a file that happens
    to exist, because a test must not change its meaning when a file is
@@ -71,16 +77,34 @@ do not depend on each other.
 
 Three additive seams elsewhere: `RoutingLoadOptions.withoutResolvingHosts()`,
 limits and timeouts on `AetherTestGateway.Builder`, and
-`AetherRouter.of(...)` with the starter's bean backing off for one.
+`AetherRouter.of(...)` with the starter's bean backing off for one. The
+last takes what `forgetFailures()` does, so that the application's router
+forgets the failures of the running test.
 
-A recording is refused as a whole when a provider refused its key, and
-text that begins or ends a known secret is removed from errors. Both, the
-masked answers and the CI check live in the TestKit's cassette engine, so
-that the two modules cannot differ.
+What counts as a part of a secret is a rule, not a judgement: the whole
+value from 6 characters, any run of 12 or more from anywhere in it, and
+in the text of a provider's error any run of 6 or more; in any case, and
+URL-encoded, JSON-escaped or in Base64. Masking and the final check of
+the file use the same rule, and so do the messages of a failing test,
+with 6. Shorter pieces stay, and the guide says so. Only free text is
+rewritten; a secret in a name or a number refuses the file.
+
+Which settings are secrets is decided by their names, by passwords in
+addresses, and by what the routing file refers to. Names err both ways,
+so `@AetherCassette` has `notSecret` and `alsoSecret`, and a cassette
+lists the names of the settings that were masked in it.
+
+A recording is refused as a whole when a provider refused its key. This,
+the rules above, the masked answers and the CI check live in the
+TestKit's cassette engine, so that the two modules cannot differ.
 
 ## Alternatives considered
 
 - **Unmasking on replay.** The values would have to be in the cassette.
+- **Masking any run of 6 characters everywhere.** Ordinary words such as
+  "password" are part of many secrets, and prompts would become unreadable.
+- **Taking the latest answer that looks the same.** It sent one customer's
+  address into the conversation of another.
 - **Placeholders numbered over a whole session.** Tests may call in
   parallel, so the numbers would depend on timing. A request is numbered
   from its own text alone, after the placeholders already in it.

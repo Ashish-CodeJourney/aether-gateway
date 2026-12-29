@@ -97,7 +97,7 @@ class SupportApiTest {
     }
 
     @Test
-    void streamsTheAnswerAsServerSentEventsAndEndsWithASummary() {
+    void streamsTheAnswerAsServerSentEventsAndEndsWithASummary(AetherTestGateway gateway) {
         primary.alwaysReplies(
                 Reply.text("Your parcel is on its way.").usage(1_000, 500).streamedAs(Streaming.byWord()));
 
@@ -109,6 +109,7 @@ class SupportApiTest {
                 .contains("event:delta\ndata:{\"text\":\"way.\"}\n\n")
                 .containsSubsequence("event:delta", "event:summary")
                 .contains("\"answer\":\"Your parcel is on its way.\"", "\"provider\":\"primary\"", "\"totalTokens\":1500");
+        assertThatAether(gateway).usedProvider("primary").madeNoExternalProviderCalls();
     }
 
     @Test
