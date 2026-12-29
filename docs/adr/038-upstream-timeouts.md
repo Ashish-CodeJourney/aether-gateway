@@ -332,10 +332,13 @@ What was missing was anything that produced it.
   When a strict request has only such providers left, nobody knows yet
   whether the provider that has just failed was the last. The end of that
   attempt is kept back until the next call finds out, at the latest until
-  its first chunk or its answer: then it is reported as `failed_over` or
+  its first chunk, its answer or the end of the request, however that
+  comes about: then it is reported once, as `failed_over` or
   `failed`, and a provider without credentials ends the request with
   `401 provider_credentials_missing` as it does at the end of any chain.
-  The price is that in this one case its attempt span overlaps the next.
+  The end is reported with the time that has passed since
+  (`endedEarlier`), so spans and durations are right; an observer that
+  only implements `ended` hears of it late.
   Building the provider ahead of its turn was rejected: it would need a
   call of its own with a limit, a slot and a breaker permission.
 - **The connect-timeout tests cannot be skipped unseen.** They look for an

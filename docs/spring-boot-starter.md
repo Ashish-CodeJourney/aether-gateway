@@ -675,9 +675,9 @@ class WatchedAssistant {
 }
 ```
 
-A provider that is passed over, for an open circuit say, is reported too, streamed or not; `outcome.reachedAProvider()` is `false` for it. The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
+A provider that is passed over, for an open circuit say, is reported too, streamed or not; `outcome.reachedAProvider()` is `false` for it, and `outcome.triedTheProvider()` says whether it is in the failover chain all the same. The outer function runs when an attempt starts, the inner one once when it ends, with the outcome `served`, `failed_over` (another attempt follows) or `failed` (the call ends with it).
 
-- **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call never overlap. One observer passed to several calls hears them all, possibly at once.
+- **Threads.** For a call that is not streamed, both run on the calling thread. For a stream they run on whichever thread carries the stream at that moment, so do not rely on thread-locals and publish what you collect safely. The attempts of one call are reported one after another. On a strict request whose only providers left are yet to be built, the end of an attempt can come after the start of the next: `endedEarlier(outcome, ago)` on the object returned for the attempt says how long before it really ended, and calls `ended(outcome)` unless you override it. One observer passed to several calls hears them all, possibly at once.
 - **Do not block.** The router waits for the observer to return.
 - **Failures.** An observer that throws, or returns `null`, does not fail the request: the router logs a `WARN` (logger `com.aether.gateway.core.port.ProviderAttemptObserver`) and carries on. The first failure of an observer class is logged with its stack trace; after that there is at most one line a minute, with the number of failures since the last. Up to 1.6.0 the exception reached the caller.
 

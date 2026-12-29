@@ -31,7 +31,7 @@ flowchart LR
 
 The parent span is `chat {request model}`, kind `CLIENT`. When the controller dispatches to a provider it opens the span live (`GenAiTelemetryPort.start`) and ends it in `recordObservability`. Requests that never reach a provider (rejections, cache hits) still go through `record`, which backdates the start by the measured duration.
 
-Each provider call becomes a child span `attempt {provider}` with its own start and end. The live request span is passed to the router as a `ProviderAttemptObserver` (gateway-core port) through `ChatCompletionUseCase.complete(request, attempts)` and `ChatStreamUseCase.stream(request, attempts)`. `ResilientRouter` calls `started` just before each provider call and `ended` as soon as its outcome is known, so a failed attempt's span always ends before the next attempt's span starts. The router depends only on the port; Micrometer stays in gateway-observability.
+Each provider call becomes a child span `attempt {provider}` with its own start and end. The live request span is passed to the router as a `ProviderAttemptObserver` (gateway-core port) through `ChatCompletionUseCase.complete(request, attempts)` and `ChatStreamUseCase.stream(request, attempts)`. `ResilientRouter` calls `started` just before each provider call and `ended` as soon as its outcome is known, so a failed attempt's span always ends before the next attempt's span starts. When only providers that are yet to be built are left for a strict request, the router reports the end once it knows whether another provider follows, with `endedEarlier` and the time that has passed; the span still ends when the attempt did. The router depends only on the port; Micrometer stays in gateway-observability.
 
 Outcomes:
 
@@ -39,7 +39,7 @@ Outcomes:
 - `failed_over`: a retryable failure, a circuit breaker rejection (`circuit_open`), a full bulkhead (`bulkhead_full`), a provider passed over because it had asked an earlier request to come back later (`waiting_retry_after`), or one that was built for this strict request and turned out to ignore a parameter of it (`would_ignore_parameter`), with the gateway trying again.
 - `failed`: a terminal provider error, a failure after a stream's first chunk, or the last retryable failure of the last chain member or of an exhausted timeout budget.
 
-`error.type` carries the provider error code (or the exception's simple name) on every non-served attempt. For streams, an attempt span starts only once the breaker and bulkhead have let the call through; a member skipped by either has no span. One passed over as `waiting_retry_after` has a span, streamed or not.
+`error.type` carries the provider error code (or the exception's simple name) on every non-served attempt. A member skipped by its breaker or bulkhead, or passed over as `waiting_retry_after` or `would_ignore_parameter`, has a span too, streamed or not.
 
 Streamed responses take `gen_ai.response.finish_reasons` from the last chunk that carried a finish reason.
 
