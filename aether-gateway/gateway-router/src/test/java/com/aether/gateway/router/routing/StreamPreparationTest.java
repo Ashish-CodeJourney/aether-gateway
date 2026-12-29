@@ -16,6 +16,7 @@ import com.aether.gateway.core.domain.timeout.TimeoutOverrides;
 import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.core.port.ProviderAttemptObserver;
 import com.aether.gateway.router.NoteOnTheThread;
 import com.aether.gateway.router.resilience.ResilientRouter;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
@@ -243,18 +244,24 @@ class StreamPreparationTest {
     @ParameterizedTest
     @EnumSource(Waits.class)
     void aWaitLongerThanTheFirstChunkLimitIsCutAndTheStreamFailsOverAsACallThatIsNotStreamedDoes(Waits waits) throws Exception {
+        List<List<String>> reported = new CopyOnWriteArrayList<>();
         for (boolean streamed : List.of(true, false)) {
+            List<String> events = new CopyOnWriteArrayList<>();
+            ProviderAttemptObserver observer = attempt -> {
+                events.add("start " + attempt.provider());
+                return outcome -> events.add("end " + attempt.provider() + " " + outcome.outcome() + " " + outcome.errorType().orElse(""));
+            };
             Fixture fixture = new Fixture(waits, Set.of());
             try {
                 List<String> chain;
                 int upstreamAttempts;
                 if (streamed) {
-                    Read read = read(fixture.router(1).stream(chat("smart", true)));
+                    Read read = read(fixture.router(1).stream(chat("smart", true), observer));
                     assertThat(read.contents()).containsExactly("fallback");
                     chain = read.attribution().failoverChain();
                     upstreamAttempts = read.attribution().upstreamAttempts();
                 } else {
-                    var served = (ProviderResponse.Completion) fixture.router(1).complete(chat("smart", false));
+                    var served = (ProviderResponse.Completion) fixture.router(1).complete(chat("smart", false), observer);
                     chain = served.failoverChain();
                     upstreamAttempts = served.upstreamAttempts();
                 }
@@ -262,10 +269,12 @@ class StreamPreparationTest {
                 assertThat(upstreamAttempts).as("streamed: %s", streamed).isEqualTo(2);
                 assertThat(fixture.primary.calls).hasValue(0);
                 assertThat(fixture.waits).hasValue(1);
+                reported.add(events);
             } finally {
                 fixture.goOn.countDown();
             }
         }
+        assertThat(reported.get(0)).as("an observer is told the same of both").isEqualTo(reported.get(1)).hasSize(4);
     }
 
     @ParameterizedTest
