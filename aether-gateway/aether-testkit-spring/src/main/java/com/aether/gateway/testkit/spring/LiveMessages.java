@@ -12,15 +12,13 @@ import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.prompt.Prompt;
 import reactor.core.publisher.Flux;
 
-import java.nio.ByteBuffer;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -38,18 +36,22 @@ final class LiveMessages {
         }
     }
 
-    /** All that the application was given. */
-    private record Whole(String text, List<Call> calls) {
-        static Whole of(AssistantMessage message) {
-            return new Whole(textOrEmpty(message.getText()), message.getToolCalls().stream().map(Call::of).toList());
+    /** What the application was given to see. */
+    private record Visible(String text, List<Call> calls) {
+        static Visible of(AssistantMessage message) {
+            return new Visible(textOrEmpty(message.getText()), message.getToolCalls().stream().map(Call::of).toList());
         }
     }
 
     /** Travels with an answer: in the message itself, in a copy with its metadata, and in one put together from the pieces of a stream. */
     private static final String MARK = "aether-testkit.answer";
 
-    private final EarlierAnswers<AssistantMessage> answers = new EarlierAnswers<>(
-            new EarlierAnswers.View<>(message -> (String) message.getMetadata().get(MARK), Whole::of, LiveMessages::texts));
+    private final EarlierAnswers<AssistantMessage> answers;
+
+    /** {@code holdsAPlaceholder} tells whether a value of this recording can have been masked in a text. */
+    LiveMessages(Predicate<String> holdsAPlaceholder) {
+        this.answers = new EarlierAnswers<>(new EarlierAnswers.View<>(LiveMessages::markOf, Visible::of, LiveMessages::texts), holdsAPlaceholder);
+    }
 
     /** A mark for one answer of this recording. */
     static String newMark() {
@@ -68,15 +70,15 @@ final class LiveMessages {
     }
 
     void remember(ChatResponse live, ChatResponse given) {
-        IntStream.range(0, Math.min(live.getResults().size(), given.getResults().size())).forEach(index -> {
-            AssistantMessage said = live.getResults().get(index).getOutput();
-            answers.remember(given.getResults().get(index).getOutput(), said, original(said, live.getMetadata().getId()));
-        });
+        IntStream.range(0, Math.min(live.getResults().size(), given.getResults().size())).forEach(index ->
+                answers.remember(given.getResults().get(index).getOutput(), live.getResults().get(index).getOutput()));
     }
 
-    /** As an application puts a streamed answer together. */
-    void remember(List<ChatResponse> live, List<ChatResponse> given) {
-        remember(joined(live), joined(given));
+    /** Each piece given is the recording of the live one at the same place. */
+    void rememberPieces(List<ChatResponse> live, List<ChatResponse> given) {
+        given.stream().flatMap(piece -> piece.getResults().stream()).map(result -> markOf(result.getOutput())).distinct().forEach(mark ->
+                answers.rememberPieces(mark, () -> IntStream.iterate(given.size(), count -> count > 0, count -> count - 1)
+                        .mapToObj(count -> new Exchange<>(joined(given.subList(0, count)), joined(live.subList(0, Math.min(count, live.size())))))));
     }
 
     Prompt restoredIn(Prompt prompt) {
@@ -88,27 +90,15 @@ final class LiveMessages {
                 : earlier.get(index).<Message>map(Exchange::said).orElse(messages.get(index))).toList()).build();
     }
 
-    private static List<String> texts(AssistantMessage message) {
-        return Stream.concat(Stream.of(textOrEmpty(message.getText())), message.getToolCalls().stream().map(call -> textOrEmpty(call.arguments()))).toList();
+    private static String markOf(AssistantMessage message) {
+        return (String) message.getMetadata().get(MARK);
     }
 
-    /** With what only this provider's message has, such as a signature, but not the number every response has of its own. */
-    private static Object original(AssistantMessage said, String responseId) {
-        Map<String, Object> metadata = new HashMap<>(said.getMetadata());
-        metadata.values().removeIf(value -> value instanceof String text && !text.isBlank() && text.equals(responseId));
-        return List.of(Whole.of(said), comparable(metadata), List.copyOf(said.getMedia()));
-    }
-
-    /** Arrays are equal here when what is in them is. */
-    private static Object comparable(Object value) {
-        return switch (value) {
-            case null -> "";
-            case byte[] bytes -> ByteBuffer.wrap(bytes);
-            case Object[] array -> Stream.of(array).map(LiveMessages::comparable).toList();
-            case Collection<?> values -> values.stream().map(LiveMessages::comparable).toList();
-            case Map<?, ?> map -> map.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, entry -> comparable(entry.getValue())));
-            default -> value;
-        };
+    private static Stream<String> texts(AssistantMessage message) {
+        return Stream.of(Stream.of(textOrEmpty(message.getText())),
+                        message.getToolCalls().stream().map(Call::of).flatMap(call -> Stream.of(call.id(), call.name(), call.arguments())),
+                        message.getMetadata().values().stream().filter(String.class::isInstance).map(String.class::cast))
+                .flatMap(texts -> texts);
     }
 
     /** With the ids the provider gave its calls: the nth result with an id is for the nth call with it. */
@@ -136,10 +126,11 @@ final class LiveMessages {
         return ((AssistantMessage) answer).getToolCalls().stream().map(call -> textOrEmpty(call.id())).toList();
     }
 
-    private static ChatResponse joined(List<ChatResponse> pieces) {
+    /** As an application puts a streamed answer together. */
+    private static AssistantMessage joined(List<ChatResponse> pieces) {
         AtomicReference<ChatResponse> whole = new AtomicReference<>(new ChatResponse(List.of()));
         new MessageAggregator().aggregate(Flux.fromIterable(pieces), whole::set).blockLast();
-        return whole.get();
+        return whole.get().getResult().getOutput();
     }
 
     private static String textOrEmpty(String text) {

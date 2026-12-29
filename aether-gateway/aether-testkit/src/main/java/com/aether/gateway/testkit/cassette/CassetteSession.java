@@ -103,7 +103,7 @@ public final class CassetteSession implements AutoCloseable {
     private final Set<String> simulatedProviders = ConcurrentHashMap.newKeySet();
     private final List<String> refusals = new CopyOnWriteArrayList<>();
     private final List<AssertionError> unknownAnswers = new CopyOnWriteArrayList<>();
-    private final LiveReplies replies = new LiveReplies();
+    private final LiveReplies replies;
     private final boolean answersAsReplayed;
     private int reserved;
     private boolean closed;
@@ -113,6 +113,7 @@ public final class CassetteSession implements AutoCloseable {
         this.store = builder.store;
         this.rules = builder.rules;
         this.redaction = builder.redaction;
+        this.replies = new LiveReplies(builder.redaction);
         this.recording = recording;
         this.answersAsReplayed = builder.answersAsReplayed;
         this.replayClock = Optional.ofNullable(builder.replayClock);
@@ -326,6 +327,15 @@ public final class CassetteSession implements AutoCloseable {
     /** This failure as a test may show it: see {@link Redaction#withoutSecrets}, with the redaction of this session. */
     public Throwable withoutSecrets(Throwable failure) {
         return redaction.withoutSecrets(failure);
+    }
+
+    /**
+     * Whether this text holds a placeholder that the redaction of this
+     * session can have put there: of a kind of value it masks, or
+     * {@code [REDACTED]} if it leaves a field of an answer out.
+     */
+    public boolean canHaveMasked(String text) {
+        return redaction.canHaveMasked(text);
     }
 
     /**
@@ -654,7 +664,6 @@ public final class CassetteSession implements AutoCloseable {
                 return;
             }
             recordedStream(slot).ifPresentOrElse(stored -> {
-                replies.remember(chunks, stored.chunks());
                 new ReplayedStream(stored, Optional.empty(), failure.map(live -> AsReplayed.failure(live, stored.end()))).subscribe(downstream);
             }, () -> {
                 downstream.onSubscribe(upstream);

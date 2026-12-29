@@ -46,7 +46,7 @@ final class ChatModelCassettes implements TestSlice, BeanPostProcessor {
                 LiveMessages liveMessages) {
 
         private Tape(CassetteSession session, boolean standInKeys) {
-            this(session, standInKeys, new CopyOnWriteArrayList<>(), new CopyOnWriteArrayList<>(), new LiveMessages());
+            this(session, standInKeys, new CopyOnWriteArrayList<>(), new CopyOnWriteArrayList<>(), new LiveMessages(session::canHaveMasked));
         }
 
         void notRecorded(Throwable liveFailure) {

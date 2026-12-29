@@ -64,9 +64,17 @@ record Search(KnownSecrets secrets, Set<PiiCategory> categories, List<Labelled> 
     private static final String LIKE_A_KEY = "text shaped like an API key or token";
 
     static Search of(KnownSecrets secrets, Set<PiiCategory> categories, List<Labelled> patterns) {
-        String labels = Stream.concat(Stream.of(PiiCategory.values()).map(Enum::name), patterns.stream().map(Labelled::label)).distinct()
-                .map(Pattern::quote).collect(Collectors.joining("|"));
-        return new Search(secrets, categories, patterns, Pattern.compile("\\[(?:(?:" + labels + ")_\\d{1,8}|REDACTED)]"));
+        return new Search(secrets, categories, patterns, Pattern.compile(numbered(EnumSet.allOf(PiiCategory.class), patterns) + "|" + Pattern.quote(EXCLUDED)));
+    }
+
+    private static String numbered(Set<PiiCategory> categories, List<Labelled> patterns) {
+        return Stream.concat(categories.stream().map(Enum::name), patterns.stream().map(Labelled::label)).distinct()
+                .map(Pattern::quote).collect(Collectors.joining("|", "\\[(?:", ")_\\d{1,8}]"));
+    }
+
+    /** The placeholders this search has values replaced with, which are fewer than those it leaves alone. */
+    Pattern ownPlaceholders() {
+        return Pattern.compile(numbered(categories, patterns));
     }
 
     /** The same placeholders, but only configured secrets and what is shaped like a key are looked for. */

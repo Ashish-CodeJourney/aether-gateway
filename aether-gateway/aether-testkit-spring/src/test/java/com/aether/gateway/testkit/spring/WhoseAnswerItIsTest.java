@@ -221,7 +221,7 @@ class WhoseAnswerItIsTest {
         assertThat(failuresOf("record", KeepsTheMetadataOfStreamsItEnds.class)).isEmpty();
 
         assertThat(DESK.asked).filteredOn(asked -> asked.getInstructions().size() == 3).extracting(asked -> asked.getInstructions().get(1).getText())
-                .containsExactly("Your address is bert@example.com", "Your address is bert@exa", "Your");
+                .containsExactly("Your address is bert@example.com", "Your address is bert@example.com", "Your");
     }
 
     @Fixture

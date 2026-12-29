@@ -1,13 +1,15 @@
 package com.aether.gateway.testkit.internal;
 
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
-import java.util.regex.Pattern;
-import java.util.stream.IntStream;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * What a provider really said while a cassette is recorded, and what the
@@ -17,48 +19,72 @@ import java.util.stream.IntStream;
  *
  * <p>Different answers can look the same once they are masked, and a
  * wrong guess would send what one customer said into the conversation of
- * another. So an answer is put back when it is known to be that one, or
- * when every answer it could be is the same. Otherwise the request is
- * refused. The conversation around it is not looked at, because
- * applications shorten and rewrite it.
+ * another. So nothing is ever put back because of how it looks:
+ * <ol>
+ *   <li>The very message this recording handed out is that answer.</li>
+ *   <li>A message with a mark is the answer the mark was given to, if
+ *       this recording gave it and the message still says the same.
+ *       Otherwise the request is refused.</li>
+ *   <li>Any other message is sent as the application built it, and
+ *       refused if it holds a placeholder.</li>
+ * </ol>
  *
  * <p>Shared by the TestKit's modules; not an API.
  */
 public final class EarlierAnswers<M> {
 
     /**
-     * How messages are compared.
+     * What is looked at in a message.
      *
-     * @param mark  what was attached to the answer to know it by, or null
-     * @param whole everything the application was given, compared with {@code equals}
-     * @param texts the texts in it a value can be masked in, always in the same order
+     * @param mark    what was attached to the answer to know it by, or null
+     * @param visible what the application was given to see, compared with {@code equals}
+     * @param texts   every text a value can be masked in
      */
-    public record View<M>(Function<M, String> mark, Function<M, Object> whole, Function<M, List<String>> texts) {
+    public record View<M>(Function<M, String> mark, Function<M, Object> visible, Function<M, Stream<String>> texts) {
     }
 
     /** An answer as it was given to the application and as it was said. */
     public record Exchange<M>(M given, M said) {
     }
 
-    private record Remembered<M>(Exchange<M> exchange, Object whole, Object original, List<String> given, List<String> said) {
-    }
-
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\[(?:[A-Z][A-Z0-9_]*_\\d{1,8}|REDACTED)]");
-    private static final Pattern DECORATION = Pattern.compile("[^\\p{L}\\p{N}]+");
-    private static final String WAYS_OUT = " Guessing could send one customer's data into the conversation of another. Turn the masking of personal data off "
-            + "for this test, with test data that belongs to nobody (maskPersonalData = false on @AetherCassette, or Redaction.withoutPii()), "
-            + "or have one conversation per test and send its answers back as they were given.";
+    private static final String REFUSED = "This request cannot be recorded: ";
+    private static final String WITHOUT_MASKING = "record this test with the masking of personal data off, using data that belongs to nobody "
+            + "(maskPersonalData = false on @AetherCassette, or Redaction.withoutPii()).";
+    private static final String FROM_ANOTHER_RECORDING = REFUSED + "it holds an earlier answer that this recording did not give, such as one from another test. "
+            + "Its real values are not known here. Keep each test's message objects to itself and do not let a chat memory outlive a test: "
+            + "clear it before each test. Or " + WITHOUT_MASKING;
+    private static final String ALTERED = REFUSED + "it holds an earlier answer whose text or tool calls were altered after it was given, so what the provider "
+            + "said cannot be put back. Send the message object back as it was given, also from a chat memory, or " + WITHOUT_MASKING;
+    private static final String WITHOUT_ITS_IDENTITY = REFUSED + "it holds an earlier answer with masked values that is not the message object the test was given, "
+            + "so it cannot be known whose values they were. Send back that message object, or in a Spring AI application a copy with its metadata: "
+            + "a chat memory that stores only text loses it, and one shared by several tests mixes them up. Or " + WITHOUT_MASKING;
 
     private final View<M> view;
-    private final List<Remembered<M>> answers = new CopyOnWriteArrayList<>();
+    private final Predicate<String> holdsAPlaceholder;
+    private final List<Exchange<M>> handedOut = new CopyOnWriteArrayList<>();
+    private final Map<String, Supplier<Stream<Exchange<M>>>> marked = new ConcurrentHashMap<>();
 
-    public EarlierAnswers(View<M> view) {
+    /** {@code holdsAPlaceholder} tells whether a value of this recording can have been masked in a text. */
+    public EarlierAnswers(View<M> view, Predicate<String> holdsAPlaceholder) {
         this.view = Objects.requireNonNull(view, "view");
+        this.holdsAPlaceholder = Objects.requireNonNull(holdsAPlaceholder, "holdsAPlaceholder");
     }
 
-    /** Keeps an answer. {@code original} is all that was said, seen or not, in a form that {@code equals} compares. */
-    public void remember(M given, M said, Object original) {
-        answers.add(new Remembered<>(new Exchange<>(given, said), view.whole().apply(given), original, plain(given), plain(said)));
+    /** Keeps an answer, before the application is given it. */
+    public void remember(M given, M said) {
+        Exchange<M> exchange = new Exchange<>(given, said);
+        handedOut.add(exchange);
+        Optional.ofNullable(view.mark().apply(given)).ifPresent(mark -> marked.put(mark, () -> Stream.of(exchange)));
+    }
+
+    /**
+     * Keeps an answer that is given in pieces, before the first of them.
+     * The application puts them together itself, and can stop at any of
+     * them: {@code asFarAsGiven} is the answer for each place, the whole
+     * of it first.
+     */
+    public void rememberPieces(String mark, Supplier<Stream<Exchange<M>>> asFarAsGiven) {
+        marked.put(mark, asFarAsGiven);
     }
 
     /**
@@ -67,48 +93,27 @@ public final class EarlierAnswers<M> {
      * holds nothing of the message, when that cannot be known.
      */
     public Optional<Exchange<M>> of(M message) {
-        Object whole = view.whole().apply(message);
-        String mark = view.mark().apply(message);
-        List<Remembered<M>> alike = answers.stream().filter(answer -> answer.whole().equals(whole)).toList();
-        Optional<Exchange<M>> itself = answers.stream().map(Remembered::exchange).filter(exchange -> exchange.given() == message).findFirst()
-                .or(() -> alike.stream().map(Remembered::exchange)
-                        .filter(exchange -> mark != null && mark.equals(view.mark().apply(exchange.given()))).findFirst());
+        Optional<Exchange<M>> itself = handedOut.stream().filter(exchange -> exchange.given() == message).findFirst();
         if (itself.isPresent()) {
             return itself;
         }
-        boolean masked = view.texts().apply(message).stream().anyMatch(EarlierAnswers::holdsAPlaceholder);
-        if (alike.isEmpty()) {
-            if (masked) {
-                throw new AssertionError("This request cannot be recorded: it holds an earlier answer with masked values that the application has altered, "
-                        + "so it cannot be known which answer it was." + WAYS_OUT);
-            }
-            return Optional.empty();
+        String mark = view.mark().apply(message);
+        if (mark != null) {
+            return Optional.of(markedWith(mark, message));
         }
-        if (alike.stream().map(Remembered::original).distinct().count() > 1 || couldBeCutFromAnother(message, alike.getLast())) {
-            throw new AssertionError("This request cannot be recorded: it holds an earlier answer that looks the same as another one that was different "
-                    + "before its values were masked, so it cannot be known which of them it is." + WAYS_OUT);
+        if (view.texts().apply(message).anyMatch(holdsAPlaceholder)) {
+            throw new AssertionError(WITHOUT_ITS_IDENTITY);
         }
-        return Optional.of(alike.getLast().exchange());
+        return Optional.empty();
     }
 
-    /**
-     * Whether another answer has a masked text of the message in it that
-     * stood for something else there. An application may have taken a
-     * greeting, the end of a line or the markup away, and then it is
-     * another answer that it equals, so only letters and digits count.
-     */
-    private boolean couldBeCutFromAnother(M message, Remembered<M> candidate) {
-        List<String> texts = view.texts().apply(message);
-        return IntStream.range(0, texts.size()).filter(index -> holdsAPlaceholder(texts.get(index))).anyMatch(index -> answers.stream()
-                .anyMatch(answer -> IntStream.range(0, Math.min(answer.given().size(), answer.said().size()))
-                        .anyMatch(at -> answer.given().get(at).contains(candidate.given().get(index)) && !answer.said().get(at).contains(candidate.said().get(index)))));
-    }
-
-    private List<String> plain(M message) {
-        return view.texts().apply(message).stream().map(text -> DECORATION.matcher(text).replaceAll("").toLowerCase(Locale.ROOT)).toList();
-    }
-
-    private static boolean holdsAPlaceholder(String text) {
-        return PLACEHOLDER.matcher(text).find();
+    private Exchange<M> markedWith(String mark, M message) {
+        Supplier<Stream<Exchange<M>>> answer = marked.get(mark);
+        if (answer == null) {
+            throw new AssertionError(FROM_ANOTHER_RECORDING);
+        }
+        Object visible = view.visible().apply(message);
+        return answer.get().filter(exchange -> view.visible().apply(exchange.given()).equals(visible)).findFirst()
+                .orElseThrow(() -> new AssertionError(ALTERED));
     }
 }

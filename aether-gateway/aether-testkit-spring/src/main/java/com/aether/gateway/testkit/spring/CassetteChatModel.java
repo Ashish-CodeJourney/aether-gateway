@@ -7,6 +7,7 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Signal;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -64,7 +65,6 @@ final class CassetteChatModel implements ChatModel {
         return Flux.defer(() -> {
             ChatModelCassettes.Tape current = tape.get();
             List<ChatResponse> said = new CopyOnWriteArrayList<>();
-            List<ChatResponse> given = new CopyOnWriteArrayList<>();
             Flux<StreamChunk> chunks = JdkFlowAdapter.flowPublisherToFlux(current.session().stream(
                     name, RecordedPrompts.request(prompt, getOptions(), true), RecordedPrompts.options(prompt, getOptions()),
                     () -> JdkFlowAdapter.publisherToFlowPublisher(live.stream(current.asTheModelKnowsIt(prompt))
@@ -72,10 +72,20 @@ final class CassetteChatModel implements ChatModel {
                             .index().map(numbered -> RecordedAnswers.chunk(numbered.getT1().intValue(), numbered.getT2()))
                             .doOnError(current::notRecorded))));
             Flux<ChatResponse> answer = chunks.map(RecordedAnswers::response);
-            String mark = LiveMessages.newMark();
-            return current.session().recording()
-                    ? answer.map(piece -> LiveMessages.marked(mark, piece)).doOnNext(given::add).doOnComplete(() -> current.liveMessages().remember(said, given))
-                    : answer;
+            return current.session().recording() ? remembered(said, answer, current.liveMessages()) : answer;
         });
+    }
+
+    /**
+     * The recording of a stream begins when the live one has ended, so it
+     * can be remembered before the application is given any of it, and
+     * may stop reading.
+     */
+    private static Flux<ChatResponse> remembered(List<ChatResponse> said, Flux<ChatResponse> answer, LiveMessages liveMessages) {
+        String mark = LiveMessages.newMark();
+        return answer.map(piece -> LiveMessages.marked(mark, piece)).materialize().collectList()
+                .doOnNext(signals -> liveMessages.rememberPieces(List.copyOf(said), signals.stream().filter(Signal::isOnNext).map(Signal::get).toList()))
+                .flatMapMany(Flux::fromIterable)
+                .dematerialize();
     }
 }

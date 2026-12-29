@@ -140,9 +140,11 @@ public final class Redaction {
     private final Set<PiiCategory> categories;
     private final List<Labelled> patterns;
     private final Search search;
+    private final Pattern ownPlaceholders;
 
     private Redaction(KnownSecrets secrets, List<FieldPath> excluded, Set<PiiCategory> categories, List<Labelled> patterns) {
         this.search = Search.of(secrets, categories, patterns);
+        this.ownPlaceholders = search.ownPlaceholders();
         this.secrets = secrets;
         this.excluded = excluded;
         this.categories = categories;
@@ -236,6 +238,15 @@ public final class Redaction {
      */
     public Throwable withoutSecrets(Throwable failure) {
         return ToldFailure.of(failure, inOneMessage());
+    }
+
+    /** Whether a text holds a placeholder this redaction can have put into an answer, and not only something written like one. */
+    boolean canHaveMasked(String text) {
+        return ownPlaceholders.matcher(text).find() || leavesOutPartOfAnAnswer() && text.contains(EXCLUDED);
+    }
+
+    private boolean leavesOutPartOfAnAnswer() {
+        return excluded.stream().anyMatch(path -> ANSWER_PARTS.contains(path.root()));
     }
 
     /** Masks the texts it is given as if they were one: a secret has the same placeholder in each. */

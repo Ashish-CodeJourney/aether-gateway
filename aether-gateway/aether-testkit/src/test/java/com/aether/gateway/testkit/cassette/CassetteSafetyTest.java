@@ -181,16 +181,12 @@ class CassetteSafetyTest {
                     new ChatMessage("tool", "sent to [EMAIL_1]", List.of(), "call_1")), false));
 
             read(recorded.invokeStreaming(Recorded.askStreaming("Who?")));
-            read(recorded.invokeStreaming(new ChatCompletionRequest("m", List.of(new ChatMessage("assistant", "Mail [EMAIL_1]",
-                    List.of(new ToolCall("call_1", "function", "mail", "{\"to\":\"[EMAIL_1]\"}")), null)), true)));
+            read(recorded.invokeStreaming(new ChatCompletionRequest("m", List.of(given), true)));
         }
 
         assertThat(provider.asked.get(1).messages()).extracting(ChatMessage::content).containsExactly("Who?", "Mail bob@example.com", "sent to [EMAIL_1]");
         assertThat(provider.asked.get(1).messages().get(1)).isEqualTo(provider.said);
-        assertThat(provider.asked.get(3).messages().getFirst()).satisfies(message -> {
-            assertThat(message.content()).isEqualTo("Mail bob@example.com");
-            assertThat(message.toolCalls()).isEqualTo(provider.said.toolCalls());
-        });
+        assertThat(provider.asked.get(3).messages()).containsExactly(provider.said);
     }
 
     @Test
