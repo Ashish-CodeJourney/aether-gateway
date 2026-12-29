@@ -9,17 +9,21 @@ import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.ThinkingBlock;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.domain.ToolCallDelta;
+import com.aether.gateway.core.domain.pii.PiiCategory;
 import com.aether.gateway.core.port.ProviderAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.Flow;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -29,7 +33,7 @@ import static com.aether.gateway.testkit.cassette.Recorded.read;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** While recording, a provider gets its own earlier answer back when it can only be that one; otherwise the recording fails. */
+/** While recording, a provider gets its own earlier answer back for the very message the application was given. Nothing else is put back, however much it looks like one. */
 class EarlierAnswersTest {
 
     private static final String GIVEN = "Your address is [EMAIL_1]";
@@ -73,18 +77,21 @@ class EarlierAnswersTest {
     }
 
     private CassetteSession recording(String... excluded) {
+        return recording(Redaction.defaults().excludeFields(excluded));
+    }
+
+    private CassetteSession recording(Redaction redaction) {
         return CassetteSession.builder().store(store).name("earlier").mode(CassetteMode.RECORD).answeringAsReplayed()
-                .redaction(Redaction.defaults().excludeFields(excluded))
+                .redaction(redaction)
                 .environment(RecordingEnvironment.of(property -> null, variable -> null)).open();
     }
 
-    /** What the application puts in its history: a copy, as one that stores its conversations does. */
+    /** What the application puts in its history: the message it was given, or for a stream the one it put together. */
     private ChatMessage ask(CassetteSession session, boolean streamed, List<ChatMessage> messages, ChatMessage answer) {
         provider.answers.add(answer);
         ChatCompletionRequest request = new ChatCompletionRequest("m", messages, streamed);
         if (!streamed) {
-            ChatMessage given = ((ProviderResponse.Completion) session.provider(provider).invoke(request)).response().choices().getFirst().message();
-            return copyOf(given);
+            return ((ProviderResponse.Completion) session.provider(provider).invoke(request)).response().choices().getFirst().message();
         }
         List<StreamChunk> chunks = read(session.provider(provider).invokeStreaming(request));
         assertThat(chunks).isNotEmpty();
@@ -97,6 +104,7 @@ class EarlierAnswersTest {
                 null, null, thinking.isEmpty() ? List.of() : List.of(ThinkingBlock.thinking(text, signature)));
     }
 
+    /** As an application that stores its conversations has it. */
     private static ChatMessage copyOf(ChatMessage message) {
         return new ChatMessage(message.role(), message.content(), message.toolCalls(), message.toolCallId(), null, message.thinkingBlocks());
     }
@@ -114,6 +122,10 @@ class EarlierAnswersTest {
                 List.of(ThinkingBlock.thinking("It is " + email, signature)));
     }
 
+    private static ChatMessage thoughtful(String text, String thought, String signature) {
+        return new ChatMessage("assistant", text, List.of(), null, null, List.of(ThinkingBlock.thinking(thought, signature)));
+    }
+
     private static ChatMessage result(String id, String text) {
         return new ChatMessage("tool", text, List.of(), id);
     }
@@ -129,10 +141,14 @@ class EarlierAnswersTest {
     }
 
     private static void saysWhatToDoAndTellsNothing(Throwable refusal) {
-        assertThat(refusal).hasMessageContaining("maskPersonalData = false").hasMessageContaining("one conversation per test").message().doesNotContain("example.com", "address");
+        assertThat(refusal).hasMessageContaining("maskPersonalData = false").hasMessageContaining("message object").hasMessageContaining("chat memory").message().doesNotContain("example.com", "address");
     }
 
-    /** What applications do to the history of a conversation. The last message but one is the answer, as it was given to B. */
+    private List<ChatMessage> lastAsked() {
+        return provider.asked.getLast();
+    }
+
+    /** What applications do to the history of a conversation. */
     static Stream<List<ChatMessage>> historiesOfB() {
         ChatMessage given = assistant(GIVEN);
         ChatMessage change = user("Change it");
@@ -156,16 +172,84 @@ class EarlierAnswersTest {
         }
     }
 
-    /** B's answer was tidied up by the application, and now it is word for word what A was given. */
+    @Test
+    void theVeryMessageThatWasGivenGoesBackAsItWasSaidWhateverTheRestOfTheHistory() {
+        try (CassetteSession session = recording()) {
+            ChatMessage toA = ask(session, false, List.of(user("Where?")), assistant("Your address is a@example.com"));
+            ChatMessage toB = ask(session, false, List.of(user("Where?")), assistant("Your address is b@example.com"));
+            assertThat(toA).isEqualTo(toB).isEqualTo(assistant(GIVEN));
+
+            ask(session, false, List.of(user("Shortened"), toA, user("Change it")), assistant("Done"));
+            assertThat(lastAsked()).containsExactly(user("Shortened"), assistant("Your address is a@example.com"), user("Change it"));
+            ask(session, false, List.of(user("Shortened"), toB, user("Change it")), assistant("Done"));
+            assertThat(lastAsked()).containsExactly(user("Shortened"), assistant("Your address is b@example.com"), user("Change it"));
+        }
+        assertThat(store.read("earlier")).isPresent();
+    }
+
+    /** Nothing says whose it is, even when there is only one it could be. */
     @ParameterizedTest
-    @ValueSource(strings = {"Your address is b@example.com\n", "Your address is b@example.com.", "Your address is **b@example.com**",
-            "Hello B! Your address is b@example.com", "Your address is b@example.com. Anything else?"})
-    void anAnswerThatOnlyLooksLikeAnotherCustomersAfterItWasAlteredIsNotPutBack(String toB) {
+    @ValueSource(booleans = {false, true})
+    void aCopyOfAMaskedAnswerIsNotPutBack(boolean streamed) {
         CassetteSession session = recording();
-        ask(session, false, List.of(user("Where?")), assistant("Your address is a@example.com"));
+        ChatMessage given = ask(session, streamed, List.of(user("Where?")), assistant("Your address is a@example.com"));
+
+        refused(session, () -> ask(session, streamed, List.of(user("Where?"), copyOf(given), user("Change it")), assistant("Done")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Your address is b@example.com\n", "Your address is **b@example.com**", "Hello B! Your address is b@example.com",
+            "Your address is b@example.com. Anything else?", "<b>Your address</b> is b@example.com",
+            "Your address is <a href=\"mailto:b@example.com\">b@example.com</a>", "Your address [1] is b@example.com", "Your address, B, is b@example.com",
+            "Your&nbsp;address is b@example.com", "Your [address](https://shop.test/me) is b@example.com"})
+    void anAnswerThatWasTidiedUpIntoAnotherCustomersIsNotPutBack(String toB) {
+        CassetteSession session = recording();
+        ask(session, false, List.of(user("I am A")), assistant("Your address is a@example.com"));
         ask(session, false, List.of(user("I am B")), assistant(toB));
 
         refused(session, () -> ask(session, false, List.of(user("I am B"), assistant(GIVEN), user("Change it")), assistant("Done")));
+    }
+
+    @Test
+    void anAnswerWhoseAccentsWereComposedIsNotTakenForAnotherCustomers() {
+        CassetteSession session = recording();
+        ask(session, false, List.of(user("I am A")), assistant("Voil\u00e0: a@example.com"));
+        ChatMessage toB = ask(session, false, List.of(user("I am B")), assistant("Voila\u0300: b@example.com"));
+        ChatMessage composed = assistant(Normalizer.normalize(toB.content(), Normalizer.Form.NFC));
+
+        refused(session, () -> ask(session, false, List.of(user("I am B"), composed, user("Change it")), assistant("Done")));
+    }
+
+    @Test
+    void anAnswerFromAnotherRecordingIsNotPutBack() {
+        CassetteSession first = recording();
+        ChatMessage toAnna = ask(first, false, List.of(user("I am Anna")), assistant("Your address is anna@example.com"));
+        first.close();
+        CassetteStore untouched = CassetteStore.inMemory();
+        CassetteSession second = CassetteSession.builder().store(untouched).name("second").mode(CassetteMode.RECORD).answeringAsReplayed()
+                .environment(RecordingEnvironment.of(property -> null, variable -> null)).open();
+        ask(second, false, List.of(user("I am Bert")), assistant("Your address is bert@example.com"));
+        int before = provider.asked.size();
+
+        assertThatThrownBy(() -> ask(second, false, List.of(user("I am Anna"), toAnna, user("Go on")), assistant("Done")))
+                .isInstanceOf(AssertionError.class).satisfies(EarlierAnswersTest::saysWhatToDoAndTellsNothing);
+        assertThat(provider.asked).hasSize(before);
+        assertThatThrownBy(second::close).isInstanceOf(AssertionError.class).hasMessageContaining("was not written");
+        assertThat(untouched.read("second")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whatWasThoughtForOneCustomerIsNeverPutBackForAnother(boolean streamed) {
+        try (CassetteSession session = recording("response.choices[*].message.thinking", "chunks[*].thinking")) {
+            ask(session, streamed, List.of(user("I am A")), thoughtful("Done.", "a@example.com wants it", "signature-a"));
+            ChatMessage toB = ask(session, streamed, List.of(user("I am B")), thoughtful("Done.\n", "b@example.com wants it", "signature-b"));
+
+            ask(session, streamed, List.of(user("I am B"), assistant(toB.content().strip()), user("Go on")), assistant("Fine"));
+        }
+
+        assertThat(lastAsked()).containsExactly(user("I am B"), assistant("Done."), user("Go on"));
     }
 
     @Test
@@ -179,14 +263,6 @@ class EarlierAnswersTest {
     }
 
     @Test
-    void aMaskedAnswerThatWasAlteredCannotBePutBack() {
-        CassetteSession session = recording();
-        ask(session, false, List.of(user("I am A")), assistant("Your address is a@example.com. Anything else?"));
-
-        refused(session, () -> ask(session, false, List.of(user("I am A"), assistant(GIVEN), user("Change it")), assistant("Done")));
-    }
-
-    @Test
     void thinkingIsNeverSentBackUnderASignatureThatIsNotItsOwn() {
         CassetteSession session = recording();
         ChatMessage given = ask(session, false, List.of(user("Find")), calls("call_1", "a@example.com", "signature-1"));
@@ -195,73 +271,30 @@ class EarlierAnswersTest {
         refused(session, () -> ask(session, false, List.of(user("Find"), altered, result("call_1", "no")), assistant("Done")));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anAnswerThatOnlyOneCustomerWasGivenIsPutBackWhateverBecameOfTheHistory(boolean streamed) {
-        try (CassetteSession session = recording()) {
-            ChatMessage toA = ask(session, streamed, List.of(user("I am A"), user("Where?")), assistant("Your address is a@example.com"));
-            ChatMessage toB = ask(session, streamed, List.of(user("I am B")), assistant("Hello B, b@example.com is yours"));
-
-            ask(session, streamed, List.of(user("Shortened"), toA, user("Change it")), assistant("Done"));
-            ask(session, streamed, List.of(user("Shortened"), toB, user("Change it")), assistant("Done"));
-        }
-
-        assertThat(provider.asked.get(2)).contains(assistant("Your address is a@example.com"));
-        assertThat(provider.asked.get(3)).contains(assistant("Hello B, b@example.com is yours"));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void theSameAnswerGivenTwiceIsPutBack(boolean streamed) {
-        try (CassetteSession session = recording()) {
-            ask(session, streamed, List.of(user("Where?")), assistant("Your address is a@example.com"));
-            ChatMessage again = ask(session, streamed, List.of(user("Where, please?")), assistant("Your address is a@example.com"));
-
-            ask(session, streamed, List.of(user("Shortened"), again, user("Change it")), assistant("Done"));
-        }
-
-        assertThat(provider.asked.getLast()).contains(assistant("Your address is a@example.com"));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void theSameToolCallTwiceKeepsWhatWasThoughtEachTime(boolean streamed) {
+    @Test
+    void theSameToolCallTwiceKeepsWhatWasThoughtEachTime() {
         ChatMessage first = calls("call_1", "a@example.com", "signature-1");
         ChatMessage second = calls("call_1", "b@example.com", "signature-2");
         try (CassetteSession session = recording()) {
-            ChatMessage givenFirst = ask(session, streamed, List.of(user("Find them")), first);
-            ChatMessage givenSecond = ask(session, streamed, List.of(user("Find them"), givenFirst, result("call_1", "no")), second);
-            ask(session, streamed, List.of(user("Find them"), givenFirst, result("call_1", "no"), givenSecond, result("call_1", "no")), assistant("Nobody"));
+            ChatMessage givenFirst = ask(session, false, List.of(user("Find them")), first);
+            ChatMessage givenSecond = ask(session, false, List.of(user("Find them"), givenFirst, result("call_1", "no")), second);
+            ask(session, false, List.of(user("Find them"), givenFirst, result("call_1", "no"), givenSecond, result("call_1", "no")), assistant("Nobody"));
         }
 
-        assertThat(provider.asked.getLast()).containsExactly(user("Find them"), first, result("call_1", "no"), second, result("call_1", "no"));
+        assertThat(lastAsked()).containsExactly(user("Find them"), first, result("call_1", "no"), second, result("call_1", "no"));
     }
 
-    @Test
-    void theVeryMessageThatWasGivenIsKnownWhateverTheRestSays() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anAnswerWithNothingMaskedInItIsSentAsTheApplicationSendsIt(boolean streamed) {
         try (CassetteSession session = recording()) {
-            List<ChatMessage> given = Stream.of("a", "b").map(customer -> {
-                provider.answers.add(assistant("Your address is " + customer + "@example.com"));
-                return ((ProviderResponse.Completion) session.provider(provider).invoke(new ChatCompletionRequest("m", List.of(user("Where?")), false)))
-                        .response().choices().getFirst().message();
-            }).toList();
+            ask(session, streamed, List.of(user("I am A")), assistant("Yes."));
+            ChatMessage toB = ask(session, streamed, List.of(user("I am B")), assistant("Yes."));
 
-            ask(session, false, List.of(user("Shortened"), given.getFirst(), user("Change it")), assistant("Done"));
+            ask(session, streamed, List.of(user("I am B"), copyOf(toB), user("Go on")), assistant("Done"));
         }
 
-        assertThat(provider.asked.getLast()).contains(assistant("Your address is a@example.com"));
-    }
-
-    @Test
-    void anAnswerWithNothingMaskedInItIsSentAsTheApplicationSendsIt() {
-        try (CassetteSession session = recording()) {
-            ask(session, false, List.of(user("I am A")), assistant("Hello"));
-            ask(session, false, List.of(user("I am B")), assistant("Hello"));
-
-            ask(session, false, List.of(user("Another example"), assistant("Hello"), user("Go on")), assistant("Done"));
-        }
-
-        assertThat(provider.asked.getLast()).containsExactly(user("Another example"), assistant("Hello"), user("Go on"));
+        assertThat(lastAsked()).containsExactly(user("I am B"), assistant("Yes."), user("Go on"));
     }
 
     @Test
@@ -275,6 +308,53 @@ class EarlierAnswersTest {
             ask(session, false, List.of(user("Find"), given, result(id, "one"), result(id, "two")), assistant("Done"));
         }
 
-        assertThat(provider.asked.getLast()).containsExactly(user("Find"), twoCalls, result("id-1", "one"), result("id-2", "two"));
+        assertThat(lastAsked()).containsExactly(user("Find"), twoCalls, result("id-1", "one"), result("id-2", "two"));
+    }
+
+    @Test
+    void aCopyOfAnAnswerWhoseCallIdsWereLeftOutIsRefused() {
+        CassetteSession session = recording("response.choices[*].message.toolCalls[*].id");
+        ChatMessage given = ask(session, false, List.of(user("Find")),
+                new ChatMessage("assistant", "", List.of(new ToolCall("id-1", "function", "find", "{}")), null));
+
+        refused(session, () -> ask(session, false, List.of(user("Find"), copyOf(given), result(given.toolCalls().getFirst().id(), "one")), assistant("Done")));
+    }
+
+    static Stream<Arguments> textsNoValueWasMaskedIn() {
+        Redaction masksOnlySecrets = Redaction.defaults().withoutPii();
+        return Stream.of(
+                Arguments.of(Redaction.defaults(), "Hold the button [DOC_1]."),
+                Arguments.of(Redaction.defaults(), "[STEP_1] open the door"),
+                Arguments.of(Redaction.defaults(), "The name is [REDACTED] in the file"),
+                Arguments.of(Redaction.defaults().excludeFields("request.tools"), "The name is [REDACTED] in the file"),
+                Arguments.of(masksOnlySecrets, "See [DOC_1]"),
+                Arguments.of(masksOnlySecrets, "Write to [EMAIL_1]"),
+                Arguments.of(Redaction.defaults().pii(PiiCategory.PHONE), "Write to [EMAIL_1]"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("textsNoValueWasMaskedIn")
+    void anExampleThatOnlyLooksLikeAPlaceholderIsSentAsItIs(Redaction redaction, String example) {
+        try (CassetteSession session = recording(redaction)) {
+            ask(session, false, List.of(user("How do I reset it?"), assistant(example), user("How do I open it?")), assistant("Pull"));
+        }
+
+        assertThat(lastAsked()).containsExactly(user("How do I reset it?"), assistant(example), user("How do I open it?"));
+    }
+
+    static Stream<Arguments> textsAValueMayHaveBeenMaskedIn() {
+        return Stream.of(
+                Arguments.of(Redaction.defaults().withoutPii(), "The key is [SECRET_1]"),
+                Arguments.of(Redaction.defaults().pii(PiiCategory.EMAIL), "Write to [EMAIL_1]"),
+                Arguments.of(Redaction.defaults().pattern("CUSTOMER", Pattern.compile("c-\\d+")), "You are [CUSTOMER_12]"),
+                Arguments.of(Redaction.defaults().excludeFields("response.choices[*].message.content"), "[REDACTED]"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("textsAValueMayHaveBeenMaskedIn")
+    void anAnswerWithAPlaceholderOfThisRecordingIsRefused(Redaction redaction, String answer) {
+        CassetteSession session = recording(redaction);
+
+        refused(session, () -> ask(session, false, List.of(user("Tell me"), assistant(answer), user("Go on")), assistant("Done")));
     }
 }

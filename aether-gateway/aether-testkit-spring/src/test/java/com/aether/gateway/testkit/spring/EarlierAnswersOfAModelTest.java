@@ -36,7 +36,7 @@ import java.util.stream.Stream;
 import static com.aether.gateway.testkit.spring.Engine.failures;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** While recording, a Spring AI model gets its own earlier message back when it can only be that one; otherwise the recording fails. */
+/** While recording, a Spring AI model gets its own earlier message back for the one the application was given, known by itself or by its metadata. */
 @RunsFixtures
 class EarlierAnswersOfAModelTest {
 
@@ -120,7 +120,8 @@ class EarlierAnswersOfAModelTest {
     }
 
     private static void saysWhatToDoAndTellsNothing(Throwable refusal) {
-        assertThat(Exceptions.unwrap(refusal)).isInstanceOf(AssertionError.class).hasMessageContaining("maskPersonalData = false").hasMessageContaining("one conversation per test")
+        assertThat(Exceptions.unwrap(refusal)).isInstanceOf(AssertionError.class).hasMessageContaining("maskPersonalData = false")
+                .hasMessageContaining("message object").hasMessageContaining("chat memory")
                 .message().doesNotContain("example.com", "address");
     }
 
