@@ -631,7 +631,7 @@ Give every entry both prices, and write `0` for a price of nothing; only an embe
 
 To use only your own prices, define your own `CostModelPort` bean. If you have several, mark one `@Primary`; without one there is no `CostEstimator` bean unless you define it. The file format, prompt-cache prices included, is described in [Cost model](design/cost-model.md). The estimate covers the call that answered, at the standard rate: not failed attempts, batch or service-tier rates, or taxes.
 
-A stream is a call only once it is subscribed to. Until then no provider is called, nothing is counted and no limit runs, and each subscription is a request of its own. A request that cannot be made, such as one with tools for a provider that has none, fails the subscription; `stream(...)` itself does not throw for it.
+A stream is a call only once it is subscribed to. Until then no provider is called, nothing is counted and no limit runs, and each subscription is a request of its own. A request that cannot be made, such as one with tools for a provider that has none, fails the subscription; `stream(...)` itself does not throw for it, and a `StreamCollector` returns it as a `ProviderError`.
 
 ### Tracing
 

@@ -17,6 +17,7 @@ import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.TimeoutBudget;
 import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
+import com.aether.gateway.core.domain.ToolsNotSupportedException;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.context.CallerContext;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
@@ -530,6 +531,11 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 "The request was cancelled while waiting for provider " + member.provider(), 499, false);
     }
 
+    /** The error a call that is not streamed answers with, so that a reader of the stream is told the same. */
+    private static ProviderStreamException asStreamException(ToolsNotSupportedException refusal) {
+        return new ProviderStreamException(400, ToolsNotSupportedException.ERROR_CODE, refusal.getMessage(), false);
+    }
+
     private static boolean hasNoCredentials(ProviderResponse response) {
         return response instanceof ProviderResponse.ProviderError error && FailureClassifier.isMissingCredentials(error);
     }
@@ -630,8 +636,10 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
      * stream that is dropped unread costs nothing. Each subscription is a
      * request of its own, and {@link AttributedStream#attribution()}
      * speaks of the latest. An adapter that refuses the request by
-     * throwing (e.g. {@code ToolsNotSupportedException}) fails the
-     * subscription with what it threw. Only the caller's interruption is
+     * throwing fails the subscription with what it threw, except that a
+     * {@code ToolsNotSupportedException} becomes the
+     * {@code ProviderStreamException} with its code, which is what
+     * {@link #complete} answers with. Only the caller's interruption is
      * looked at when the stream is asked for: a caller that has already
      * gone away gets a stream that ends as {@code request_cancelled}.
      */
@@ -808,6 +816,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                     throw e;
                 }
                 upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
+            } catch (ToolsNotSupportedException refusal) {
+                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(refusal));
             } catch (RuntimeException | Error e) {
                 streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
                 streamAttempt.abandon();
@@ -821,6 +831,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                             firstChunk.duration(), betweenChunks.duration(),
                             () -> streamAttempt.cutBeforeItsFirstChunk(firstChunk.streamTimedOut(member.provider())),
                             () -> betweenChunks.streamTimedOut(member.provider()))
+                    .onErrorMap(ToolsNotSupportedException.class, ResilientRouter::asStreamException)
                     .doOnNext(chunk -> {
                         if (streamAttempt.firstChunk()) {
                             walk.called(member);
