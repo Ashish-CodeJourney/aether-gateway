@@ -17,6 +17,16 @@ public interface CallerContextCarrier {
     /** Takes what the current thread, the caller's, knows now. */
     Captured capture();
 
+    /**
+     * Where this carrier stands among the others: contexts are restored
+     * from the lowest order to the highest and taken down in reverse, so
+     * where two carriers keep the same thread-local, the one with the
+     * higher order decides what it holds. 0 by default.
+     */
+    default int order() {
+        return 0;
+    }
+
     /** What was taken. It may be restored more than once, on several threads at the same time. */
     @FunctionalInterface
     interface Captured {

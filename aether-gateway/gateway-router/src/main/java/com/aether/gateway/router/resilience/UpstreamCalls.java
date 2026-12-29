@@ -2,6 +2,7 @@ package com.aether.gateway.router.resilience;
 
 import com.aether.gateway.core.domain.context.CallerContext;
 import com.aether.gateway.core.domain.timeout.SilenceLimit;
+import com.aether.gateway.router.routing.BuiltByItsFirstCall.WouldIgnoreParameterException;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -131,6 +132,7 @@ final class UpstreamCalls {
      * @throws io.github.resilience4j.bulkhead.BulkheadFullException when the provider has no free slot
      * @throws CallNotPermittedException when the provider's circuit is open
      * @throws TimedOut when the call took longer than {@code limit}
+     * @throws WouldIgnoreParameterException when the provider was not called because of a parameter it would ignore
      * @throws Cancelled when the caller was interrupted, before the call or while waiting for it
      */
     <T> T call(Supplier<T> upstream, Bulkhead bulkhead, CircuitBreaker breaker, Duration limit,
@@ -153,9 +155,9 @@ final class UpstreamCalls {
         T answer;
         try {
             answer = cutsOnTime ? onAThreadOfItsOwn(upstream, bulkhead, limit) : onTheCallersThread(upstream, bulkhead, limit);
-        } catch (Cancelled cancelled) {
+        } catch (Cancelled | WouldIgnoreParameterException notTheProvidersHealthEither) {
             breaker.releasePermission();
-            throw cancelled;
+            throw notTheProvidersHealthEither;
         } catch (RuntimeException failure) {
             breaker.onError(breaker.getCurrentTimestamp() - started, breaker.getTimestampUnit(), failure);
             throw failure;

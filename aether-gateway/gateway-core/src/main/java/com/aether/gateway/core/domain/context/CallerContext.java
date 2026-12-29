@@ -6,8 +6,11 @@ import com.aether.gateway.core.port.CallerContextCarrier.Restored;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
@@ -98,7 +101,13 @@ public final class CallerContext {
         } catch (ServiceConfigurationError e) {
             report(e);
         }
-        return List.copyOf(carriers);
+        return inOrder(carriers);
+    }
+
+    static List<CallerContextCarrier> inOrder(List<CallerContextCarrier> carriers) {
+        Map<CallerContextCarrier, Integer> orders = new IdentityHashMap<>();
+        carriers.forEach(carrier -> orders.put(carrier, unlessItFails(carrier::order).orElse(0)));
+        return carriers.stream().sorted(Comparator.comparing(orders::get)).toList();
     }
 
     /** A carrier usually speaks for an optional library, so a class that is missing is one of its failures. */

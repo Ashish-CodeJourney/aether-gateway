@@ -35,11 +35,10 @@ import java.util.function.Supplier;
  *
  * <p>Only a call builds the provider, because only a call has a limit in
  * time. Before it is built, nobody can say which parameters it ignores,
- * and a request must not lose one unnoticed: the call that finds out is
- * answered as if the provider were still unreachable, and the router's
- * next try, or the next request, is made knowing it.
+ * so whoever reports them asks again after the call, and a strict request
+ * is checked here, once the provider is built and before it is called.
  */
-final class DeferredProviderAdapter implements ProviderAdapter {
+final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstCall {
 
     private final String providerName;
     private final Supplier<ProviderAdapter> build;
@@ -153,14 +152,18 @@ final class DeferredProviderAdapter implements ProviderAdapter {
         return adapter == null ? Set.of() : adapter.ignoredParameters(request);
     }
 
-    /**
-     * The adapter to make this call with. Empty also when it would ignore
-     * a parameter that whoever makes the call cannot know of yet, or one
-     * of a strict request.
-     */
+    @Override
+    public boolean isYetToBeBuilt() {
+        return built == null;
+    }
+
+    /** The adapter to make this call with, if there is one by now. */
     private Optional<ProviderAdapter> adapterFor(ChatCompletionRequest request) {
-        boolean wasBuilt = built != null;
-        return adapter().filter(adapter -> (wasBuilt && !request.options().strict()) || ignoresNothing(adapter, request));
+        Optional<ProviderAdapter> adapter = adapter();
+        if (request.options().strict() && adapter.filter(found -> !ignoresNothing(found, request)).isPresent()) {
+            throw new WouldIgnoreParameterException(providerName);
+        }
+        return adapter;
     }
 
     /** An adapter that cannot say fails the call itself, with the real reason. */

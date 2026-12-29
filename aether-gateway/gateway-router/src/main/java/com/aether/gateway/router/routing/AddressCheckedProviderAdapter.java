@@ -24,7 +24,7 @@ import java.util.concurrent.Flow;
  * over like any other unreachable provider, and the provider offers no
  * batch API.
  */
-public final class AddressCheckedProviderAdapter implements ProviderAdapter {
+public final class AddressCheckedProviderAdapter implements ProviderAdapter, BuiltByItsFirstCall {
 
     private final ProviderAdapter delegate;
     private final ProviderAddressGuard guard;
@@ -37,6 +37,11 @@ public final class AddressCheckedProviderAdapter implements ProviderAdapter {
     /** The adapter that makes the calls once the address check has passed. */
     public ProviderAdapter delegate() {
         return delegate;
+    }
+
+    @Override
+    public boolean isYetToBeBuilt() {
+        return BuiltByItsFirstCall.isYetToBeBuilt(delegate);
     }
 
     @Override
