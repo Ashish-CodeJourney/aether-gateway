@@ -65,7 +65,7 @@ final class CallRecorder {
                 default -> Attempt.Outcome.FAILED;
             };
             return new Attempt(attempt.number(), attempt.provider(), attempt.model(), result, ended.errorType(),
-                    Optional.ofNullable(interaction));
+                    Optional.ofNullable(interaction), ended.retryAfter());
         }
     }
 

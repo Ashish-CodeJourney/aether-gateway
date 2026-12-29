@@ -39,10 +39,11 @@ public class MockEmbeddingsController {
     public Mono<ResponseEntity<Object>> embed(@RequestBody EmbeddingRequestDto request, @RequestHeader HttpHeaders headers) {
         MockControls controls = defaultControlsHolder.resolve(new MockControls(
                 parseLong(headers.getFirst("X-Mock-Latency")), headers.getFirst("X-Mock-Fail"),
-                parseDouble(headers.getFirst("X-Mock-Fail-Rate")), null, null, null));
+                parseDouble(headers.getFirst("X-Mock-Fail-Rate")), null, null, null,
+                headers.getFirst(MockFailureResponse.RETRY_AFTER_CONTROL)));
         var injectedFailure = faultInjector.determineFailure(controls);
         ResponseEntity<Object> response = injectedFailure
-                .map(MockEmbeddingsController::failure)
+                .map(failure -> failure(failure, controls))
                 .orElseGet(() -> ResponseEntity.ok((Object) success(request)));
         long delay = (controls.latencyMs() != null ? controls.latencyMs() : 0)
                 + injectedFailure.map(MockFailure::artificialDelayMs).orElse(0L);
@@ -65,14 +66,14 @@ public class MockEmbeddingsController {
         return List.of(String.valueOf(input));
     }
 
-    private static ResponseEntity<Object> failure(MockFailure failure) {
+    private static ResponseEntity<Object> failure(MockFailure failure, MockControls controls) {
         var error = new ErrorEnvelopeDto(
                 "https://mock-provider.local/problems/" + failure.errorCode(),
                 failure.errorCode(),
                 failure.httpStatus(),
                 "Injected failure via X-Mock-Fail: " + failure.errorCode(),
                 "/v1/embeddings");
-        return ResponseEntity.status(failure.httpStatus()).body(error);
+        return MockFailureResponse.of(failure, controls).body(error);
     }
 
     private static Long parseLong(String value) {

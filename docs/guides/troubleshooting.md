@@ -79,7 +79,7 @@ If the gateway refuses to start with `aether.cache.semantic.required is true and
 | `key_paused_anomaly` | [Spend anomaly](security.md#spend-anomaly-alerts) block paused the key | Review the spend, then unpause through the admin API |
 | `session_budget_exceeded`, `session_turn_limit`, `run_budget_exceeded`, `run_step_limit`, `tool_loop_detected` | [Agent session and run guards](agents.md#agent-sessions-and-runaway-guards) | Expected for runaway agents; raise the limits if the run is legitimate |
 
-A `429` that comes from the *provider* is not one of these: the gateway retries it and fails over to the next provider in the chain. If every provider is rate limited, you get `502 no_healthy_provider`.
+A `429` that comes from the *provider* is not one of these: the gateway retries it and fails over to the next provider in the chain. If every provider is rate limited, you get `502 no_healthy_provider`, with a `Retry-After` header when the providers said [how long to wait](routing.md#when-a-provider-says-how-long-to-wait). Until that wait is over, for `10s` at most by default, further requests try the route's other providers first; the provider appears in their attempts as `waiting_retry_after`, and in `aether_gateway_provider_passed_over_total`.
 
 ## 413 payload too large
 

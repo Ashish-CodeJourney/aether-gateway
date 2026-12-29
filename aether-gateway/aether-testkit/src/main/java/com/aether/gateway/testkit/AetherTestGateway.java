@@ -28,6 +28,8 @@ import com.aether.gateway.core.port.ProviderAttemptObserver;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
+import com.aether.gateway.router.resilience.RetryRules;
+import com.aether.gateway.router.resilience.SimulatedTime;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -130,11 +132,20 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             }
         });
         BulkheadRegistry bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(50).build());
-        RetryBackoff noWaiting = new RetryBackoff(0, 0);
-        this.router = new ResilientRouter(routing, breakers, bulkheads, noWaiting,
-                builder.maxRetriesPerProvider, builder.timeoutBudget, null, clock::nanoTime);
-        this.embeddingRouter = new ResilientEmbeddingRouter(routing, breakers, bulkheads, noWaiting,
-                builder.maxRetriesPerProvider, builder.timeoutBudget, null, clock::nanoTime);
+        RetryRules rules = new RetryRules(new RetryBackoff(0, 0), builder.maxRetriesPerProvider, builder.maxRetryAfterWait);
+        SimulatedTime time = new SimulatedTime() {
+            @Override
+            public long getAsLong() {
+                return clock.nanoTime();
+            }
+
+            @Override
+            public void pass(Duration duration) {
+                clock.advance(duration);
+            }
+        };
+        this.router = new ResilientRouter(routing, breakers, bulkheads, rules, builder.timeoutBudget, null, time);
+        this.embeddingRouter = new ResilientEmbeddingRouter(routing, breakers, bulkheads, rules, builder.timeoutBudget, null, time);
     }
 
     /**
@@ -237,10 +248,15 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
 
     @Override
     public EmbeddingOutcome embed(EmbeddingRequest request) {
+        return embed(request, ProviderAttemptObserver.NOOP);
+    }
+
+    @Override
+    public EmbeddingOutcome embed(EmbeddingRequest request, ProviderAttemptObserver observer) {
         requireOpen();
         CallRecorder.OpenCall call = recorder.open(Operation.EMBEDDING, request.model());
-        EmbeddingOutcome outcome = call.collectingDirectly(() -> embeddingRouter.embed(request));
-        List<Attempt> attempts = embeddingAttempts(call.directInteractions());
+        EmbeddingOutcome outcome = embeddingRouter.embed(request, call.observing(observer));
+        List<Attempt> attempts = call.attempts();
         switch (outcome) {
             case EmbeddingOutcome.Success success -> call.finish(attempts, Optional.ofNullable(success.servedByProvider()), Optional.empty(),
                     new Usage(success.response().promptTokens(), 0, success.response().promptTokens()), this::costOf);
@@ -369,26 +385,6 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         });
     }
 
-    private static List<Attempt> embeddingAttempts(List<ProviderInteraction> interactions) {
-        List<ProviderInteraction.Embedding> tried = interactions.stream()
-                .filter(ProviderInteraction.Embedding.class::isInstance)
-                .map(ProviderInteraction.Embedding.class::cast)
-                .toList();
-        List<Attempt> attempts = new ArrayList<>();
-        for (int index = 0; index < tried.size(); index++) {
-            ProviderInteraction.Embedding exchange = tried.get(index);
-            boolean last = index == tried.size() - 1;
-            attempts.add(switch (exchange.outcome()) {
-                case EmbeddingOutcome.Success success -> new Attempt(index + 1, exchange.provider(), exchange.request().model(),
-                        Attempt.Outcome.SERVED, Optional.empty(), Optional.of(exchange));
-                case EmbeddingOutcome.Failure failure -> new Attempt(index + 1, exchange.provider(), exchange.request().model(),
-                        last ? Attempt.Outcome.FAILED : Attempt.Outcome.FAILED_OVER,
-                        Optional.of(failure.error().errorCode()), Optional.of(exchange));
-            });
-        }
-        return attempts;
-    }
-
     private static Usage usageOrNone(Usage usage) {
         return usage == null ? NO_USAGE : usage;
     }
@@ -504,6 +500,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         private VirtualClock clock = new VirtualClock();
         private CircuitSettings circuit = CircuitSettings.forTests();
         private int maxRetriesPerProvider;
+        private Duration maxRetryAfterWait = RetryRules.DEFAULT_MAX_RETRY_AFTER_WAIT;
         private Duration timeoutBudget = com.aether.gateway.core.domain.timeout.UpstreamTimeouts.DEFAULTS.request();
         private CostModelPort explicitCostModel;
         private QuotaPort quotaPort;
@@ -551,6 +548,18 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
                 throw new IllegalArgumentException("retries must not be negative, got " + retries);
             }
             this.maxRetriesPerProvider = retries;
+            return this;
+        }
+
+        /**
+         * The longest {@code Retry-After} a retry waits for, and the
+         * longest a provider is left alone by other calls after asking for
+         * a wait: 10 seconds by default, as in the gateway and the starter
+         * ({@code aether.routing.retry-after.max-wait}). Zero turns both
+         * off.
+         */
+        public Builder maxRetryAfterWait(Duration longest) {
+            this.maxRetryAfterWait = Durations.requireNotNegative(longest, "the longest Retry-After wait");
             return this;
         }
 

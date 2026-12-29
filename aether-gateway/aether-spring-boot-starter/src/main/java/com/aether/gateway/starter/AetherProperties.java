@@ -22,14 +22,16 @@ public record AetherProperties(
      * and passes such a provider over at request time. {@code timeouts}
      * are the limits on calls to providers; {@code retries},
      * {@code circuitBreaker} and {@code bulkhead} say how a provider that
-     * fails or is busy is treated.
+     * fails or is busy is treated, and {@code retryAfter} how long a wait
+     * it asks for is honoured.
      */
     public record Routing(@DefaultValue("classpath:routing.yaml") String location,
                           @DefaultValue("false") boolean failOnMissingCredentials,
                           @DefaultValue Timeouts timeouts,
                           @DefaultValue Retries retries,
                           @DefaultValue CircuitBreaker circuitBreaker,
-                          @DefaultValue Bulkhead bulkhead) {
+                          @DefaultValue Bulkhead bulkhead,
+                          @DefaultValue RetryAfter retryAfter) {
 
         @org.springframework.boot.context.properties.bind.ConstructorBinding
         public Routing {
@@ -37,10 +39,17 @@ public record AetherProperties(
             retries = retries == null ? Retries.DEFAULTS : retries;
             circuitBreaker = circuitBreaker == null ? CircuitBreaker.DEFAULTS : circuitBreaker;
             bulkhead = bulkhead == null ? Bulkhead.DEFAULTS : bulkhead;
+            retryAfter = retryAfter == null ? RetryAfter.DEFAULTS : retryAfter;
+        }
+
+        public Routing(String location, boolean failOnMissingCredentials, Timeouts timeouts, Retries retries,
+                       CircuitBreaker circuitBreaker, Bulkhead bulkhead) {
+            this(location, failOnMissingCredentials, timeouts, retries, circuitBreaker, bulkhead, RetryAfter.DEFAULTS);
         }
 
         public Routing(String location, boolean failOnMissingCredentials, Timeouts timeouts) {
-            this(location, failOnMissingCredentials, timeouts, Retries.DEFAULTS, CircuitBreaker.DEFAULTS, Bulkhead.DEFAULTS);
+            this(location, failOnMissingCredentials, timeouts, Retries.DEFAULTS, CircuitBreaker.DEFAULTS, Bulkhead.DEFAULTS,
+                    RetryAfter.DEFAULTS);
         }
 
         public Routing(String location, boolean failOnMissingCredentials) {
@@ -52,8 +61,8 @@ public record AetherProperties(
         }
 
         /**
-         * The retries, circuit breaker and bulkhead in force; throws
-         * naming the property when one cannot be used.
+         * The retries, circuit breaker, bulkhead and longest wait in
+         * force; throws naming the property when one cannot be used.
          */
         public ResilienceSettings resilience() {
             return ResilienceSettings.of(this::written);
@@ -70,6 +79,7 @@ public record AetherProperties(
                 case BREAKER_OPEN_TIME -> circuitBreaker.openTime();
                 case BREAKER_HALF_OPEN_CALLS -> circuitBreaker.halfOpenCalls();
                 case MAX_CONCURRENT_CALLS -> bulkhead.maxConcurrentCalls();
+                case RETRY_AFTER_MAX_WAIT -> retryAfter.maxWait();
             };
         }
     }
@@ -126,6 +136,15 @@ public record AetherProperties(
     /** How many calls one provider may have in flight ({@code max-concurrent-calls}, 50); the next one goes to the next provider. */
     public record Bulkhead(String maxConcurrentCalls) {
         static final Bulkhead DEFAULTS = new Bulkhead(null);
+    }
+
+    /**
+     * {@code max-wait} is the longest wait a provider may ask for
+     * ({@code Retry-After}) and have it honoured: 10s unless set, zero
+     * to turn waiting off.
+     */
+    public record RetryAfter(String maxWait) {
+        static final RetryAfter DEFAULTS = new RetryAfter(null);
     }
 
     /**

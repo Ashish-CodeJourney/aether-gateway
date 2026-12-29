@@ -148,6 +148,13 @@ aether:
       half-open-calls: ${AETHER_ROUTING_CIRCUIT_BREAKER_HALF_OPEN_CALLS:2}
     bulkhead:
       max-concurrent-calls: ${AETHER_ROUTING_BULKHEAD_MAX_CONCURRENT_CALLS:50}
+    # The longest wait a provider may ask for (Retry-After) and have it
+    # honoured. A request waits only when no other provider can be called;
+    # other requests try the provider last meanwhile. One that asks for
+    # more is not asked again by the same request. From 0s, which turns
+    # waiting off, to 1h, written as the timeouts are.
+    retry-after:
+      max-wait: ${AETHER_ROUTING_RETRY_AFTER_MAX_WAIT:10s}
   quota:
     assumed-max-output-tokens: ${AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS:500}
   cache:

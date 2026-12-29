@@ -33,6 +33,14 @@ public interface MetricsPort {
     default void recordProviderAddressUnverified(String provider, boolean unverified) {
     }
 
+    /**
+     * A request was taken to another provider because this one had asked
+     * an earlier request to come back later, for the
+     * {@code aether_gateway_provider_passed_over_total} counter.
+     */
+    default void recordProviderPassedOver(String provider) {
+    }
+
     void streamStarted();
 
     void streamEnded();

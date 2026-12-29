@@ -136,4 +136,13 @@ class BringYourOwnKeyProviderAdapterTest {
         assertThatThrownBy(() -> adapter().batches("key-gone")).isInstanceOf(ProviderCredentialUnavailableException.class);
         assertThat(keysUsed).isEmpty();
     }
+
+    @Test
+    void saysWhichCallersUseAKeyOfTheirOwn() {
+        BringYourOwnKeyProviderAdapter adapter = adapter();
+
+        assertThat(adapter.usesKeyOfCaller("key-a")).isTrue();
+        assertThat(adapter.usesKeyOfCaller("key-b")).isFalse();
+        assertThat(adapter.usesKeyOfCaller(null)).isFalse();
+    }
 }

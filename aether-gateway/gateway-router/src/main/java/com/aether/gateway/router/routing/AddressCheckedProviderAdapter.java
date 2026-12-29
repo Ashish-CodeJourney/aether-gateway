@@ -84,6 +84,11 @@ public final class AddressCheckedProviderAdapter implements ProviderAdapter {
         return guard.check().allowsCalls() ? delegate.batches(apiKeyId) : Optional.empty();
     }
 
+    @Override
+    public boolean usesKeyOfCaller(String apiKeyId) {
+        return delegate.usesKeyOfCaller(apiKeyId);
+    }
+
     private static UpstreamFailure unreachable(ProviderAddressGuard.Verdict verdict) {
         return UpstreamFailure.unreachable(verdict.detail());
     }

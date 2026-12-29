@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -64,19 +65,28 @@ class RealAdapterParityTest {
         return new ChatCompletionRequest("m", List.of(new ChatMessage("user", "hi")), false);
     }
 
-    private record ChatFault(String errorCode, int httpStatus, boolean retryable) {
+    private record ChatFault(String errorCode, int httpStatus, boolean retryable, Optional<Duration> retryAfter) {
+        ChatFault(String errorCode, int httpStatus, boolean retryable) {
+            this(errorCode, httpStatus, retryable, Optional.empty());
+        }
+
         static ChatFault of(ProviderResponse response) {
             assertThat(response).isInstanceOf(ProviderResponse.ProviderError.class);
             ProviderResponse.ProviderError error = (ProviderResponse.ProviderError) response;
-            return new ChatFault(error.errorCode(), error.httpStatus(), error.retryable());
+            return new ChatFault(error.errorCode(), error.httpStatus(), error.retryable(), error.retryAfter());
         }
     }
 
-    private record StreamFault(int chunksBefore, boolean providerFailure, String errorCode, int httpStatus, boolean retryable) {
+    private record StreamFault(int chunksBefore, boolean providerFailure, String errorCode, int httpStatus, boolean retryable,
+                               Optional<Duration> retryAfter) {
+        StreamFault(int chunksBefore, boolean providerFailure, String errorCode, int httpStatus, boolean retryable) {
+            this(chunksBefore, providerFailure, errorCode, httpStatus, retryable, Optional.empty());
+        }
+
         static StreamFault of(StreamResult result) {
             Throwable error = result.error().orElseThrow();
             return error instanceof ProviderStreamException failure
-                    ? new StreamFault(result.chunks().size(), true, failure.errorCode(), failure.httpStatus(), failure.retryable())
+                    ? new StreamFault(result.chunks().size(), true, failure.errorCode(), failure.httpStatus(), failure.retryable(), failure.retryAfter())
                     : new StreamFault(result.chunks().size(), false, null, 0, false);
         }
     }
@@ -112,13 +122,20 @@ class RealAdapterParityTest {
         return new MockResponse().setResponseCode(200).setHeader("Content-Type", "text/event-stream").setBody(body);
     }
 
-    // #188: the adapter drops Retry-After, so parity holds with or without the
-    // header. When #188 carries it on the provider error, assert it here and
-    // on Failure.rateLimited().retryAfter(...).
     @Test
     void rateLimited() {
-        assertThat(mockChatFault(Failure.rateLimited())).isEqualTo(realChatFault(status(429).setHeader("Retry-After", "1")));
+        assertThat(mockChatFault(Failure.rateLimited())).isEqualTo(realChatFault(status(429)));
         assertThat(mockStreamFault(Failure.rateLimited())).isEqualTo(realStreamFault(status(429)));
+    }
+
+    @Test
+    void rateLimitedWithAWaitTheProviderAskedFor() {
+        Failure askedToWait = Failure.rateLimited(Duration.ofSeconds(7));
+
+        assertThat(mockChatFault(askedToWait)).isEqualTo(realChatFault(status(429).setHeader("Retry-After", "7")))
+                .extracting(ChatFault::retryAfter).isEqualTo(Optional.of(Duration.ofSeconds(7)));
+        assertThat(mockStreamFault(askedToWait)).isEqualTo(realStreamFault(status(429).setHeader("Retry-After", "7")))
+                .extracting(StreamFault::retryAfter).isEqualTo(Optional.of(Duration.ofSeconds(7)));
     }
 
     // #187: a 500 used to be terminal for a non-streamed call and retryable

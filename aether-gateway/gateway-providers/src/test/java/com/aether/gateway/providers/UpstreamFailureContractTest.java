@@ -34,6 +34,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -45,6 +48,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -104,6 +108,18 @@ class UpstreamFailureContractTest {
             HTTP 403                                          | terminal 403 provider_error             | terminal 403 provider_error                           | terminal 403 provider_error
             HTTP 404                                          | terminal 404 provider_error             | terminal 404 provider_error                           | terminal 404 provider_error
             HTTP 422                                          | terminal 422 provider_error             | terminal 422 provider_error                           | terminal 422 provider_error
+            429 with Retry-After in seconds                   | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s
+            429 with Retry-After as a date                    | retryable 429 provider_error, wait 3600s | retryable 429 provider_error, wait 3600s | retryable 429 provider_error, wait 3600s
+            503 with Retry-After in seconds                   | retryable 503 provider_error, wait 20s | retryable 503 provider_error, wait 20s | retryable 503 provider_error, wait 20s
+            529 with Retry-After in seconds                   | retryable 529 provider_error, wait 20s | retryable 529 provider_error, wait 20s | retryable 529 provider_error, wait 20s
+            429 with retry-after-ms                           | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s
+            429 with x-amz-retry-after                        | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s
+            429 with X-RateLimit-Reset                        | retryable 429 provider_error, wait 3600s | retryable 429 provider_error, wait 3600s | retryable 429 provider_error, wait 3600s
+            429 with RetryInfo in the body                    | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s | retryable 429 provider_error, wait 20s
+            429 with an unreadable Retry-After                | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
+            429 with a negative Retry-After                   | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
+            429 with a Retry-After of two days                | retryable 429 provider_error | retryable 429 provider_error | retryable 429 provider_error
+            400 with Retry-After in seconds                   | terminal 400 provider_error | terminal 400 provider_error | terminal 400 provider_error
             connection refused                                | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection reset before the response              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
             connection attempt is never answered              | retryable 502 provider_unreachable      | retryable 502 provider_unreachable                    | retryable 502 provider_unreachable
@@ -146,6 +162,14 @@ class UpstreamFailureContractTest {
                             .setResponseCode(status)
                             .setHeader("Content-Type", "application/json")
                             .setBody("{\"error\":{\"message\":\"upstream said " + status + "\"}}")));
+        }
+
+        static FailureCase hinted(int status, String hint, UnaryOperator<MockResponse> withHint) {
+            return of(status + " with " + hint, EVERY_CALL,
+                    (server, fixture, call) -> server.enqueue(withHint.apply(new MockResponse()
+                            .setResponseCode(status)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("{\"error\":{\"message\":\"upstream said " + status + "\"}}"))));
         }
 
         static FailureCase of(String label, Set<Call> calls, Arrangement arrangement) {
@@ -232,6 +256,23 @@ class UpstreamFailureContractTest {
             FailureCase.status(403),
             FailureCase.status(404),
             FailureCase.status(422),
+            FailureCase.hinted(429, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
+            FailureCase.hinted(429, "Retry-After as a date", response -> response.setHeader("Retry-After",
+                    DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC).plusHours(1)))),
+            FailureCase.hinted(503, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
+            FailureCase.hinted(529, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
+            FailureCase.hinted(429, "retry-after-ms", response -> response.setHeader("retry-after-ms", "20000")),
+            FailureCase.hinted(429, "x-amz-retry-after", response -> response.setHeader("x-amz-retry-after", "20000")),
+            FailureCase.hinted(429, "X-RateLimit-Reset", response -> response.setHeader("X-RateLimit-Reset",
+                    String.valueOf(System.currentTimeMillis() + 3_600_000))),
+            FailureCase.hinted(429, "RetryInfo in the body", response -> response.setBody("""
+                    {"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED","details":[
+                      {"@type":"type.googleapis.com/google.rpc.Help","links":[]},
+                      {"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"20s"}]}}""")),
+            FailureCase.hinted(429, "an unreadable Retry-After", response -> response.setHeader("Retry-After", "in a while")),
+            FailureCase.hinted(429, "a negative Retry-After", response -> response.setHeader("Retry-After", "-20")),
+            FailureCase.hinted(429, "a Retry-After of two days", response -> response.setHeader("Retry-After", "172800")),
+            FailureCase.hinted(400, "Retry-After in seconds", response -> response.setHeader("Retry-After", "20")),
             new FailureCase("connection refused", EVERY_CALL, null, (fixture, call) -> upstream("http://127.0.0.1:1", () -> { })),
             FailureCase.of("connection reset before the response", EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))),
@@ -406,13 +447,18 @@ class UpstreamFailureContractTest {
     }
 
     private static String describe(ProviderResponse.ProviderError error) {
-        return describe(error.retryable(), FailureClassifier.failsOver(error), error.httpStatus(), error.errorCode());
+        return describe(error.retryable(), FailureClassifier.failsOver(error), error.httpStatus(), error.errorCode()) + describe(error.retryAfter());
     }
 
     private static String describe(Throwable failure) {
         return failure instanceof ProviderStreamException typed
-                ? describe(typed.retryable(), FailureClassifier.failsOver(typed), typed.httpStatus(), typed.errorCode())
+                ? describe(typed.retryable(), FailureClassifier.failsOver(typed), typed.httpStatus(), typed.errorCode()) + describe(typed.retryAfter())
                 : raw(failure);
+    }
+
+    /** To the next ten seconds, because a hint given as a moment is a little closer by the time it is read. */
+    private static String describe(Optional<Duration> retryAfter) {
+        return retryAfter.map(wait -> ", wait " + (wait.toMillis() + 9_999) / 10_000 * 10 + "s").orElse("");
     }
 
     /** The adapter's own flag has to say what the router will do, so nothing downstream is misled by it. */

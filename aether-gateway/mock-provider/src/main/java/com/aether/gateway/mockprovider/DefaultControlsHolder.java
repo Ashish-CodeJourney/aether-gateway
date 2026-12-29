@@ -44,6 +44,7 @@ public class DefaultControlsHolder {
                 failRate,
                 perRequest.streamDelayMs() != null ? perRequest.streamDelayMs() : fallback.streamDelayMs(),
                 perRequest.truncateAt() != null ? perRequest.truncateAt() : fallback.truncateAt(),
-                perRequest.tokens() != null ? perRequest.tokens() : fallback.tokens());
+                perRequest.tokens() != null ? perRequest.tokens() : fallback.tokens(),
+                perRequest.retryAfter() != null ? perRequest.retryAfter() : fallback.retryAfter());
     }
 }

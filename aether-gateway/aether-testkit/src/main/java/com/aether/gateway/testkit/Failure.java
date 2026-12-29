@@ -80,6 +80,11 @@ public final class Failure {
         return status(429);
     }
 
+    /** HTTP 429 with a {@code Retry-After} of {@code wait}. See {@link #retryAfter}. */
+    public static Failure rateLimited(Duration wait) {
+        return rateLimited().retryAfter(wait);
+    }
+
     /** HTTP 500. Retryable, like every 5xx. */
     public static Failure serverError() {
         return status(500);
@@ -135,9 +140,12 @@ public final class Failure {
     }
 
     /**
-     * The provider's {@code Retry-After}. The gateway's provider error has
-     * no field for it and the router does not read it, so it only shows
-     * in the error message.
+     * How long the provider asks to be left alone, as a real one does with
+     * a {@code Retry-After} header. If the gateway can call no other
+     * provider it waits that long, on the virtual clock, and asks again;
+     * until then its other calls try the provider last; and if no provider can serve the call,
+     * its error carries the wait. As with a real adapter, a failure that
+     * is not retryable carries none.
      */
     public Failure retryAfter(Duration wait) {
         return new Failure(kind, status, latency, retryable, message, Optional.of(Durations.requireNotNegative(wait, "Retry-After")));
@@ -187,9 +195,10 @@ public final class Failure {
     }
 
     private UpstreamFailure flagged(UpstreamFailure classified) {
-        return retryable
+        UpstreamFailure marked = retryable
                 .map(flag -> new UpstreamFailure(classified.httpStatus(), classified.errorCode(), classified.message(), flag))
                 .orElse(classified);
+        return marked.retryable() ? marked.withRetryAfter(retryAfter) : marked;
     }
 
     private String lostMessage(String providerName) {

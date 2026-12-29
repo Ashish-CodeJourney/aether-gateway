@@ -1840,6 +1840,7 @@ public class ChatCompletionController {
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(error)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(error.failoverChain()));
+                RetryAfterHeader.add(builder, error.retryAfter());
                 quotaHeader(builder, allowed);
                 sessionCostHeader(builder, cost);
                 yield builder.body((Object) body);
@@ -1931,6 +1932,7 @@ public class ChatCompletionController {
                 .header(ATTEMPTS_HEADER, String.valueOf(ReportedAttempts.of(attribution)))
                 .header(FAILOVER_CHAIN_HEADER, failoverChainHeader(attribution.failoverChain()))
                 .contentType(MediaType.APPLICATION_JSON);
+        RetryAfterHeader.add(builder, failure.retryAfter());
         quotaHeader(builder, allowed);
         sessionCostHeader(builder, cost);
         return builder.body((Object) body);

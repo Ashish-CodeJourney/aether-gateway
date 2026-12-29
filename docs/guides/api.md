@@ -354,9 +354,10 @@ providers:
 | `X-Aether-Cost-Unpriced` | `true` when the model has no usable price in `cost-model.yaml`, so cost `0` means unknown ([cost model](../design/cost-model.md#built-in-catalogue-and-unpriced-models)). Non-streamed chat, and embeddings |
 | `X-Aether-Provider` | Provider that served the request |
 | `X-Aether-Attempts` | Tries on that provider, retries included; tries on a provider the gateway failed over from are not counted. When no provider answered: the number of providers tried. On `/v1/embeddings`: every provider call made for the request |
-| `X-Aether-Failover-Chain` | Every provider tried, in order, e.g. `mock-primary,anthropic-main` |
+| `X-Aether-Failover-Chain` | Every provider tried, in the order they were tried, e.g. `mock-primary,anthropic-main` |
 | `X-Aether-Ignored-Parameters` | Request parameters that did not reach the provider that answered, comma-separated: [which and why](#sampling-and-output-length). Absent when there are none |
 | `X-Aether-Quota-Remaining` | Remaining monthly token budget of the key |
+| `Retry-After` | Only on `502 no_healthy_provider`: seconds to [wait](routing.md#when-a-provider-says-how-long-to-wait) before trying again, when the providers of the route said so |
 | `X-Aether-Provider-Cache-Read-Tokens` | Input tokens served from the provider's prompt cache; `0` when none. Non-streamed only |
 | `X-Aether-Provider-Cache-Write-Tokens` | Input tokens written to the provider's prompt cache; `0` when none. Non-streamed only |
 | `X-Aether-Prompt-Version` | Prompt version that served the request ([Prompts](prompts.md#the-prompt-registry)) |

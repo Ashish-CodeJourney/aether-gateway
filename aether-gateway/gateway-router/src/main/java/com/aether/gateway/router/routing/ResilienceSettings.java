@@ -25,10 +25,11 @@ import java.util.function.Function;
  * @param breakerOpenTime how long an open breaker keeps calls away before it lets some through again
  * @param breakerHalfOpenCalls how many calls it then lets through to decide whether to close
  * @param maxConcurrentCalls how many calls one provider may have in flight; a call beyond that goes to the next provider
+ * @param maxRetryAfterWait the longest wait a provider may ask for ({@code Retry-After}) and have it honoured; zero turns waiting off
  */
 public record ResilienceSettings(int retriesPerProvider, Duration backoffBase, Duration backoffMax,
                                  int breakerWindow, int breakerMinimumCalls, int breakerFailureRate, Duration breakerOpenTime,
-                                 int breakerHalfOpenCalls, int maxConcurrentCalls) {
+                                 int breakerHalfOpenCalls, int maxConcurrentCalls, Duration maxRetryAfterWait) {
 
     public static final ResilienceSettings DEFAULTS = of(setting -> null);
 
@@ -42,6 +43,7 @@ public record ResilienceSettings(int retriesPerProvider, Duration backoffBase, D
         ResilienceSetting.BREAKER_OPEN_TIME.requireValid(breakerOpenTime);
         ResilienceSetting.BREAKER_HALF_OPEN_CALLS.requireValid(breakerHalfOpenCalls);
         ResilienceSetting.MAX_CONCURRENT_CALLS.requireValid(maxConcurrentCalls);
+        ResilienceSetting.RETRY_AFTER_MAX_WAIT.requireValid(maxRetryAfterWait);
         if (backoffBase.compareTo(backoffMax) > 0) {
             throw largerThan(ResilienceSetting.BACKOFF_BASE, ResilienceSetting.readable(backoffBase),
                     ResilienceSetting.BACKOFF_MAX, ResilienceSetting.readable(backoffMax));
@@ -49,6 +51,14 @@ public record ResilienceSettings(int retriesPerProvider, Duration backoffBase, D
         if (breakerMinimumCalls > breakerWindow) {
             throw largerThan(ResilienceSetting.BREAKER_MINIMUM_CALLS, breakerMinimumCalls, ResilienceSetting.BREAKER_WINDOW, breakerWindow);
         }
+    }
+
+    /** Settings with the default for the longest wait a provider may ask for. */
+    public ResilienceSettings(int retriesPerProvider, Duration backoffBase, Duration backoffMax,
+                              int breakerWindow, int breakerMinimumCalls, int breakerFailureRate, Duration breakerOpenTime,
+                              int breakerHalfOpenCalls, int maxConcurrentCalls) {
+        this(retriesPerProvider, backoffBase, backoffMax, breakerWindow, breakerMinimumCalls, breakerFailureRate, breakerOpenTime,
+                breakerHalfOpenCalls, maxConcurrentCalls, DEFAULTS.maxRetryAfterWait());
     }
 
     /** The settings in force, from each property's value as it is written; null or blank where it is not set. */
@@ -62,7 +72,8 @@ public record ResilienceSettings(int retriesPerProvider, Duration backoffBase, D
                 number(ResilienceSetting.BREAKER_FAILURE_RATE, written),
                 duration(ResilienceSetting.BREAKER_OPEN_TIME, written),
                 number(ResilienceSetting.BREAKER_HALF_OPEN_CALLS, written),
-                number(ResilienceSetting.MAX_CONCURRENT_CALLS, written));
+                number(ResilienceSetting.MAX_CONCURRENT_CALLS, written),
+                duration(ResilienceSetting.RETRY_AFTER_MAX_WAIT, written));
     }
 
     /** A new registry whose breakers behave this way. */
