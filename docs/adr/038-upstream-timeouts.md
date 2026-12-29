@@ -328,5 +328,18 @@ What was missing was anything that produced it.
   the try when it starts, before the build, so the building try names no
   ignored parameters to them. A build that fails stays
   `provider_unreachable`.
+- **The request that builds a provider is told what the next one is.**
+  When a strict request has only such providers left, nobody knows yet
+  whether the provider that has just failed was the last. The end of that
+  attempt is kept back until the next call finds out, at the latest until
+  its first chunk, its answer or the end of the request, however that
+  comes about: then it is reported once, as `failed_over` or
+  `failed`, and a provider without credentials ends the request with
+  `401 provider_credentials_missing` as it does at the end of any chain.
+  The end is reported with the time that has passed since
+  (`endedEarlier`), so spans and durations are right; an observer that
+  only implements `ended` hears of it late.
+  Building the provider ahead of its turn was rejected: it would need a
+  call of its own with a limit, a slot and a breaker permission.
 - **The connect-timeout tests cannot be skipped unseen.** They look for an
   unanswered address in several ways and fail in CI when there is none.

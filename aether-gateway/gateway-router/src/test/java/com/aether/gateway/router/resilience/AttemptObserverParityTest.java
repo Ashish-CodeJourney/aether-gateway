@@ -6,9 +6,11 @@ import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderAttempt;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
+import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.StreamAttribution;
@@ -16,13 +18,15 @@ import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.domain.Usage;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.port.ProviderAttemptObserver;
+import com.aether.gateway.router.routing.BuiltLate;
 import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import reactor.adapter.JdkFlowAdapter;
 import java.util.stream.Stream;
 import java.util.function.Supplier;
@@ -38,6 +42,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 
@@ -52,6 +57,7 @@ class AttemptObserverParityTest {
         private final String name;
         private final Deque<Kind> next;
         private final Kind then;
+        private Set<RequestParameter> ignored = Set.of();
 
         private Provider(String name, Kind then, Kind... first) {
             this.name = name;
@@ -62,6 +68,11 @@ class AttemptObserverParityTest {
         @Override
         public String providerName() {
             return name;
+        }
+
+        @Override
+        public Set<RequestParameter> ignoredParameters(ChatCompletionRequest request) {
+            return ignored;
         }
 
         private Optional<UpstreamFailure> failure(Kind kind) {
@@ -110,7 +121,9 @@ class AttemptObserverParityTest {
         LAST_BULKHEAD_FULL(List.of(), Kind.FAILS),
         NO_CREDENTIALS(List.of(), Kind.HAS_NO_CREDENTIALS),
         ASKED_AN_EARLIER_REQUEST_TO_WAIT(List.of(Kind.ASKS_TO_WAIT), Kind.SERVES),
-        COMES_BACK_AFTER_A_WAIT(List.of(Kind.ASKS_TO_WAIT), Kind.SERVES);
+        COMES_BACK_AFTER_A_WAIT(List.of(Kind.ASKS_TO_WAIT), Kind.SERVES),
+        WOULD_IGNORE_A_PARAMETER(List.of(), Kind.SERVES),
+        LAST_WOULD_IGNORE_A_PARAMETER(List.of(), Kind.HAS_NO_CREDENTIALS);
 
         private final List<Kind> first;
         private final Kind then;
@@ -136,9 +149,20 @@ class AttemptObserverParityTest {
         }
     }
 
-    private static Run run(Scenario scenario, boolean streamed, ProviderAttemptObserver extra, Recording recording) {
+    static Stream<Arguments> scenariosStrictAndNot() {
+        return Stream.of(Scenario.values()).flatMap(scenario -> Stream.of(false, true).map(strict -> Arguments.of(scenario, strict)));
+    }
+
+    private static ProviderAdapter builtLateAndIgnoringTheSeed(Provider provider) {
+        provider.ignored = Set.of(RequestParameter.SEED);
+        return BuiltLate.byItsFirstCall(provider);
+    }
+
+    private static Run run(Scenario scenario, boolean strict, boolean streamed, ProviderAttemptObserver extra, Recording recording) {
         Provider primary = new Provider("primary", scenario.then, scenario.first.toArray(Kind[]::new));
         Provider fallback = new Provider("fallback", scenario == Scenario.EVERY_PROVIDER_FAILED ? Kind.FAILS : Kind.SERVES);
+        ProviderAdapter first = scenario == Scenario.WOULD_IGNORE_A_PARAMETER ? builtLateAndIgnoringTheSeed(primary) : primary;
+        ProviderAdapter second = scenario == Scenario.LAST_WOULD_IGNORE_A_PARAMETER ? builtLateAndIgnoringTheSeed(fallback) : fallback;
         RouteConfig route = new RouteConfig("smart",
                 List.of(new ChainMember("primary", "m", null), new ChainMember("fallback", "m", null)));
         RoutingSource routing = new RoutingSource() {
@@ -149,7 +173,7 @@ class AttemptObserverParityTest {
 
             @Override
             public Optional<ProviderAdapter> adapterFor(String providerName) {
-                return Optional.of(providerName.equals("primary") ? primary : fallback);
+                return Optional.of(providerName.equals("primary") ? first : second);
             }
 
             @Override
@@ -186,7 +210,8 @@ class AttemptObserverParityTest {
                 nanos += duration.toNanos();
             }
         });
-        ChatCompletionRequest request = new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), streamed);
+        ChatCompletionRequest plain = new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), streamed);
+        ChatCompletionRequest request = strict ? plain.withOptions(GenerationOptions.NONE.withSeed(7L).withStrict(true)) : plain;
         if (scenario == Scenario.ASKED_AN_EARLIER_REQUEST_TO_WAIT) {
             router.complete(request);
         }
@@ -210,10 +235,10 @@ class AttemptObserverParityTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Scenario.class)
-    void aStreamReportsTheSameAttemptsAsACallThatIsNotStreamed(Scenario scenario) {
-        Run plain = run(scenario, false, ProviderAttemptObserver.NOOP, new Recording());
-        Run streamed = run(scenario, true, ProviderAttemptObserver.NOOP, new Recording());
+    @MethodSource("scenariosStrictAndNot")
+    void aStreamReportsTheSameAttemptsAsACallThatIsNotStreamed(Scenario scenario, boolean strict) {
+        Run plain = run(scenario, strict, false, ProviderAttemptObserver.NOOP, new Recording());
+        Run streamed = run(scenario, strict, true, ProviderAttemptObserver.NOOP, new Recording());
 
         assertThat(streamed.events()).containsExactlyElementsOf(plain.events());
         assertThat(streamed.upstreamAttempts()).isEqualTo(plain.upstreamAttempts());
@@ -221,10 +246,10 @@ class AttemptObserverParityTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Scenario.class)
-    void anObserverThatThrowsChangesNothingAboutAStream(Scenario scenario) {
-        Run quiet = run(scenario, true, ProviderAttemptObserver.NOOP, new Recording());
-        Run throwing = run(scenario, true, attempt -> {
+    @MethodSource("scenariosStrictAndNot")
+    void anObserverThatThrowsChangesNothingAboutAStream(Scenario scenario, boolean strict) {
+        Run quiet = run(scenario, strict, true, ProviderAttemptObserver.NOOP, new Recording());
+        Run throwing = run(scenario, strict, true, attempt -> {
             throw new IllegalStateException("observer");
         }, new Recording());
 

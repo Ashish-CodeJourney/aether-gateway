@@ -8,6 +8,7 @@ import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.router.routing.BuiltByItsFirstCall;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -27,7 +28,7 @@ import java.util.function.Function;
  * care whether the adapter is a {@link MockLlm} or a real provider, which
  * is what recording real exchanges will build on.
  */
-final class RecordingAdapter implements ProviderAdapter {
+final class RecordingAdapter implements ProviderAdapter, BuiltByItsFirstCall {
 
     private final ProviderAdapter delegate;
     private final CallRecorder recorder;
@@ -39,6 +40,11 @@ final class RecordingAdapter implements ProviderAdapter {
         this.recorder = recorder;
         this.clock = clock;
         this.simulated = delegate instanceof MockLlm || (delegate instanceof SimulatedProvider provider && provider.simulated());
+    }
+
+    @Override
+    public boolean isYetToBeBuilt() {
+        return BuiltByItsFirstCall.isYetToBeBuilt(delegate);
     }
 
     @Override

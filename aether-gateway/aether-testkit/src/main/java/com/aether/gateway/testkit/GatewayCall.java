@@ -1,6 +1,5 @@
 package com.aether.gateway.testkit;
 
-import com.aether.gateway.core.domain.AttemptOutcome;
 import com.aether.gateway.core.domain.Usage;
 
 import java.math.BigDecimal;
@@ -48,13 +47,12 @@ public record GatewayCall(int number, Operation operation, String model, List<At
      * The providers that were tried, in order, as the answer's
      * {@code failoverChain} and the {@code X-Aether-Failover-Chain} header
      * list them: a retry does not repeat the name, coming back after a
-     * wait does, and a provider passed over because it had asked an
-     * earlier request to wait is left out.
+     * wait does, and a provider is left out when it was passed over because
+     * it had asked an earlier request to wait or would ignore a parameter of
+     * a strict one.
      */
     public List<String> failoverChain() {
-        List<Attempt> tried = attempts.stream()
-                .filter(attempt -> attempt.errorType().filter(AttemptOutcome.WAITING_RETRY_AFTER::equals).isEmpty())
-                .toList();
+        List<Attempt> tried = attempts.stream().filter(Attempt::triedTheProvider).toList();
         return IntStream.range(0, tried.size())
                 .filter(index -> index == 0 || !tried.get(index).provider().equals(tried.get(index - 1).provider())
                         || !tried.get(index).model().equals(tried.get(index - 1).model()))
