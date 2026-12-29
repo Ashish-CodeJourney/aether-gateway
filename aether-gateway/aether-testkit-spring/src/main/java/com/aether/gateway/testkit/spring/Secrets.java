@@ -38,7 +38,7 @@ final class Secrets {
             + "|connectionstring|authorization");
     /** Only as a word of its own, in lower case with hyphens between the words. A name that is only "pwd" is a shell's working directory. */
     private static final Pattern SHORT_WORD_FOR_ONE = Pattern.compile("(.*-)?(pass|pat|auth|(?<=-)pwd|keys|(?!(monkey|donkey|turkey|hockey|jockey|whiskey)\\b)[a-z0-9]*key)(-.*)?");
-    private static final Pattern ABOUT_ONE = Pattern.compile("(.*-)?(uri|url|endpoint|host|path|file|location|type|name|username|alias|header|prefix|format|encoder"
+    private static final Pattern ABOUT_ONE = Pattern.compile("(.*-)?(uri|url|endpoint|host|path|dir|directory|folder|file|location|type|name|username|alias|header|prefix|format|encoder"
             + "|algorithm|policy|limit|count|length|size|ttl|timeout|expiry|expiration|lifetime|validity|enabled|required|serializer|deserializer|class"
             + "|column|generator|provider|store|sock|socket|realm|mode|method|scheme|strategy|issuer|audience|scopes?)"
             + "|(.*-)?(max|min|num|total|prompt|completion|input|output)-(.*-)?tokens?(-.*)?|(.*-)?tokens?-per-.*");
