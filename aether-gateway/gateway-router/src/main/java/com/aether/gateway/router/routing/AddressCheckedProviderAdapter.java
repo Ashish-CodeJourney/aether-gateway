@@ -52,7 +52,12 @@ public final class AddressCheckedProviderAdapter implements ProviderAdapter {
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-        ProviderAddressGuard.Verdict verdict = guard.check();
+        return guard.withoutLookup()
+                .map(verdict -> stream(request, verdict))
+                .orElseGet(() -> PreparedStream.after(guard::check, verdict -> stream(request, verdict)));
+    }
+
+    private Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, ProviderAddressGuard.Verdict verdict) {
         return verdict.allowsCalls()
                 ? delegate.invokeStreaming(request)
                 : JdkFlowAdapter.publisherToFlowPublisher(Flux.error(() -> unreachable(verdict).asStreamException()));

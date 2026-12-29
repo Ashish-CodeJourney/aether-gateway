@@ -409,8 +409,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
 
     private ProviderResponse attemptWithRetry(
             ChatCompletionRequest request, ChainWalk.Step step, ProviderAdapter adapter,
-            CircuitBreaker breaker, Bulkhead bulkhead, TimeoutBudget budget, AttemptContext context) {
+            CircuitBreaker breaker, Bulkhead bulkhead, TimeoutBudget budget, AttemptContext firstTry) {
 
+        AttemptContext context = firstTry;
         ChainMember member = step.member();
         int attempt = step.failures();
         while (!budget.isExhausted()) {
@@ -493,6 +494,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 } catch (UpstreamCalls.Cancelled e) {
                     return attributeResponse(cancelledWhileCalling(member), member, attempt, context);
                 }
+                // the try before may be what found out what this provider ignores
+                context = context.ignoring(parameters.ignoredBy(adapter, member, request));
                 continue;
             }
 
@@ -565,6 +568,11 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             start(step.member()).ended(AttemptOutcome.failedOver(AttemptOutcome.WAITING_RETRY_AFTER).withRetryAfter(timeLeft));
             walk.leaveForLast(step.member());
             return true;
+        }
+
+        AttemptContext ignoring(Set<RequestParameter> ignored) {
+            return new AttemptContext(attempts, numbers, upstreamCalls, walk, leaveAlone, responseLimit, requestBudget, lastCallTimedOut, waits,
+                    ignored);
         }
 
         ProviderAttemptObserver.InFlightAttempt start(ChainMember member) {
@@ -752,7 +760,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             publish(member);
             return calls.waitedBeforeARetry(wait.get()).thenMany(Flux.defer(() -> {
                 walk.trying(member);
-                return attempt(member, adapter, breaker, ignored, step.failures() + 1);
+                return attempt(member, adapter, breaker, parameters.ignoredBy(adapter, member, request), step.failures() + 1);
             }));
         }
 
@@ -848,12 +856,12 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                         streamAttempt.abandon();
                     })
                     .onErrorResume(failure -> !streamAttempt.sawChunk(),
-                            failure -> afterFailureBeforeFirstChunk(failure, member, adapter, breaker, ignored, attemptNumber, streamAttempt));
+                            failure -> afterFailureBeforeFirstChunk(failure, member, adapter, breaker, attemptNumber, streamAttempt));
         }
 
         private Flux<ProviderResponse.StreamChunk> afterFailureBeforeFirstChunk(
                 Throwable failure, ChainMember member, ProviderAdapter adapter, CircuitBreaker breaker,
-                Set<RequestParameter> ignored, int attemptNumber, StreamAttempt streamAttempt) {
+                int attemptNumber, StreamAttempt streamAttempt) {
             budget.spend(streamAttempt.spentBeforeItsFirstChunk());
             if (!(failure instanceof ProviderStreamException providerFailure)) {
                 streamAttempt.ended(AttemptOutcome.failed(errorTypeOf(failure)));
@@ -913,7 +921,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             }
             publish(member);
             return calls.waitedBeforeARetry(wait.get())
-                    .thenMany(Flux.defer(() -> attempt(member, adapter, breaker, ignored, attemptNumber + 1)));
+                    .thenMany(Flux.defer(() ->
+                            attempt(member, adapter, breaker, parameters.ignoredBy(adapter, member, request), attemptNumber + 1)));
         }
 
         /** Reports a provider that could not be called, as {@link #complete} does. */
