@@ -18,6 +18,7 @@ import com.aether.gateway.core.domain.TimeoutBudget;
 import com.aether.gateway.core.domain.timeout.UpstreamLimit;
 import com.aether.gateway.core.domain.timeout.UpstreamTimeouts;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.context.CallerContext;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
 import com.aether.gateway.core.port.ChatStreamUseCase;
 import com.aether.gateway.core.port.ProviderAdapter;
@@ -701,6 +702,9 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         private final AtomicInteger attemptNumbers = new AtomicInteger();
         private final AtomicInteger upstreamCalls = new AtomicInteger();
         private final WaitsAskedFor waits = new WaitsAskedFor(nanoClock);
+        // Of the thread that subscribed. A retry or a failover runs on the
+        // thread the failure or the end of a wait came on.
+        private final CallerContext caller = CallerContext.capture();
         // What a reader that gives up is told. The walk itself is only ever
         // touched by the thread carrying the stream, so the cancelling thread
         // reads this copy of it instead.
@@ -787,7 +791,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             publish(member);
             Flow.Publisher<ProviderResponse.StreamChunk> upstream;
             try {
-                upstream = adapter.invokeStreaming(request.withModel(member.model()));
+                upstream = caller.around(caller.get(() -> adapter.invokeStreaming(request.withModel(member.model()))));
             } catch (ProviderStreamException e) {
                 if (!FailureClassifier.isMissingCredentials(e)) {
                     streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));

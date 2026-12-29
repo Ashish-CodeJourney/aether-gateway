@@ -14,6 +14,7 @@ import com.aether.gateway.core.domain.EmbeddingResponse;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.providers.StreamFailures;
+import com.aether.gateway.providers.cloudauth.CredentialFirst;
 import com.aether.gateway.providers.openai.OpenAiCompatiblePreset;
 import com.aether.gateway.providers.openai.OpenAiParameters;
 import com.aether.gateway.providers.openai.OpenAiWireMapping;
@@ -34,8 +35,6 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriComponentsBuilder;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
@@ -140,9 +139,7 @@ public class AzureOpenAiAdapter implements ProviderAdapter {
         }
         String deployment = settings.deploymentFor(request.model());
         WireChatCompletionRequest wireRequest = wireRequest(request, true, deployment);
-        Flux<ServerSentEvent<String>> events = Mono.fromCallable(this::authorization)
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(auth -> webClient.post()
+        Flux<ServerSentEvent<String>> events = CredentialFirst.stream(this::authorization, auth -> webClient.post()
                         .uri(uri(deployment, "chat/completions"))
                         .headers(headers -> headers.addAll(auth))
                         .accept(MediaType.TEXT_EVENT_STREAM)

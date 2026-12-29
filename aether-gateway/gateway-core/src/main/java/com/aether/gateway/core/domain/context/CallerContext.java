@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -46,16 +47,35 @@ public final class CallerContext {
 
     /** Does this work, on the current thread, knowing what the caller's thread knew. */
     public <T> T get(Supplier<T> work) {
-        Deque<Restored> restored = new ArrayDeque<>(captured.size());
-        captured.forEach(context -> unlessItFails(context::restore).ifPresent(restored::push));
+        Deque<Restored> restored = restore();
         try {
             return work.get();
         } finally {
-            restored.forEach(context -> unlessItFails(() -> {
-                context.close();
-                return null;
-            }));
+            takeDown(restored);
         }
+    }
+
+    /** As {@link #get}, for work that may throw a checked exception. */
+    public <T> T call(Callable<T> work) throws Exception {
+        Deque<Restored> restored = restore();
+        try {
+            return work.call();
+        } finally {
+            takeDown(restored);
+        }
+    }
+
+    private Deque<Restored> restore() {
+        Deque<Restored> restored = new ArrayDeque<>(captured.size());
+        captured.forEach(context -> unlessItFails(context::restore).ifPresent(restored::push));
+        return restored;
+    }
+
+    private static void takeDown(Deque<Restored> restored) {
+        restored.forEach(context -> unlessItFails(() -> {
+            context.close();
+            return null;
+        }));
     }
 
     /**
