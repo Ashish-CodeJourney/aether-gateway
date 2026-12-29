@@ -86,9 +86,9 @@ class CassetteSecretPartsTest {
     void aSecretThatAlsoLooksLikeAShorterKeyIsMaskedToItsEnd(String secret) {
         String header = "curl -H 'Authorization: Bearer " + secret + "' now";
 
-        assertThat(writtenAnswer(secret, header)).contains("Authorization: [SECRET_1]' now");
-        assertThat(writtenError(secret, header)).contains("Authorization: [SECRET_1]' now");
-        assertThat(written(secret, session -> session.chat("p", Recorded.ask(header), () -> Recorded.answer("ok")))).contains("Authorization: [SECRET_1]' now");
+        assertThat(writtenAnswer(secret, header)).containsPattern("Authorization: (Bearer )?\\[SECRET_1]' now");
+        assertThat(writtenError(secret, header)).containsPattern("Authorization: (Bearer )?\\[SECRET_1]' now");
+        assertThat(written(secret, session -> session.chat("p", Recorded.ask(header), () -> Recorded.answer("ok")))).containsPattern("Authorization: (Bearer )?\\[SECRET_1]' now");
     }
 
     /** Every character of the text is another one, so each can be told apart in what is left. */

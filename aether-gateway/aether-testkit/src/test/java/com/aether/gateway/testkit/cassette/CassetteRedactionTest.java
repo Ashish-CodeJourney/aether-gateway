@@ -217,7 +217,7 @@ class CassetteRedactionTest {
                 .hasMessage("""
                         Cassette "refunds" was not written: it would contain a secret that masking could not remove.
                           line 18: a configured secret value
-                        Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. \
+                        Masking rewrites text values. A secret in a name, such as that of a field, a tool or a model, or in a number stays where it is, so the recording is refused. \
                         Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).""");
         assertThat(store.read(NAME)).contains("the cassette recorded last week");
     }

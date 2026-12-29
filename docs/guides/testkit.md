@@ -457,7 +457,7 @@ Masking rewrites text. It cannot rewrite a field name or a number, so the finish
 ```text
 Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a secret that masking could not remove.
   line 18: text shaped like an API key or token
-Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
+Masking rewrites text values. A secret in a name, such as that of a field, a tool or a model, or in a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
 ```
 
 A long part of a configured secret stops the recording in the same way. So does a real provider that refused its key: nothing is written, and the message names the provider. A failure you script on a `MockLlm` is recorded.
