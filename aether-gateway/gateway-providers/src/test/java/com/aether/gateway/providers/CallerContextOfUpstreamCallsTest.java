@@ -2,6 +2,7 @@ package com.aether.gateway.providers;
 
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.context.CallerContext;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.core.sigv4.AwsCredentials;
 import com.aether.gateway.providers.azure.AzureCredential;
@@ -15,6 +16,7 @@ import com.aether.gateway.providers.vertex.VertexPublisher;
 import com.aether.gateway.providers.vertex.VertexSettings;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import okio.Buffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -79,6 +81,31 @@ class CallerContextOfUpstreamCallsTest {
                 stream(fixture.adapter("http://127.0.0.1:" + server.getPort(), RestClient.builder(), watchedClient()));
             }
             assertThat(seen).containsExactly("call request-1");
+        }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> aThreadThatSubscribesForAnotherCallerKeepsNothingOfThatCaller() {
+        return UpstreamFailureFixtures.all().stream().map(fixture -> DynamicTest.dynamicTest(fixture.type(), () -> {
+            seen.clear();
+            try (MockWebServer server = new MockWebServer()) {
+                server.enqueue(new MockResponse().setHeader("Content-Type", fixture.wire().contentType())
+                        .setBody(new Buffer().write(fixture.wire().chunk())));
+                server.start();
+                ProviderAdapter adapter = fixture.adapter("http://127.0.0.1:" + server.getPort(), RestClient.builder(), watchedClient());
+                NoteOnTheThread.write("request-1");
+                CallerContext caller = CallerContext.capture();
+                NoteOnTheThread.write("the thread's own");
+
+                Long chunks = JdkFlowAdapter.flowPublisherToFlux(caller.around(adapter.invokeStreaming(
+                                new ChatCompletionRequest("test-model", List.of(new ChatMessage("user", "hi")), true))))
+                        .onErrorResume(theStubSaidNoLastWord -> Flux.empty())
+                        .count().block(Duration.ofSeconds(20));
+
+                assertThat(chunks).isPositive();
+            }
+            assertThat(seen).containsExactly("call request-1");
+            assertThat(NoteOnTheThread.current()).isEqualTo("the thread's own");
         }));
     }
 

@@ -10,6 +10,7 @@ import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.StreamAttribution;
+import com.aether.gateway.core.domain.ToolsNotSupportedException;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
@@ -517,6 +518,32 @@ class ResilientRouterStreamingTest {
             assertThat(attempts.events()).hasSize(2);
             assertThat(fallback.streamInvocations).hasValue(0);
             assertThat(bulkheads.bulkhead("mock-primary").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aRefusalOfToolsIsAProviderErrorHoweverTheAdapterGivesIt() {
+        for (boolean thrown : List.of(true, false)) {
+            var refusal = new ToolsNotSupportedException("mock-primary");
+            var primary = new StreamingAdapter("mock-primary", () -> {
+                if (thrown) {
+                    throw refusal;
+                }
+                return Flux.error(refusal);
+            });
+            var fallback = new StreamingAdapter("mock-fallback", () -> serving("hi"));
+            var stream = router(Map.of("mock-primary", primary, "mock-fallback", fallback), CircuitBreakerRegistry.ofDefaults(),
+                    BulkheadRegistry.ofDefaults()).stream(streamingRequest());
+
+            Outcome outcome = drain(stream);
+
+            assertThat(outcome.error()).isInstanceOfSatisfying(ProviderStreamException.class, error -> {
+                assertThat(error.errorCode()).isEqualTo(ToolsNotSupportedException.ERROR_CODE);
+                assertThat(error.httpStatus()).isEqualTo(400);
+                assertThat(error).hasMessage(refusal.getMessage());
+            });
+            assertThat(attributionOf(stream).upstreamAttempts()).isEqualTo(1);
+            assertThat(fallback.streamInvocations).as("a refusal does not fail over").hasValue(0);
         }
     }
 }
