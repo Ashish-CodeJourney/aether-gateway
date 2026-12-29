@@ -72,7 +72,7 @@ import static org.mockito.Mockito.when;
  */
 class AttemptCountSurfacesTest {
 
-    private enum Does { SERVES, FAILS, REFUSES, ASKS_TO_WAIT, HAS_NO_CREDENTIALS, HAS_NO_EMBEDDINGS, IS_CANCELLED }
+    private enum Does { SERVES, FAILS, REFUSES, ASKS_TO_WAIT, HAS_NO_CREDENTIALS, HAS_NO_EMBEDDINGS, IS_CANCELLED, THROWS_A_REFUSAL_FROM_THE_STREAM, THROWS_FROM_THE_STREAM }
 
     /** A provider that does the given things call by call, and {@code then} from there on. */
     private static final class Scripted implements ProviderAdapter {
@@ -127,7 +127,14 @@ class AttemptCountSurfacesTest {
 
         @Override
         public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-            Flux<ProviderResponse.StreamChunk> chunks = failureOf(next())
+            Does does = next();
+            if (does == Does.THROWS_A_REFUSAL_FROM_THE_STREAM) {
+                throw new ProviderStreamException(400, "provider_error", "bad", false);
+            }
+            if (does == Does.THROWS_FROM_THE_STREAM) {
+                throw new IllegalStateException("broken adapter");
+            }
+            Flux<ProviderResponse.StreamChunk> chunks = failureOf(does)
                     .map(failure -> Flux.<ProviderResponse.StreamChunk>error(failure.asStreamException()))
                     .orElseGet(() -> Flux.just(new ProviderResponse.StreamChunk("s", 0, "hi", true)));
             return JdkFlowAdapter.publisherToFlowPublisher(chunks);
@@ -291,7 +298,7 @@ class AttemptCountSurfacesTest {
         } else {
             response.expectHeader().valueEquals("X-Aether-Failover-Chain", chain);
         }
-        response.returnResult(String.class).getResponseBody().blockLast(Duration.ofSeconds(5));
+        response.returnResult(String.class).getResponseBody().onErrorResume(broken -> Flux.empty()).blockLast(Duration.ofSeconds(5));
 
         RequestLogEntry entry = recorded().entry();
         assertThat(entry.attemptCount()).as("request log").isEqualTo(scenario.attempts());
@@ -373,6 +380,15 @@ class AttemptCountSurfacesTest {
             case EmbeddingOutcome.Failure failure -> failure.error().upstreamAttempts();
         };
         assertThat(answered).as("the answer").isEqualTo(scenario.attempts());
+    }
+
+    /** Only a stream: a call that is not streamed throws, and nothing answers or logs it. */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = Does.class, names = {"THROWS_A_REFUSAL_FROM_THE_STREAM", "THROWS_FROM_THE_STREAM"})
+    void aStreamedFailoverToAnAdapterThatThrows(Does thrown) {
+        Scenario scenario = Scenario.of("adapter throws", () -> gateway(primary(Does.FAILS), fallback(thrown)), 3, "primary", "fallback");
+
+        chatOverHttp(scenario, true);
     }
 
     @Test

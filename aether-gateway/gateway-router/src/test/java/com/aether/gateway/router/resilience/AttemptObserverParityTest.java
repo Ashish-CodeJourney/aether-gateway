@@ -24,6 +24,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import reactor.adapter.JdkFlowAdapter;
+import java.util.stream.Stream;
+import java.util.function.Supplier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
+import reactor.core.Disposable;
+import com.aether.gateway.core.domain.EndedBy;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
@@ -258,7 +264,86 @@ class AttemptObserverParityTest {
             assertThat(attribution.upstreamAttempts()).isEqualTo(1);
             assertThat(attribution.failoverChain()).containsExactly("primary");
             assertThat(attribution.servedByProvider()).isNull();
+            assertThat(attribution.endedBy()).contains(new EndedBy("primary", "m"));
         });
         assertThat(recording.events).containsExactly("start primary#1", "end primary#1 failed cancelled");
+    }
+
+    /**
+     * The failover runs on another thread, and the reader gives up while the
+     * fallback's adapter is still being called: nothing has failed or
+     * answered there yet.
+     */
+    @Test
+    void aStreamGivenUpOnDuringAFailoverNamesTheProviderBeingCalled() throws InterruptedException {
+        CountDownLatch callingTheFallback = new CountDownLatch(1);
+        CountDownLatch givenUp = new CountDownLatch(1);
+        ProviderAdapter primary = streaming("primary", () -> Flux.<ProviderResponse.StreamChunk>error(
+                new ProviderStreamException(429, "rate_limited", "slow down", true, Optional.of(Duration.ofSeconds(2))))
+                .delaySubscription(Duration.ofMillis(10)));
+        ProviderAdapter fallback = streaming("fallback", () -> {
+            callingTheFallback.countDown();
+            try {
+                givenUp.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return Flux.never();
+        });
+        ResilientRouter router = new ResilientRouter(routing(primary, fallback), CircuitBreakerRegistry.ofDefaults(),
+                BulkheadRegistry.ofDefaults(), new RetryBackoff(0, 0), 1, Duration.ofSeconds(30), null);
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = router.stream(
+                new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), true));
+
+        Disposable reading = JdkFlowAdapter.flowPublisherToFlux(stream).subscribe();
+        assertThat(callingTheFallback.await(5, TimeUnit.SECONDS)).isTrue();
+        reading.dispose();
+        givenUp.countDown();
+
+        assertThat(((AttributedStream) stream).attribution()).hasValueSatisfying(attribution -> {
+            assertThat(attribution.upstreamAttempts()).isEqualTo(2);
+            assertThat(attribution.failoverChain()).containsExactly("primary", "fallback");
+            assertThat(attribution.endedBy()).contains(new EndedBy("fallback", "m"));
+        });
+    }
+
+    private static ProviderAdapter streaming(String name, Supplier<Flux<ProviderResponse.StreamChunk>> answer) {
+        return new ProviderAdapter() {
+            @Override
+            public String providerName() {
+                return name;
+            }
+
+            @Override
+            public ProviderResponse invoke(ChatCompletionRequest request) {
+                throw new UnsupportedOperationException("not under test");
+            }
+
+            @Override
+            public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                return JdkFlowAdapter.publisherToFlowPublisher(answer.get());
+            }
+        };
+    }
+
+    private static RoutingSource routing(ProviderAdapter... providers) {
+        RouteConfig route = new RouteConfig("smart",
+                Stream.of(providers).map(provider -> new ChainMember(provider.providerName(), "m", null)).toList());
+        return new RoutingSource() {
+            @Override
+            public Optional<RouteConfig> routeFor(String alias) {
+                return Optional.of(route);
+            }
+
+            @Override
+            public Optional<ProviderAdapter> adapterFor(String providerName) {
+                return Stream.of(providers).filter(provider -> provider.providerName().equals(providerName)).findFirst();
+            }
+
+            @Override
+            public Map<String, RouteConfig> allRoutes() {
+                return Map.of("smart", route);
+            }
+        };
     }
 }
