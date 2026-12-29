@@ -5,7 +5,6 @@ import com.aether.gateway.core.domain.ProviderStreamException;
 import com.aether.gateway.core.domain.UpstreamFailure;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,13 +38,14 @@ public final class StreamFailures {
      * <p>A failure comes after everything that had arrived before it. The
      * decoders split what the connection delivers into several chunks,
      * and would pass a lost connection on ahead of those the reader has
-     * not asked for yet, the last one among them.
+     * not asked for yet, the last one among them. That holds for as many
+     * chunks as are read ahead; a reader further behind loses the rest.
      */
     public static Flow.Publisher<ProviderResponse.StreamChunk> publish(Flux<ProviderResponse.StreamChunk> chunks) {
         return JdkFlowAdapter.publisherToFlowPublisher(failingUnlessComplete(chunks
                 .switchIfEmpty(Flux.error(() -> UpstreamFailures.unusable("The provider ended the stream without sending anything"))))
                 .onErrorMap(StreamFailures::translate)
-                .publishOn(Schedulers.immediate(), true, CHUNKS_READ_AHEAD));
+                .publishOn(CallersThread.SCHEDULER, true, CHUNKS_READ_AHEAD));
     }
 
     private static Flux<ProviderResponse.StreamChunk> failingUnlessComplete(Flux<ProviderResponse.StreamChunk> chunks) {

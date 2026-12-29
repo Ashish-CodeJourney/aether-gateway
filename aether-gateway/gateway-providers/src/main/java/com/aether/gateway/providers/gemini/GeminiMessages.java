@@ -143,26 +143,28 @@ public final class GeminiMessages {
     /**
      * The last chunk is the one with both the finish reason and the usage.
      * Gemini sends them together. Should the finish reason come without,
-     * its chunk is held back until the usage arrives or the stream ends,
-     * and is not the last one after all if more of the answer follows.
+     * its content is passed on at once and only the end of the answer
+     * waits: an empty last chunk follows with the usage, when the stream
+     * ends or before the failure that ends it. It has the latest usage
+     * reported, as Gemini repeats a running count.
      */
     public static Flux<ProviderResponse.StreamChunk> chunks(Flux<WireGeminiResponse> responses, String responseId) {
         return Flux.defer(() -> {
             AtomicInteger index = new AtomicInteger(0);
             AtomicInteger toolCallOrdinal = new AtomicInteger(0);
             AtomicReference<WireGeminiUsageMetadata> latestUsage = new AtomicReference<>();
-            AtomicReference<ProviderResponse.StreamChunk> heldFinish = new AtomicReference<>();
-            Supplier<Optional<Usage>> usage = () -> Optional.ofNullable(latestUsage.get()).map(GeminiMessages::toUsage);
-            Supplier<Optional<ProviderResponse.StreamChunk>> finished = () -> Optional.ofNullable(heldFinish.getAndSet(null))
-                    .map(held -> ending(held, held.finishReason(), usage.get()));
-            return responses.<List<ProviderResponse.StreamChunk>>map(chunk -> {
-                if (chunk.usageMetadata() != null) {
+            AtomicReference<String> reasonToTell = new AtomicReference<>();
+            Supplier<Usage> usage = () -> latestUsage.get() == null ? null : toUsage(latestUsage.get());
+            Supplier<ProviderResponse.StreamChunk> ending = () -> reasonToTell.get() == null ? null : new ProviderResponse.StreamChunk(
+                    responseId, index.getAndIncrement(), "", true, List.of(), reasonToTell.getAndSet(null), usage.get());
+            return responses.mapNotNull(chunk -> {
+                boolean hasUsage = chunk.usageMetadata() != null;
+                if (hasUsage) {
                     latestUsage.set(chunk.usageMetadata());
                 }
                 requireAnAnswer(chunk, latestUsage.get());
-                boolean hasUsage = chunk.usageMetadata() != null;
                 if (!hasCandidates(chunk)) {
-                    return hasUsage ? finished.get().stream().toList() : List.of();
+                    return hasUsage ? ending.get() : null;
                 }
                 var candidate = chunk.candidates().get(0);
                 List<WireGeminiPart> parts = partsOf(candidate);
@@ -170,30 +172,16 @@ public final class GeminiMessages {
                         .filter(part -> part.functionCall() != null)
                         .map(part -> toToolCallDelta(toolCallOrdinal.getAndIncrement(), part.functionCall()))
                         .toList();
-                var content = new ProviderResponse.StreamChunk(responseId, index.getAndIncrement(), replyText(parts), false, toolCallDeltas, null, null,
-                        thoughtText(parts).map(text -> ThinkingBlock.thinking(text, null)).orElse(null));
-                Optional<ProviderResponse.StreamChunk> notLastAfterAll = Optional.ofNullable(heldFinish.getAndSet(null));
-                Optional<String> reason = Optional.ofNullable(candidate.finishReason()).map(GeminiMessages::mapFinishReason)
-                        .or(() -> notLastAfterAll.map(ProviderResponse.StreamChunk::finishReason))
-                        .map(said -> toolCallOrdinal.get() > 0 ? "tool_calls" : said);
-                if (reason.isPresent() && !hasUsage) {
-                    heldFinish.set(ending(content, reason.get(), Optional.empty()));
+                if (candidate.finishReason() != null) {
+                    reasonToTell.set(toolCallOrdinal.get() > 0 ? "tool_calls" : mapFinishReason(candidate.finishReason()));
                 }
-                Optional<ProviderResponse.StreamChunk> now = reason.isEmpty() ? Optional.of(content)
-                        : hasUsage ? Optional.of(ending(content, reason.get(), usage.get())) : Optional.empty();
-                return Stream.concat(notLastAfterAll.map(GeminiMessages::notEnding).stream(), now.stream()).toList();
-            }).flatMapIterable(ready -> ready).concatWith(Mono.defer(() -> Mono.justOrEmpty(finished.get())));
+                boolean last = hasUsage && reasonToTell.get() != null;
+                return new ProviderResponse.StreamChunk(
+                        responseId, index.getAndIncrement(), replyText(parts), last, toolCallDeltas,
+                        last ? reasonToTell.getAndSet(null) : null, last ? usage.get() : null,
+                        thoughtText(parts).map(text -> ThinkingBlock.thinking(text, null)).orElse(null));
+            }).concatWith(Mono.fromSupplier(ending)).onErrorResume(failure -> Mono.fromSupplier(ending).concatWith(Mono.error(failure)));
         });
-    }
-
-    private static ProviderResponse.StreamChunk ending(ProviderResponse.StreamChunk chunk, String finishReason, Optional<Usage> usage) {
-        return new ProviderResponse.StreamChunk(chunk.id(), chunk.index(), chunk.deltaContent(), true, chunk.toolCallDeltas(), finishReason,
-                usage.orElse(null), chunk.thinkingDelta());
-    }
-
-    private static ProviderResponse.StreamChunk notEnding(ProviderResponse.StreamChunk chunk) {
-        return new ProviderResponse.StreamChunk(chunk.id(), chunk.index(), chunk.deltaContent(), false, chunk.toolCallDeltas(), null, null,
-                chunk.thinkingDelta());
     }
 
     private static WireGeminiSystemInstruction systemInstruction(List<ChatMessage> messages) {
