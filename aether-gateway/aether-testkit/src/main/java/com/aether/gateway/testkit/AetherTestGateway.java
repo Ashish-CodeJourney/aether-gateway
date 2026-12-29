@@ -52,7 +52,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -228,6 +230,10 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
     @Override
     public Flow.Publisher<StreamChunk> stream(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
         requireOpen();
+        return new StreamOfCalls(() -> streamedCall(request, attempts));
+    }
+
+    private AttributedStream streamedCall(ChatCompletionRequest request, ProviderAttemptObserver attempts) {
         CallRecorder.OpenCall call = recorder.open(Operation.STREAM, request.model());
         Optional<Reservation> reservation = reserve(request);
         if (reservation.isPresent() && reservation.get().rejection().isPresent()) {
@@ -488,6 +494,28 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
     }
 
     private record StreamEnd(Optional<String> errorCode, Optional<Usage> usage, boolean failedBeforeItsFirstChunk) {
+    }
+
+    /** Makes a call of its own for every subscription, and none before, as the router does. It speaks of the latest. */
+    private static final class StreamOfCalls implements AttributedStream {
+        private final Supplier<AttributedStream> call;
+        private final AtomicReference<AttributedStream> latest = new AtomicReference<>();
+
+        private StreamOfCalls(Supplier<AttributedStream> call) {
+            this.call = call;
+        }
+
+        @Override
+        public Optional<StreamAttribution> attribution() {
+            return Optional.ofNullable(latest.get()).flatMap(AttributedStream::attribution);
+        }
+
+        @Override
+        public void subscribe(Flow.Subscriber<? super StreamChunk> subscriber) {
+            AttributedStream started = call.get();
+            latest.set(started);
+            started.subscribe(subscriber);
+        }
     }
 
     /** Passes a routed stream through and logs the call when it ends, by completion, failure or cancellation. */

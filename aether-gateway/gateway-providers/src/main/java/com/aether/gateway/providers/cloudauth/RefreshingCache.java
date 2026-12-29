@@ -22,6 +22,11 @@ public final class RefreshingCache<T> implements Supplier<T> {
     private final AtomicReference<Expiring<T>> cached = new AtomicReference<>();
     private final AtomicBoolean refreshing = new AtomicBoolean();
     private final ReentrantLock fetching = new ReentrantLock();
+    private volatile Failure latestFailure = new Failure(0, null);
+
+    /** Written only with {@link #fetching} held; {@code number} grows by one with every fetch that fails. */
+    private record Failure(long number, RuntimeException cause) {
+    }
 
     public RefreshingCache(Supplier<Expiring<T>> fetch, Clock clock, Executor executor) {
         this.fetch = fetch;
@@ -31,6 +36,11 @@ public final class RefreshingCache<T> implements Supplier<T> {
 
     public static <T> RefreshingCache<T> of(Supplier<Expiring<T>> fetch, Clock clock) {
         return new RefreshingCache<>(fetch, clock, Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    /** As {@link #of}, for a source that is asked only when a value is missing or about to expire, never ahead of time. */
+    public static <T> RefreshingCache<T> withoutPrefetch(Supplier<Expiring<T>> fetch, Clock clock) {
+        return new RefreshingCache<>(fetch, clock, prefetch -> { });
     }
 
     @Override
@@ -47,7 +57,14 @@ public final class RefreshingCache<T> implements Supplier<T> {
     }
 
     /**
-     * One caller fetches and the others wait for its value. The wait is
+     * One caller fetches and the others wait for what comes of it: its
+     * value, or its failure, which is thrown to all of them. Asking a
+     * failing source again for each of them would make the last one wait
+     * for every fetch before its own. Only a caller that comes after the
+     * failure, and one that waited for a fetch that was given up on, asks
+     * the source again.
+     *
+     * <p>The wait is
      * for a call over the network, so it is a wait a caller can be
      * interrupted in: a caller that is given up on while the source is
      * silent stops waiting, stays interrupted, and starts no fetch of its
@@ -55,6 +72,7 @@ public final class RefreshingCache<T> implements Supplier<T> {
      * a virtual thread to its carrier on Java 21 to 23.)
      */
     private T fetchNow() {
+        long failuresBefore = latestFailure.number();
         try {
             fetching.lockInterruptibly();
         } catch (InterruptedException givenUpOn) {
@@ -66,11 +84,26 @@ public final class RefreshingCache<T> implements Supplier<T> {
             if (current != null && clock.instant().isBefore(minus(current.expiresAt(), STALE))) {
                 return current.value();
             }
-            Expiring<T> fresh = fetchUnlessInterrupted();
+            Failure latest = latestFailure;
+            if (latest.number() > failuresBefore) {
+                throw latest.cause();
+            }
+            Expiring<T> fresh = fetchForEveryoneWaiting();
             cached.set(fresh);
             return fresh.value();
         } finally {
             fetching.unlock();
+        }
+    }
+
+    private Expiring<T> fetchForEveryoneWaiting() {
+        try {
+            return fetchUnlessInterrupted();
+        } catch (CancellationException givenUpOn) {
+            throw givenUpOn;
+        } catch (RuntimeException failure) {
+            latestFailure = new Failure(latestFailure.number() + 1, failure);
+            throw failure;
         }
     }
 

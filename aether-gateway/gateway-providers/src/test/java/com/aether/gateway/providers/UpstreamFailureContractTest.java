@@ -19,7 +19,6 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.SocketPolicy;
 import okio.Buffer;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.DynamicTest;
@@ -250,11 +249,11 @@ class UpstreamFailureContractTest {
     private static final UpstreamTimeouts PATIENT = new UpstreamTimeouts(
             Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(15));
 
-    private static Optional<UnansweredConnects> unansweredConnects;
+    private static UnansweredConnects unansweredConnects;
 
-    private static synchronized Optional<UnansweredConnects> unansweredConnects() {
+    private static synchronized UnansweredConnects unansweredConnects() {
         if (unansweredConnects == null) {
-            unansweredConnects = UnansweredConnects.open();
+            unansweredConnects = UnansweredConnects.orElseFailInCi();
         }
         return unansweredConnects;
     }
@@ -262,7 +261,7 @@ class UpstreamFailureContractTest {
     @AfterAll
     static synchronized void releaseTheUnansweredConnects() {
         if (unansweredConnects != null) {
-            unansweredConnects.ifPresent(UnansweredConnects::close);
+            unansweredConnects.close();
             unansweredConnects = null;
         }
     }
@@ -319,11 +318,8 @@ class UpstreamFailureContractTest {
             new FailureCase("connection refused", EVERY_CALL, null, (fixture, call) -> upstream("http://127.0.0.1:1", () -> { })),
             FailureCase.of("connection reset before the response", EVERY_CALL,
                     (server, fixture, call) -> server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))),
-            new FailureCase("connection attempt is never answered", EVERY_CALL, UpstreamLimit.CONNECT, (fixture, call) -> {
-                Assumptions.assumeTrue(unansweredConnects().isPresent(),
-                        "this operating system refuses a connection to a full listen queue instead of leaving it unanswered");
-                return upstream(unansweredConnects().orElseThrow().baseUrl(), () -> { });
-            }),
+            new FailureCase("connection attempt is never answered", EVERY_CALL, UpstreamLimit.CONNECT,
+                    (fixture, call) -> upstream(unansweredConnects().baseUrl(), () -> { })),
             FailureCase.silent("accepts the connection and never answers", EVERY_CALL, UpstreamLimit.RESPONSE,
                     (fixture, call) -> StallingProvider.thatNeverAnswers()),
             FailureCase.silent("sends the response headers and then stalls", NOT_STREAMED, UpstreamLimit.RESPONSE,
@@ -428,13 +424,6 @@ class UpstreamFailureContractTest {
 
             assertThat(underTest).isExactlyInstanceOf(wired.getClass()).isExactlyInstanceOf(fixture.adapterClass());
         });
-    }
-
-    @Test
-    void theRowWhereAConnectionAttemptIsNeverAnsweredIsNotSkippedOnLinuxWhereCiRuns() {
-        Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("linux"));
-
-        assertThat(unansweredConnects()).isPresent();
     }
 
     @Test

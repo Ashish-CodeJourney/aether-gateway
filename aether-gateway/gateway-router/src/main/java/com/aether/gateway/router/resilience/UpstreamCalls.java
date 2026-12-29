@@ -1,6 +1,8 @@
 package com.aether.gateway.router.resilience;
 
+import com.aether.gateway.core.domain.context.CallerContext;
 import com.aether.gateway.core.domain.timeout.SilenceLimit;
+import com.aether.gateway.router.routing.BuiltByItsFirstCall.WouldIgnoreParameterException;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -14,8 +16,9 @@ import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,6 +43,8 @@ import java.util.function.Supplier;
  * waits no longer than the limit. When the limit passes the caller gets
  * {@link TimedOut} at once and the call's thread is interrupted, which
  * is what cancels the HTTP call underneath and closes its connection.
+ * What the caller's thread knows about the request, such as the current
+ * span, is known on the call's thread too ({@link CallerContext}).
  * The same happens when the caller itself is interrupted because its
  * client went away ({@link Cancelled}). The bulkhead slot is given back
  * when the upstream call has really ended, not when the caller stopped
@@ -57,7 +62,14 @@ import java.util.function.Supplier;
  */
 final class UpstreamCalls {
 
-    private static final ThreadFactory CALL_THREADS = Thread.ofVirtual().name("aether-upstream-call-", 1).factory();
+    /**
+     * A new virtual thread for every call. It is an executor, and the
+     * thread is not started directly, because tracing agents such as
+     * OpenTelemetry's carry the current span to what an executor runs and
+     * not to a thread that is just started.
+     */
+    private static final Executor CALL_THREADS =
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-upstream-call-", 1).factory());
 
     private final LongSupplier nanoClock;
     private final boolean cutsOnTime;
@@ -120,6 +132,7 @@ final class UpstreamCalls {
      * @throws io.github.resilience4j.bulkhead.BulkheadFullException when the provider has no free slot
      * @throws CallNotPermittedException when the provider's circuit is open
      * @throws TimedOut when the call took longer than {@code limit}
+     * @throws WouldIgnoreParameterException when the provider was not called because of a parameter it would ignore
      * @throws Cancelled when the caller was interrupted, before the call or while waiting for it
      */
     <T> T call(Supplier<T> upstream, Bulkhead bulkhead, CircuitBreaker breaker, Duration limit,
@@ -142,9 +155,9 @@ final class UpstreamCalls {
         T answer;
         try {
             answer = cutsOnTime ? onAThreadOfItsOwn(upstream, bulkhead, limit) : onTheCallersThread(upstream, bulkhead, limit);
-        } catch (Cancelled cancelled) {
+        } catch (Cancelled | WouldIgnoreParameterException notTheProvidersHealthEither) {
             breaker.releasePermission();
-            throw cancelled;
+            throw notTheProvidersHealthEither;
         } catch (RuntimeException failure) {
             breaker.onError(breaker.getCurrentTimestamp() - started, breaker.getTimestampUnit(), failure);
             throw failure;
@@ -178,11 +191,14 @@ final class UpstreamCalls {
 
     private static <T> T onAThreadOfItsOwn(Supplier<T> upstream, Bulkhead bulkhead, Duration limit) {
         CompletableFuture<T> answer = new CompletableFuture<>();
-        Thread call = CALL_THREADS.newThread(() -> {
+        CallerContext caller = CallerContext.capture();
+        InterruptibleCall call = new InterruptibleCall();
+        CALL_THREADS.execute(() -> {
+            call.begins();
             T value = null;
             Throwable failure = null;
             try {
-                value = upstream.get();
+                value = caller.get(upstream);
             } catch (Throwable thrown) {
                 failure = thrown;
             }
@@ -195,14 +211,13 @@ final class UpstreamCalls {
                 answer.completeExceptionally(failure);
             }
         });
-        call.start();
         try {
             return answer.get(limit.toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException tooLate) {
-            call.interrupt();
+            call.giveUp();
             throw new TimedOut();
         } catch (InterruptedException callerGone) {
-            call.interrupt();
+            call.giveUp();
             Thread.currentThread().interrupt();
             throw new Cancelled(true);
         } catch (ExecutionException thrownByTheCall) {
