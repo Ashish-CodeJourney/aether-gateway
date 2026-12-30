@@ -1,0 +1,12 @@
+model_list:
+  - model_name: bench
+    litellm_params:
+      model: openai/mock
+      api_base: http://mock:9000/v1
+      api_key: sk-dummy-upstream
+litellm_settings:
+  request_timeout: 600
+  set_verbose: false
+  json_logs: true
+general_settings:
+  disable_error_logs: true

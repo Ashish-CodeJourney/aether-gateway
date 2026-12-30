@@ -30,6 +30,10 @@ backing each table are in `benchmark/results/`, and the harness that
 produced them is `gateway-bench` (Java) plus `benchmark/scripts/`
 (k6/Python for the load-generation experiments).
 
+Throughput and gateway overhead against another proxy, or between two
+versions, have their own harness (`make bench-compare`); its method is in
+docs/design/throughput-benchmark.md and its results are not committed.
+
 **Headline**: at a 0.94 cosine threshold with the entity guard active,
 semantic caching measured a 14.47% hit rate and a 0.0% false-hit rate
 (0 of 50 adversarial pairs) against the 502-prompt hand-labelled corpus.

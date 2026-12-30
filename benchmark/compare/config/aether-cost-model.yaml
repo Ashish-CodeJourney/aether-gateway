@@ -1,0 +1,5 @@
+models:
+  - provider: mock
+    model: mock
+    inputPricePerMillion: 0.50
+    outputPricePerMillion: 1.50
