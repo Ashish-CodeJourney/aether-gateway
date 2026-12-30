@@ -96,7 +96,7 @@ class ShutdownGivesBackQuotaIntegrationTest {
                     HttpResponse.BodyHandlers.ofString())));
             assertThat(waiting.await(60, TimeUnit.SECONDS)).as("every request has reached the provider").isTrue();
             assertThat(redis("--scan", "--pattern", "q:reserved:*").lines()).hasSize(requests);
-            assertThat(redis("--scan", "--pattern", "cb:reservation:*").lines()).hasSize(requests);
+            assertThat(customerHolds()).isEqualTo(requests);
             assertThat(slotsTaken(keyId)).isEqualTo(requests);
 
             long start = System.nanoTime();
@@ -105,7 +105,7 @@ class ShutdownGivesBackQuotaIntegrationTest {
 
             assertThat(redis("--scan", "--pattern", "q:reserved:*")).isEmpty();
             assertThat(slotsTaken(keyId)).isZero();
-            assertThat(redis("--scan", "--pattern", "cb:reservation:*")).isEmpty();
+            assertThat(customerHolds()).isZero();
             String monthly = redis("--scan", "--pattern", "q:tokens:" + keyId + ":*");
             assertThat(redis("get", monthly)).isEqualTo("0");
             assertThat(took).as("the drain, the wait for the quota and a margin").isLessThan(DRAIN.plus(SHUTDOWN_WAIT).plusSeconds(4));
@@ -152,7 +152,12 @@ class ShutdownGivesBackQuotaIntegrationTest {
     }
 
     private static int slotsTaken(String keyId) throws Exception {
-        return Integer.parseInt(redis("scard", "q:conc:" + keyId));
+        return Integer.parseInt(redis("zcard", "q:slots:{q:conc:" + keyId + "}"));
+    }
+
+    private static int customerHolds() throws Exception {
+        String holds = redis("--scan", "--pattern", "cb:{*}:*:reserved");
+        return holds.isEmpty() ? 0 : Integer.parseInt(redis("hlen", holds));
     }
 
     private static String redis(String... command) throws Exception {

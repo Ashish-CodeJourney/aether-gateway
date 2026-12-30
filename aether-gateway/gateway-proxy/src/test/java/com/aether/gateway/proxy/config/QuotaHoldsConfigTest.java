@@ -51,7 +51,7 @@ class QuotaHoldsConfigTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0s", "-5m", "9999ms", "1h1s", "7d"})
+    @ValueSource(strings = {"0s", "-5m", "9999ms", "3601s", "7d"})
     void aLeaseThatIsTooShortToRenewOrTooLongToRecoverIsRefusedAtStartup(String lease) {
         leasing(lease).run(context -> assertThat(context).getFailure()
                 .rootCause().hasMessageStartingWith("aether.quota.lease must be from 10s to 1h, was "));

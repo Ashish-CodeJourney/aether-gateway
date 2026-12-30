@@ -37,6 +37,11 @@ public final class CustomerBudgetGate {
         spend.release(requestId);
     }
 
+    /** Keeps what a running request holds, which would age out otherwise. */
+    public void renew(String requestId) {
+        spend.renew(requestId);
+    }
+
     public void charge(String keyId, RequestAttribution attribution, BigDecimal costUsd) {
         if (costUsd.signum() > 0 && limitFor(keyId, attribution).isPresent()) {
             spend.charge(keyId, attribution.customerId(), costUsd);

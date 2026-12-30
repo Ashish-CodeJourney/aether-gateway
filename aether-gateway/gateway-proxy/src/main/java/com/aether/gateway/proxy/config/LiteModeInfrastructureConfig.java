@@ -48,6 +48,7 @@ import java.time.InstantSource;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
+@org.springframework.context.annotation.Import(QuotaLease.class)
 public class LiteModeInfrastructureConfig {
 
     private static final String BOOTSTRAP_KEY_NAME = "bootstrap (AETHER_LITE_BOOTSTRAP_API_KEY)";
@@ -101,8 +102,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend inMemoryCustomerSpend() {
-            return new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend inMemoryCustomerSpend(QuotaLease lease) {
+            return new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend(java.time.Clock.systemUTC(), lease.duration());
         }
 
         @Bean
@@ -137,8 +138,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock) {
-            return new InMemoryQuotaAdapter(liteModeClock);
+        public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock, QuotaLease lease) {
+            return new InMemoryQuotaAdapter(liteModeClock, lease.duration());
         }
 
         @Bean
@@ -218,8 +219,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend restoredCustomerSpend(SqliteDatabase liteDatabase) {
-            var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend restoredCustomerSpend(SqliteDatabase liteDatabase, QuotaLease lease) {
+            var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend(java.time.Clock.systemUTC(), lease.duration());
             com.aether.gateway.quota.sqlite.SqliteCustomerSpendHistory.restoreInto(liteDatabase, spend, java.time.Clock.systemUTC());
             return spend;
         }
@@ -245,8 +246,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public SqliteQuotaAdapter sqliteQuotaAdapter(SqliteDatabase liteDatabase, InstantSource liteModeClock) {
-            return new SqliteQuotaAdapter(liteDatabase, liteModeClock);
+        public SqliteQuotaAdapter sqliteQuotaAdapter(SqliteDatabase liteDatabase, InstantSource liteModeClock, QuotaLease lease) {
+            return new SqliteQuotaAdapter(liteDatabase, liteModeClock, lease.duration());
         }
 
         @Bean

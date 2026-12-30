@@ -8,11 +8,20 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import java.time.Duration;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
-/** What every endpoint reserves is in one register, so that a shutdown gives it all back in one bounded step. */
+/**
+ * What every endpoint reserves is in one register, so that it can be
+ * renewed while requests run and a shutdown gives it all back in one
+ * bounded step.
+ */
 @Configuration(proxyBeanMethods = false)
+@Import(QuotaLease.class)
 public class QuotaHoldsConfig {
 
     /** After the web server has drained and stopped, and long before the connections to the stores close, in phase 0. */
@@ -24,27 +33,31 @@ public class QuotaHoldsConfig {
     }
 
     @Bean
-    SmartLifecycle quotaHoldsAtShutdown(QuotaHolds quotaHolds, @Value("${aether.quota.shutdown-wait}") Duration shutdownWait) {
+    SmartLifecycle quotaHoldsAtShutdown(QuotaHolds quotaHolds, @Value("${aether.quota.shutdown-wait}") Duration shutdownWait,
+                                         QuotaLease lease) {
         if (!shutdownWait.isPositive()) {
             throw new IllegalArgumentException("aether.quota.shutdown-wait must be longer than zero, was " + shutdownWait);
         }
         return new SmartLifecycle() {
-            private volatile boolean running;
+            private volatile ScheduledExecutorService renewals;
 
             @Override
             public void start() {
-                running = true;
+                renewals = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("aether-quota-renewal").factory());
+                long period = lease.renewal().toMillis();
+                renewals.scheduleWithFixedDelay(() -> quotaHolds.renewAll(lease.renewal()), period, period, TimeUnit.MILLISECONDS);
             }
 
             @Override
             public void stop() {
-                running = false;
+                renewals.shutdownNow();
+                renewals = null;
                 quotaHolds.giveBackAll(shutdownWait);
             }
 
             @Override
             public boolean isRunning() {
-                return running;
+                return renewals != null;
             }
 
             @Override

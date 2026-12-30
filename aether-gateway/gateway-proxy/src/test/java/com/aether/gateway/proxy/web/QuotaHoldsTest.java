@@ -392,6 +392,20 @@ class QuotaHoldsTest {
         assertThat(failures).as("nothing was left behind").isEmpty();
     }
 
+    @Test
+    void aStoreThatDoesNotAnswerHoldsUpARoundOfRenewalsOnlyForAWhile() {
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 100, null);
+        IntStream.range(0, 100).forEach(i -> holds.open().reserve(key, "r" + i, 1, QuotaHolds.CustomerCharge.NONE));
+        quota.beforeRenewing = () -> {
+            LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+            throw DOWN;
+        };
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).hasSizeBetween(1, 10);
+    }
+
     private static void join(Thread thread) {
         try {
             assertThat(thread.join(SettlementBench.SOON)).isTrue();

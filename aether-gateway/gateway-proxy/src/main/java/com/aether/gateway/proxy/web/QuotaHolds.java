@@ -10,6 +10,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -90,7 +91,14 @@ public final class QuotaHolds {
 
     private enum NothingYet implements State { INSTANCE }
 
-    private record Reserved(String keyId, String requestId, CustomerBudgetGate budgets) implements State {
+    private record Reserved(String keyId, String requestId, CustomerBudgetGate budgets, long sinceNanos) implements State {
+        Reserved(String keyId, String requestId, CustomerBudgetGate budgets) {
+            this(keyId, requestId, budgets, System.nanoTime());
+        }
+
+        boolean isOlderThan(Duration age) {
+            return System.nanoTime() - sinceNanos >= age.toNanos();
+        }
     }
 
     /** {@code UNHEARD}: released because nobody said in time what was used. */
@@ -237,6 +245,47 @@ public final class QuotaHolds {
         }
     }
 
+    /**
+     * Keeps the concurrency slot and the customer-budget hold of every
+     * request still running that has had them for {@code heldFor} or
+     * longer. Both age out unless they are renewed, so that a gateway that
+     * dies does not keep them. To be called every {@code heldFor}; a call
+     * ends after about that long even if the stores do not answer. Never
+     * throws: what was not renewed is tried again by the next call.
+     */
+    public void renewAll(Duration heldFor) {
+        long start = System.nanoTime();
+        Duration patience = heldFor.compareTo(PATIENCE) > 0 ? heldFor : PATIENCE;
+        int failed = 0;
+        RuntimeException last = null;
+        for (Hold hold : unsettled) {
+            if (!(hold.state.get() instanceof Reserved reserved) || !reserved.isOlderThan(heldFor)) {
+                continue;
+            }
+            for (Runnable renewal : renewalsOf(reserved)) {
+                try {
+                    renewal.run();
+                } catch (RuntimeException e) {
+                    failed++;
+                    last = e;
+                }
+            }
+            if (last != null && System.nanoTime() - start > patience.toNanos()) {
+                break;
+            }
+        }
+        if (last != null) {
+            log.warn("Could not renew what {} running requests hold of their quota. It is tried again; "
+                    + "slots and customer-budget holds not renewed in time stop counting", failed, last);
+        }
+    }
+
+    private List<Runnable> renewalsOf(Reserved reserved) {
+        Runnable slot = () -> quota.renewConcurrencySlot(reserved.keyId(), reserved.requestId());
+        Runnable customer = () -> reserved.budgets().renew(reserved.requestId());
+        return reserved.budgets() == CustomerBudgetGate.NONE ? List.of(slot) : List.of(slot, customer);
+    }
+
     /** Each part on its own, so that one that fails leaves none of the others held. */
     private void giveBack(Reserved reserved, long actualTokens) {
         step("tokens", reserved, () -> quota.reconcile(reserved.keyId(), reserved.requestId(), actualTokens));
@@ -251,7 +300,7 @@ public final class QuotaHolds {
             settlement.run();
         } catch (RuntimeException | Error e) {
             log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot and a customer's budget "
-                            + "are held until they expire; tokens stay counted against the key's month",
+                            + "are held until their deadline; tokens stay counted against the key's month",
                     what, reserved.requestId(), reserved.keyId(), e);
             countFailure(what);
         }
