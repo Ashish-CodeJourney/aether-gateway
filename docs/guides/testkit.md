@@ -10,7 +10,7 @@ sidebar:
 
 `aether-testkit` tests the part of your application that talks to an LLM, without a network, an API key or a running gateway. You script what each provider answers, or how it fails, or [replay what real providers answered](#record-and-replay), and the **production router** runs in-process on those answers: the failover, retries, circuit breakers and timeout budget your tests see are the ones your application gets in production.
 
-[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. For Spring Boot tests, see [TestKit in Spring tests](testkit-spring.md).
+[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. For Spring Boot tests, start with the [quickstart](testkit-quickstart.md) or see [TestKit in Spring tests](testkit-spring.md).
 
 ## A first test
 
@@ -723,6 +723,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 
 ## What it does not do yet
 
+- **Cassettes: not yet proven against a real provider.** The project's tests record through real adapters against stub servers; no cassette has been recorded against a real provider API. [Live verification](live-verification.md) of the adapters is separate.
 - **Cassettes: no restoring of masked values.** Replay answers with the placeholders that were recorded, not with the original text.
 - **Cassettes: token counting and batches are not recorded.** Chat, streaming and embedding calls are.
 - **`routing.yaml` outside Spring.** Routes are declared in code. A Spring Boot test runs on the application's own file with [`@AetherSpringTest`](testkit-spring.md).

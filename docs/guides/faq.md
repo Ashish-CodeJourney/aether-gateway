@@ -66,6 +66,14 @@ Yes; it is a proxy. It runs on your infrastructure, so prompts never pass throug
 
 Those have broader provider coverage and larger communities. Aether is a smaller self-hosted gateway with failover, caching, quotas, PII redaction and cost tracking built in, and both OpenAI and Anthropic client APIs. The [comparison in the README](https://github.com/Ashish-CodeJourney/aether-gateway#how-it-compares) has the details.
 
+## Can I test my application's LLM calls without provider keys?
+
+Yes, on the JVM, with the TestKit: scripted providers that answer or fail as you say, and recordings of real answers replayed offline. The router in the test is the production one. It is [Experimental](feature-status.md#experimental) and not yet released. Start with the [quickstart](testkit-quickstart.md).
+
+## Do I need to run the gateway to use the TestKit?
+
+No. It runs in your test's JVM and does not drive a deployed gateway. A failover test needs your application to call the model through the [Spring Boot starter](../spring-boot-starter.md); a Spring AI application without Aether can [record and replay its model calls](testkit-spring.md#a-spring-ai-application-without-aether).
+
 ## Is it production ready?
 
 Parts of it. The core request path (proxying, streaming, failover, the exact-match cache, quotas and cost) is [Stable](feature-status.md#stable): tested at every layer against real Postgres and Redis, and benchmarked. Most opt-in features, and every provider type except the OpenAI-compatible one, are [Beta](feature-status.md#beta): complete and tested, but against stub servers or emulators, since nothing in CI calls a live provider. [Feature status](feature-status.md) lists every label with its evidence. It ships a Helm chart and Kubernetes manifests with graceful drain, autoscaling and a PodDisruptionBudget; work through the [production checklist](production.md) before exposing it.

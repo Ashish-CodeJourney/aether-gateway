@@ -7,6 +7,7 @@ import com.aether.gateway.core.port.ChatCompletionUseCase;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 
@@ -21,6 +22,7 @@ class SupportApplication {
     }
 }
 
+@Service
 record SupportAssistant(ChatCompletionUseCase chat) {
 
     String answer(String question) {

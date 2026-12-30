@@ -32,6 +32,8 @@ testImplementation("io.github.ashish-codejourney:aether-testkit-spring:<version>
 </dependency>
 ```
 
+It is first published with the release after 1.6.0; until then, build it with `./gradlew publishToMavenLocal` in `aether-gateway/`, and use the same version for the starter. The [quickstart](testkit-quickstart.md) goes from here to a first failover test.
+
 It brings the [TestKit](testkit.md) with it. It does not bring Spring Boot, Spring AI, JUnit, AssertJ or Aether's starter: it uses the ones your application has. It needs Java 21, Spring Boot 4.1, JUnit 6 and `spring-boot-starter-test`, and Spring AI 2.0 for `@SpringAiCassettes`.
 
 ## An application on Aether's starter
@@ -344,6 +346,7 @@ Calls your application makes on other threads belong to the test that is running
 
 ## Not there yet
 
+- No cassette has been recorded against a real provider API by the project's own tests: recording is tested on stub servers. [Live verification](live-verification.md) of the adapters is separate.
 - Recorded [timings](testkit.md#record-and-replay) are not replayed in Spring tests.
 - The wait between retries that a provider does not ask for is not simulated. One it asks for with `Retry-After` passes on the virtual clock.
 - Spring AI embedding, image and audio models are not recorded.

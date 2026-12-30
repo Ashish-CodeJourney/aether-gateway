@@ -35,6 +35,7 @@ export default defineConfig({
         baseUrl: 'https://github.com/Ashish-CodeJourney/aether-gateway/edit/trunk/docs/',
       },
       customCss: ['./src/styles/custom.css'],
+      routeMiddleware: './src/routeData.ts',
       components: {
         ThemeProvider: './src/components/ThemeProvider.astro',
       },
@@ -111,9 +112,19 @@ export default defineConfig({
             {label: 'Admin API', link: '/docs/guides/admin-api/'},
             {label: 'Deploying', link: '/docs/guides/deploying/'},
             {label: 'Production checklist', link: '/docs/guides/production/'},
-            {label: 'TestKit', link: '/docs/guides/testkit/', badge: {text: 'Experimental', variant: 'caution'}},
-            {label: 'TestKit in Spring tests', link: '/docs/guides/testkit-spring/', badge: {text: 'Experimental', variant: 'caution'}},
             {label: 'Spring AI', link: '/docs/guides/spring-ai/', badge: {text: 'Experimental', variant: 'caution'}},
+          ],
+        },
+        {
+          label: 'TestKit: test your LLM code',
+          badge: {text: 'Experimental', variant: 'caution'},
+          items: [
+            {label: 'Quickstart', link: '/docs/guides/testkit-quickstart/'},
+            {label: 'TestKit guide', link: '/docs/guides/testkit/'},
+            {label: 'Scripting providers', link: '/docs/guides/testkit/#scripting-a-provider'},
+            {label: 'Failures, time and resilience', link: '/docs/guides/testkit/#simulating-failures'},
+            {label: 'Record and replay', link: '/docs/guides/testkit/#record-and-replay'},
+            {label: 'In Spring tests', link: '/docs/guides/testkit-spring/'},
           ],
         },
         {

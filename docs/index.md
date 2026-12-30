@@ -20,6 +20,7 @@ Your code sends OpenAI- or Anthropic-format requests to one endpoint; the gatewa
 - **Cost on every response:** `X-Aether-Cost-USD` and related headers, budgets, signed receipts ([Cost](guides/cost.md)).
 - **Governance and agents:** PII redaction, policy rules, tool-result screening, an MCP gateway, session and run budgets ([Agents](guides/agents.md)).
 - **Operations:** a prompt registry, Prometheus metrics and a Grafana dashboard, OpenTelemetry traces, an admin API, CLI and console.
+- **Testing (Experimental, not yet released):** test a Java application's LLM calls with scripted providers and recorded answers, with no key and no network ([quickstart](guides/testkit-quickstart.md)).
 
 These are not all equally proven. Every feature and provider type is labelled [Stable](guides/feature-status.md#stable), [Beta](guides/feature-status.md#beta) or [Experimental](guides/feature-status.md#experimental); [Feature status](guides/feature-status.md) shows what each label was tested against.
 
@@ -43,6 +44,7 @@ OpenAI and any OpenAI-compatible API (vLLM, LiteLLM, TGI and others), with prese
 ## Where to go next
 
 - [Getting started](getting-started.md): a request through the gateway in five minutes, with Docker only.
+- [Test your LLM code](guides/testkit-quickstart.md): a failover test for a Spring Boot application, with no provider key.
 - [Integrations](integrations/index.md): LangChain, LlamaIndex, the Vercel AI SDK, the Anthropic SDK, coding agents.
 - [Deploying](guides/deploying.md) and the [production checklist](guides/production.md).
 - [Feature status](guides/feature-status.md): which features and providers are Stable, Beta or Experimental, and why.
