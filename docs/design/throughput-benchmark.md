@@ -163,10 +163,8 @@ set `BENCH_BULKHEAD` to compare two later builds above 50.
   to 10000. An installation left on the default behaves differently above 50
   concurrent calls.
 - LiteLLM's guide suggests 4 GiB of memory per CPU; both sides get 4 GiB in
-  total. 2 GiB, a common size for the gateway, is not enough for LiteLLM with
-  its production setting of one worker per CPU: with 2 workers and no swap the
-  container ran out of memory while starting. `BENCH_MEMORY=2g` reproduces
-  that; leave `litellm-production` and `litellm-db` out of such a run.
+  total, which is less than the guide for two CPUs. `BENCH_MEMORY` changes it
+  for both.
 - LiteLLM's guide recommends Redis for more than one proxy instance. With
   one instance and keys without limits it is not configured; `aether-full`
   uses Redis.
