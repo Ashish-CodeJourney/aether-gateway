@@ -22,9 +22,12 @@ func serveStub(args []string) {
 	chunks := flags.Int("chunks", 20, "content chunks per stream")
 	gap := flags.Duration("gap", 2*time.Millisecond, "wait between chunks")
 	_ = flags.Parse(args)
+	log.Fatal(http.ListenAndServe(*addr, stubHandler(*delay, *chunks, *gap)))
+}
 
+func stubHandler(delay time.Duration, chunks int, gap time.Duration) http.Handler {
 	var served atomic.Int64
-	body := completion(*chunks)
+	started := time.Now().UnixNano()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/stats", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"served":%d}`, served.Load())
@@ -35,29 +38,29 @@ func serveStub(args []string) {
 		if err != nil {
 			return
 		}
-		served.Add(1)
-		time.Sleep(*delay)
+		id := "chatcmpl-bench-" + strconv.FormatInt(started, 36) + "-" + strconv.FormatInt(served.Add(1), 36)
+		time.Sleep(delay)
 		if !bytes.Contains(request, []byte(`"stream":true`)) && !bytes.Contains(request, []byte(`"stream": true`)) {
+			body := completion(id, chunks)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			_, _ = w.Write(body)
 			return
 		}
-		stream(w, *chunks, *gap, bytes.Contains(request, []byte(`"include_usage"`)))
+		stream(w, id, chunks, gap, bytes.Contains(request, []byte(`"include_usage"`)))
 	})
-	log.Fatal(http.ListenAndServe(*addr, mux))
+	return mux
 }
 
-func completion(chunks int) []byte {
+func completion(id string, chunks int) []byte {
 	text := bytes.Repeat([]byte("tok "), chunks)
-	return []byte(fmt.Sprintf(`{"id":"chatcmpl-bench","object":"chat.completion","created":1700000000,"model":"mock",`+
+	return []byte(fmt.Sprintf(`{"id":"%s","object":"chat.completion","created":1700000000,"model":"mock",`+
 		`"choices":[{"index":0,"message":{"role":"assistant","content":"%s"},"finish_reason":"stop"}],`+
-		`"usage":{"prompt_tokens":8,"completion_tokens":%d,"total_tokens":%d}}`, text, chunks, 8+chunks))
+		`"usage":{"prompt_tokens":8,"completion_tokens":%d,"total_tokens":%d}}`, id, text, chunks, 8+chunks))
 }
 
-const chunkHead = `data: {"id":"chatcmpl-bench","object":"chat.completion.chunk","created":1700000000,"model":"mock",`
-
-func stream(w http.ResponseWriter, chunks int, gap time.Duration, usage bool) {
+func stream(w http.ResponseWriter, id string, chunks int, gap time.Duration, usage bool) {
+	chunkHead := `data: {"id":"` + id + `","object":"chat.completion.chunk","created":1700000000,"model":"mock",`
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher := w.(http.Flusher)
 	send := func(event string) {
