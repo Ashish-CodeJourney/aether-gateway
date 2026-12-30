@@ -16,7 +16,7 @@ no real key is used.
 
 ```bash
 make bench-compare                  # Aether against LiteLLM, several hours
-BENCH_QUICK=1 make bench-compare    # checks that the harness works, minutes
+BENCH_QUICK=1 make bench-compare    # checks that the harness works, about 15 minutes
 
 # One version of Aether against another. BENCH_BASE_REF takes a comma
 # separated list, each entry optionally with its modes (lite+full).
@@ -43,6 +43,7 @@ so do not compare it with the request log's rows.
 | `BENCH_WARMUP` | `10` | `3` | Unrecorded seconds before each window |
 | `BENCH_REPS` | `3` | `1` | Repetitions |
 | `BENCH_SEARCH` | `1` | `1` | `0` skips the highest-sustained-rate search |
+| `BENCH_SEARCH_VARIANTS` | all | `aether-lite,head-lite` | Variants the search is run for |
 | `BENCH_P99_BOUND_MS` | `250` | `250` | The p99 a sustained rate must stay within |
 | `BENCH_CPUS`, `BENCH_MEMORY` | `2`, `4g` | | Limits of the proxy under test |
 | `BENCH_PROXY_CPUSET`, `BENCH_LOAD_CPUSET`, `BENCH_STUB_CPUSET`, `BENCH_STORES_CPUSET` | see below | | CPU pinning |

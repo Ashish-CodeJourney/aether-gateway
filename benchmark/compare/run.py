@@ -43,6 +43,7 @@ JIT_WARMUP = int(setting("BENCH_JIT_WARMUP", "30", "5"))
 LEVELS = numbers(setting("BENCH_LEVELS", "1,8,32,128,512", "1,32"))
 RATES = numbers(setting("BENCH_RATES", "100,500", "100"))
 SEARCH = setting("BENCH_SEARCH", "1", "1") == "1"
+SEARCH_VARIANTS = [name for name in setting("BENCH_SEARCH_VARIANTS", "", "aether-lite,head-lite").split(",") if name]
 SEARCH_START = int(setting("BENCH_SEARCH_START", "200", "200"))
 SEARCH_BISECTIONS = int(setting("BENCH_SEARCH_BISECTIONS", "4", "1"))
 PROBE = int(setting("BENCH_PROBE", "15", "3"))
@@ -526,6 +527,8 @@ def searches(variants):
     for stream in (False, True):
         for rep in range(1, REPS + 1):
             for variant in rotated(variants, rep):
+                if SEARCH_VARIANTS and variant.name not in SEARCH_VARIANTS:
+                    continue
                 base = "%s/%s/max" % (variant.name, kind_of(stream))
                 first = os.path.join(OUT, "results", base, "1.json")
                 start = SEARCH_START
@@ -585,7 +588,7 @@ def environment(variants):
         "kernel": platform.release(), "docker": sh("docker", "version", "-f", "{{.Server.Version}}"),
         "litellm_image": LITELLM_IMAGE, "postgres_image": POSTGRES_IMAGE, "redis_image": REDIS_IMAGE,
         "suite": SUITE, "cpus": CPUS, "memory_limit": MEMORY, "cpusets": CPUSETS,
-        "window_s": WINDOW, "warmup_s": WARMUP, "reps": REPS, "levels": LEVELS, "rates": RATES,
+        "search_variants": SEARCH_VARIANTS or "all", "window_s": WINDOW, "warmup_s": WARMUP, "reps": REPS, "levels": LEVELS, "rates": RATES,
         "p99_bound_ms": P99_BOUND_MS, "probe_s": PROBE, "stub": {"delay": DELAY, "chunks": CHUNKS, "gap": GAP},
         "variants": {variant.name: variant.note for variant in variants},
     }
