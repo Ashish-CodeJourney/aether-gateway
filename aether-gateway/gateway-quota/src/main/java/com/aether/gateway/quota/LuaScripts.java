@@ -13,6 +13,8 @@ final class LuaScripts {
     static final RedisScript<List> BUDGET_RESERVE = load("lua/budget_reserve.lua", List.class);
     static final RedisScript<Long> BUDGET_RECONCILE = load("lua/budget_reconcile.lua", Long.class);
     static final RedisScript<Long> CONCURRENCY_ACQUIRE = load("lua/concurrency_acquire.lua", Long.class);
+    static final RedisScript<Long> CONCURRENCY_RENEW = load("lua/concurrency_renew.lua", Long.class);
+    static final RedisScript<Long> CONCURRENCY_RELEASE = load("lua/concurrency_release.lua", Long.class);
     static final RedisScript<List> SESSION_ADMIT = load("lua/session_admit.lua", List.class);
     static final RedisScript<List> SESSION_USAGE = load("lua/session_usage.lua", List.class);
     static final RedisScript<List> SESSION_RUN_LIMITS = load("lua/session_run_limits.lua", List.class);

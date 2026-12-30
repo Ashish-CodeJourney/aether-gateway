@@ -16,19 +16,42 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Durable lite mode: a key's monthly token budget in SQLite, so that it
+ * survives a restart, and its rate and concurrency limits in memory, so
+ * that a restart frees every slot. Charges and slots follow the same rules
+ * as in {@link InMemoryQuotaAdapter}.
+ */
 public class SqliteQuotaAdapter implements QuotaPort {
 
-    private static final Duration RESERVATION_TTL = Duration.ofMinutes(5);
+    private static final Duration DEFAULT_LEASE = Duration.ofMinutes(5);
+    /** Longer than any request: what is older was left behind by a gateway that died. */
+    private static final Duration RESERVATION_KEPT = Duration.ofDays(40);
 
     private final SqliteDatabase database;
     private final InstantSource clock;
     private final InMemoryQuotaAdapter rateAndConcurrency;
+    private final Map<Request, String> monthsOfUnbudgeted = new ConcurrentHashMap<>();
+
+    private record Request(String keyId, String requestId) {
+    }
+
+    private record Reservation(long tokens, String month) {
+    }
 
     public SqliteQuotaAdapter(SqliteDatabase database, InstantSource clock) {
+        this(database, clock, DEFAULT_LEASE);
+    }
+
+    /** {@code lease}: how long a concurrency slot is held unless it is renewed or released. */
+    public SqliteQuotaAdapter(SqliteDatabase database, InstantSource clock, Duration lease) {
         this.database = database;
         this.clock = clock;
-        this.rateAndConcurrency = new InMemoryQuotaAdapter(clock);
+        this.rateAndConcurrency = new InMemoryQuotaAdapter(clock, lease);
     }
 
     @Override
@@ -36,6 +59,9 @@ public class SqliteQuotaAdapter implements QuotaPort {
         var unbudgeted = new ApiKeyContext(key.keyId(), key.rpsLimit(), key.concurrencyLimit(), null);
         QuotaDecision admission = rateAndConcurrency.checkAndReserve(unbudgeted, requestId, estimatedTokens);
         if (key.monthlyTokenBudget() == null) {
+            if (admission instanceof QuotaDecision.Allowed) {
+                monthsOfUnbudgeted.put(new Request(key.keyId(), requestId), monthOf(clock.instant()));
+            }
             return admission;
         }
         if (admission instanceof QuotaDecision.Rejected rejected) {
@@ -43,6 +69,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
         }
         QuotaDecision decision = database.write(c -> reserve(c, key, requestId, estimatedTokens, clock.instant()));
         if (decision instanceof QuotaDecision.Rejected) {
+            rateAndConcurrency.reconcile(key.keyId(), requestId, 0);
             rateAndConcurrency.releaseConcurrencySlot(key.keyId(), requestId);
         }
         return decision;
@@ -63,7 +90,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
             insert.setString(1, key.keyId());
             insert.setString(2, requestId);
             insert.setLong(3, estimatedTokens);
-            insert.setLong(4, now.plus(RESERVATION_TTL).toEpochMilli());
+            insert.setLong(4, now.plus(RESERVATION_KEPT).toEpochMilli());
             insert.executeUpdate();
         }
         long remaining = Math.max(0, budget - used - estimatedTokens);
@@ -72,16 +99,17 @@ public class SqliteQuotaAdapter implements QuotaPort {
 
     @Override
     public void reconcile(String keyId, String requestId, long actualTokens) {
-        Instant now = clock.instant();
+        rateAndConcurrency.reconcile(keyId, requestId, 0);
+        String monthOfUnbudgeted = monthsOfUnbudgeted.remove(new Request(keyId, requestId));
+        Reservation nothing = new Reservation(0, monthOfUnbudgeted != null ? monthOfUnbudgeted : monthOf(clock.instant()));
         database.write(c -> {
-            forgetExpiredReservations(c, keyId, now);
-            long reserved = reservedTokens(c, keyId, requestId);
+            Reservation reserved = reservation(c, keyId, requestId).orElse(nothing);
             try (PreparedStatement delete = c.prepareStatement("DELETE FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
                 delete.setString(1, keyId);
                 delete.setString(2, requestId);
                 delete.executeUpdate();
             }
-            charge(c, keyId, monthOf(now), actualTokens - reserved);
+            charge(c, keyId, reserved.month(), actualTokens - reserved.tokens());
             return null;
         });
     }
@@ -89,6 +117,11 @@ public class SqliteQuotaAdapter implements QuotaPort {
     @Override
     public void releaseConcurrencySlot(String keyId, String requestId) {
         rateAndConcurrency.releaseConcurrencySlot(keyId, requestId);
+    }
+
+    @Override
+    public void renewConcurrencySlot(String keyId, String requestId) {
+        rateAndConcurrency.renewConcurrencySlot(keyId, requestId);
     }
 
     private long remaining(ApiKeyContext key) {
@@ -105,13 +138,16 @@ public class SqliteQuotaAdapter implements QuotaPort {
         }
     }
 
-    private static long reservedTokens(Connection c, String keyId, String requestId) throws SQLException {
+    /** The month it was made in is how long it is kept before the end of that. */
+    private static Optional<Reservation> reservation(Connection c, String keyId, String requestId) throws SQLException {
         try (PreparedStatement select = c.prepareStatement(
-                "SELECT tokens FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
+                "SELECT tokens, expires_at FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
             select.setString(1, keyId);
             select.setString(2, requestId);
             try (ResultSet rs = select.executeQuery()) {
-                return rs.next() ? rs.getLong(1) : 0;
+                return rs.next()
+                        ? Optional.of(new Reservation(rs.getLong(1), monthOf(Instant.ofEpochMilli(rs.getLong(2)).minus(RESERVATION_KEPT))))
+                        : Optional.empty();
             }
         }
     }

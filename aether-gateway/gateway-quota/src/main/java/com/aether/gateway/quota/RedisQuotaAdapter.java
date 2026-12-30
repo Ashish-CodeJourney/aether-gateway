@@ -113,9 +113,14 @@ public class RedisQuotaAdapter implements QuotaPort {
         try {
             concurrencyCap.release(keyId, requestId);
         } catch (DataAccessException e) {
-            // Non-fatal: the concurrency set entry's own TTL is the safety net.
+            // Non-fatal: the slot ages out at its deadline.
             settleFailed("concurrency_slot", keyId, requestId, e);
         }
+    }
+
+    @Override
+    public void renewConcurrencySlot(String keyId, String requestId) {
+        concurrencyCap.renew(keyId, requestId);
     }
 
     private void giveBackLater(String what, String keyId, String requestId, Runnable release) {
@@ -126,7 +131,7 @@ public class RedisQuotaAdapter implements QuotaPort {
     }
 
     private void settleFailed(String what, String keyId, String requestId, DataAccessException e) {
-        log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until it expires; "
+        log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until its deadline; "
                         + "tokens stay counted against the key's month",
                 what, requestId, keyId, e);
         onSettleFailure.accept(what);

@@ -35,7 +35,8 @@ final class RedisServer implements AutoCloseable {
 
     /** One node that owns every hash slot: it refuses a script whose keys are in two of them, or that touches a key it did not name. */
     static RedisServer startCluster() {
-        RedisServer node = new RedisServer("redis-server", "--cluster-enabled", "yes");
+        // Redis asks for this acknowledgement. The bus port is not published: only this machine's containers reach it, for as long as the test runs.
+        RedisServer node = new RedisServer("redis-server", "--cluster-enabled", "yes", "--cluster-bus-port-protected-mode", "no");
         node.cli("cluster", "addslotsrange", "0", "16383");
         while (!node.cli("cluster", "info").contains("cluster_state:ok")) {
             Thread.onSpinWait();

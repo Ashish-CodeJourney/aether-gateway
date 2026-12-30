@@ -26,18 +26,23 @@ import java.util.stream.Collectors;
  * adapter there is no fail-closed path. Limits are per process: N
  * replicas would enforce N times every limit.
  *
- * <p>Mirrors the Redis scripts' safety nets: a reservation that is never
- * reconciled is forgotten after five minutes (its estimate stays
- * charged), a concurrency slot that is never released frees itself
- * after five minutes, and the budget counter starts afresh each UTC
- * month.
+ * <p>Keeps the promises the Redis store makes: a request is charged its
+ * usage however long it took, to the UTC month in which it reserved its
+ * tokens; a reservation that is never settled stays charged; and a
+ * concurrency slot that is neither released nor renewed frees itself one
+ * lease (five minutes unless set) after it was taken or last renewed. The
+ * budget counter starts afresh each UTC month.
  */
 public class InMemoryQuotaAdapter implements QuotaPort {
 
-    private static final Duration RESERVATION_TTL = Duration.ofMinutes(5);
-    private static final Duration CONCURRENCY_SLOT_TTL = Duration.ofMinutes(5);
+    private static final Duration DEFAULT_LEASE = Duration.ofMinutes(5);
+    /** Longer than any request; only a caller that never settles leaves a reservation behind. */
+    private static final Duration RESERVATION_KEPT = Duration.ofDays(40);
 
-    private record Reservation(long tokens, Instant expiresAt) {
+    private record Reservation(long tokens, YearMonth month, Instant forgottenAt) {
+        static Reservation at(Instant now, long tokens) {
+            return new Reservation(tokens, monthOf(now), now.plus(RESERVATION_KEPT));
+        }
     }
 
     private record KeyState(
@@ -58,7 +63,7 @@ public class InMemoryQuotaAdapter implements QuotaPort {
                     onlyUnexpired(slotExpiries, expiry -> expiry.isAfter(now)),
                     currentMonth,
                     currentMonth.equals(month) ? usedThisMonth : 0,
-                    onlyUnexpired(reservations, reservation -> reservation.expiresAt().isAfter(now)));
+                    onlyUnexpired(reservations, reservation -> reservation.forgottenAt().isAfter(now)));
         }
 
         KeyState withBucket(TokenBucket newBucket) {
@@ -79,9 +84,12 @@ public class InMemoryQuotaAdapter implements QuotaPort {
         }
 
         KeyState reconciled(String requestId, long actualTokens) {
-            long reserved = reservations.containsKey(requestId) ? reservations.get(requestId).tokens() : 0;
-            return new KeyState(bucket, slotExpiries, month, usedThisMonth + actualTokens - reserved,
-                    without(reservations, requestId));
+            Reservation reservation = reservations.get(requestId);
+            if (reservation == null) {
+                return new KeyState(bucket, slotExpiries, month, usedThisMonth + actualTokens, reservations);
+            }
+            long change = reservation.month().equals(month) ? actualTokens - reservation.tokens() : 0;
+            return new KeyState(bucket, slotExpiries, month, usedThisMonth + change, without(reservations, requestId));
         }
 
         long remaining(Long budget) {
@@ -93,10 +101,17 @@ public class InMemoryQuotaAdapter implements QuotaPort {
     }
 
     private final InstantSource clock;
+    private final Duration lease;
     private final Map<String, KeyState> states = new ConcurrentHashMap<>();
 
     public InMemoryQuotaAdapter(InstantSource clock) {
+        this(clock, DEFAULT_LEASE);
+    }
+
+    /** {@code lease}: how long a concurrency slot is held unless it is renewed or released. */
+    public InMemoryQuotaAdapter(InstantSource clock, Duration lease) {
         this.clock = clock;
+        this.lease = lease;
     }
 
     @Override
@@ -111,7 +126,7 @@ public class InMemoryQuotaAdapter implements QuotaPort {
         return decision.get();
     }
 
-    private static Transition admit(KeyState state, ApiKeyContext key, String requestId, long estimatedTokens, Instant now) {
+    private Transition admit(KeyState state, ApiKeyContext key, String requestId, long estimatedTokens, Instant now) {
         Long budget = key.monthlyTokenBudget();
         KeyState afterRps = state;
         if (key.rpsLimit() != null) {
@@ -123,7 +138,8 @@ public class InMemoryQuotaAdapter implements QuotaPort {
             afterRps = state.withBucket(bucket.withOneTokenTaken());
         }
 
-        if (key.concurrencyLimit() != null && afterRps.slotExpiries().size() >= key.concurrencyLimit()) {
+        if (key.concurrencyLimit() != null && !afterRps.slotExpiries().containsKey(requestId)
+                && afterRps.slotExpiries().size() >= key.concurrencyLimit()) {
             return new Transition(afterRps, new QuotaDecision.Rejected("concurrency_exceeded", afterRps.remaining(budget)));
         }
 
@@ -133,12 +149,13 @@ public class InMemoryQuotaAdapter implements QuotaPort {
 
         KeyState withSlot = key.concurrencyLimit() == null
                 ? afterRps
-                : afterRps.withSlot(requestId, now.plus(CONCURRENCY_SLOT_TTL));
+                : afterRps.withSlot(requestId, now.plus(lease));
         if (budget == null) {
-            return new Transition(withSlot, new QuotaDecision.Allowed(requestId, Long.MAX_VALUE, false));
+            return new Transition(withSlot.withReservation(requestId, Reservation.at(now, 0)),
+                    new QuotaDecision.Allowed(requestId, Long.MAX_VALUE, false));
         }
 
-        KeyState reserved = withSlot.withReservation(requestId, new Reservation(estimatedTokens, now.plus(RESERVATION_TTL)));
+        KeyState reserved = withSlot.withReservation(requestId, Reservation.at(now, estimatedTokens));
         long remaining = reserved.remaining(budget);
         return new Transition(reserved,
                 new QuotaDecision.Allowed(requestId, remaining, SoftLimitCalculator.isNearMonthlyLimit(remaining, budget)));
@@ -153,6 +170,13 @@ public class InMemoryQuotaAdapter implements QuotaPort {
     @Override
     public void releaseConcurrencySlot(String keyId, String requestId) {
         states.computeIfPresent(keyId, (ignored, current) -> current.withoutSlot(requestId));
+    }
+
+    @Override
+    public void renewConcurrencySlot(String keyId, String requestId) {
+        Instant deadline = clock.instant().plus(lease);
+        states.computeIfPresent(keyId, (ignored, current) ->
+                current.slotExpiries().containsKey(requestId) ? current.withSlot(requestId, deadline) : current);
     }
 
     private static KeyState stateOrEmpty(KeyState current, Instant now) {

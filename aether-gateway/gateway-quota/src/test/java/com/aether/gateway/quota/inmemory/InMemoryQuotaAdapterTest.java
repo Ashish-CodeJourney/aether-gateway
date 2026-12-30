@@ -61,15 +61,15 @@ class InMemoryQuotaAdapterTest extends QuotaContract {
     }
 
     @Test
-    void aReservationNeverReconciledStaysChargedButIsForgottenAfterFiveMinutes() {
+    void aReservationReconciledAfterMoreThanFiveMinutesIsReplacedWithTheUsage() {
         var key = new ApiKeyContext("expiry", null, null, 100L);
-        adapter.checkAndReserve(key, "crashed", 80);
+        adapter.checkAndReserve(key, "slow", 80);
 
         clock.advance(Duration.ofMinutes(6));
-        adapter.reconcile(key.keyId(), "crashed", 10);
+        adapter.reconcile(key.keyId(), "slow", 10);
 
-        assertThat(adapter.checkAndReserve(key, "next", 11)).isEqualTo(new QuotaDecision.Rejected("budget_exceeded", 10));
-        assertThat(adapter.checkAndReserve(key, "next", 10)).isInstanceOf(QuotaDecision.Allowed.class);
+        assertThat(adapter.checkAndReserve(key, "next", 91)).isEqualTo(new QuotaDecision.Rejected("budget_exceeded", 90));
+        assertThat(adapter.checkAndReserve(key, "next", 90)).isInstanceOf(QuotaDecision.Allowed.class);
     }
 
     @Test
