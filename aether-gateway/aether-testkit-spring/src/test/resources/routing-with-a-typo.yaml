@@ -1,0 +1,8 @@
+providers:
+  primary:
+    type: anthropik
+    baseUrl: https://primary.invalid/v1
+routes:
+  - alias: support
+    chain:
+      - { provider: primary, model: claude-haiku-5-5 }

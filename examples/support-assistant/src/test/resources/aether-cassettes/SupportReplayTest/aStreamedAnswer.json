@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "primary",
+      "operation": "stream",
+      "request": {
+        "model": "gpt-5-mini",
+        "messages": [
+          { "role": "system", "content": "You are the customer support assistant of an online shop. Answer briefly and politely. When the customer asks about an order, call lookup_order with the order id and answer from its result; never guess the state of an order. Ask for the order id if you need it." },
+          { "role": "user", "content": "Are you there?" }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Look up the status, carrier and estimated delivery date of a customer's order.",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "orderId": { "description": "The order id, for example A-1001", "type": "string" }
+                },
+                "required": ["orderId"],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "chunks": [
+        { "id": "chatcmpl-echo-89c5f305-c3de-4691-9ab6-348b8360e786", "index": 0, "content": "Echo: " },
+        { "id": "chatcmpl-echo-89c5f305-c3de-4691-9ab6-348b8360e786", "index": 1, "content": "Are " },
+        { "id": "chatcmpl-echo-89c5f305-c3de-4691-9ab6-348b8360e786", "index": 2, "content": "you " },
+        {
+          "id": "chatcmpl-echo-89c5f305-c3de-4691-9ab6-348b8360e786",
+          "index": 3,
+          "content": "there?",
+          "last": true,
+          "finishReason": "stop",
+          "usage": { "promptTokens": 68, "completionTokens": 5, "totalTokens": 73 }
+        }
+      ],
+      "end": "completed"
+    }
+  ]
+}

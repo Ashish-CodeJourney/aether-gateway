@@ -135,7 +135,20 @@ public class ResilientEmbeddingRouter implements EmbeddingUseCase {
                 UpstreamCalls.simulatedOn(time));
     }
 
-    /** As the constructor above, with the listener for providers passed over. */
+    /** On simulated time, with every limit an application sets and not only the request's. */
+    public ResilientEmbeddingRouter(
+            RoutingSource routingSource,
+            CircuitBreakerRegistry breakerRegistry,
+            BulkheadRegistry bulkheadRegistry,
+            RetryRules rules,
+            UpstreamTimeouts limits,
+            BreakerHintGateway breakerHintGateway,
+            SimulatedTime time) {
+        this(routingSource, breakerRegistry, bulkheadRegistry, rules, limits, limits.request(), breakerHintGateway,
+                UpstreamCalls.simulatedOn(time));
+    }
+
+    /** As the constructor for a request budget on simulated time, with the listener for providers passed over. */
     public ResilientEmbeddingRouter(
             RoutingSource routingSource,
             CircuitBreakerRegistry breakerRegistry,

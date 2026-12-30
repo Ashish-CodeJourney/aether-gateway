@@ -19,6 +19,7 @@ aether-gateway/
 ├── gateway-bench/          driving adapter: load generator, eval harness (see BENCHMARKS.md). Depends on: gateway-core (request/response shapes only, for building realistic load).
 ├── aether-spring-boot-starter/  auto-configuration for embedding the gateway in-process. Depends on: gateway-core, gateway-router, gateway-providers, gateway-cache, gateway-quota, gateway-observability. MUST NOT depend on gateway-proxy or gateway-admin (StarterArchitectureTest).
 ├── aether-testkit/         published test library: scripted mock providers and the router in-process (ADR-035). Depends on: gateway-core, gateway-router. No other module may depend on it outside its test scope (root build check), and it MUST NOT use Spring, Reactor or a network client (TestKitArchitectureTest).
+├── aether-testkit-spring/  published test library: the TestKit in Spring Boot tests (ADR-044). Depends on: aether-testkit, gateway-router; aether-spring-boot-starter and Spring AI at compile time only, each used by its own half (TestKitSpringArchitectureTest). Test scope only, like aether-testkit.
 ├── mock-provider/          standalone Spring Boot app, NOT part of the hexagon. Depends on: nothing internal.
 ├── gateway-acceptance-tests/  Cucumber-JVM suite, driving adapter. Depends on: an HTTP test client only. MUST NOT depend on gateway-core or any other internal module.
 └── gateway-live-tests/     test-only, never published: the live provider verification suite. Depends on: gateway-core, gateway-providers (test scope); starts mock-provider's boot jar for its dry run.

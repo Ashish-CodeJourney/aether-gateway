@@ -30,11 +30,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Format version 2: how an interaction maps to and from JSON. Field
@@ -82,7 +84,7 @@ final class InteractionCodec {
             if (value == null) {
                 return this;
             }
-            return with(key, (Object) (value instanceof Double decimal ? Json.Num.of(decimal) : Json.Num.of(value.longValue())));
+            return with(key, (Object) (value instanceof Double || value instanceof Float ? Json.Num.of(value.doubleValue()) : Json.Num.of(value.longValue())));
         }
 
         Members withAll(Map<String, Object> others) {
@@ -104,13 +106,13 @@ final class InteractionCodec {
                 .with("operation", name(interaction.operation()));
         return switch (interaction) {
             case RecordedInteraction.Chat chat -> members
-                    .with("request", request(chat.request()))
+                    .with("request", request(new AskedRequest(chat.request(), chat.uncheckedOptions())))
                     .with("ignoredParameters", RequestParameter.wireNames(chat.ignoredParameters()))
                     .withAll(outcome(chat.response()))
                     .withNumber("latencyMs", millisOrNull(chat.latency()))
                     .build();
             case RecordedInteraction.Stream stream -> members
-                    .with("request", request(stream.request()))
+                    .with("request", request(new AskedRequest(stream.request(), stream.uncheckedOptions())))
                     .with("ignoredParameters", RequestParameter.wireNames(stream.ignoredParameters()))
                     .with("chunks", stream.chunks().stream().map(InteractionCodec::chunk).toList())
                     .withAll(end(stream.end()))
@@ -134,29 +136,31 @@ final class InteractionCodec {
         Fields request = fields.object("request");
         RecordedInteraction decoded = switch (operation) {
             case CHAT -> new RecordedInteraction.Chat(provider, chatRequest(request, false), chatOutcome(fields), latency(fields),
-                    ignoredParameters(fields));
-            case STREAM -> stream(provider, chatRequest(request, true), fields);
+                    ignoredParameters(fields), uncheckedOptions(request));
+            case STREAM -> stream(provider, chatRequest(request, true), uncheckedOptions(request), fields);
             case EMBEDDING -> new RecordedInteraction.Embedding(provider, embeddingRequest(request), embeddingOutcome(fields), latency(fields));
         };
         fields.done();
         return decoded;
     }
 
-    static Map<String, Object> request(ChatCompletionRequest request) {
+    static Map<String, Object> request(AskedRequest asked) {
+        ChatCompletionRequest request = asked.request();
         GenerationOptions options = request.options();
+        Map<String, Number> unchecked = asked.uncheckedOptions();
         return new Members()
                 .with("model", request.model())
                 .with("messages", request.messages().stream().map(InteractionCodec::message).toList())
                 .with("tools", request.tools().stream().map(InteractionCodec::embedded).toList())
                 .with("toolChoice", request.toolChoice() == null ? null : embedded(request.toolChoice()))
                 .withNumber("temperature", request.temperature())
-                .withNumber("maxTokens", options.maxTokens())
+                .withNumber("maxTokens", unchecked.getOrDefault("maxTokens", options.maxTokens()))
                 .with("stop", options.stop())
-                .withNumber("topP", options.topP())
-                .withNumber("topK", options.topK())
+                .withNumber("topP", unchecked.getOrDefault("topP", options.topP()))
+                .withNumber("topK", unchecked.getOrDefault("topK", options.topK()))
                 .withNumber("seed", options.seed())
-                .withNumber("frequencyPenalty", options.frequencyPenalty())
-                .withNumber("presencePenalty", options.presencePenalty())
+                .withNumber("frequencyPenalty", unchecked.getOrDefault("frequencyPenalty", options.frequencyPenalty()))
+                .withNumber("presencePenalty", unchecked.getOrDefault("presencePenalty", options.presencePenalty()))
                 .with("logitBias", logitBias(options.logitBias()))
                 .with("parallelToolCalls", options.parallelToolCalls())
                 .with("thinking", request.thinking() == null ? null : new Members().withNumber("budgetTokens", request.thinking().budgetTokens()).build())
@@ -430,10 +434,10 @@ final class InteractionCodec {
             List<String> tools = each(request, "tools", (tool, path) -> unembedded(tool));
             String toolChoice = request.has("toolChoice") ? unembedded(request.raw("toolChoice")) : null;
             Double temperature = request.optionalDecimal("temperature").orElse(null);
-            Integer maxTokens = request.optionalSmallInteger("maxTokens").orElse(null);
+            Integer maxTokens = checked(request.optionalSmallInteger("maxTokens"), "maxTokens");
             List<String> stop = request.strings("stop");
-            Double topP = request.optionalDecimal("topP").orElse(null);
-            Integer topK = request.optionalSmallInteger("topK").orElse(null);
+            Double topP = checked(request.optionalDecimal("topP"), "topP");
+            Integer topK = checked(request.optionalSmallInteger("topK"), "topK");
             Long seed = request.optionalInteger("seed").orElse(null);
             ThinkingConfig thinking = request.optionalObject("thinking")
                     .map(config -> inObject(config, budget -> valid(budget, () -> new ThinkingConfig(budget.smallInteger("budgetTokens")))))
@@ -449,10 +453,27 @@ final class InteractionCodec {
             return options;
         }
         return options
-                .withFrequencyPenalty(request.optionalDecimal("frequencyPenalty").orElse(null))
-                .withPresencePenalty(request.optionalDecimal("presencePenalty").orElse(null))
+                .withFrequencyPenalty(checked(request.optionalDecimal("frequencyPenalty"), "frequencyPenalty"))
+                .withPresencePenalty(checked(request.optionalDecimal("presencePenalty"), "presencePenalty"))
                 .withLogitBias(request.optionalObject("logitBias").map(Fields::smallIntegers).orElse(Map.of()))
                 .withParallelToolCalls(request.optionalFlag("parallelToolCalls").orElse(null));
+    }
+
+    private static <N extends Number> N checked(Optional<N> value, String option) {
+        return value.filter(number -> AskedRequest.fits(option, number)).orElse(null);
+    }
+
+    /** The options a model took although the gateway's request type refuses them. */
+    private static Map<String, Number> uncheckedOptions(Fields request) {
+        Map<String, Number> unchecked = new LinkedHashMap<>();
+        Stream.of("maxTokens", "topK").forEach(option -> addUnchecked(unchecked, option, request.optionalSmallInteger(option)));
+        (request.reads(PARAMETERS_ADDED_IN) ? Stream.of("topP", "frequencyPenalty", "presencePenalty") : Stream.of("topP"))
+                .forEach(option -> addUnchecked(unchecked, option, request.optionalDecimal(option)));
+        return unchecked;
+    }
+
+    private static void addUnchecked(Map<String, Number> unchecked, String option, Optional<? extends Number> value) {
+        value.filter(number -> !AskedRequest.fits(option, number)).ifPresent(number -> unchecked.put(option, number));
     }
 
     private static Set<RequestParameter> ignoredParameters(Fields interaction) {
@@ -584,7 +605,7 @@ final class InteractionCodec {
                 error.optionalSmallInteger("attempts").orElse(1), error.strings("failoverChain")));
     }
 
-    private static RecordedInteraction.Stream stream(String provider, ChatCompletionRequest request, Fields fields) {
+    private static RecordedInteraction.Stream stream(String provider, ChatCompletionRequest request, Map<String, Number> uncheckedOptions, Fields fields) {
         List<StreamChunk> chunks = eachObject(fields, "chunks", chunk -> new StreamChunk(
                 chunk.optionalString("id").orElse(null),
                 chunk.smallInteger("index"),
@@ -598,7 +619,7 @@ final class InteractionCodec {
                 chunk.optionalObject("thinking").map(block -> inObject(block, InteractionCodec::thinkingBlock)).orElse(null)));
         StreamEnd end = streamEnd(fields);
         List<Duration> delays = fields.numbers("delaysMs").stream().map(delay -> wholeMillis(fields, "delaysMs", delay)).toList();
-        return valid(fields, () -> new RecordedInteraction.Stream(provider, request, chunks, end, delays, ignoredParameters(fields)));
+        return valid(fields, () -> new RecordedInteraction.Stream(provider, request, chunks, end, delays, ignoredParameters(fields), uncheckedOptions));
     }
 
     private static StreamEnd streamEnd(Fields fields) {

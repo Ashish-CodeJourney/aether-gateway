@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "primary",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-5-mini",
+        "messages": [
+          { "role": "user", "content": "When do you open?" }
+        ]
+      },
+      "response": {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "gpt-5-mini",
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "We open at 9am." },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 11, "completionTokens": 7, "totalTokens": 18 }
+      }
+    }
+  ]
+}

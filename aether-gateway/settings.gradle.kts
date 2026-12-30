@@ -32,6 +32,7 @@ include(
     "aether-spring-boot-starter",
     "aether-testkit",
     "aether-spring-ai",
+    "aether-testkit-spring",
 )
 
 dependencyResolutionManagement {

@@ -193,6 +193,26 @@ class ApplicationUseCaseBeansTest {
         });
     }
 
+    /** What a test slice does: the application's own wrappers of the starter's router stay in place and get the replacement. */
+    @Test
+    void anApplicationRouterReplacesTheStartersAndServesEveryUseCaseIncludingTheDecoratedOne() {
+        AetherTestGateway gateway = AetherTestGateway.of(MockLlm.named("primary").alwaysReplies("scripted answer").embeds(3));
+
+        runner.withUserConfiguration(DecoratedRouter.class)
+                .withBean(AetherRouter.class, () -> AetherRouter.of(gateway, gateway, gateway, gateway::forgetFailures))
+                .withPropertyValues(NO_ROUTING_FILE)
+                .run(context -> {
+                    Assistant assistant = context.getBean(Assistant.class);
+
+                    assertThat(context).hasNotFailed().hasSingleBean(AetherRouter.class);
+                    assertThat(assistant.chat()).isInstanceOf(RecordingChat.class);
+                    assertThat(servedBy(assistant.chat().complete(chat("support")))).isEqualTo("primary");
+                    assertThat(streamed(assistant.chatStream().stream(chat("support")))).isNotEmpty();
+                    assertThat(assistant.embeddings().embed(embedding("support"))).isInstanceOf(EmbeddingOutcome.Success.class);
+                    assertThat(gateway.calls()).hasSize(3);
+                });
+    }
+
     @Test
     void byDefaultEachUseCaseIsExactlyOneBeanAndAllThreeAreInjectableByType() {
         runner.run(context -> {

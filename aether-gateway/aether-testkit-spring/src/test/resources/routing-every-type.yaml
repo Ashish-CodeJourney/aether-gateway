@@ -1,0 +1,39 @@
+# Every built-in provider type, with the settings each one requires.
+providers:
+  openai: { type: openai, baseUrl: https://openai.invalid/v1 }
+  openai-compatible: { type: openai-compatible, baseUrl: https://openai-compatible.invalid/v1 }
+  openrouter: { type: openrouter, baseUrl: https://openrouter.invalid/v1 }
+  mistral: { type: mistral, baseUrl: https://mistral.invalid/v1 }
+  deepseek: { type: deepseek, baseUrl: https://deepseek.invalid/v1 }
+  xai: { type: xai, baseUrl: https://xai.invalid/v1 }
+  together: { type: together, baseUrl: https://together.invalid/v1 }
+  groq: { type: groq, baseUrl: https://groq.invalid/v1 }
+  cohere: { type: cohere, baseUrl: https://cohere.invalid/v1 }
+  ollama: { type: ollama, baseUrl: https://ollama.invalid/v1 }
+  gemini: { type: gemini, baseUrl: https://gemini.invalid/v1 }
+  anthropic: { type: anthropic, baseUrl: https://anthropic.invalid/v1 }
+  mock: { type: mock, baseUrl: https://mock.invalid/v1 }
+  echo: { type: echo }
+  azure-openai: { type: azure-openai, resource: no-such-resource }
+  bedrock: { type: bedrock, region: us-east-1 }
+  bedrock-converse: { type: bedrock-converse, region: us-east-1 }
+  vertex: { type: vertex, region: us-central1, project: p1, serviceAccountEnvVar: SLICE_TEST_SERVICE_ACCOUNT_NEVER_SET }
+routes:
+  - { alias: to-openai, chain: [ { provider: openai, model: the-model } ] }
+  - { alias: to-openai-compatible, chain: [ { provider: openai-compatible, model: the-model } ] }
+  - { alias: to-openrouter, chain: [ { provider: openrouter, model: the-model } ] }
+  - { alias: to-mistral, chain: [ { provider: mistral, model: the-model } ] }
+  - { alias: to-deepseek, chain: [ { provider: deepseek, model: the-model } ] }
+  - { alias: to-xai, chain: [ { provider: xai, model: the-model } ] }
+  - { alias: to-together, chain: [ { provider: together, model: the-model } ] }
+  - { alias: to-groq, chain: [ { provider: groq, model: the-model } ] }
+  - { alias: to-cohere, chain: [ { provider: cohere, model: the-model } ] }
+  - { alias: to-ollama, chain: [ { provider: ollama, model: the-model } ] }
+  - { alias: to-gemini, chain: [ { provider: gemini, model: the-model } ] }
+  - { alias: to-anthropic, chain: [ { provider: anthropic, model: the-model } ] }
+  - { alias: to-mock, chain: [ { provider: mock, model: the-model } ] }
+  - { alias: to-echo, chain: [ { provider: echo, model: the-model } ] }
+  - { alias: to-azure-openai, chain: [ { provider: azure-openai, model: the-model } ] }
+  - { alias: to-bedrock, chain: [ { provider: bedrock, model: the-model } ] }
+  - { alias: to-bedrock-converse, chain: [ { provider: bedrock-converse, model: the-model } ] }
+  - { alias: to-vertex, chain: [ { provider: vertex, model: the-model } ] }

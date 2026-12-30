@@ -21,10 +21,17 @@ final class ReplayedStream implements Flow.Publisher<StreamChunk> {
 
     private final RecordedInteraction.Stream recorded;
     private final Optional<VirtualClock> clock;
+    private final Optional<Throwable> failure;
 
     ReplayedStream(RecordedInteraction.Stream recorded, Optional<VirtualClock> clock) {
+        this(recorded, clock, Optional.empty());
+    }
+
+    /** Ends with {@code failure} instead of what the recording can tell of it. */
+    ReplayedStream(RecordedInteraction.Stream recorded, Optional<VirtualClock> clock, Optional<Throwable> failure) {
         this.recorded = recorded;
         this.clock = clock;
+        this.failure = failure;
     }
 
     @Override
@@ -94,6 +101,10 @@ final class ReplayedStream implements Flow.Publisher<StreamChunk> {
 
         private void end() {
             ended = true;
+            if (failure.isPresent()) {
+                subscriber.onError(failure.get());
+                return;
+            }
             switch (recorded.end()) {
                 case StreamEnd.Completed completed -> subscriber.onComplete();
                 case StreamEnd.Cancelled stoppedByTheCaller -> subscriber.onComplete();

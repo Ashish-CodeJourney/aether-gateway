@@ -1,6 +1,7 @@
 package com.aether.gateway.router.routing;
 
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Optional;
@@ -91,6 +92,25 @@ public final class RoutingLoadOptions {
     public RoutingLoadOptions allowingOnlyPlaceholders(Collection<String> names) {
         return new RoutingLoadOptions(allowedProviderHosts, missingCredentials, failOnMissingCredentials, warnings, hostResolver, clock,
                 placeholderLookup, Set.copyOf(names));
+    }
+
+    /**
+     * For an application's tests, whose providers are stand-ins that are
+     * never called over the network: loads the file without asking DNS
+     * for any host, taking every name for a public one. An address
+     * written as a number is still checked. Never use it where providers
+     * are called: it switches off the check that a host name does not
+     * lead to a private address.
+     */
+    public RoutingLoadOptions withoutResolvingHosts() {
+        return resolvingHostsWith(RoutingLoadOptions::withoutDns);
+    }
+
+    private static InetAddress[] withoutDns(String host) throws UnknownHostException {
+        boolean writtenAsANumber = host.contains(":") || host.chars().allMatch(character -> character == '.' || Character.isDigit(character));
+        return writtenAsANumber
+                ? InetAddress.getAllByName(host)
+                : new InetAddress[] {InetAddress.getByAddress(host, new byte[] {1, 1, 1, 1})};
     }
 
     /** For tests: the lookups the address check makes, in place of the JDK's. */

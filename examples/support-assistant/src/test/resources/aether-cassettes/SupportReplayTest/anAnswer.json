@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "format": "aether-cassette",
+  "interactions": [
+    {
+      "provider": "primary",
+      "operation": "chat",
+      "request": {
+        "model": "gpt-5-mini",
+        "messages": [
+          { "role": "system", "content": "You are the customer support assistant of an online shop. Answer briefly and politely. When the customer asks about an order, call lookup_order with the order id and answer from its result; never guess the state of an order. Ask for the order id if you need it." },
+          { "role": "user", "content": "Where is my order A-1001?" }
+        ],
+        "tools": [
+          {
+            "function": {
+              "description": "Look up the status, carrier and estimated delivery date of a customer's order.",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "orderId": { "description": "The order id, for example A-1001", "type": "string" }
+                },
+                "required": ["orderId"],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "response": {
+        "id": "chatcmpl-echo-7a725689-6262-43b2-a962-cf40a2bc3c0c",
+        "object": "chat.completion",
+        "created": 1798451164,
+        "model": "gpt-5-mini",
+        "choices": [
+          {
+            "index": 0,
+            "message": { "role": "assistant", "content": "Echo: Where is my order A-1001?" },
+            "finishReason": "stop"
+          }
+        ],
+        "usage": { "promptTokens": 71, "completionTokens": 7, "totalTokens": 78 }
+      }
+    }
+  ]
+}

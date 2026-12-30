@@ -1,0 +1,2 @@
+org.springframework.test.context.ContextCustomizerFactory=\
+com.aether.gateway.testkit.spring.AetherContextCustomizerFactory

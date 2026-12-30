@@ -67,8 +67,9 @@ final class ChatRequests {
             throw new IllegalArgumentException(
                     "Aether's provider-neutral request carries attachments on user messages only; remove the media from the assistant message");
         }
-        return new ChatMessage("assistant", textOrEmpty(assistant.getText()),
+        ChatMessage built = new ChatMessage("assistant", textOrEmpty(assistant.getText()),
                 assistant.getToolCalls().stream().map(ChatRequests::toolCall).toList(), null);
+        return GatewayAnswer.ownOrBuilt(assistant, built);
     }
 
     private static ToolCall toolCall(AssistantMessage.ToolCall call) {

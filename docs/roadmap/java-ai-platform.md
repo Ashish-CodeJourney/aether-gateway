@@ -288,7 +288,7 @@ no public API removals, `./gradlew build` and `acceptanceTestLite` pass.
 | 2.7 | Matcher + mismatch diagnostics | testkit | `MatchRule`, `CassetteMismatchException` | — | table-driven matching tests |
 | 2.8 | Redaction (headers, key patterns, PII) + secret-leak guard | testkit | `Redactor`, `@AetherReplay(redact=...)` | fail recording on leaks | unit with seeded secrets |
 | 2.9 | Record/replay modes + `@AetherReplay` | testkit | `mode = REPLAY|RECORD|RECORD_MISSING`, system property override | default never calls network | replay test without network (assert no sockets) |
-| 2.10 | Spring integration `@AetherTest` slice | `aether-testkit-spring` | swaps starter adapters | test scope only | sample app test |
+| 2.10 | Spring integration slice (*built as `@AetherSpringTest` and `@SpringAiCassettes`, [ADR-044](../adr/044-testkit-in-spring-tests.md)*) | `aether-testkit-spring` | swaps starter adapters | test scope only | sample app test |
 | 2.11 | Test report (JSON + Markdown) | testkit | `TestExecutionListener` | — | report snapshot test |
 | 2.12 | Docs, sample project, publish | docs, build | add to `publishedModules` | version in lockstep with the starter | docs build |
 | 2.13 | ADR superseding ADR-007 (Spring AI chat scope) | docs/adr | decision record; `StarterArchitectureTest` keeps the starter Spring-AI-free | ADR-007 marked superseded | — |
