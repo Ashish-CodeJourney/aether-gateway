@@ -203,7 +203,7 @@ aether:
     # full is dropped and counted in
     # aether_gateway_request_log_dropped_total. The capacity is what an
     # outage of the database can last: 50000 rows are 50 seconds at 1000
-    # requests a second, and some 50 MB.
+    # requests a second, and take some tens of MB.
     queue-capacity: ${AETHER_REQUEST_LOG_QUEUE_CAPACITY:50000}
     batch-size: ${AETHER_REQUEST_LOG_BATCH_SIZE:500}
     # The longest a row waits for others to be written with.
