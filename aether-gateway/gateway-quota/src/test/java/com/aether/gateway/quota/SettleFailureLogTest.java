@@ -40,6 +40,18 @@ class SettleFailureLogTest {
     }
 
     @Test
+    void aSummaryBeginsTheNextInterval() {
+        var log = new SettleFailureLog(lines::add, Duration.ofSeconds(2));
+        log.failed("tokens", "k", "first", DOWN);
+        log.failed("tokens", "k", "second", DOWN);
+        waitForLines(2);
+
+        log.failed("tokens", "k", "third", DOWN);
+
+        assertThat(lines).as("the third waits for the end of it").hasSize(2);
+    }
+
+    @Test
     void afterAnIntervalWithoutFailuresTheNextIsLoggedAtOnceAgain() {
         var log = new SettleFailureLog(lines::add, Duration.ofMillis(50));
         log.failed("tokens", "k", "first", DOWN);

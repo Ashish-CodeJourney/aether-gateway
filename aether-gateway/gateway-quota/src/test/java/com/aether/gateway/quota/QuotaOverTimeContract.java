@@ -192,6 +192,20 @@ public abstract class QuotaOverTimeContract {
     }
 
     @Test
+    void aLeakedSlotIsFreedAlsoWhenAnOlderOneIsStillRenewed() {
+        admits(2, "stream");
+        pass(Duration.ofMinutes(1));
+        admits(2, "leaked");
+        pass(Duration.ofMinutes(3));
+        quota().renewConcurrencySlot(keyId, "stream");
+
+        pass(Duration.ofMinutes(2).plusSeconds(1));
+
+        assertThat(admits(2, "next")).isTrue();
+        assertThat(admits(2, "one-too-many")).as("the stream keeps its slot").isFalse();
+    }
+
+    @Test
     void renewingNothingDoesNothing() {
         quota().renewConcurrencySlots(keyId, List.of());
 
