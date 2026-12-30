@@ -13,8 +13,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class SqliteQuotaOverTimeTest extends QuotaOverTimeContract {
 
@@ -53,5 +55,15 @@ class SqliteQuotaOverTimeTest extends QuotaOverTimeContract {
 
         assertThat(quota().checkAndReserve(new ApiKeyContext(keyId, null, 1, 1_000L), "next", 700))
                 .isEqualTo(new QuotaDecision.Allowed("next", 0, true));
+    }
+
+    /** Without a budget nothing is written to the database until the request is settled. */
+    @Test
+    void admittingARequestCostsNoMoreWithTenThousandInFlight() {
+        var unlimited = new ApiKeyContext(keyId, null, null, null);
+        QuotaPort quota = quota();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () ->
+                IntStream.range(0, 20_000).forEach(i -> quota.checkAndReserve(unlimited, "running-" + i, 1)));
     }
 }
