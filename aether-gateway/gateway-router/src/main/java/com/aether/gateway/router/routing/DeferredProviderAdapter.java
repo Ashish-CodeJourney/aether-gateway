@@ -17,8 +17,10 @@ import java.time.InstantSource;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.Flow;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -30,8 +32,11 @@ import java.util.function.Supplier;
  * {@link ProviderAddressGuard#RETRY_AFTER}; until it succeeds nothing is
  * sent and every call answers {@code 502 provider_unreachable}. The
  * build runs the same checks it ran at load, so a token endpoint that
- * turns out to be on a forbidden address is still refused. One caller
- * at a time tries the build; the others are answered at once.
+ * turns out to be on a forbidden address is still refused.
+ *
+ * <p>One caller at a time tries the build. A call that comes meanwhile
+ * waits for it, held to its own limit, and takes what it finds out. A
+ * question that has no limit in time does not wait for it.
  *
  * <p>Only a call builds the provider, because only a call has a limit in
  * time. Before it is built, nobody can say which parameters it ignores,
@@ -62,26 +67,47 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
     }
 
     Optional<ProviderProblem> problem() {
-        return adapter().isPresent()
+        return adapterWithoutWaiting().isPresent()
                 ? Optional.empty()
                 : Optional.of(new ProviderProblem(providerName, pending.kind(), pending.detail()));
     }
 
+    /** For a call, which has a limit in time: waits while another caller builds. */
     private Optional<ProviderAdapter> adapter() {
+        return adapter(this::waitForMyTurn);
+    }
+
+    /** For a question without a limit in time: never waits for another caller's build. */
+    private Optional<ProviderAdapter> adapterWithoutWaiting() {
+        return adapter(building::tryLock);
+    }
+
+    private Optional<ProviderAdapter> adapter(BooleanSupplier turn) {
         if (built != null) {
             return Optional.of(built);
         }
-        if (clock.instant().isBefore(pending.nextAttempt()) || !building.tryLock()) {
+        Pending known = pending;
+        if (clock.instant().isBefore(known.nextAttempt()) || !turn.getAsBoolean()) {
             return Optional.empty();
         }
         try {
-            Instant now = clock.instant();
-            if (built == null && !now.isBefore(pending.nextAttempt())) {
-                tryToBuild(now);
+            // A build that failed during the wait has answered this caller too.
+            if (built == null && pending == known) {
+                tryToBuild(clock.instant());
             }
             return Optional.ofNullable(built);
         } finally {
             building.unlock();
+        }
+    }
+
+    private boolean waitForMyTurn() {
+        try {
+            building.lockInterruptibly();
+            return true;
+        } catch (InterruptedException callerGone) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("the caller stopped waiting for provider '" + providerName + "' to be built");
         }
     }
 
@@ -138,7 +164,7 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
     }
 
     private boolean mayBuildNow() {
-        return built == null && !clock.instant().isBefore(pending.nextAttempt()) && !building.isLocked();
+        return built == null && !clock.instant().isBefore(pending.nextAttempt());
     }
 
     private Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, Optional<ProviderAdapter> callable) {
@@ -182,17 +208,17 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
 
     @Override
     public OptionalInt countInputTokens(ChatCompletionRequest request) {
-        return adapter().map(adapter -> adapter.countInputTokens(request)).orElseGet(OptionalInt::empty);
+        return adapterWithoutWaiting().map(adapter -> adapter.countInputTokens(request)).orElseGet(OptionalInt::empty);
     }
 
     @Override
     public Optional<BatchCapability> batches() {
-        return adapter().flatMap(ProviderAdapter::batches);
+        return adapterWithoutWaiting().flatMap(ProviderAdapter::batches);
     }
 
     @Override
     public Optional<BatchCapability> batches(String apiKeyId) {
-        return adapter().flatMap(adapter -> adapter.batches(apiKeyId));
+        return adapterWithoutWaiting().flatMap(adapter -> adapter.batches(apiKeyId));
     }
 
     /** True while nobody can say, so that a wait asked of one caller is not taken for everybody's. */

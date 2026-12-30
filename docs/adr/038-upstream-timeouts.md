@@ -315,6 +315,12 @@ What was missing was anything that produced it.
   built at load run on subscription and away from the subscriber's
   thread, so `firstChunk` cuts them. Asking which parameters a provider
   ignores never builds it, as nothing bounds that question.
+- **Requests that arrive during that build wait for it.** Each waits
+  within its own limit and shares the result, a failure too, so a burst
+  after a restart costs one build and no request. Streams wait on virtual
+  threads: on Reactor's shared pool a burst could hold every thread that
+  the build itself needs. Token counts, batches and the provider status
+  have no limit and do not wait.
 - **Finding out what a provider ignores is no failure of it.** The first
   call builds such a provider, so the router asks again once it is
   answered and reports what was dropped, as for any later request. A

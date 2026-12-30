@@ -5,9 +5,11 @@ import com.aether.gateway.core.domain.context.CallerContext;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import java.util.function.Function;
 
@@ -20,6 +22,14 @@ import java.util.function.Function;
  */
 final class PreparedStream {
 
+    /**
+     * A virtual thread for every wait. Many streams may wait for one
+     * build, and on Reactor's shared pool they could hold every thread
+     * that the build itself needs.
+     */
+    private static final Scheduler WAITING_THREADS = Schedulers.fromExecutorService(
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-stream-preparation-", 1).factory()));
+
     private PreparedStream() {
     }
 
@@ -27,7 +37,7 @@ final class PreparedStream {
         return JdkFlowAdapter.publisherToFlowPublisher(Flux.defer(() -> {
             CallerContext caller = CallerContext.capture();
             return Mono.fromCallable(() -> prepared(caller, preparation, call))
-                    .subscribeOn(Schedulers.boundedElastic())
+                    .subscribeOn(WAITING_THREADS)
                     .flatMapMany(Function.identity());
         }));
     }

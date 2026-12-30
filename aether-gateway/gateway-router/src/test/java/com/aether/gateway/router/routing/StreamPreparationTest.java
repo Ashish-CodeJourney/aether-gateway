@@ -26,10 +26,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -44,10 +47,15 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -185,10 +193,18 @@ class StreamPreparationTest {
             return routing.adapterFor("primary").orElseThrow();
         }
 
+        private int callsInFlight() {
+            return 25 - bulkheads.bulkhead("primary").getMetrics().getAvailableConcurrentCalls();
+        }
+
         private ResilientRouter router(int retries) {
+            return router(retries, FIRST_CHUNK);
+        }
+
+        private ResilientRouter router(int retries, Duration limit) {
             return new ResilientRouter(routing, CircuitBreakerRegistry.ofDefaults(), bulkheads, new RetryBackoff(1, 2), retries,
                     UpstreamTimeouts.DEFAULTS.with(TimeoutOverrides.of(Map.of(
-                            UpstreamLimit.FIRST_CHUNK, FIRST_CHUNK, UpstreamLimit.RESPONSE, FIRST_CHUNK))), null);
+                            UpstreamLimit.FIRST_CHUNK, limit, UpstreamLimit.RESPONSE, limit))), null);
         }
     }
 
@@ -389,6 +405,153 @@ class StreamPreparationTest {
         assertThat(first).isInstanceOf(ProviderResponse.ProviderError.class);
         assertThat(second).as("the next call builds it at once").isInstanceOf(ProviderResponse.Completion.class);
         assertThat(warnings).isEmpty();
+    }
+
+    // ---- requests that arrive while another one builds the provider ----
+
+    @ParameterizedTest
+    @CsvSource({"STREAMED, false", "STREAMED, true", "NOT_STREAMED, false", "NOT_STREAMED, true"})
+    void everyRequestOfABurstWaitsForTheOneBuild(StreamedOrNot call, boolean strict) throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of(RequestParameter.SEED));
+        ResilientRouter router = fixture.router(0, LONG_ENOUGH);
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<String>> burst = Stream.generate(() -> requests.submit(
+                    () -> call.servedBy(router, withASeed("smart", call == StreamedOrNot.STREAMED, strict)))).limit(20).toList();
+            try {
+                until(() -> fixture.callsInFlight() == 20 || burst.stream().anyMatch(Future::isDone));
+                assertThat(burst).as("nobody is answered before the build is over").noneMatch(Future::isDone);
+            } finally {
+                fixture.goOn.countDown();
+            }
+
+            for (Future<String> request : burst) {
+                assertThat(request.get(20, TimeUnit.SECONDS)).isEqualTo(strict ? "fallback" : "primary");
+            }
+        }
+        assertThat(fixture.waits).as("one build for all").hasValue(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void aRequestWaitsForTheBuildOfAnotherOneNoLongerThanItsOwnLimit(StreamedOrNot call) throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<ProviderResponse> builds = requests.submit(() -> fixture.adapter().invoke(chat("m", false)));
+            try {
+                assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+
+                assertThat(call.servedBy(fixture.router(0), chat("smart", call == StreamedOrNot.STREAMED))).isEqualTo("fallback");
+                until(() -> fixture.callsInFlight() == 0);
+            } finally {
+                fixture.goOn.countDown();
+            }
+
+            assertThat(builds.get(20, TimeUnit.SECONDS)).isInstanceOf(ProviderResponse.Completion.class);
+        }
+        assertThat(fixture.waits).hasValue(1);
+        assertThat(fixture.primary.calls).as("only the request that built it").hasValue(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void aRequestThatIsGivenUpOnStopsWaitingForTheBuildOfAnotherOne(StreamedOrNot call) throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        ResilientRouter router = fixture.router(0, LONG_ENOUGH);
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<ProviderResponse> builds = requests.submit(() -> fixture.adapter().invoke(chat("m", false)));
+            try {
+                assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+                Future<Served> waits = requests.submit(
+                        () -> call.served(router, chat("smart", call == StreamedOrNot.STREAMED), ProviderAttemptObserver.NOOP));
+                until(() -> fixture.callsInFlight() == 1 || waits.isDone());
+                assertThat(waits.isDone()).isFalse();
+
+                waits.cancel(true);
+
+                until(() -> fixture.callsInFlight() == 0);
+            } finally {
+                fixture.goOn.countDown();
+            }
+            assertThat(builds.get(20, TimeUnit.SECONDS)).isInstanceOf(ProviderResponse.Completion.class);
+        }
+        assertThat(fixture.primary.calls).as("only the request that built it").hasValue(1);
+        assertThat(fixture.fallback.calls).hasValue(0);
+    }
+
+    @Test
+    void whoeverWaitedForABuildThatFailedDoesNotBuildAgainHoweverLongItTook() throws Exception {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
+        AtomicInteger builds = new AtomicInteger();
+        CountDownLatch goOn = new CountDownLatch(1);
+        ProviderAdapter deferred = new DeferredProviderAdapter("p", () -> {
+            builds.incrementAndGet();
+            try {
+                goOn.await(60, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            now.updateAndGet(started -> started.plus(Duration.ofHours(1)));
+            throw new IllegalStateException("token host");
+        }, now::get, warning -> { }, "not resolved");
+        now.set(Instant.EPOCH.plus(Duration.ofMinutes(1)));
+        List<ProviderResponse> answers = new CopyOnWriteArrayList<>();
+        List<Thread> requests = Stream.generate(() -> Thread.ofPlatform().daemon().start(() -> answers.add(deferred.invoke(chat("m", false)))))
+                .limit(5).toList();
+        until(() -> requests.stream().allMatch(request -> request.getState() == Thread.State.WAITING
+                || request.getState() == Thread.State.TIMED_WAITING) || !answers.isEmpty());
+        goOn.countDown();
+        for (Thread request : requests) {
+            request.join(LONG_ENOUGH);
+        }
+
+        assertThat(answers).hasSize(5).allSatisfy(answer -> assertThat(answer).asString().contains("token host"));
+        assertThat(builds).hasValue(1);
+    }
+
+    @Test
+    void whatHasNoLimitInTimeIsAnsweredWhileTheProviderIsBeingBuilt() throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            requests.submit(() -> fixture.adapter().invoke(chat("m", false)));
+            try {
+                assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+                assertThat(requests.submit(fixture.routing::providerProblems).get(20, TimeUnit.SECONDS)).isNotEmpty();
+                assertThat(requests.submit(() -> fixture.adapter().countInputTokens(chat("m", false))).get(20, TimeUnit.SECONDS)).isEmpty();
+                assertThat(requests.submit(() -> fixture.adapter().batches()).get(20, TimeUnit.SECONDS)).isEmpty();
+                assertThat(requests.submit(() -> fixture.adapter().batches("key")).get(20, TimeUnit.SECONDS)).isEmpty();
+            } finally {
+                fixture.goOn.countDown();
+            }
+        }
+    }
+
+    @Test
+    void streamsThatWaitLeaveReactorsPoolToTheBuild() throws Exception {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
+        CountDownLatch goOn = new CountDownLatch(1);
+        Upstream upstream = new Upstream("p", Set.of());
+        ProviderAdapter deferred = new DeferredProviderAdapter("p", () -> Mono.fromCallable(() -> goOn.await(60, TimeUnit.SECONDS))
+                .then(Mono.fromCallable(() -> (ProviderAdapter) upstream).subscribeOn(Schedulers.boundedElastic()))
+                .block(LONG_ENOUGH), now::get, warning -> { }, "not resolved");
+        now.set(Instant.EPOCH.plus(Duration.ofMinutes(1)));
+        int streams = Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE + 1;
+        CountDownLatch served = new CountDownLatch(streams);
+        for (int i = 0; i < streams; i++) {
+            JdkFlowAdapter.flowPublisherToFlux(deferred.invokeStreaming(chat("m", true)))
+                    .subscribe(chunk -> served.countDown(), failure -> { });
+        }
+
+        goOn.countDown();
+
+        assertThat(served.await(10, TimeUnit.SECONDS)).as("%s of %s streams were not served", served.getCount(), streams).isTrue();
+    }
+
+    private static void until(BooleanSupplier reached) throws InterruptedException {
+        long deadline = System.nanoTime() + LONG_ENOUGH.toNanos();
+        while (!reached.getAsBoolean()) {
+            assertThat(System.nanoTime()).as("reached in time").isLessThan(deadline);
+            Thread.sleep(5);
+        }
     }
 
     private record Served(String by, Set<RequestParameter> ignored, int upstreamAttempts) {
