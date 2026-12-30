@@ -28,29 +28,6 @@ public class QuotaHoldsConfig {
         if (!shutdownWait.isPositive()) {
             throw new IllegalArgumentException("aether.quota.shutdown-wait must be longer than zero, was " + shutdownWait);
         }
-        return new SmartLifecycle() {
-            private volatile boolean running;
-
-            @Override
-            public void start() {
-                running = true;
-            }
-
-            @Override
-            public void stop() {
-                running = false;
-                quotaHolds.giveBackAll(shutdownWait);
-            }
-
-            @Override
-            public boolean isRunning() {
-                return running;
-            }
-
-            @Override
-            public int getPhase() {
-                return PHASE;
-            }
-        };
+        return new ShutdownStep(PHASE, () -> quotaHolds.giveBackAll(shutdownWait));
     }
 }

@@ -1,0 +1,129 @@
+package com.aether.gateway.proxy.config;
+
+import com.aether.gateway.core.domain.ApiKeyContext;
+import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.core.domain.RequestLogEntry;
+import com.aether.gateway.core.port.MetricsPort;
+import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.observability.QueuedRequestLog;
+import com.aether.gateway.observability.RequestLogBatchStore;
+import com.aether.gateway.observability.RequestLogQueueSettings;
+import com.aether.gateway.proxy.web.QuotaHolds;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.context.support.DefaultLifecycleProcessor;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class RequestLogQueueConfigTest {
+
+    private static ApplicationContextRunner gateway() {
+        return new ApplicationContextRunner()
+                .withInitializer(context -> context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
+                .withUserConfiguration(RequestLogQueueConfig.class)
+                .withPropertyValues(
+                        "aether.request-log.queue-capacity=1000",
+                        "aether.request-log.batch-size=100",
+                        "aether.request-log.flush-interval=1m",
+                        "aether.request-log.shutdown-wait=20s");
+    }
+
+    @Test
+    void theSettingsAreTheOnesConfigured() {
+        gateway().run(context -> assertThat(context.getBean(RequestLogQueueSettings.class))
+                .isEqualTo(new RequestLogQueueSettings(1000, 100, Duration.ofMinutes(1), Duration.ofSeconds(20))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"queue-capacity, 0", "batch-size, 0", "batch-size, 2001", "flush-interval, -1s", "flush-interval, 2m",
+            "shutdown-wait, 0s", "shutdown-wait, -5s"})
+    void aSettingThatCannotWorkIsRefusedAtStartup(String setting, String value) {
+        gateway().withPropertyValues("aether.request-log." + setting + "=" + value)
+                .run(context -> assertThat(context).getFailure().rootCause().hasMessageStartingWith("aether.request-log." + setting + " must be "));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1ms", "200000000d"})
+    void anyLongerShutdownWaitIsAccepted(String wait) {
+        gateway().withPropertyValues("aether.request-log.shutdown-wait=" + wait).run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void aLogWithoutAQueueNeedsNothingAtShutdown() {
+        gateway().run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(QueuedRequestLog.class));
+    }
+
+    /** The request cut by the shutdown gives back its quota and logs its row, and only then do the connections to the stores close. */
+    @Test
+    void theLogIsWrittenAfterTheQuotaStepAndBeforeTheStoresClose() {
+        List<String> events = new CopyOnWriteArrayList<>();
+        QuotaPort quota = mock(QuotaPort.class);
+        when(quota.checkAndReserve(any(), anyString(), anyLong()))
+                .thenAnswer(call -> new QuotaDecision.Allowed(call.getArgument(1), 1, false));
+        RequestLogBatchStore store = new RequestLogBatchStore() {
+            @Override
+            public void write(List<RequestLogEntry> rows) {
+                rows.forEach(row -> events.add("row " + row.status()));
+            }
+
+            @Override
+            public boolean isUnavailable(Throwable failure) {
+                return false;
+            }
+        };
+
+        gateway().withUserConfiguration(QuotaHoldsConfig.class)
+                .withPropertyValues("aether.quota.shutdown-wait=200ms")
+                .withBean(QuotaPort.class, () -> quota)
+                .withBean(MetricsPort.class, () -> mock(MetricsPort.class))
+                .withBean(QueuedRequestLog.class, () -> new QueuedRequestLog(store,
+                        new RequestLogQueueSettings(1000, 100, Duration.ofMinutes(1), Duration.ofSeconds(20)), new SimpleMeterRegistry()))
+                .withBean("webServer", SmartLifecycle.class, () -> step(WebServerApplicationContext.START_STOP_LIFECYCLE_PHASE, "web server stopped", events))
+                .withBean("stores", SmartLifecycle.class, () -> step(0, "stores closed", events))
+                .run(context -> {
+                    QueuedRequestLog log = context.getBean(QueuedRequestLog.class);
+                    doAnswer(call -> {
+                        events.add("quota given back");
+                        log.log(row("CANCELLED"));
+                        return null;
+                    }).when(quota).reconcile(anyString(), anyString(), anyLong());
+                    context.getBean(QuotaHolds.class).open().reserve(
+                            new ApiKeyContext("k", null, null, null, null, List.of()), "r", 1, QuotaHolds.CustomerCharge.NONE);
+                    log.log(row("OK"));
+
+                    context.getBean(DefaultLifecycleProcessor.class).stop();
+
+                    assertThat(events).containsExactly("web server stopped", "quota given back", "row OK", "row CANCELLED", "stores closed");
+                });
+    }
+
+    private static SmartLifecycle step(int phase, String event, List<String> events) {
+        return new ShutdownStep(phase, () -> events.add(event));
+    }
+
+    private static RequestLogEntry row(String status) {
+        return new RequestLogEntry(
+                UUID.randomUUID(), UUID.randomUUID(), null, "r", "p", "m", null, null, false, "MISS", null,
+                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of(), status, null, Instant.now());
+    }
+}
