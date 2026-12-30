@@ -157,6 +157,11 @@ aether:
       max-wait: ${AETHER_ROUTING_RETRY_AFTER_MAX_WAIT:10s}
   quota:
     assumed-max-output-tokens: ${AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS:500}
+    # The longest a shutdown waits, once the web server has stopped, for
+    # requests that were cut to give back what they had reserved. It comes
+    # after spring.lifecycle.timeout-per-shutdown-phase and must fit into
+    # terminationGracePeriodSeconds with it.
+    shutdown-wait: ${AETHER_QUOTA_SHUTDOWN_WAIT:3s}
   cache:
     # Where the embedding model is kept once downloaded. Not used when
     # embedding.model-dir names a directory that already holds it, as it

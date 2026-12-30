@@ -124,11 +124,12 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
-    public QuotaPort quotaPort(StringRedisTemplate redisTemplate) {
+    public QuotaPort quotaPort(StringRedisTemplate redisTemplate, com.aether.gateway.core.port.MetricsPort metricsPort) {
         return new RedisQuotaAdapter(
                 new RedisTokenBucket(redisTemplate),
                 new RedisConcurrencyCap(redisTemplate),
-                new RedisMonthlyBudget(redisTemplate));
+                new RedisMonthlyBudget(redisTemplate),
+                metricsPort::recordQuotaSettleFailure);
     }
 
     @Bean

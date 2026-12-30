@@ -48,6 +48,7 @@ Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `
 | `aether_gateway_tool_result_injection_total` | counter | `rule`, `action` | Tool results that matched a prompt-injection rule |
 | `aether_gateway_tool_result_classifier_total` | counter | `outcome` | Consultations of the optional tool-result classifier: `injection`, `clean`, `fail_open`, `fail_closed` |
 | `aether_gateway_key_refusals_total` | counter | `reason` (`ip_not_allowed`, `key_paused_anomaly`) | Requests with a valid key refused before quota: outside the key's [IP allowlist](security.md#per-key-ip-allowlists), or the key is paused after a [spend anomaly](security.md#spend-anomaly-alerts) |
+| `aether_gateway_quota_settle_failures_total` | counter | `what` (`tokens`, `concurrency_slot`, `customer_budget`, `late_usage`) | Times the quota of [a request that had ended](api.md#requests-that-end-early) could not be settled as it should. For the first three the store failed: a slot or a customer-budget hold then [expires by itself](api.md#requests-that-end-early), but tokens stay counted against the key's month. `late_usage` is [usage reported too late](#abandoned-requests) |
 | `aether_gateway_spend_anomalies_total` | counter | `action` (`alert`, `block`) | [Spend anomalies](security.md#spend-anomaly-alerts) detected |
 | `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |
 | `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](security.md#canary-tokens-system-prompt-leakage) |
@@ -77,6 +78,17 @@ Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `
 | `gen_ai_client_token_usage__token_` | distribution summary (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `gen_ai_token_type` | OpenTelemetry GenAI token usage per operation (`input`, and `output` for chat) |
 
 The audit counters exist only when audit export is enabled.
+
+## Abandoned requests
+
+A request whose client disconnects has a request-log row with `status` `CANCELLED`:
+
+- **Before any answer**, `error_code` is `request_cancelled` and `attempt_count` says how many [calls had reached a provider](routing.md#attempt-counts), `0` if it left earlier. Cost and tokens are zero, unless the provider still reported usage for the call.
+- **In the middle of a stream**, `error_code` is `request_cancelled` too, and the row has the usage reported so far, or else the pre-request estimate.
+
+This includes a request whose client left while its quota was being reserved: whatever the reservation took is given back. Only a request abandoned earlier, before the gateway began to reserve quota for it (while its key was being looked up, for example), has no row. It has reserved nothing.
+
+A provider call whose client has left is cancelled and has one second to end. After that the key's quota is given back in full without it. If the call still reports usage later, the row and the cost metrics have it, but the key's token budget does not; `aether_gateway_quota_settle_failures_total{what="late_usage"}` counts these.
 
 ## OpenTelemetry GenAI traces
 

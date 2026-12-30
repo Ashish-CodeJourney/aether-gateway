@@ -102,6 +102,7 @@ import org.slf4j.LoggerFactory;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
 import reactor.core.scheduler.Scheduler;
 
 import java.math.BigDecimal;
@@ -112,12 +113,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * ADR-002 addendum: the non-streaming path is business-logic-simple
@@ -150,6 +153,9 @@ public class ChatCompletionController {
     private static final String SIMILARITY_HEADER = "X-Aether-Similarity";
     private static final String PROVIDER_HEADER = "X-Aether-Provider";
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
+    /** The request log's status and code of a request whose client went away. */
+    private static final String CANCELLED = "CANCELLED";
+    private static final String REQUEST_CANCELLED = "request_cancelled";
     /** The attempts of an answer no provider was called for. */
     private static final int NOTHING_CALLED = 0;
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
@@ -178,7 +184,10 @@ public class ChatCompletionController {
     private static final String CACHE_VERIFY_MS_HEADER = "X-Aether-Cache-Verify-Ms";
     private static final String CACHE_VERIFY_COST_HEADER = "X-Aether-Cache-Verify-Cost-USD";
     private static final Usage NO_USAGE = Usage.of(0, 0);
+    private static final ProviderResponse GIVEN_UP_BEFORE_ANY_CALL = new ProviderResponse.ProviderError(
+            REQUEST_CANCELLED, "The request was cancelled before a provider was called", 499, false, NOTHING_CALLED, List.of(), NOTHING_CALLED);
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
+    private static final StreamAttribution NOTHING_TRIED = new StreamAttribution(null, NOTHING_CALLED, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
     // Phase 08 (M5): request_log.api_key_id is NOT NULL; this is the
     // well-known, disabled placeholder row seeded by
@@ -189,7 +198,7 @@ public class ChatCompletionController {
     private final ChatCompletionUseCase chatCompletionUseCase;
     private final ChatStreamUseCase chatStreamUseCase;
     private final ApiKeyLookupPort apiKeyLookupPort;
-    private final QuotaPort quotaPort;
+    private QuotaHolds quotaHolds;
     private final IpRateLimitPort ipRateLimitPort;
     private final TokenEstimator tokenEstimator;
     private final CachePort cachePort;
@@ -319,7 +328,7 @@ public class ChatCompletionController {
         this.chatCompletionUseCase = chatCompletionUseCase;
         this.chatStreamUseCase = chatStreamUseCase;
         this.apiKeyLookupPort = apiKeyLookupPort;
-        this.quotaPort = quotaPort;
+        this.quotaHolds = new QuotaHolds(quotaPort, metricsPort::recordQuotaSettleFailure);
         this.ipRateLimitPort = ipRateLimitPort;
         this.tokenEstimator = tokenEstimator;
         this.cachePort = cachePort;
@@ -335,6 +344,12 @@ public class ChatCompletionController {
         this.allowAnonymous = allowAnonymous;
         this.defaultCacheThreshold = defaultCacheThreshold;
         this.sessionGate = sessionGate;
+    }
+
+    /** The gateway's one register of reservations, which a shutdown gives back. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setQuotaHolds(QuotaHolds quotaHolds) {
+        this.quotaHolds = quotaHolds;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -453,6 +468,13 @@ public class ChatCompletionController {
             @RequestHeader(value = TIER_HEADER, required = false) String tierHeader,
             @RequestBody ChatCompletionRequestDto requestDto,
             ServerHttpRequest httpRequest) {
+        return RequestInFlight.watch(quotaHolds, request -> answer(request, authorization, noCacheHeader, thresholdHeader,
+                promptReferenceHeader, sessionIdHeader, tierHeader, requestDto, httpRequest));
+    }
+
+    private Mono<ResponseEntity<Object>> answer(
+            RequestInFlight inFlight, String authorization, String noCacheHeader, String thresholdHeader, String promptReferenceHeader,
+            String sessionIdHeader, String tierHeader, ChatCompletionRequestDto requestDto, ServerHttpRequest httpRequest) {
         String clientIp = clientIp(httpRequest);
         boolean noCachePresent = noCacheHeader != null;
         long requestStartNanos = System.nanoTime();
@@ -542,15 +564,15 @@ public class ChatCompletionController {
                     RouteCacheConfig routeCache = routeCacheFor(domainRequest);
                     CacheMatching cacheMatching = CacheMatching.forRoute(
                             routeCache, CacheThresholdGate.effectiveThreshold(routeCache, defaultCacheThreshold, thresholdHeader));
-                    return Mono.fromCallable(() -> checkQuota(resolvedKey, clientIp, domainRequest, sessionId, runLimits))
+                    return Mono.fromCallable(() -> checkQuota(inFlight, resolvedKey, clientIp, domainRequest, sessionId, runLimits, requestStartNanos))
                             .subscribeOn(virtualThreadScheduler)
                             .flatMap(quotaOutcome -> {
                                 trackedSession(quotaOutcome).ifPresent(sessionCheck::set);
                                 ToolResultScreening toolScreening = screenToolResults(quotaOutcome, domainRequest);
                                 List<String> toolResultFlags = List.copyOf(new java.util.TreeSet<>(toolScreening.detections().keySet()));
                                 if (toolScreening instanceof ToolResultScreening.Blocked blocked) {
-                                    return Mono.just(toolResultRejectedResponse(
-                                            quotaOutcome, blocked, domainRequest.withToolResultFlags(toolResultFlags), requestStartNanos));
+                                    return endingWith(inFlight, () -> Mono.just(toolResultRejectedResponse(
+                                            quotaOutcome, blocked, domainRequest.withToolResultFlags(toolResultFlags), requestStartNanos)));
                                 }
                                 if (toolScreening instanceof ToolResultScreening.Flagged flagged) {
                                     flaggedToolRules.set(String.join(",", new java.util.TreeSet<>(flagged.detections().keySet())));
@@ -566,7 +588,8 @@ public class ChatCompletionController {
                                     .subscribeOn(virtualThreadScheduler)
                                     .flatMap(screening -> switch (screening) {
                                         case PiiScreening.Blocked<ChatCompletionRequest> blocked ->
-                                                Mono.just(piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos));
+                                                endingWith(inFlight, () -> Mono.just(
+                                                        piiBlockedResponse(quotaOutcome, blocked, domainRequest, requestStartNanos)));
                                         case PiiScreening.Passed<ChatCompletionRequest> passed -> {
                                             ChatCompletionRequest optimised = optimise(keepTemplateUnlessRedacted(passed, domainRequest), optimisations, optimizations);
                                             yield Mono
@@ -578,7 +601,8 @@ public class ChatCompletionController {
                                                     return lookup;
                                                 })
                                                 .subscribeOn(virtualThreadScheduler)
-                                                .flatMap(cacheLookup -> dispatch(quotaOutcome, optimised, cacheLookup, requestStartNanos, passed.vault()))
+                                                .flatMap(cacheLookup -> endingWith(inFlight,
+                                                        () -> dispatch(inFlight, quotaOutcome, optimised, cacheLookup, requestStartNanos, passed.vault())))
                                                 .doOnNext(response -> mirrorToShadow(optimised, resolvedKey, response, passed.vault(), requestStartNanos));
                                         }
                                     });
@@ -795,30 +819,25 @@ public class ChatCompletionController {
 
     private ProviderResponse.Completion chargedClassifierCall(
             ChatCompletionRequest question, ApiKeyContext key, String classifier, UUID linkedRequestId, java.util.function.Consumer<BigDecimal> costSink) {
-        QuotaDecision.Allowed allowed = null;
+        QuotaHolds.Hold hold = quotaHolds.open();
         if (key != null) {
-            String requestId = UUID.randomUUID().toString();
             long estimatedTokens = tokenEstimator.estimatePessimisticTotal(question);
-            QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
-            if (!(decision instanceof QuotaDecision.Allowed reserved)) {
+            QuotaHolds.Outcome reserved = hold.reserve(key, UUID.randomUUID().toString(), estimatedTokens, customerCharge(question, estimatedTokens));
+            if (reserved instanceof QuotaHolds.Outcome.Rejected) {
                 throw new IllegalStateException("the key's quota rejected the " + classifier + " call");
             }
-            if (!customerBudgets.admit(key.keyId(), question.attribution(), requestId, estimatedCostUsd(question, estimatedTokens))) {
-                quotaPort.reconcile(key.keyId(), requestId, 0);
-                quotaPort.releaseConcurrencySlot(key.keyId(), requestId);
+            if (reserved instanceof QuotaHolds.Outcome.OverCustomerBudget) {
                 throw new IllegalStateException("the customer's budget rejected the " + classifier + " call");
             }
-            allowed = reserved;
         }
         long start = System.nanoTime();
         ProviderResponse answer;
         try {
             answer = chatCompletionUseCase.complete(question);
-        } catch (RuntimeException e) {
-            reconcileAndReleaseOnFailure(key, allowed);
-            throw e;
+            hold.settle(usageOf(answer).totalTokens());
+        } finally {
+            hold.release();
         }
-        reconcileAndRelease(key, allowed, answer);
         if (answer instanceof ProviderResponse.ProviderError error && error.usage().isPresent()) {
             logClassifierCall(question, key, usageOf(error), chargedBy(error.usage(), error.endedBy()), error.upstreamAttempts(),
                     error.failoverChain(), "FAILED", error.errorCode(), elapsedMillis(start), linkedRequestId);
@@ -1203,7 +1222,7 @@ public class ChatCompletionController {
         record Unmetered(SessionGate.Check session) implements QuotaOutcome {
         }
 
-        record Proceed(ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens, SessionGate.Check session) implements QuotaOutcome {
+        record Proceed(ApiKeyContext key, QuotaDecision.Allowed allowed, QuotaHolds.Hold hold, long estimatedTokens, SessionGate.Check session) implements QuotaOutcome {
         }
 
         record Rejected(QuotaDecision.Rejected rejected, SessionGate.Check session) implements QuotaOutcome {
@@ -1222,6 +1241,10 @@ public class ChatCompletionController {
 
         /** No usable API key, and this deployment does not serve anonymous traffic. */
         record Unauthenticated() implements QuotaOutcome {
+        }
+
+        /** The client went away while the quota was being checked; nobody is told anything. */
+        record GivenUp() implements QuotaOutcome {
         }
     }
 
@@ -1263,13 +1286,39 @@ public class ChatCompletionController {
     }
 
     private QuotaOutcome checkQuota(
-            Optional<ApiKeyContext> resolvedKey, String clientIp, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits) {
+            RequestInFlight inFlight, Optional<ApiKeyContext> resolvedKey, String clientIp, ChatCompletionRequest domainRequest,
+            Optional<SessionId> sessionId, RunLimits runLimits, long requestStartNanos) {
+        QuotaOutcome outcome;
         if (resolvedKey.isEmpty()) {
-            return anonymousOutcome(clientIp, sessionId);
+            outcome = anonymousOutcome(clientIp, sessionId);
+        } else {
+            ApiKeyContext key = resolvedKey.get();
+            key.requireThinkingWithinCap(domainRequest.thinking());
+            outcome = checkQuotaForKey(inFlight, key, domainRequest, sessionId, runLimits, requestStartNanos);
         }
-        ApiKeyContext key = resolvedKey.get();
-        key.requireThinkingWithinCap(domainRequest.thinking());
-        return checkQuotaForKey(key, domainRequest, sessionId, runLimits);
+        if (outcome instanceof QuotaOutcome.Unmetered unmetered) {
+            inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(unmetered.session(), domainRequest, null, requestStartNanos));
+        }
+        return outcome;
+    }
+
+    /** A step that ends the request, unless its client has gone: what it answered would be neither sent nor logged as it happened. */
+    private static Mono<ResponseEntity<Object>> endingWith(RequestInFlight request, Supplier<Mono<ResponseEntity<Object>>> step) {
+        if (!request.claimEnd()) {
+            return Mono.empty();
+        }
+        try {
+            return step.get();
+        } catch (RuntimeException | Error e) {
+            request.hold().release();
+            throw e;
+        }
+    }
+
+    private void abandonedBeforeAnyCall(SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, long requestStartNanos) {
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(session, domainRequest, key, ServingModel.NONE, "BYPASS", false, null,
+                0, 0, totalMs, totalMs, NOTHING_CALLED, List.of(), CANCELLED, REQUEST_CANCELLED);
     }
 
     /**
@@ -1291,28 +1340,40 @@ public class ChatCompletionController {
     }
 
     private QuotaOutcome checkQuotaForKey(
-            ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits) {
+            RequestInFlight inFlight, ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits,
+            long requestStartNanos) {
         SessionGate.Check session = sessionGate.check(key.keyId(), sessionId, domainRequest.messages(), runLimits);
         if (session instanceof SessionGate.Check.Rejected rejection) {
             return new QuotaOutcome.SessionRejected(key, rejection);
         }
+        // Before anything is reserved: the client may leave while it is.
+        inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(session, domainRequest, key, requestStartNanos));
+        QuotaHolds.Hold hold = inFlight.hold();
         long estimatedTokens = tokenEstimator.estimatePessimisticTotal(domainRequest);
-        String requestId = UUID.randomUUID().toString();
-        QuotaDecision decision = quotaPort.checkAndReserve(key, requestId, estimatedTokens);
-        return switch (decision) {
-            case QuotaDecision.Allowed allowed when !customerBudgets.admit(
-                    key.keyId(), domainRequest.attribution(), requestId, estimatedCostUsd(domainRequest, estimatedTokens)) -> {
-                quotaPort.reconcile(key.keyId(), requestId, 0);
-                quotaPort.releaseConcurrencySlot(key.keyId(), requestId);
-                sessionGate.release(session);
-                yield new QuotaOutcome.CustomerBudgetExceeded(key, session);
+        try {
+            return switch (hold.reserve(key, UUID.randomUUID().toString(), estimatedTokens, customerCharge(domainRequest, estimatedTokens))) {
+                case QuotaHolds.Outcome.Admitted admitted -> new QuotaOutcome.Proceed(key, admitted.allowed(), hold, estimatedTokens, session);
+                case QuotaHolds.Outcome.OverCustomerBudget over -> {
+                    sessionGate.release(session);
+                    yield new QuotaOutcome.CustomerBudgetExceeded(key, session);
+                }
+                case QuotaHolds.Outcome.Rejected refused -> {
+                    sessionGate.release(session);
+                    yield new QuotaOutcome.Rejected(refused.rejected(), session);
+                }
+            };
+        } catch (CancellationException clientGone) {
+            boolean interrupted = Thread.interrupted();
+            sessionGate.release(session);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
-            case QuotaDecision.Allowed allowed -> new QuotaOutcome.Proceed(key, allowed, estimatedTokens, session);
-            case QuotaDecision.Rejected rejected -> {
-                sessionGate.release(session);
-                yield new QuotaOutcome.Rejected(rejected, session);
-            }
-        };
+            return new QuotaOutcome.GivenUp();
+        }
+    }
+
+    private QuotaHolds.CustomerCharge customerCharge(ChatCompletionRequest request, long estimatedTokens) {
+        return new QuotaHolds.CustomerCharge(customerBudgets, request.attribution(), estimatedCostUsd(request, estimatedTokens));
     }
 
     /** F4: skipped entirely (and the underlying quota reservation left untouched) when the quota check already rejected the request. */
@@ -1422,7 +1483,7 @@ public class ChatCompletionController {
     private ResponseEntity<Object> toolResultRejectedResponse(
             QuotaOutcome quotaOutcome, ToolResultScreening.Blocked blocked, ChatCompletionRequest domainRequest, long requestStartNanos) {
         QuotaOutcome.Proceed proceed = (QuotaOutcome.Proceed) quotaOutcome;
-        reconcileAndReleaseOnFailure(proceed.key(), proceed.allowed());
+        proceed.hold().release();
         long totalMs = elapsedMillis(requestStartNanos);
         recordObservability(proceed.session(), domainRequest, proceed.key(), ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "TOOL_RESULT_BLOCKED", "tool_result_rejected");
@@ -1439,7 +1500,7 @@ public class ChatCompletionController {
     private ResponseEntity<Object> piiBlockedResponse(
             QuotaOutcome quotaOutcome, PiiScreening.Blocked<ChatCompletionRequest> blocked, ChatCompletionRequest domainRequest, long requestStartNanos) {
         QuotaOutcome.Proceed proceed = (QuotaOutcome.Proceed) quotaOutcome;
-        reconcileAndReleaseOnFailure(proceed.key(), proceed.allowed());
+        proceed.hold().release();
         long totalMs = elapsedMillis(requestStartNanos);
         recordObservability(proceed.session(), domainRequest, proceed.key(), ServingModel.NONE, "BYPASS", false, null,
                 0, 0, totalMs, totalMs, 0, List.of(), "PII_BLOCKED", "pii_detected");
@@ -1489,7 +1550,7 @@ public class ChatCompletionController {
     }
 
     private Mono<ResponseEntity<Object>> dispatch(
-            QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
+            RequestInFlight inFlight, QuotaOutcome quotaOutcome, ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         if (quotaOutcome instanceof QuotaOutcome.Rejected rejected) {
             return Mono.just(quotaRejectedResponse(rejected.rejected(), rejected.session(), domainRequest, requestStartNanos));
         }
@@ -1505,6 +1566,9 @@ public class ChatCompletionController {
         if (quotaOutcome instanceof QuotaOutcome.Unauthenticated) {
             return Mono.just(unauthenticatedResponse(domainRequest, requestStartNanos));
         }
+        if (quotaOutcome instanceof QuotaOutcome.GivenUp) {
+            return Mono.empty();
+        }
         ApiKeyContext key = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.key() : null;
         QuotaDecision.Allowed allowed = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.allowed() : null;
         long estimatedTokens = quotaOutcome instanceof QuotaOutcome.Proceed proceed ? proceed.estimatedTokens() : 0;
@@ -1515,19 +1579,19 @@ public class ChatCompletionController {
         };
 
         if (cacheLookup.decision() instanceof CacheDecision.ExactHit hit) {
-            return cacheHitResponse(session, hit.responseBodyJson(), null, key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
+            return cacheHitResponse(inFlight.hold(), session, hit.responseBodyJson(), null, key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
         if (cacheLookup.decision() instanceof CacheDecision.SemanticHit hit) {
-            return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
+            return cacheHitResponse(inFlight.hold(), session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
         if (cacheLookup.decision() instanceof CacheDecision.VerifiedSemanticHit hit) {
-            return cacheHitResponse(session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
+            return cacheHitResponse(inFlight.hold(), session, hit.responseBodyJson(), hit.similarity(), key, allowed, domainRequest, cacheLookup, requestStartNanos, vault);
         }
         // Miss or Bypass: no cached response available, dispatch to the provider normally.
         CanaryGuard canary = canaryFor(domainRequest);
         return domainRequest.stream()
-                ? streamingResponse(session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, canary)
-                : nonStreamingResponse(session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault, canary);
+                ? streamingResponse(inFlight, session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, canary)
+                : nonStreamingResponse(inFlight.hold(), session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault, canary);
     }
 
     /** Issue #114: a fresh marker per provider call on a route with {@code canary: flag|block}; cache hits never reach a provider. */
@@ -1627,17 +1691,13 @@ public class ChatCompletionController {
     // ---- Cache hits: F4.8 replay for streaming requests, direct body otherwise ----
 
     private Mono<ResponseEntity<Object>> cacheHitResponse(
-            SessionGate.Check session, String responseBodyJson, Double similarity, ApiKeyContext key, QuotaDecision.Allowed allowed,
+            QuotaHolds.Hold hold, SessionGate.Check session, String responseBodyJson, Double similarity, ApiKeyContext key, QuotaDecision.Allowed allowed,
             ChatCompletionRequest domainRequest, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault) {
         boolean streaming = domainRequest.stream();
         // F4: a cache hit consumed no real provider tokens; reconcile the
         // reservation down to 0 so the cost saving is real, not just
         // avoided latency.
-        if (key != null && allowed != null) {
-            quotaPort.reconcile(key.keyId(), allowed.requestId(), 0);
-            quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
-            customerBudgets.release(allowed.requestId());
-        }
+        hold.release();
         ChatCompletionResponseDto dto = PiiResponseRestorer.restore(mapper.responseFromJson(responseBodyJson), vault);
         java.util.Set<RequestParameter> ignored = ignoredByTheCachedAnswer(responseBodyJson, domainRequest);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
@@ -1698,26 +1758,25 @@ public class ChatCompletionController {
     // ---- Cache miss / bypass: normal dispatch to the provider, storing on a genuine Miss only ----
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault,
-            CanaryGuard canary) {
+            QuotaHolds.Hold hold, SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed,
+            CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, CanaryGuard canary) {
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
-        return Mono.fromCallable(() -> chatCompletionUseCase.complete(canary.outbound(domainRequest), span))
-                .subscribeOn(virtualThreadScheduler)
-                .map(raw -> new CanaryScreened(canary.strip(raw), canary.leakedIn(raw)))
-                .doOnNext(screened -> {
-                    reconcileAndRelease(key, allowed, screened.response());
-                    if (screened.leaked()) {
-                        metricsPort.recordCanaryLeak(canary.route(), canary.mode());
-                    }
-                    if (!screened.blockedBy(canary)) {
-                        maybeStore(cacheLookup, domainRequest, screened.response());
-                    }
-                })
-                .doOnError(error -> reconcileAndReleaseOnFailure(key, allowed))
-                .map(screened -> screened.blockedBy(canary)
-                        ? canaryBlockedResponse(session, (ProviderResponse.Completion) screened.response(), allowed, domainRequest, key, cacheLookup, requestStartNanos, span)
-                        : toResponseEntity(session, screened.response(), allowed, domainRequest, key, cacheLookup, requestStartNanos, vault, span,
-                                screened.leaked() ? CanaryGuard.ERROR_CODE : null));
+        return WorkToTheEnd.run(virtualThreadScheduler, hold, upstream -> {
+            ProviderResponse raw = upstream.call(() -> chatCompletionUseCase.complete(canary.outbound(domainRequest), span),
+                    () -> GIVEN_UP_BEFORE_ANY_CALL);
+            hold.settle(usageOf(raw).totalTokens());
+            CanaryScreened screened = new CanaryScreened(canary.strip(raw), canary.leakedIn(raw));
+            if (screened.leaked()) {
+                metricsPort.recordCanaryLeak(canary.route(), canary.mode());
+            }
+            if (screened.blockedBy(canary)) {
+                return canaryBlockedResponse(session, (ProviderResponse.Completion) screened.response(), allowed, domainRequest, key, cacheLookup,
+                        requestStartNanos, span);
+            }
+            maybeStore(cacheLookup, domainRequest, screened.response());
+            return toResponseEntity(session, screened.response(), allowed, domainRequest, key, cacheLookup, requestStartNanos, vault, span,
+                    screened.leaked() ? CanaryGuard.ERROR_CODE : null, upstream.isGivenUp());
+        });
     }
 
     /** Issue #114: ends a stream whose output revealed the canary marker in block mode. */
@@ -1775,15 +1834,6 @@ public class ChatCompletionController {
         return response.choices().stream().anyMatch(choice -> !choice.message().toolCalls().isEmpty());
     }
 
-    private void reconcileAndRelease(ApiKeyContext key, QuotaDecision.Allowed allowed, ProviderResponse response) {
-        if (key == null || allowed == null) {
-            return;
-        }
-        quotaPort.reconcile(key.keyId(), allowed.requestId(), usageOf(response).totalTokens());
-        quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
-        customerBudgets.release(allowed.requestId());
-    }
-
     /** What a call is charged for: the usage of its answer, or what a provider reported for one it blocked. */
     private static Usage usageOf(ProviderResponse response) {
         return switch (response) {
@@ -1798,22 +1848,10 @@ public class ChatCompletionController {
         return usage.isPresent() ? ServingModel.of(endedBy) : ServingModel.NONE;
     }
 
-    private void reconcileAndReleaseOnFailure(ApiKeyContext key, QuotaDecision.Allowed allowed) {
-        settleQuota(key, allowed, 0);
-    }
-
-    private void settleQuota(ApiKeyContext key, QuotaDecision.Allowed allowed, long tokens) {
-        if (key == null || allowed == null) {
-            return;
-        }
-        quotaPort.reconcile(key.keyId(), allowed.requestId(), tokens);
-        quotaPort.releaseConcurrencySlot(key.keyId(), allowed.requestId());
-        customerBudgets.release(allowed.requestId());
-    }
-
     private ResponseEntity<Object> toResponseEntity(
             SessionGate.Check session, ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
-            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, GenAiTelemetryPort.GenAiSpan span, String canaryLeak) {
+            ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, GenAiTelemetryPort.GenAiSpan span, String canaryLeak,
+            boolean clientGone) {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
@@ -1821,7 +1859,8 @@ public class ChatCompletionController {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, ServingModel.of(completion), cacheHeaderValue, false, null,
-                        usage, totalMs, totalMs, completion.upstreamAttempts(), completion.failoverChain(), "OK", canaryLeak, completion.response(),
+                        usage, totalMs, totalMs, completion.upstreamAttempts(), completion.failoverChain(), clientGone ? CANCELLED : "OK",
+                        clientGone ? REQUEST_CANCELLED : canaryLeak, completion.response(),
                         finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
@@ -1853,7 +1892,8 @@ public class ChatCompletionController {
                         error.message(),
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(error.usage(), error.endedBy()), cacheHeaderValue, false, null,
-                        usageOf(error), totalMs, totalMs, error.upstreamAttempts(), error.failoverChain(), "FAILED", error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                        usageOf(error), totalMs, totalMs, error.upstreamAttempts(), error.failoverChain(), clientGone ? CANCELLED : "FAILED",
+                        clientGone ? REQUEST_CANCELLED : error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(error.upstreamAttempts()))
@@ -1889,33 +1929,60 @@ public class ChatCompletionController {
     }
 
     private Mono<ResponseEntity<Object>> streamingResponse(
-            SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed, long estimatedTokens,
-            CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, CanaryGuard canary) {
+            RequestInFlight inFlight, SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed,
+            long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, CanaryGuard canary) {
+        QuotaHolds.Hold hold = inFlight.hold();
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
-        Flow.Publisher<ProviderResponse.StreamChunk> upstream;
-        try {
-            upstream = chatStreamUseCase.stream(canary.outbound(domainRequest), span);
-        } catch (RuntimeException e) {
-            reconcileAndReleaseOnFailure(key, allowed);
-            throw e;
-        }
+        // Nothing is sent before the subscription below; a refusal arrives as
+        // the stream's first signal. Whoever comes first, that signal or the
+        // end of a request that never had one, settles the request. For a
+        // client that has left by then no provider is called.
+        Flow.Publisher<ProviderResponse.StreamChunk> upstream = chatStreamUseCase.stream(canary.outbound(domainRequest), span);
+        AtomicBoolean begun = new AtomicBoolean();
         // The response is held until the provider's first signal: a
         // provider that rejects or fails the request before sending
         // anything is answered with its real status as a plain JSON
         // error (as a non-streaming request would be), not a 200 stream
         // or a generic 500. switchOnFirst must not cancel the source when
         // the response Mono completes - the body subscribes to it later.
-        return JdkFlowAdapter.flowPublisherToFlux(upstream)
-                .switchOnFirst((first, chunks) -> {
-                    StreamAttribution attribution = attributionOf(upstream);
-                    if (first.isOnError()) {
-                        return Mono.just(streamFailedBeforeFirstChunk(
-                                session, asStreamFailure(first.getThrowable()), attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span));
+        return Flux.defer(() -> inFlight.isOver() ? Flux.<ProviderResponse.StreamChunk>empty() : JdkFlowAdapter.flowPublisherToFlux(upstream))
+                .<ResponseEntity<Object>>switchOnFirst((first, chunks) -> {
+                    boolean notAskedFor = first.isOnComplete() && inFlight.isOver();
+                    if (notAskedFor || !begun.compareAndSet(false, true)) {
+                        return Mono.empty();
                     }
-                    return Mono.just(streamingBody(
-                            session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, span, canary));
+                    try {
+                        StreamAttribution attribution = attributionOf(upstream);
+                        return first.isOnError()
+                                ? WorkToTheEnd.run(virtualThreadScheduler, () -> streamFailedBeforeFirstChunk(
+                                        inFlight, session, asStreamFailure(first.getThrowable()), attribution, domainRequest, key, allowed, cacheLookup, requestStartNanos, span))
+                                : Mono.just(streamingBody(inFlight, session, chunks, attribution, domainRequest, key, allowed, estimatedTokens, cacheLookup,
+                                        requestStartNanos, vault, span, canary));
+                    } catch (RuntimeException | Error e) {
+                        hold.releaseSoon();
+                        throw e;
+                    }
                 }, false)
-                .single();
+                .singleOrEmpty()
+                .doFinally(signal -> {
+                    if (begun.compareAndSet(false, true)) {
+                        hold.releaseSoon();
+                        if (signal == SignalType.CANCEL || inFlight.isOver()) {
+                            RequestInFlight.offTheEventLoop(() -> streamAbandonedBeforeFirstChunk(
+                                    session, givenUpAttributionOf(upstream), domainRequest, key, cacheLookup, requestStartNanos, span));
+                        }
+                    }
+                });
+    }
+
+    /** Its client went away before the provider had sent anything: nothing was used that anyone knows of, so nothing is charged. */
+    private void streamAbandonedBeforeFirstChunk(
+            SessionGate.Check session, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
+        long totalMs = elapsedMillis(requestStartNanos);
+        recordObservability(session, domainRequest, key, ServingModel.NONE, cacheLookup.decision().headerValue(), false, null,
+                NO_USAGE, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), CANCELLED, REQUEST_CANCELLED, null,
+                List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
     }
 
     /**
@@ -1950,15 +2017,24 @@ public class ChatCompletionController {
                 : UNATTRIBUTED_STREAM;
     }
 
+    /** What was tried before the client went away: a routed stream that says nothing has called nobody. */
+    private static StreamAttribution givenUpAttributionOf(Flow.Publisher<ProviderResponse.StreamChunk> upstream) {
+        return upstream instanceof AttributedStream routed
+                ? routed.attribution().orElse(NOTHING_TRIED)
+                : UNATTRIBUTED_STREAM;
+    }
+
     private ResponseEntity<Object> streamFailedBeforeFirstChunk(
-            SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            RequestInFlight inFlight, SessionGate.Check session, ProviderStreamException failure, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
+        boolean clientGone = inFlight.isOver();
         Usage usage = failure.usage().orElse(NO_USAGE);
-        settleQuota(key, allowed, usage.totalTokens());
+        inFlight.hold().settle(usage.totalTokens());
         long totalMs = elapsedMillis(requestStartNanos);
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(failure.usage(), attribution.endedBy()), cacheHeaderValue, false, null,
-                usage, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), "FAILED", failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                usage, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), clientGone ? CANCELLED : "FAILED",
+                clientGone ? REQUEST_CANCELLED : failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -1977,7 +2053,7 @@ public class ChatCompletionController {
     }
 
     private ResponseEntity<Object> streamingBody(
-            SessionGate.Check session, Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            RequestInFlight inFlight, SessionGate.Check session, Flux<ProviderResponse.StreamChunk> chunks, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             QuotaDecision.Allowed allowed, long estimatedTokens, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault,
             GenAiTelemetryPort.GenAiSpan span, CanaryGuard canary) {
         AtomicReference<String> finishReason = new AtomicReference<>();
@@ -1996,17 +2072,34 @@ public class ChatCompletionController {
         String chunkModel = Optional.ofNullable(servingOn(domainRequest.model(), ServingModel.of(attribution)).model())
                 .orElse(domainRequest.model());
 
-        AtomicReference<CostOutcome> settled = new AtomicReference<>();
-        Function<String, CostOutcome> settle = status -> {
+        // Settled and logged once: by the summary of a stream that was
+        // read to its end, or else by whatever ended it.
+        AtomicBoolean ended = new AtomicBoolean();
+        Supplier<StreamTokens> tokens = () -> StreamTokens.of(reportedUsage.get(), estimatedTokens);
+        Function<String, CostOutcome> record = status -> {
             long totalMs = elapsedMillis(requestStartNanos);
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
-            CostOutcome outcome = recordObservability(session, domainRequest, key, ServingModel.of(attribution), cacheLookup.decision().headerValue(), false, null,
-                    StreamTokens.of(reportedUsage.get(), estimatedTokens).usage(), ttfbMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), status,
-                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : null, null,
+            return recordObservability(session, domainRequest, key, ServingModel.of(attribution), cacheLookup.decision().headerValue(), false, null,
+                    tokens.get().usage(), ttfbMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), status,
+                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : CANCELLED.equals(status) ? REQUEST_CANCELLED : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
-            settled.set(outcome);
-            return outcome;
         };
+
+        Supplier<String> endedAs = () -> cancelled.get() || inFlight.isOver() ? CANCELLED
+                : canaryLeaked.get() && canaryBlocks ? "BLOCKED" : sawError.get() ? "FAILED" : "OK";
+        // The reader of the error may ask again at once, so by then the slot is free.
+        Function<StreamErrorEventDto.Error, Mono<ServerSentEvent<String>>> endWithError = error -> WorkToTheEnd.run(virtualThreadScheduler, () -> {
+            if (ended.compareAndSet(false, true)) {
+                try {
+                    record.apply(endedAs.get());
+                } catch (RuntimeException e) {
+                    log.warn("Could not record a stream for model {} that failed", domainRequest.model(), e);
+                } finally {
+                    inFlight.hold().settle(tokens.get().total());
+                }
+            }
+            return ServerSentEvent.builder(mapper.toJson(new StreamErrorEventDto(error))).build();
+        });
 
         Flux<ServerSentEvent<String>> body = chunks
                 // Issue #114: scanned incrementally, so a marker split across chunks is still found; in block mode the
@@ -2037,17 +2130,25 @@ public class ChatCompletionController {
                 .doOnError(ProviderStreamException.class, failure -> failure.usage().ifPresent(reportedUsage::set))
                 .transform(upstreamChunks -> PiiResponseRestorer.restore(upstreamChunks, vault))
                 .map(chunk -> toSseEvent(chunk, chunkModel))
-                .concatWith(Mono.fromSupplier(() -> costSummaryEvent(streamId, chunkModel, settle.apply("OK"), reportedUsage.get())))
+                .concatWith(WorkToTheEnd.run(virtualThreadScheduler, () -> {
+                    if (!ended.compareAndSet(false, true)) {
+                        return null;
+                    }
+                    // Charged to the customer's budget before the hold on it is released, so that one of them always counts.
+                    try {
+                        return costSummaryEvent(streamId, chunkModel, record.apply("OK"), reportedUsage.get());
+                    } finally {
+                        inFlight.hold().settle(tokens.get().total());
+                    }
+                }))
                 .concatWith(Mono.just(ServerSentEvent.<String>builder("[DONE]").build()))
                 // Headers are already sent mid-stream, so the failure is
                 // reported the way OpenAI's SDKs expect: a final data
                 // event carrying an "error" object, and no [DONE].
-                .onErrorResume(ProviderStreamException.class, failure -> Mono.just(ServerSentEvent.builder(mapper.toJson(
-                        new StreamErrorEventDto(new StreamErrorEventDto.Error(failure.getMessage(), failure.errorCode(), failure.httpStatus()))))
-                        .build()))
-                .onErrorResume(CanaryLeakException.class, leak -> Mono.just(ServerSentEvent.builder(mapper.toJson(
-                        new StreamErrorEventDto(new StreamErrorEventDto.Error(leak.getMessage(), CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value()))))
-                        .build()))
+                .onErrorResume(ProviderStreamException.class, failure -> endWithError.apply(
+                        new StreamErrorEventDto.Error(failure.getMessage(), failure.errorCode(), failure.httpStatus())))
+                .onErrorResume(CanaryLeakException.class, leak -> endWithError.apply(
+                        new StreamErrorEventDto.Error(leak.getMessage(), CanaryGuard.ERROR_CODE, HttpStatus.BAD_GATEWAY.value())))
                 .doOnCancel(() -> {
                     cancelled.set(true);
                     log.info("Stream for model {} cancelled by client after {} chunks", domainRequest.model(), chunksSent.get());
@@ -2062,17 +2163,24 @@ public class ChatCompletionController {
                 // settled now rather than left to its 5-minute TTL, and
                 // the concurrency slot is always freed.
                 .doFinally(signal -> {
+                    boolean unrecorded = ended.compareAndSet(false, true);
+                    if (unrecorded) {
+                        inFlight.hold().settleSoon(tokens.get().total());
+                    }
                     metricsPort.streamEnded();
-                    StreamTokens tokens = StreamTokens.of(reportedUsage.get(), estimatedTokens);
-                    settleQuota(key, allowed, tokens.total());
+                    String status = endedAs.get();
                     // F4.6: never cache a cancelled stream or one that errored.
-                    if (CacheDecision.storesResponse(cacheLookup.decision()) && !cancelled.get() && !sawError.get() && !sawToolCall.get() && chunksSent.get() > 0) {
-                        storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get(),
-                                attribution.ignoredParameters());
-                    }
-                    if (settled.get() == null) {
-                        settle.apply(cancelled.get() ? "CANCELLED" : canaryLeaked.get() && canaryBlocks ? "BLOCKED" : sawError.get() ? "FAILED" : "OK");
-                    }
+                    boolean store = CacheDecision.storesResponse(cacheLookup.decision()) && !cancelled.get() && !sawError.get() && !sawToolCall.get()
+                            && chunksSent.get() > 0;
+                    RequestInFlight.offTheEventLoop(() -> {
+                        if (unrecorded) {
+                            record.apply(status);
+                        }
+                        if (store) {
+                            storeStreamedResponse(cacheLookup, domainRequest, streamId, canary.strip(accumulated.toString()), reportedUsage.get(),
+                                    attribution.ignoredParameters());
+                        }
+                    });
                 });
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
@@ -2085,7 +2193,7 @@ public class ChatCompletionController {
             builder.header(PROVIDER_HEADER, attribution.servedByProvider());
         }
         quotaHeader(builder, allowed);
-        return builder.body((Object) body);
+        return builder.body((Object) inFlight.streamed(body));
     }
 
     /**

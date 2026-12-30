@@ -25,9 +25,10 @@ update this file in the same change.
   decremented in a **single Lua script**, never as separate round trips;
   doing it as three calls is a race under concurrent load, and the
   quota subsystem's biggest correctness risk.
-- `q:reserved:{requestId}`'s 5-minute TTL is the safety net for a request
-  that fails or crashes before reconciliation runs; the TTL must be set
-  on every write, not just the happy path.
+- `q:reserved:{requestId}`'s 5-minute TTL keeps the key of a request that
+  crashes before reconciliation from staying for ever; the TTL must be
+  set on every write, not just the happy path. It does not give the
+  estimate back: that stays in `q:tokens`.
 - `cb:hint:{provider}:{model}` may only ever be used to open a breaker
   faster (fast-open). It must never be read to justify closing a breaker;
   only local, direct recovery evidence may do that (ADR-004).

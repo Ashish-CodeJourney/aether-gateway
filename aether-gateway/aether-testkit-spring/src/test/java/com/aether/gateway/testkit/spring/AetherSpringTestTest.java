@@ -25,8 +25,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
+import org.reactivestreams.Subscription;
 import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.BaseSubscriber;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -137,6 +140,31 @@ class AetherSpringTestTest {
         assertThat(streamed).isEqualTo("piece by piece");
         assertThat(embeddings.embed(new EmbeddingRequest("search", List.of("text"), null))).isInstanceOf(EmbeddingOutcome.Success.class);
         assertThat(gateway.calls()).hasSize(2);
+    }
+
+    @Test
+    void eachSubscriptionOfAStreamIsACallOfItsOwnAndOneGivenUpAtOnceCostsNothing(
+            @Autowired ChatStreamUseCase streams, AetherTestGateway gateway, @AetherMock("primary") MockLlm primary) {
+        primary.alwaysReplies(Reply.text("piece by piece").usage(1_000, 500));
+        var stream = JdkFlowAdapter.flowPublisherToFlux(
+                streams.stream(new ChatCompletionRequest("support", List.of(new ChatMessage("user", "hi")), true)));
+        assertThat(gateway.calls()).as("not subscribed to").isEmpty();
+
+        stream.subscribe(new BaseSubscriber<>() {
+            @Override
+            protected void hookOnSubscribe(Subscription subscription) {
+                subscription.cancel();
+            }
+        });
+        assertThat(gateway.calls()).as("given up at once").allSatisfy(call ->
+                assertThat(call.estimatedCostUsd().orElse(BigDecimal.ZERO)).isEqualByComparingTo(BigDecimal.ZERO));
+        int givenUp = gateway.calls().size();
+        stream.blockLast(Duration.ofSeconds(10));
+        stream.blockLast(Duration.ofSeconds(10));
+
+        assertThat(gateway.calls()).hasSize(givenUp + 2);
+        assertThat(gateway.calls().subList(givenUp, givenUp + 2)).allSatisfy(call ->
+                assertThat(call.estimatedCostUsd()).hasValueSatisfying(usd -> assertThat(usd).isEqualByComparingTo("0.00125")));
     }
 
     /** The only provider of its route, so that there is nobody else to ask instead of waiting. */

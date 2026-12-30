@@ -4,7 +4,11 @@ import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.SoftLimitCalculator;
 import com.aether.gateway.core.port.QuotaPort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+
+import java.util.function.Consumer;
 
 /**
  * Combines the RPS token bucket, concurrency cap, and monthly budget
@@ -19,11 +23,25 @@ import org.springframework.dao.DataAccessException;
  */
 public class RedisQuotaAdapter implements QuotaPort {
 
+    private static final Logger log = LoggerFactory.getLogger(RedisQuotaAdapter.class);
+
     private final RedisTokenBucket tokenBucket;
     private final RedisConcurrencyCap concurrencyCap;
     private final RedisMonthlyBudget monthlyBudget;
+    private final Consumer<String> onSettleFailure;
 
     public RedisQuotaAdapter(RedisTokenBucket tokenBucket, RedisConcurrencyCap concurrencyCap, RedisMonthlyBudget monthlyBudget) {
+        this(tokenBucket, concurrencyCap, monthlyBudget, what -> { });
+    }
+
+    /**
+     * As the constructor above, telling {@code onSettleFailure} each time
+     * something a request had reserved could not be given back because
+     * Redis was unavailable: {@code tokens} or {@code concurrency_slot}.
+     */
+    public RedisQuotaAdapter(RedisTokenBucket tokenBucket, RedisConcurrencyCap concurrencyCap, RedisMonthlyBudget monthlyBudget,
+                             Consumer<String> onSettleFailure) {
+        this.onSettleFailure = onSettleFailure;
         this.tokenBucket = tokenBucket;
         this.concurrencyCap = concurrencyCap;
         this.monthlyBudget = monthlyBudget;
@@ -78,8 +96,9 @@ public class RedisQuotaAdapter implements QuotaPort {
         try {
             monthlyBudget.reconcile(keyId, requestId, actualTokens);
         } catch (DataAccessException e) {
-            // Non-fatal: the reservation's own TTL (5 minutes) is the
-            // safety net if reconciliation cannot complete right now.
+            // Non-fatal, but nothing makes up for it: when the reservation's
+            // own TTL ends, its estimate stays in the monthly counter.
+            settleFailed("tokens", keyId, requestId, e);
         }
     }
 
@@ -89,6 +108,14 @@ public class RedisQuotaAdapter implements QuotaPort {
             concurrencyCap.release(keyId, requestId);
         } catch (DataAccessException e) {
             // Non-fatal: the concurrency set entry's own TTL is the safety net.
+            settleFailed("concurrency_slot", keyId, requestId, e);
         }
+    }
+
+    private void settleFailed(String what, String keyId, String requestId, DataAccessException e) {
+        log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until it expires; "
+                        + "tokens stay counted against the key's month",
+                what, requestId, keyId, e);
+        onSettleFailure.accept(what);
     }
 }

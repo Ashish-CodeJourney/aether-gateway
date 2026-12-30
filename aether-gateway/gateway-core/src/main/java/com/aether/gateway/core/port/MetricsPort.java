@@ -112,6 +112,17 @@ public interface MetricsPort {
     default void recordKeyRefusal(String reason) {
     }
 
+    /**
+     * The quota of a finished request could not be settled as it should.
+     * When its store failed, {@code what} is {@code concurrency_slot} or
+     * {@code customer_budget}, which stay held until they expire, or
+     * {@code tokens}, which stay counted against the key's month. It is
+     * {@code late_usage} when the provider reported tokens after the
+     * reservation of an abandoned request had already been given back.
+     */
+    default void recordQuotaSettleFailure(String what) {
+    }
+
     /** A key's spend spiked past its anomaly threshold; {@code action} is alert or block. */
     default void recordSpendAnomaly(com.aether.gateway.core.domain.anomaly.AnomalyAction action) {
     }

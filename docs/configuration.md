@@ -55,6 +55,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 |---|---|---|---|
 | `AETHER_ATTACHMENTS_MAX_BYTES` | `aether.attachments.max-bytes` | `10485760` | Decoded bytes of inline images and documents one request may carry; over it, `413 attachments_too_large` |
 | `AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS` | `aether.quota.assumed-max-output-tokens` | `500` | Output tokens assumed when reserving quota for a request that sets no `max_tokens` |
+| `AETHER_QUOTA_SHUTDOWN_WAIT` | `aether.quota.shutdown-wait` | `3s` | The longest a shutdown waits, after the web server has stopped, for requests that were cut to give back their quota. Must be longer than zero, or the gateway does not start; more than a day counts as a day. Must fit into the pod's [grace period](design/kubernetes-deployment.md#the-graceful-drain-chain) |
 | `AETHER_SESSION_TOOL_LOOP_THRESHOLD` | `aether.session.tool-loop-threshold` | `5` | Repeats of the same tool call that count as a loop in an [agent session](/docs/guides/agents/#agent-sessions-and-runaway-guards); `0` turns detection off |
 | `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |
 | `AETHER_CACHE_SEMANTIC_ENABLED` | `aether.cache.semantic.enabled` | `true` | `false` turns semantic matching off on every route (full mode): caching is exact-match only and the embedding model is neither loaded nor downloaded |

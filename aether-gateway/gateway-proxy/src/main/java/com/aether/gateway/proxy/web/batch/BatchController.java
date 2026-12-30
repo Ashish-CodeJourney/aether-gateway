@@ -9,6 +9,8 @@ import com.aether.gateway.core.domain.RequestLogEntry;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.proxy.web.ChatCompletionRequestDto;
 import com.aether.gateway.proxy.web.CustomerBudgetGate;
+import com.aether.gateway.proxy.web.QuotaHolds;
+import com.aether.gateway.proxy.web.WorkToTheEnd;
 import com.aether.gateway.core.domain.batch.BatchFile;
 import com.aether.gateway.core.domain.batch.BatchFilePurpose;
 import com.aether.gateway.core.domain.batch.BatchJob;
@@ -49,6 +51,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,6 +61,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * Issue #26: OpenAI-compatible batch API ({@code /v1/files} and
@@ -121,9 +127,12 @@ public class BatchController {
     private final BatchStorePort store;
     private final CostModelPort costs;
     private final QuotaPort quota;
+    private QuotaHolds quotaHolds;
     private final RequestLogPort requestLog;
     private final InstantSource clock;
     private final Scheduler virtualThreadScheduler;
+    /** How long a client whose batch could not be stored waits for its provider to cancel it. */
+    Duration cancelPatience = Duration.ofSeconds(10);
 
     public BatchController(ApiKeyLookupPort keys, RoutingSource routing, BatchStorePort store, CostModelPort costs, QuotaPort quota,
                            RequestLogPort requestLogPort, InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
@@ -132,6 +141,7 @@ public class BatchController {
         this.store = store;
         this.costs = costs;
         this.quota = quota;
+        this.quotaHolds = new QuotaHolds(quota, this::countSettleFailure);
         this.requestLog = requestLogPort;
         this.clock = gatewayClock;
         this.virtualThreadScheduler = virtualThreadScheduler;
@@ -147,7 +157,7 @@ public class BatchController {
     @PostMapping("/v1/batches")
     public Mono<ResponseEntity<Object>> createBatch(@RequestBody(required = false) Map<String, Object> body, ServerWebExchange exchange) {
         Map<String, Object> request = body == null ? Map.of() : body;
-        return authenticated(exchange.getRequest(), key -> blocking(() -> create(key, request, attributionOf(exchange.getRequest()))));
+        return authenticated(exchange.getRequest(), key -> settling(() -> create(key, request, attributionOf(exchange.getRequest()))));
     }
 
     @GetMapping("/v1/batches")
@@ -160,17 +170,17 @@ public class BatchController {
 
     @GetMapping("/v1/batches/{id}")
     public Mono<ResponseEntity<Object>> retrieveBatch(@PathVariable("id") String id, ServerWebExchange exchange) {
-        return authenticated(exchange.getRequest(), key -> blocking(() -> refresh(key, id, BatchCapability::retrieve)));
+        return authenticated(exchange.getRequest(), key -> settling(() -> refresh(key, id, BatchCapability::retrieve)));
     }
 
     @PostMapping("/v1/batches/{id}/cancel")
     public Mono<ResponseEntity<Object>> cancelBatch(@PathVariable("id") String id, ServerWebExchange exchange) {
-        return authenticated(exchange.getRequest(), key -> blocking(() -> refresh(key, id, BatchCapability::cancel)));
+        return authenticated(exchange.getRequest(), key -> settling(() -> refresh(key, id, BatchCapability::cancel)));
     }
 
     @GetMapping("/v1/files/{id}/content")
     public Mono<ResponseEntity<Object>> fileContent(@PathVariable("id") String id, ServerWebExchange exchange) {
-        return authenticated(exchange.getRequest(), key -> blocking(() -> download(key, id)));
+        return authenticated(exchange.getRequest(), key -> settling(() -> download(key, id)));
     }
 
     private static boolean strict(ServerWebExchange exchange) {
@@ -260,7 +270,7 @@ public class BatchController {
         if (!customerBudgets.admit(key.keyId(), attribution, probe, BigDecimal.ZERO)) {
             throw new Refusal(HttpStatus.TOO_MANY_REQUESTS, CustomerBudgetGate.ERROR_CODE, customerBudgets.exceededMessage(attribution));
         }
-        customerBudgets.release(probe);
+        settleQuietly("customer_budget", () -> customerBudgets.release(probe));
     }
 
     private ResponseEntity<Object> create(ApiKeyContext key, Map<String, Object> request, RequestAttribution attribution) {
@@ -281,21 +291,69 @@ public class BatchController {
                 : com.aether.gateway.core.domain.batch.BatchSubmission.ofRequests(requestsOf(input));
         String batchId = newId("batch_");
         long reserved = reserve(key, batchId, input.estimatedTokens());
+        Runnable refund = () -> settleQuietly("tokens", () -> quota.reconcile(key.keyId(), settlementRequestId(batchId), -reserved));
         ProviderBatch created;
         try {
             created = batches.create(submission, endpoint, window);
         } catch (RuntimeException e) {
-            quota.reconcile(key.keyId(), settlementRequestId(batchId), -reserved);
+            refund.run();
             throw e;
         }
         var job = new BatchJob(batchId, key.keyId(), input.provider(), created.id(), input.routeAlias(), input.model(),
                 endpoint, input.id(), null, created.status(), created.counts(), clock.instant(), attribution)
                 .withReservedTokens(reserved);
-        store.saveJob(job);
+        try {
+            store.saveJob(job);
+        } catch (RuntimeException e) {
+            log.error("Provider {} accepted batch {}, but it could not be stored and will not be settled", job.provider(), created.id(), e);
+            if (cancelledUnused(batches, job)) {
+                refund.run();
+            }
+            throw e;
+        }
         if (metrics != null) {
             metrics.recordBatchCreated(job.provider());
         }
         return job;
+    }
+
+    /**
+     * Whether the provider agreed in time to give up the batch, and
+     * reported no finished line when it did. If not it may bill for it, and
+     * the key stays charged. Some providers count finished lines only once
+     * the batch has ended, so it may still bill for a few.
+     */
+    private boolean cancelledUnused(BatchCapability batches, BatchJob job) {
+        try {
+            ProviderBatch cancelled = CompletableFuture.supplyAsync(() -> batches.cancel(job.providerBatchId()), Thread::startVirtualThread)
+                    .orTimeout(cancelPatience.toMillis(), TimeUnit.MILLISECONDS).join();
+            return Set.of("cancelling", "cancelled").contains(cancelled.status()) && cancelled.counts().completed() == 0;
+        } catch (RuntimeException e) {
+            log.warn("Batch {} could not be cancelled at provider {}; its estimate stays charged", job.providerBatchId(), job.provider(), e);
+            return false;
+        }
+    }
+
+    /** A store that fails to take something back does not change what the client is answered. */
+    private void settleQuietly(String what, Runnable settlement) {
+        try {
+            settlement.run();
+        } catch (RuntimeException e) {
+            log.warn("Could not give back the {} reserved for a batch", what, e);
+            countSettleFailure(what);
+        }
+    }
+
+    private void countSettleFailure(String what) {
+        if (metrics != null) {
+            metrics.recordQuotaSettleFailure(what);
+        }
+    }
+
+    /** The gateway's one register of reservations, which a shutdown gives back. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setQuotaHolds(QuotaHolds quotaHolds) {
+        this.quotaHolds = quotaHolds;
     }
 
     @PostMapping("/v1/messages/batches")
@@ -303,7 +361,7 @@ public class BatchController {
                                                            ServerWebExchange exchange) {
         Map<String, Object> request = body == null ? Map.of() : body;
         return authenticated(exchange.getRequest(),
-                key -> blocking(() -> createMessageBatch(key, request, attributionOf(exchange.getRequest()), strict(exchange))));
+                key -> settling(() -> createMessageBatch(key, request, attributionOf(exchange.getRequest()), strict(exchange))));
     }
 
     @GetMapping("/v1/messages/batches")
@@ -328,19 +386,19 @@ public class BatchController {
 
     @GetMapping("/v1/messages/batches/{id}")
     public Mono<ResponseEntity<Object>> retrieveMessageBatch(@PathVariable("id") String id, ServerWebExchange exchange) {
-        return authenticated(exchange.getRequest(), key -> blocking(() -> ResponseEntity.ok(
+        return authenticated(exchange.getRequest(), key -> settling(() -> ResponseEntity.ok(
                 messageBatchObject(refreshOwned(key, id, BatchCapability::retrieve)))));
     }
 
     @PostMapping("/v1/messages/batches/{id}/cancel")
     public Mono<ResponseEntity<Object>> cancelMessageBatch(@PathVariable("id") String id, ServerWebExchange exchange) {
-        return authenticated(exchange.getRequest(), key -> blocking(() -> ResponseEntity.ok(
+        return authenticated(exchange.getRequest(), key -> settling(() -> ResponseEntity.ok(
                 messageBatchObject(refreshOwned(key, id, BatchCapability::cancel)))));
     }
 
     @GetMapping("/v1/messages/batches/{id}/results")
     public Mono<ResponseEntity<Object>> messageBatchResults(@PathVariable("id") String id, ServerWebExchange exchange) {
-        return authenticated(exchange.getRequest(), key -> blocking(() -> anthropicResults(key, id)));
+        return authenticated(exchange.getRequest(), key -> settling(() -> anthropicResults(key, id)));
     }
 
     /**
@@ -478,15 +536,13 @@ public class BatchController {
      * batch ends.
      */
     private long reserve(ApiKeyContext key, String batchId, long estimatedTokens) {
-        String requestId = "batch:" + batchId;
-        var decision = quota.checkAndReserve(key, requestId, estimatedTokens);
-        if (decision instanceof com.aether.gateway.core.domain.QuotaDecision.Rejected rejected) {
-            throw new Refusal(HttpStatus.TOO_MANY_REQUESTS, rejected.reason(),
+        QuotaHolds.Hold hold = quotaHolds.open();
+        if (hold.reserve(key, "batch:" + batchId, estimatedTokens, QuotaHolds.CustomerCharge.NONE) instanceof QuotaHolds.Outcome.Rejected refused) {
+            throw new Refusal(HttpStatus.TOO_MANY_REQUESTS, refused.rejected().reason(),
                     "The batch's estimated " + estimatedTokens + " tokens exceed what is left of this key's budget ("
-                            + rejected.remainingMonthlyTokens() + " tokens)");
+                            + refused.rejected().remainingMonthlyTokens() + " tokens)");
         }
-        quota.releaseConcurrencySlot(key.keyId(), requestId);
-        quota.reconcile(key.keyId(), requestId, estimatedTokens);
+        hold.settle(estimatedTokens);
         return estimatedTokens;
     }
 
@@ -815,6 +871,11 @@ public class BatchController {
                         "A valid API key is required. Send it as 'Authorization: Bearer <key>'.")))
                 .onErrorResume(Refusal.class, e -> Mono.just(error(e.status, e.code, e.getMessage())))
                 .onErrorResume(BatchProviderException.class, e -> Mono.just(error(providerStatus(e), e.getMessage())));
+    }
+
+    /** Work that reserves or settles a key's quota. It is finished also when the client goes away, so that no batch is charged in part. */
+    private Mono<ResponseEntity<Object>> settling(Supplier<ResponseEntity<Object>> work) {
+        return WorkToTheEnd.run(virtualThreadScheduler, work);
     }
 
     private Mono<ResponseEntity<Object>> blocking(Callable<ResponseEntity<Object>> work) {

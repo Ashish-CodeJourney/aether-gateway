@@ -254,7 +254,10 @@ resources:
 # Graceful drain, so a rolling update does not cut in-flight streams:
 # readiness fails first, preStop waits for the endpoint to be removed,
 # then the gateway has 30s (its shutdown phase timeout) to finish streams.
-# terminationGracePeriodSeconds must cover preStop + 30s with a margin.
+# After that it gives back the quota of requests that were cut, in at most
+# 3s (AETHER_QUOTA_SHUTDOWN_WAIT), and closes its stores.
+# terminationGracePeriodSeconds must cover preStop + 30s + 3s with a margin:
+# 10 + 30 + 3 leaves 7 of the 50.
 terminationGracePeriodSeconds: 50
 preStopSleepSeconds: 10
 

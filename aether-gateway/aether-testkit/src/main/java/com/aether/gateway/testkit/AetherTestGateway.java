@@ -257,7 +257,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             return new LoggedStream(routed, end -> {
                 Usage usage = end.usage().orElse(NO_USAGE);
                 reservation.ifPresent(reserved -> reserved.settle(end.usage().map(usageReported -> (long) usageReported.totalTokens())
-                        .orElse(end.failedBeforeItsFirstChunk() ? 0 : reserved.estimatedTokens())));
+                        .orElse(end.endedBeforeItsFirstChunk() ? 0 : reserved.estimatedTokens())));
                 Optional<String> servedBy = routed instanceof AttributedStream attributed
                         ? attributed.attribution().map(StreamAttribution::servedByProvider)
                         : Optional.empty();
@@ -498,7 +498,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
         }
     }
 
-    private record StreamEnd(Optional<String> errorCode, Optional<Usage> usage, boolean failedBeforeItsFirstChunk) {
+    private record StreamEnd(Optional<String> errorCode, Optional<Usage> usage, boolean endedBeforeItsFirstChunk) {
     }
 
     /** Makes a call of its own for every subscription, and none before, as the router does. It speaks of the latest. */
@@ -552,7 +552,7 @@ public final class AetherTestGateway implements ChatCompletionUseCase, ChatStrea
             Consumer<Optional<String>> end = errorCode -> {
                 if (logged.compareAndSet(false, true)) {
                     Optional<Usage> usage = seen.stream().map(StreamChunk::usage).filter(Objects::nonNull).reduce((first, later) -> later);
-                    whenEnded.accept(new StreamEnd(errorCode, usage, false));
+                    whenEnded.accept(new StreamEnd(errorCode, usage, errorCode.isPresent() && seen.isEmpty()));
                 }
             };
             routed.subscribe(new Flow.Subscriber<>() {

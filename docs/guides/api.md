@@ -25,8 +25,20 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 
 - Closing the client connection cancels the upstream call, so you stop paying for tokens.
 - A stream fails over to the next provider only if the failure happens before its first chunk ([Routing policy](../design/routing-policy.md)).
-- A stream is billed at the usage the provider reports when it finishes (the gateway requests it from OpenAI-compatible providers with `stream_options.include_usage`). That usage feeds the request log, cost metrics and the key's monthly budget. A stream cancelled or failed before usage arrives, or from a provider that reports none, is recorded at the pre-request estimate.
+- A stream is billed at the usage the provider reports when it finishes (the gateway requests it from OpenAI-compatible providers with `stream_options.include_usage`). That usage feeds the request log, cost metrics and the key's monthly budget. A stream cancelled or failed after its first chunk but before usage arrives, or from a provider that reports none, is recorded at the pre-request estimate. See [what a request that ends early costs](#requests-that-end-early).
 - Headers go out before usage exists, so a streamed response has no `X-Aether-Cost-USD`; the cost arrives in a [final chunk](#cost-and-cache-usage-of-a-streamed-response).
+
+#### Requests that end early
+
+What a request reserved on its key (tokens, a concurrency slot) and against its customer's budget is given back once, as soon as the request ends, however it ends. This holds for chat, Messages, Responses and embeddings, streamed or not:
+
+| The request ended | Charged |
+|---|---|
+| With usage reported by the provider, even if the client had already gone | That usage |
+| After part of a stream, with no usage reported | The pre-request estimate |
+| Before anything was received: the client left, a time limit, a failure, a refusal, a cache hit | Nothing |
+
+A request whose client went away is [in the request log](observability.md#abandoned-requests) as `CANCELLED`. If the quota store does not respond when a request ends, its answer is not affected: the failure is logged and counted in [`aether_gateway_quota_settle_failures_total`](observability.md#metrics-reference), and what is still held expires by itself, the customer-budget hold after five minutes and the concurrency slot five minutes after the key's latest request started. Tokens do not: an estimate that was never settled stays counted against the key until its monthly budget starts over.
 
 **Errors** are [problem details](../design/api-contract.md#error-envelope): `type`, `title` (a short code such as `invalid_request`), `status`, `detail` and `instance`. There is no OpenAI-style `error` object next to them on this endpoint; [embeddings](#embeddings) have both, and the [Responses](#openai-responses-api) and [Messages](#anthropic-messages-api) APIs use the shape of the API they serve.
 
@@ -337,7 +349,7 @@ providers:
 - **Provider limits apply:** Anthropic `custom_id` is 1-64 of letters, digits, `_`, `-`; Bedrock needs a minimum record count (100 for most models). Vertex and Bedrock objects are not deleted, so set a bucket lifecycle rule.
 - **Parameters:** a provider that reads the file itself (`openai`, `openai-compatible`, `groq`) gets every field of a line as you wrote it. For the others the upload, or the creation of a message batch, follows the rules of [chat requests](#sampling-and-output-length): `X-Aether-Ignored-Parameters` names what any line loses, `X-Aether-Strict-Parameters: true` refuses the batch instead, and a line with `n` above 1 or `logprobs` is `400 unsupported_parameter`.
 - **Ownership:** file and batch ids are the gateway's; other keys get `404`.
-- **Budget:** the estimated tokens are reserved at creation; a batch that doesn't fit gets `429 budget_exceeded` before anything is sent. Customer budgets apply too.
+- **Budget:** the estimated tokens are reserved at creation; a batch that doesn't fit gets `429 budget_exceeded` before anything is sent. Customer budgets apply too. A batch its provider refuses returns the estimate. If the provider accepts it and the gateway then cannot store it, the gateway asks the provider to cancel it and answers with an error. The estimate is returned if the provider accepts the cancellation within 10 seconds and reports no finished line at that moment. Otherwise it stays charged, because the provider may bill for the batch. Some providers report finished lines only once the whole batch has ended, so lines finished before or after an accepted cancellation can still be billed to you, the operator, without being charged to the key.
 - **Billing:** when a batch ends it is settled once against real usage at the model's price less `batchDiscount` (default `0.5`), as one request-log entry whose `trace_id` is the batch id. A batch with no results returns its reservation. Downloading results never charges again.
 - **Poller:** every `aether.batches.poll-interval` (1 minute) the gateway refreshes up to `aether.batches.poll-batch-size` unsettled batches, so batches settle even if nobody checks them.
 - **Operators:** `GET /admin/api-keys/{id}/batches` and the console's **Batches** tab; metrics in the [metrics reference](observability.md#metrics-reference).

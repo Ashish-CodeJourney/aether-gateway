@@ -13,6 +13,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CHART="$ROOT/charts/aether-gateway"
+APPLICATION_YML="$ROOT/aether-gateway/gateway-proxy/src/main/resources/application.yml"
 KUBE_VERSION=${KUBE_VERSION:-1.31.0}
 CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
@@ -109,6 +110,15 @@ check "grace period covers the preStop sleep and the 30s shutdown phase" \
   "50" "$(deployment default '.spec.template.spec.terminationGracePeriodSeconds')"
 check "preStop sleeps while the endpoint is removed" \
   "sleep 10" "$(deployment default '.spec.template.spec.containers[0].lifecycle.preStop.exec.command[2]')"
+drain_seconds=$(yq '.spring.lifecycle["timeout-per-shutdown-phase"] | sub("s$", "")' "$APPLICATION_YML")
+quota_seconds=$(yq '.aether.quota["shutdown-wait"] | sub("^\$\{AETHER_QUOTA_SHUTDOWN_WAIT:(\d+)s\}$", "${1}")' "$APPLICATION_YML")
+grace_seconds=$(deployment default '.spec.template.spec.terminationGracePeriodSeconds')
+prestop_seconds=$(deployment default '.spec.template.spec.containers[0].lifecycle.preStop.exec.command[2] | sub("^sleep ", "")')
+if [ $((prestop_seconds + drain_seconds + quota_seconds)) -le "$grace_seconds" ]; then
+  echo "ok: preStop ${prestop_seconds}s + drain ${drain_seconds}s + quota ${quota_seconds}s fit into the grace period of ${grace_seconds}s"
+else
+  fail "preStop ${prestop_seconds}s + drain ${drain_seconds}s + quota ${quota_seconds}s do not fit into the grace period of ${grace_seconds}s"
+fi
 check "readiness probe path" "/actuator/health/readiness" \
   "$(deployment default '.spec.template.spec.containers[0].readinessProbe.httpGet.path')"
 check "liveness probe path" "/actuator/health/liveness" \
@@ -208,6 +218,34 @@ render inline --set adminKey.value=test-admin --set postgres.password=test-db
 check "a Secret is rendered for inline values" "1" "$(query inline '[select(.kind == "Secret")] | length')"
 check "the admin key env var reads the chart's Secret" "aether-aether-gateway" \
   "$(container_env inline AETHER_ADMIN_API_KEY '.valueFrom.secretKeyRef.name')"
+
+echo "== a grace period too short to give back quota is warned about, not refused"
+# "helm template" leaves the install notes out, so a copy of the chart renders them as a document.
+cp -r "$CHART" "$WORK/chart-with-notes"
+cp "$CHART/templates/NOTES.txt" "$WORK/chart-with-notes/NOTES.txt"
+cat > "$WORK/chart-with-notes/templates/notes.yaml" <<'TEMPLATE'
+kind: Notes
+notes: |
+  {{- tpl (.Files.Get "NOTES.txt") . | nindent 2 }}
+TEMPLATE
+# grace_warnings <helm args...>: how many such warnings the install notes have
+grace_warnings() {
+  if ! helm template aether "$WORK/chart-with-notes" --show-only templates/notes.yaml "$@" > "$WORK/notes.txt"; then
+    echo "not rendered"
+    return
+  fi
+  grep -c "^  WARNING: terminationGracePeriodSeconds" "$WORK/notes.txt" || true
+}
+check "no warning for the default values" "0" "$(grace_warnings)"
+check "no warning when they add up exactly" "0" "$(grace_warnings --set terminationGracePeriodSeconds=43)"
+check "a warning when one second is missing" "1" "$(grace_warnings --set terminationGracePeriodSeconds=42)"
+check "a warning when a longer preStop sleep leaves too little" "1" "$(grace_warnings --set preStopSleepSeconds=18)"
+check "a warning when extraEnv raises the quota wait above what is left" "1" \
+  "$(grace_warnings --set-json 'extraEnv=[{"name":"AETHER_QUOTA_SHUTDOWN_WAIT","value":"11s"}]')"
+check "no warning when extraEnv sets a quota wait that fits" "0" \
+  "$(grace_warnings --set-json 'extraEnv=[{"name":"AETHER_QUOTA_SHUTDOWN_WAIT","value":"10s"}]')"
+check "a quota wait the chart cannot read is taken as the default" "0" \
+  "$(grace_warnings --set-json 'extraEnv=[{"name":"AETHER_QUOTA_SHUTDOWN_WAIT","valueFrom":{"configMapKeyRef":{"name":"a","key":"b"}}}]')"
 
 echo "== invalid values are refused"
 if helm template aether "$CHART" --set mode=lite --set autoscaling.enabled=true > /dev/null 2>&1; then

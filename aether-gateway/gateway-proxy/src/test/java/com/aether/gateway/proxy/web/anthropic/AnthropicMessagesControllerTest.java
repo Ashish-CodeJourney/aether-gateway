@@ -431,7 +431,11 @@ class AnthropicMessagesControllerTest {
     void countingTokensCountsTowardTheKeysRateLimitWithoutConsumingTokenQuota() {
         when(tokenCountUseCase.countInputTokens(any())).thenReturn(Optional.of(new ProviderTokenCount(7, "anthropic-main")));
 
-        client().post().uri("/v1/messages/count_tokens")
+        var client = client();
+        when(quotaPort.checkAndReserve(eq(KEY), anyString(), anyLong()))
+                .thenAnswer(reservation -> new QuotaDecision.Allowed(reservation.getArgument(1), 999, false));
+
+        client.post().uri("/v1/messages/count_tokens")
                 .header("x-api-key", KNOWN_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(request(false))

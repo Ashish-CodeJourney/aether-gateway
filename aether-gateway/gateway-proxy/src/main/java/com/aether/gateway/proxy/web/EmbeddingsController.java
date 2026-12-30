@@ -58,6 +58,9 @@ public class EmbeddingsController {
     private static final UUID ANONYMOUS_API_KEY_ID = UUID.fromString("00000000-0000-0000-0000-000000000000");
     private static final String ANONYMOUS_TAG = "anonymous";
     private static final String NO_CACHE = "BYPASS";
+    private static final String REQUEST_CANCELLED = "request_cancelled";
+    private static final EmbeddingOutcome GIVEN_UP_BEFORE_ANY_CALL = new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(
+            REQUEST_CANCELLED, "The request was cancelled before a provider was called", 499, false, 0, List.of(), 0));
 
     private final EmbeddingUseCase embeddingUseCase;
     private final RequestAdmission requestAdmission;
@@ -128,8 +131,11 @@ public class EmbeddingsController {
             ServerHttpRequest httpRequest) {
         long startNanos = System.nanoTime();
         String clientIp = clientIp(httpRequest);
-        return Mono.fromCallable(() -> handle(authorization, clientIp, requestDto, attributionOf(httpRequest), startNanos))
-                .subscribeOn(virtualThreadScheduler)
+        return Mono.defer(() -> {
+                    QuotaHolds.Hold hold = requestAdmission.open();
+                    return WorkToTheEnd.run(virtualThreadScheduler, hold,
+                            upstream -> handle(hold, upstream, authorization, clientIp, requestDto, attributionOf(httpRequest), startNanos));
+                })
                 .onErrorResume(InvalidAttributionException.class,
                         e -> Mono.just(error(400, InvalidAttributionException.ERROR_CODE, e.getMessage(), null)))
                 .onErrorResume(InvalidEmbeddingRequestException.class,
@@ -145,14 +151,19 @@ public class EmbeddingsController {
     }
 
     private ResponseEntity<Object> handle(
-            String authorization, String clientIp, EmbeddingsRequestDto dto, RequestAttribution attribution, long startNanos) {
+            QuotaHolds.Hold hold, WorkToTheEnd.Upstream upstream, String authorization, String clientIp, EmbeddingsRequestDto dto, RequestAttribution attribution, long startNanos) {
         EmbeddingRequest received = EmbeddingsDtoMapper.toDomain(dto);
-        Admission admission = requestAdmission.admit(authorization, clientIp, received.estimatedPromptTokens(), attribution, BigDecimal.ZERO);
+        Admission admission = requestAdmission.admit(hold, authorization, clientIp, received.estimatedPromptTokens(), attribution, BigDecimal.ZERO);
         EmbeddingRequest request = received;
         if (admission instanceof Admission.Refused refused) {
             record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
                     refusalStatus(refused), refused.code()), startNanos);
             return refusal(refused);
+        }
+        if (admission instanceof Admission.GivenUp) {
+            record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                    "CANCELLED", REQUEST_CANCELLED), startNanos);
+            return error(499, REQUEST_CANCELLED, "The client closed the request", null);
         }
         String policyDryRunRule = null;
         if (admission instanceof Admission.Admitted admitted) {
@@ -189,13 +200,9 @@ public class EmbeddingsController {
             request = request.forApiKey(admitted.key().keyId());
         }
 
-        EmbeddingOutcome outcome;
-        try {
-            outcome = embeddingUseCase.embed(request);
-        } catch (RuntimeException e) {
-            requestAdmission.settle(admission, 0);
-            throw e;
-        }
+        EmbeddingRequest sent = request;
+        EmbeddingOutcome outcome = upstream.call(() -> embeddingUseCase.embed(sent), () -> GIVEN_UP_BEFORE_ANY_CALL);
+        boolean clientGone = upstream.isGivenUp();
         return switch (outcome) {
             case EmbeddingOutcome.Success success -> {
                 requestAdmission.settle(admission, success.response().promptTokens());
@@ -206,7 +213,8 @@ public class EmbeddingsController {
                     unpricedModels.served(success.servedByProvider(), success.servedModel() != null ? success.servedModel() : request.model());
                 }
                 record(request, attribution, admission, new Outcome(success.servedByProvider(), success.servedModel(),
-                        success.response().promptTokens(), cost, success.upstreamAttempts(), success.failoverChain(), "OK", null), startNanos);
+                        success.response().promptTokens(), cost, success.upstreamAttempts(), success.failoverChain(),
+                        clientGone ? "CANCELLED" : "OK", clientGone ? REQUEST_CANCELLED : null), startNanos);
                 var builder = ResponseEntity.ok()
                         .header(ATTEMPTS_HEADER, String.valueOf(success.upstreamAttempts()))
                         .header(COST_HEADER, cost.stripTrailingZeros().toPlainString());
@@ -226,7 +234,7 @@ public class EmbeddingsController {
                 requestAdmission.settle(admission, 0);
                 ProviderResponse.ProviderError error = failure.error();
                 record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, error.upstreamAttempts(),
-                        error.failoverChain(), "FAILED", error.errorCode()), startNanos);
+                        error.failoverChain(), clientGone ? "CANCELLED" : "FAILED", clientGone ? REQUEST_CANCELLED : error.errorCode()), startNanos);
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(ATTEMPTS_HEADER, String.valueOf(error.upstreamAttempts()));
                 RetryAfterHeader.add(builder, error.retryAfter());
@@ -277,7 +285,12 @@ public class EmbeddingsController {
     }
 
     private void record(EmbeddingRequest request, RequestAttribution attribution, Admission admission, Outcome outcome, long startNanos) {
-        ApiKeyContext key = admission instanceof Admission.Admitted admitted ? admitted.key() : null;
+        ApiKeyContext key = switch (admission) {
+            case Admission.Admitted admitted -> admitted.key();
+            case Admission.GivenUp givenUp -> givenUp.key();
+            case Admission.Refused refused -> null;
+            case Admission.Unmetered unmetered -> null;
+        };
         int totalMs = (int) ((System.nanoTime() - startNanos) / 1_000_000);
         RequestLogEntry entry = new RequestLogEntry(
                 UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null,

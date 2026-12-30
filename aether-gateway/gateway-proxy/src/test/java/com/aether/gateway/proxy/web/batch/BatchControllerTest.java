@@ -79,6 +79,10 @@ class BatchControllerTest {
         private volatile String finalStatus = "completed";
         private volatile String errorFile;
         private volatile String output = OUTPUT;
+        private volatile Runnable beforeCreating = () -> { };
+        private volatile Runnable beforeCancelling = () -> { };
+        private volatile String statusWhenCancelled = "cancelling";
+        private volatile int doneWhenCancelled;
 
         @Override
         public String uploadInput(byte[] jsonl) {
@@ -89,7 +93,8 @@ class BatchControllerTest {
 
         @Override
         public ProviderBatch create(BatchSubmission submission, String endpoint, String completionWindow) {
-        String providerInputFileId = submission.providerInputFileId();
+            beforeCreating.run();
+            String providerInputFileId = submission.providerInputFileId();
             if (!uploads.containsKey(providerInputFileId)) {
                 throw new BatchProviderException(400, "unknown file");
             }
@@ -105,8 +110,9 @@ class BatchControllerTest {
 
         @Override
         public ProviderBatch cancel(String providerBatchId) {
+            beforeCancelling.run();
             cancelled.add(providerBatchId);
-            return new ProviderBatch(providerBatchId, "cancelling", null, new BatchCounts(2, 0, 0));
+            return new ProviderBatch(providerBatchId, statusWhenCancelled, null, new BatchCounts(2, doneWhenCancelled, 0));
         }
 
         @Override
@@ -217,7 +223,10 @@ class BatchControllerTest {
     @org.junit.jupiter.api.BeforeEach
     void freshStore() {
         STORE.set(new InMemoryBatchStore());
+        SCHEDULER.set(Schedulers.immediate());
     }
+
+    private static final ThreadLocal<reactor.core.scheduler.Scheduler> SCHEDULER = ThreadLocal.withInitial(Schedulers::immediate);
 
     /** Each reading is a second after the last, so batches created in turn have distinct, ordered creation times. */
     private static InstantSource ticking() {
@@ -297,7 +306,7 @@ class BatchControllerTest {
         var controller = new BatchController(
                 raw -> Optional.ofNullable(keys.get(raw)), routing, STORE.get(),
                 (provider, model) -> Optional.of(pricing).filter(p -> p.provider().equals(provider) && p.model().equals(model)),
-                quotaPort, requestLog::add, ticking(), Schedulers.immediate());
+                quotaPort, requestLog::add, ticking(), SCHEDULER.get());
         controller.setIpAllowlist(ipAllowlist);
         controller.setCustomerBudgetStore(budgets);
         controller.setCustomerSpend(spend);
@@ -591,6 +600,130 @@ class BatchControllerTest {
                 new Reconciled(KEY_ID, "batch:" + batchId, 202),
                 new Reconciled(KEY_ID, "batch-settle:" + batchId, -202));
         assertThat(fixture.requestLog()).isEmpty();
+    }
+
+    private static Fixture fixtureThatCannotStoreJobs() {
+        STORE.set(new InMemoryBatchStore() {
+            @Override
+            public void saveJob(com.aether.gateway.core.domain.batch.BatchJob job) {
+                throw new IllegalStateException("the store is down");
+            }
+        });
+        return fixture();
+    }
+
+    @Test
+    void anAcceptedBatchThatCannotBeStoredIsCancelledAtItsProviderAndGivesItsReservationBack() {
+        var fixture = fixtureThatCannotStoreJobs();
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.batches().cancelled).containsExactly("batch-up-1");
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactlyInAnyOrder(202L, -202L);
+    }
+
+    /** Its provider may bill for it, so it stays charged at its estimate. */
+    @Test
+    void anAcceptedBatchThatCanBeNeitherStoredNorCancelledStaysCharged() {
+        var fixture = fixtureThatCannotStoreJobs();
+        fixture.batches().beforeCancelling = () -> {
+            throw new BatchProviderException(503, "down");
+        };
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+    }
+
+    @Test
+    void aProviderThatDoesNotAnswerTheCancellationDoesNotKeepTheClientWaiting() {
+        var fixture = fixtureThatCannotStoreJobs();
+        var providerAnswers = new java.util.concurrent.CountDownLatch(1);
+        fixture.controller().cancelPatience = java.time.Duration.ofMillis(200);
+        fixture.batches().beforeCancelling = () -> {
+            try {
+                providerAnswers.await(1, java.util.concurrent.TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.batches().cancelled).as("still being asked").isEmpty();
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+        providerAnswers.countDown();
+    }
+
+    @Test
+    void anAcceptedBatchThatWasDoneBeforeItCouldBeCancelledStaysCharged() {
+        var fixture = fixtureThatCannotStoreJobs();
+        fixture.batches().statusWhenCancelled = "completed";
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+    }
+
+    @Test
+    void anAcceptedBatchOfWhichSomeWasDoneWhenItWasCancelledStaysCharged() {
+        var fixture = fixtureThatCannotStoreJobs();
+        fixture.batches().doneWhenCancelled = 1;
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.batches().cancelled).containsExactly("batch-up-1");
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+    }
+
+    @Test
+    void aBatchItsProviderRefusesGivesItsReservationBackOnce() {
+        var fixture = fixture();
+        String fileId = uploadedFileId(fixture);
+        fixture.batches().beforeCreating = () -> {
+            throw new BatchProviderException(503, "down");
+        };
+
+        createBatch(fixture, RAW_KEY, fileId).expectStatus().is5xxServerError();
+
+        assertThat(fixture.reserved()).singleElement().satisfies(reserved -> assertThat(reserved.tokens()).isEqualTo(202));
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactlyInAnyOrder(202L, -202L);
+    }
+
+    /** The provider has the batch by then, so it is stored and settled when it ends like any other. */
+    @Test
+    void aBatchWhoseClientLeavesWhileItIsCreatedIsCreatedAllTheSame() throws InterruptedException {
+        SCHEDULER.set(Schedulers.boundedElastic());
+        var fixture = fixture();
+        String fileId = uploadedFileId(fixture);
+        var creating = new java.util.concurrent.CountDownLatch(1);
+        var clientLeft = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+        fixture.batches().beforeCreating = () -> {
+            creating.countDown();
+            try {
+                clientLeft.await(20, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                interrupted.set(true);
+            }
+        };
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/v1/batches")
+                        .header("Authorization", "Bearer " + RAW_KEY));
+        var client = fixture.controller().createBatch(Map.of("input_file_id", fileId), exchange).subscribe();
+        assertThat(creating.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        client.dispose();
+        clientLeft.countDown();
+
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
+        while (STORE.get().jobsForKey(KEY_ID, 10).isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(2);
+        }
+        assertThat(STORE.get().jobsForKey(KEY_ID, 10)).singleElement()
+                .satisfies(job -> assertThat(job.reservedTokens()).isEqualTo(202));
+        assertThat(interrupted).isFalse();
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
     }
 
     @Test

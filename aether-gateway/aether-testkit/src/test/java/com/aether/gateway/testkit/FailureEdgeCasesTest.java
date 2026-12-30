@@ -69,6 +69,74 @@ class FailureEdgeCasesTest {
         assertThatThrownBy(() -> Failure.serverError().reportingUsage(1, 1)).isInstanceOf(IllegalStateException.class);
     }
 
+    /** As the gateway does: nothing for a stream its reader left before the first chunk, the estimate for one left later. */
+    @Test
+    void aStreamGivenUpBeforeItsFirstChunkCostsTheKeyNothing() {
+        assertThat(tokensChargedForAStreamCancelledAfter(0)).isZero();
+        assertThat(tokensChargedForAStreamCancelledAfter(1)).isPositive();
+    }
+
+    /** Each subscription reserves and settles on its own: one given up at once adds nothing to one read to its end. */
+    @Test
+    void eachSubscriptionOfAStreamIsSettledOnItsOwn() {
+        TestQuota quota = TestQuota.enforcingBudgets();
+        var stream = streamingWith(quota).stream(Requests.user("hi"));
+        assertThat(quota.usedTokens("key")).as("not subscribed to").isZero();
+
+        subscribeAndCancelAfter(0, stream);
+        assertThat(quota.usedTokens("key")).as("given up at once").isZero();
+        StreamResult.of(stream);
+        long once = quota.usedTokens("key");
+        StreamResult.of(stream);
+
+        assertThat(once).isPositive();
+        assertThat(quota.usedTokens("key")).isEqualTo(2 * once);
+    }
+
+    private static AetherTestGateway streamingWith(TestQuota quota) {
+        return AetherTestGateway.builder()
+                .provider(MockLlm.named("only").alwaysReplies("several words to stream"))
+                .quota(quota)
+                .apiKey(new ApiKeyContext("key", 100, 10, 1_000_000L))
+                .build();
+    }
+
+    private static long tokensChargedForAStreamCancelledAfter(int chunks) {
+        TestQuota quota = TestQuota.enforcingBudgets();
+        subscribeAndCancelAfter(chunks, streamingWith(quota).stream(Requests.user("hi")));
+        return quota.usedTokens("key");
+    }
+
+    private static void subscribeAndCancelAfter(
+            int chunks, java.util.concurrent.Flow.Publisher<com.aether.gateway.core.domain.ProviderResponse.StreamChunk> stream) {
+        stream.subscribe(new java.util.concurrent.Flow.Subscriber<>() {
+            private java.util.concurrent.Flow.Subscription subscription;
+
+            @Override
+            public void onSubscribe(java.util.concurrent.Flow.Subscription given) {
+                subscription = given;
+                if (chunks == 0) {
+                    given.cancel();
+                } else {
+                    given.request(chunks);
+                }
+            }
+
+            @Override
+            public void onNext(com.aether.gateway.core.domain.ProviderResponse.StreamChunk chunk) {
+                subscription.cancel();
+            }
+
+            @Override
+            public void onError(Throwable failure) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+        });
+    }
+
     private record MockAnswer(Failure failure, boolean streamed) {
     }
 

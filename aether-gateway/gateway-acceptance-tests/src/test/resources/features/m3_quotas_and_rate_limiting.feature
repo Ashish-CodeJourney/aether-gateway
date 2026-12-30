@@ -13,3 +13,17 @@ Feature: Quota enforcement under concurrency
     Given an API key with an RPS limit of 5
     When 20 requests are sent within 1 second using that key
     Then at least one request is rejected with status 429
+
+  @m3 @F5.2 @issue-254
+  Scenario Outline: A client that disconnects before any answer does not keep its key's concurrency slot
+    Given the primary provider sits on every request for 60 seconds
+    And an API key that allows one request at a time
+    When a client using that key asks the route "<route>" at "<path>" and disconnects after 400 milliseconds
+    Then another request with that key succeeds within 5 seconds
+
+    Examples:
+      | route                | path                 |
+      | impatient-chat       | /v1/chat/completions |
+      | impatient-stream     | /v1/chat/completions |
+      | impatient-chat       | /v1/messages         |
+      | impatient-embeddings | /v1/embeddings       |
