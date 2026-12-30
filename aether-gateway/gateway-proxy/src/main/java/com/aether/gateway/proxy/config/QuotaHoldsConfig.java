@@ -3,6 +3,7 @@ package com.aether.gateway.proxy.config;
 import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.proxy.web.QuotaHolds;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.SmartLifecycle;
@@ -30,6 +31,11 @@ public class QuotaHoldsConfig {
     @Bean
     QuotaHolds quotaHolds(QuotaPort quotaPort, MetricsPort metricsPort) {
         return new QuotaHolds(quotaPort, metricsPort::recordQuotaSettleFailure);
+    }
+
+    @Bean
+    MeterBinder oldestQuotaHold(QuotaHolds quotaHolds) {
+        return registry -> registry.gauge("aether_gateway_quota_oldest_hold_seconds", quotaHolds, holds -> holds.oldestHold().toMillis() / 1_000.0);
     }
 
     @Bean

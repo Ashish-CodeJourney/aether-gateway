@@ -149,6 +149,7 @@ public final class QuotaHolds {
      */
     public final class Hold {
         private final AtomicReference<State> state = new AtomicReference<>(NothingYet.INSTANCE);
+        private volatile long reservingSinceNanos;
 
         private Hold() {
         }
@@ -181,6 +182,7 @@ public final class QuotaHolds {
             if (state.get() != NothingYet.INSTANCE) {
                 throw new CancellationException("the request was over before its quota was reserved");
             }
+            reservingSinceNanos = System.nanoTime();
             unsettled.add(this);
             try {
                 return reserveCounted(key, requestId, estimatedTokens, customer);
@@ -348,9 +350,14 @@ public final class QuotaHolds {
                 + "those not renewed in time stop counting", holds, why);
     }
 
-    /** How long the oldest hold has been kept that is not settled yet; zero without any. */
+    /**
+     * How long ago the oldest hold that is not settled yet was reserved;
+     * zero without any. As old as the longest request that is running,
+     * unless something forgot to settle: such a hold is renewed for ever.
+     */
     public Duration oldestHold() {
-        return Duration.ZERO;
+        long now = System.nanoTime();
+        return Duration.ofNanos(unsettled.stream().mapToLong(hold -> Math.max(0, now - hold.reservingSinceNanos)).max().orElse(0));
     }
 
     /** Each part on its own, so that one that fails leaves none of the others held. */

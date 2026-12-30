@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.function.Consumer;
 
@@ -33,6 +34,7 @@ public class RedisQuotaAdapter implements QuotaPort {
     private final RedisMonthlyBudget monthlyBudget;
     private final Consumer<String> onSettleFailure;
     private final GiveBackLater later = new GiveBackLater();
+    private final SettleFailureLog failures = new SettleFailureLog(log::warn, Duration.ofSeconds(10));
 
     public RedisQuotaAdapter(RedisTokenBucket tokenBucket, RedisConcurrencyCap concurrencyCap, RedisMonthlyBudget monthlyBudget) {
         this(tokenBucket, concurrencyCap, monthlyBudget, what -> { });
@@ -137,9 +139,7 @@ public class RedisQuotaAdapter implements QuotaPort {
     }
 
     private void settleFailed(String what, String keyId, String requestId, RuntimeException e) {
-        log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until its deadline; "
-                        + "tokens stay counted against the key's month",
-                what, requestId, keyId, e);
+        failures.failed(what, keyId, requestId, e);
         onSettleFailure.accept(what);
     }
 }
