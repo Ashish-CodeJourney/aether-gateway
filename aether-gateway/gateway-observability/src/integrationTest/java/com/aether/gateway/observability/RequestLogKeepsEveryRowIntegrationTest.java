@@ -2,6 +2,8 @@ package com.aether.gateway.observability;
 
 import com.aether.gateway.core.domain.RequestLogEntry;
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -32,6 +35,10 @@ class RequestLogKeepsEveryRowIntegrationTest {
     private static PostgreSQLContainer<?> postgres;
     private static HikariDataSource dataSource;
     private static JdbcClient jdbcClient;
+    /** Not through the writer's pool, which takes a moment to recover when the database was away. */
+    private static JdbcClient observer;
+
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
     @BeforeAll
     static void startPostgres() {
@@ -41,9 +48,11 @@ class RequestLogKeepsEveryRowIntegrationTest {
         dataSource.setJdbcUrl(postgres.getJdbcUrl());
         dataSource.setUsername(postgres.getUsername());
         dataSource.setPassword(postgres.getPassword());
+        dataSource.setConnectionTimeout(1_000);
         Path migrations = Path.of("../../db/migrations").toAbsolutePath().normalize();
         Flyway.configure().dataSource(dataSource).locations("filesystem:" + migrations).load().migrate();
         jdbcClient = JdbcClient.create(dataSource);
+        observer = JdbcClient.create(new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()));
     }
 
     @AfterAll
@@ -54,12 +63,12 @@ class RequestLogKeepsEveryRowIntegrationTest {
 
     @BeforeEach
     void emptyTable() {
-        jdbcClient.sql("TRUNCATE request_log").update();
+        observer.sql("TRUNCATE request_log").update();
     }
 
     @Test
     void everyRowOfALoadFasterThanOneInsertPerRowIsWritten() {
-        JdbcRequestLogWriter writer = new JdbcRequestLogWriter(jdbcClient);
+        JdbcRequestLogWriter writer = writer();
         int rows = 40_000;
         long start = System.nanoTime();
         for (int i = 0; i < rows; i++) {
@@ -70,11 +79,13 @@ class RequestLogKeepsEveryRowIntegrationTest {
         writer.shutdown();
 
         assertThat(rowsWritten()).isEqualTo(rows);
+        assertThat(dropped()).isZero();
+        assertThat(registry.get("aether_gateway_request_log_written_total").counter().count()).isEqualTo(rows);
     }
 
     @Test
     void whatIsQueuedWhenTheWriterStopsIsWritten() {
-        JdbcRequestLogWriter writer = new JdbcRequestLogWriter(jdbcClient);
+        JdbcRequestLogWriter writer = writer();
         for (int i = 0; i < 5_000; i++) {
             writer.log(row());
         }
@@ -82,6 +93,67 @@ class RequestLogKeepsEveryRowIntegrationTest {
         writer.shutdown();
 
         assertThat(rowsWritten()).isEqualTo(5_000);
+    }
+
+    @Test
+    void rowsLoggedWhileTheDatabaseIsAwayAreWrittenOnceItIsBack() throws InterruptedException {
+        JdbcRequestLogWriter writer = writer();
+        writer.log(row());
+        waitForRows(1);
+        // From another database: connections of this one are what is taken away.
+        JdbcClient elsewhere = JdbcClient.create(new DriverManagerDataSource(
+                postgres.getJdbcUrl().replace("/" + postgres.getDatabaseName(), "/postgres"), postgres.getUsername(), postgres.getPassword()));
+        elsewhere.sql("ALTER DATABASE " + postgres.getDatabaseName() + " ALLOW_CONNECTIONS false").update();
+        try {
+            elsewhere.sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :name")
+                    .param("name", postgres.getDatabaseName()).query().listOfRows();
+            for (int i = 0; i < 2_000; i++) {
+                writer.log(row());
+            }
+            Thread.sleep(3_000);
+        } finally {
+            elsewhere.sql("ALTER DATABASE " + postgres.getDatabaseName() + " ALLOW_CONNECTIONS true").update();
+        }
+        waitForRows(2_001);
+        writer.shutdown();
+
+        assertThat(rowsWritten()).isEqualTo(2_001);
+        assertThat(dropped()).isZero();
+    }
+
+    @Test
+    void aRowPostgresRefusesDoesNotTakeItsBatchWithIt() {
+        JdbcRequestLogWriter writer = writer();
+        for (int i = 0; i < 400; i++) {
+            writer.log(i % 100 == 7 ? row(UUID.randomUUID()) : row());
+        }
+        writer.shutdown();
+
+        assertThat(rowsWritten()).isEqualTo(396);
+        assertThat(registry.get("aether_gateway_request_log_dropped_total").tag("reason", "write_failed").counter().count()).isEqualTo(4);
+    }
+
+    /** As after a commit whose answer was lost: the same rows come again. */
+    @Test
+    void aRowThatIsThereAlreadyIsNotAFailure() {
+        JdbcRequestLogWriter writer = writer();
+        RequestLogEntry row = row();
+        writer.log(row);
+        waitForRows(1);
+        writer.log(row);
+        writer.log(row());
+        writer.shutdown();
+
+        assertThat(rowsWritten()).isEqualTo(2);
+        assertThat(dropped()).isZero();
+    }
+
+    private JdbcRequestLogWriter writer() {
+        return new JdbcRequestLogWriter(jdbcClient, RequestLogQueueSettings.DEFAULTS, registry);
+    }
+
+    private double dropped() {
+        return registry.get("aether_gateway_request_log_dropped_total").counters().stream().mapToDouble(Counter::count).sum();
     }
 
     private static void waitForRows(int expected) {
@@ -92,12 +164,16 @@ class RequestLogKeepsEveryRowIntegrationTest {
     }
 
     private static int rowsWritten() {
-        return jdbcClient.sql("SELECT count(*) FROM request_log").query(Integer.class).single();
+        return observer.sql("SELECT count(*) FROM request_log").query(Integer.class).single();
     }
 
-    static RequestLogEntry row() {
+    private static RequestLogEntry row() {
+        return row(ANONYMOUS_KEY);
+    }
+
+    private static RequestLogEntry row(UUID apiKeyId) {
         return new RequestLogEntry(
-                UUID.randomUUID(), ANONYMOUS_KEY, "trace-" + UUID.randomUUID(), "smart", "openai", "gpt-5", null, null, false, "MISS", null,
+                UUID.randomUUID(), apiKeyId, "trace-" + UUID.randomUUID(), "smart", "openai", "gpt-5", null, null, false, "MISS", null,
                 120, 34, new BigDecimal("0.000123"), BigDecimal.ZERO, 50, 120, 1, List.of("openai"), "OK", null, Instant.now());
     }
 }

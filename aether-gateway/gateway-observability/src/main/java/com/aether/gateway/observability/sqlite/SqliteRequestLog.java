@@ -10,6 +10,8 @@ import com.aether.gateway.core.port.SessionQueryPort;
 import com.aether.gateway.core.port.TierSavingsQueryPort;
 import com.aether.gateway.core.domain.tiering.TierSavingsLedger;
 import com.aether.gateway.core.port.UsageQueryPort;
+import com.aether.gateway.observability.QueuedRequestLog;
+import com.aether.gateway.observability.RequestLogBatchStore;
 import com.aether.gateway.observability.UsageAggregator;
 import com.aether.gateway.sqlite.SqliteDatabase;
 
@@ -24,10 +26,19 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
-public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort,
+/**
+ * The request log of lite mode with a data directory: the most recent
+ * {@code capacity} rows in SQLite. {@link #log} writes in the caller's
+ * thread; the gateway logs through a {@link QueuedRequestLog} that writes
+ * here in batches, so that no request waits for the file.
+ */
+public class SqliteRequestLog implements RequestLogBatchStore, RequestLogPort, RequestLogQueryPort, UsageQueryPort, SessionQueryPort, TierSavingsQueryPort,
         com.aether.gateway.core.port.AbArmStatsQueryPort {
 
     private static final String CHAIN_SEPARATOR = "\u001F";
@@ -36,6 +47,9 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
             similarity, input_tokens, output_tokens, cost_usd, saved_usd, ttfb_ms, total_ms, attempt_count,
             failover_chain, status, error_code, created_at, session_id, tool_calls, tier, tier_classified, ab_arm, customer_id, feature_id, tier_savings_usd,
             tool_result_flags, linked_request_id""";
+
+    /** SQLITE_BUSY, LOCKED, READONLY, IOERR, FULL and CANTOPEN: the file, not the row. */
+    private static final Set<Integer> UNAVAILABLE = Set.of(5, 6, 8, 10, 13, 14);
 
     private final SqliteDatabase database;
     private final int capacity;
@@ -47,11 +61,18 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
 
     @Override
     public void log(RequestLogEntry entry) {
+        write(List.of(entry));
+    }
+
+    @Override
+    public void write(List<RequestLogEntry> rows) {
         database.write(c -> {
             try (PreparedStatement insert = c.prepareStatement(
                     "INSERT INTO request_log (" + COLUMNS + ", created_at_nanos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
-                bind(insert, entry);
-                insert.executeUpdate();
+                for (RequestLogEntry row : rows) {
+                    bind(insert, row);
+                    insert.executeUpdate();
+                }
             }
             try (PreparedStatement prune = c.prepareStatement(
                     "DELETE FROM request_log WHERE sequence <= (SELECT max(sequence) FROM request_log) - ?")) {
@@ -60,6 +81,12 @@ public class SqliteRequestLog implements RequestLogPort, RequestLogQueryPort, Us
             }
             return null;
         });
+    }
+
+    @Override
+    public boolean isUnavailable(Throwable failure) {
+        return Stream.iterate(failure, Objects::nonNull, Throwable::getCause)
+                .anyMatch(cause -> cause instanceof SQLException e && UNAVAILABLE.contains(e.getErrorCode() & 0xff));
     }
 
     @Override
