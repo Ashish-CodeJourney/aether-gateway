@@ -153,6 +153,10 @@ For [stored credentials](security.md#stored-provider-credentials) (`credentialsR
 
 The same validation runs at startup, where a bad file stops the gateway from starting; check `docker logs`.
 
+## A test with the TestKit fails
+
+A request no script matches, a request no recording matches, a cassette that was not written and a context that does not start each have their own message. The [TestKit in Spring tests troubleshooting table](testkit-spring.md#troubleshooting) lists them with what to do, and [when a recording is refused](testkit-spring.md#when-a-recording-is-refused) covers masked values.
+
 ## Still stuck
 
 Check `GET /actuator/health` and the [metrics and logs](observability.md), then open an issue at [github.com/Ashish-CodeJourney/aether-gateway](https://github.com/Ashish-CodeJourney/aether-gateway/issues) with the request, the full error body and the `X-Aether-*` headers.

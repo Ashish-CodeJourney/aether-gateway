@@ -184,6 +184,8 @@ aether:
 
 An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBackoff` bean replaces the starter's, and the matching properties then have no effect on it.
 
+**Testing.** The [TestKit quickstart](guides/testkit-quickstart.md) has a failover test on your own routing file (Experimental, not yet released).
+
 **In tests**, the router lives as long as the Spring context. Failures scripted in one test can open a breaker for the next, and a provider that asked for a wait (`Retry-After`) is passed over until it is over. Keep the breakers closed with settings no test reaches, and add `aether.routing.retry-after.max-wait=0s` if a test scripts such a wait:
 
 ```java

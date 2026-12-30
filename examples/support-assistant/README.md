@@ -171,7 +171,7 @@ The gateway bounds every provider call itself ([timeouts](https://ashish-codejou
 - Not a conversation: each request is one question, with no history.
 - No authentication, rate limiting or persistence. Orders are three records in memory.
 - No response cache or quota. The starter provides `CachePort` and `QuotaPort` beans but does not apply them to calls; the sample does not either.
-- No Spring AI. The starter exposes Aether's own ports; a Spring AI `ChatModel` on top of them is [#191](https://github.com/Ashish-CodeJourney/aether-gateway/issues/191).
+- No Spring AI. The sample calls Aether's own ports; the optional [`aether-spring-ai`](../../docs/guides/spring-ai.md) module puts a Spring AI `ChatModel` on top of them.
 
 ## In CI
 
