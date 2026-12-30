@@ -25,6 +25,9 @@ public class QuotaHoldsConfig {
 
     @Bean
     SmartLifecycle quotaHoldsAtShutdown(QuotaHolds quotaHolds, @Value("${aether.quota.shutdown-wait}") Duration shutdownWait) {
+        if (!shutdownWait.isPositive()) {
+            throw new IllegalArgumentException("aether.quota.shutdown-wait must be longer than zero, was " + shutdownWait);
+        }
         return new SmartLifecycle() {
             private volatile boolean running;
 

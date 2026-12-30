@@ -310,6 +310,21 @@ class QuotaHoldsTest {
         join(request);
     }
 
+    @Test
+    void aShutdownAllowedToTakeForeverStillEndsOnceEverythingIsGivenBack() {
+        QuotaHolds.Hold ending = holds.open();
+        reserve(ending, "r1");
+        Thread.ofVirtual().start(() -> {
+            LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+            ending.settle(50);
+        });
+
+        holds.giveBackAll(Duration.ofDays(200_000_000));
+
+        assertThat(quota.calls).containsExactly("reserve", "settle at 50", "free the slot");
+        assertThat(spend.calls).containsExactly("hold", "release");
+    }
+
     /** A store that is down costs the shutdown its bound, once, however much is held. */
     @Test
     void theShutdownWaitsNoLongerThanItIsAllowedTo() {

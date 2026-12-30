@@ -44,6 +44,8 @@ public final class QuotaHolds {
     private static final Logger log = LoggerFactory.getLogger(QuotaHolds.class);
     /** How long an answer waits for its reservation to be settled before it is sent anyway. */
     static final Duration PATIENCE = Duration.ofSeconds(1);
+
+    private static final Duration LONGEST_SHUTDOWN = Duration.ofDays(1);
     /** Reported to {@code onFailure}: usage that was reported when the reservation had already been released without it. */
     static final String LATE_USAGE = "late_usage";
     private static final Executor THREADS =
@@ -280,10 +282,10 @@ public final class QuotaHolds {
      * reached: gives requests that are ending half of {@code allowed} to
      * settle, then releases what is still held, so that nothing stays
      * reserved. Returns after {@code allowed} at the latest, whatever the
-     * stores do.
+     * stores do; more than a day counts as a day.
      */
     public void giveBackAll(Duration allowed) {
-        Duration half = allowed.dividedBy(2);
+        Duration half = (allowed.compareTo(LONGEST_SHUTDOWN) > 0 ? LONGEST_SHUTDOWN : allowed).dividedBy(2);
         if (settledWithin(half)) {
             return;
         }
