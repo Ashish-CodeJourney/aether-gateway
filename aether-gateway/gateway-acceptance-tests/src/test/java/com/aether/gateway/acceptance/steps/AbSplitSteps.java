@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,9 +33,9 @@ public class AbSplitSteps {
     }
 
     private void sendFromClients(int clients, int requestsEach, String alias) throws Exception {
-        String run = UUID.randomUUID().toString().substring(0, 8);
         for (int c = 0; c < clients; c++) {
-            String sessionId = "ab-" + run + "-" + c;
+            // The arm is a hash of the session: with fixed ids the split is the same on every run.
+            String sessionId = "ab-" + c;
             List<HttpResponse<String>> responses = new ArrayList<>();
             for (int r = 0; r < requestsEach; r++) {
                 responses.add(send(alias, sessionId));

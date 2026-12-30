@@ -139,9 +139,9 @@ public class ShadowAndPromptAbSteps {
 
     @When("{int} clients with different sessions each send {int} requests for prompt {string} to the {string} route")
     public void clientsSendPromptRequests(int clients, int each, String ignoredName, String alias) throws Exception {
-        String run = UUID.randomUUID().toString().substring(0, 8);
         for (int c = 0; c < clients; c++) {
-            String session = "prompt-ab-" + run + "-" + c;
+            // The arm is a hash of the session: with fixed ids the split is the same on every run.
+            String session = "prompt-ab-" + c;
             List<HttpResponse<String>> mine = new ArrayList<>();
             for (int r = 0; r < each; r++) {
                 String body = """
