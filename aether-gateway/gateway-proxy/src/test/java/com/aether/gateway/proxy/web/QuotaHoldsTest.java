@@ -341,6 +341,57 @@ class QuotaHoldsTest {
         assertThat(took).isBetween(Duration.ofMillis(450), Duration.ofSeconds(3));
     }
 
+    @Test
+    void whatRunningRequestsHoldIsRenewedAndNothingElse() {
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 10, null);
+        QuotaHolds.Hold running = holds.open();
+        running.reserve(key, "running", 1, budgetOf("1000"));
+        QuotaHolds.Hold over = holds.open();
+        over.reserve(key, "over", 1, budgetOf("1000"));
+        over.settle(1);
+        holds.open();
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).containsExactly("running");
+        assertThat(spend.renewed).containsExactly("running");
+    }
+
+    @Test
+    void aRequestThatHasJustBegunNeedsNoRenewal() {
+        reserve(holds.open(), "young");
+
+        holds.renewAll(Duration.ofMinutes(1));
+
+        assertThat(quota.renewed).isEmpty();
+        assertThat(spend.renewed).isEmpty();
+    }
+
+    @Test
+    void aRequestWithoutACustomersBudgetRenewsItsSlotOnly() {
+        holds.open().reserve(KEY, "r1", 1, QuotaHolds.CustomerCharge.NONE);
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).containsExactly("r1");
+        assertThat(spend.renewed).isEmpty();
+    }
+
+    @Test
+    void oneRenewalThatFailsDoesNotKeepTheOthersFromTheirs() {
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 10, null);
+        IntStream.range(0, 3).forEach(i -> holds.open().reserve(key, "r" + i, 1, budgetOf("1000")));
+        quota.beforeRenewing = () -> {
+            throw DOWN;
+        };
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).containsExactlyInAnyOrder("r0", "r1", "r2");
+        assertThat(spend.renewed).containsExactlyInAnyOrder("r0", "r1", "r2");
+        assertThat(failures).as("nothing was left behind").isEmpty();
+    }
+
     private static void join(Thread thread) {
         try {
             assertThat(thread.join(SettlementBench.SOON)).isTrue();

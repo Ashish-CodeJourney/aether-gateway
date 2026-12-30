@@ -227,6 +227,8 @@ final class SettlementBench {
         final java.util.Set<String> slots = java.util.concurrent.ConcurrentHashMap.newKeySet();
         final List<String> wrong = new CopyOnWriteArrayList<>();
         final java.util.Set<String> calledOn = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final List<String> renewed = new CopyOnWriteArrayList<>();
+        volatile Runnable beforeRenewing = () -> { };
         volatile long estimate;
         volatile Runnable beforeReserving = () -> { };
         volatile Runnable beforeSettling = () -> { };
@@ -266,6 +268,13 @@ final class SettlementBench {
             quota.releaseConcurrencySlot(keyId, requestId);
         }
 
+        @Override
+        public void renewConcurrencySlot(String keyId, String requestId) {
+            renewed.add(requestId);
+            beforeRenewing.run();
+            quota.renewConcurrencySlot(keyId, requestId);
+        }
+
         long usedTokens() {
             var unlimited = new ApiKeyContext(KEY_ID, null, null, MONTHLY_TOKENS);
             var probe = (QuotaDecision.Allowed) quota.checkAndReserve(unlimited, "probe", 0);
@@ -287,6 +296,7 @@ final class SettlementBench {
     static final class Spend implements CustomerSpendPort {
         private final InMemoryCustomerSpend spend = new InMemoryCustomerSpend();
         final List<String> calls = new CopyOnWriteArrayList<>();
+        final List<String> renewed = new CopyOnWriteArrayList<>();
         volatile Runnable beforeReleasing = () -> { };
 
         @Override
@@ -303,6 +313,12 @@ final class SettlementBench {
             calls.add("release");
             beforeReleasing.run();
             spend.release(requestId);
+        }
+
+        @Override
+        public void renew(String requestId) {
+            renewed.add(requestId);
+            spend.renew(requestId);
         }
 
         @Override

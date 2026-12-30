@@ -45,4 +45,40 @@ class QuotaHoldsConfigTest {
     void anyLongerWaitIsAccepted(String shutdownWait) {
         waiting(shutdownWait).run(context -> assertThat(context).hasNotFailed());
     }
+
+    private static ApplicationContextRunner leasing(String lease) {
+        return waiting("3s").withPropertyValues("aether.quota.lease=" + lease);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0s", "-5m", "9999ms", "1h1s", "7d"})
+    void aLeaseThatIsTooShortToRenewOrTooLongToRecoverIsRefusedAtStartup(String lease) {
+        leasing(lease).run(context -> assertThat(context).getFailure()
+                .rootCause().hasMessageStartingWith("aether.quota.lease must be from 10s to 1h, was "));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"10s", "5m", "1h"})
+    void aLeaseWithinTheRangeIsAccepted(String lease) {
+        leasing(lease).run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void theLeaseIsFiveMinutesUnlessSet() {
+        waiting("3s").run(context -> assertThat(context.getBean(QuotaLease.class).duration()).isEqualTo(java.time.Duration.ofMinutes(5)));
+    }
+
+    @Test
+    void whatARunningRequestHoldsIsRenewedWhileTheGatewayRuns() {
+        leasing("10s").run(context -> {
+            QuotaPort quota = context.getBean(QuotaPort.class);
+            var key = new com.aether.gateway.core.domain.ApiKeyContext("k", null, 1, null);
+            org.mockito.Mockito.when(quota.checkAndReserve(key, "stream", 1))
+                    .thenReturn(new com.aether.gateway.core.domain.QuotaDecision.Allowed("stream", 1, false));
+            context.getBean(com.aether.gateway.proxy.web.QuotaHolds.class).open()
+                    .reserve(key, "stream", 1, com.aether.gateway.proxy.web.QuotaHolds.CustomerCharge.NONE);
+
+            org.mockito.Mockito.verify(quota, org.mockito.Mockito.timeout(8_000).atLeast(2)).renewConcurrencySlot("k", "stream");
+        });
+    }
 }
