@@ -1,6 +1,7 @@
 package com.aether.gateway.core.port;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 
 /**
  * A customer's spend this UTC month under one key, with
@@ -44,6 +45,15 @@ public interface CustomerSpendPort {
      * reservation until it is released needs not implement it.
      */
     default void renew(String requestId) {
+    }
+
+    /**
+     * {@link #renew} for many requests, usually of one customer. A store
+     * that is asked over a network should answer in one round trip or a
+     * few. The caller gives up a call that takes too long by interrupting it.
+     */
+    default void renewAll(Collection<String> requestIds) {
+        requestIds.forEach(this::renew);
     }
 
     void charge(String keyId, String customerId, BigDecimal costUsd);

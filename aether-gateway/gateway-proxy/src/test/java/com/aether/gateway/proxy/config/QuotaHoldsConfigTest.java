@@ -78,7 +78,7 @@ class QuotaHoldsConfigTest {
             context.getBean(com.aether.gateway.proxy.web.QuotaHolds.class).open()
                     .reserve(key, "stream", 1, com.aether.gateway.proxy.web.QuotaHolds.CustomerCharge.NONE);
 
-            org.mockito.Mockito.verify(quota, org.mockito.Mockito.timeout(8_000).atLeast(2)).renewConcurrencySlot("k", "stream");
+            org.mockito.Mockito.verify(quota, org.mockito.Mockito.timeout(8_000).atLeast(2)).renewConcurrencySlots("k", java.util.List.of("stream"));
         });
     }
 }

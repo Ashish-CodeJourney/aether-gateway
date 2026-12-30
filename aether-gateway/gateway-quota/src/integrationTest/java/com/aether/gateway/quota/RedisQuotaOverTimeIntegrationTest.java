@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -121,5 +122,33 @@ class RedisQuotaOverTimeIntegrationTest extends QuotaOverTimeContract {
         quota().releaseConcurrencySlot(keyId, "new-1");
 
         assertThat(server.redis.getExpire(slotsOfAnOlderGateway())).isLessThanOrEqualTo(100);
+    }
+
+    @Test
+    void theSlotsOfAKeyAreRenewedInOneRoundTrip() {
+        var streams = IntStream.range(0, 200).mapToObj(i -> "stream-" + i).toList();
+        streams.forEach(stream -> admits(200, stream));
+        quota().renewConcurrencySlots("warm-up", List.of("r"));
+        long before = server.scriptsRun();
+
+        quota().renewConcurrencySlots(keyId, streams);
+
+        assertThat(server.scriptsRun() - before).isEqualTo(1);
+    }
+
+    /** The client waits up to a minute for an answer; who renews cannot. */
+    @Test
+    void aRenewalThatIsNotAnsweredCanBeGivenUp() throws Exception {
+        try (AnswerLosingProxy proxy = server.proxy()) {
+            var cap = new RedisConcurrencyCap(server.connect("localhost", proxy.port(), Duration.ofMinutes(1)), LEASE);
+            cap.tryAcquire(keyId, 1, "stream");
+            proxy.holdAnswers();
+            Thread renewing = Thread.ofVirtual().start(() -> cap.renewAll(keyId, List.of("stream")));
+            assertThat(renewing.join(Duration.ofSeconds(1))).as("it waits for the answer").isFalse();
+
+            renewing.interrupt();
+
+            assertThat(renewing.join(Duration.ofSeconds(10))).isTrue();
+        }
     }
 }

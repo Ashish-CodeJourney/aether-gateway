@@ -73,6 +73,12 @@ final class RedisServer implements AutoCloseable {
         return redis.keys(pattern);
     }
 
+    /** How many scripts Redis was asked to run so far. */
+    long scriptsRun() {
+        return cli("info", "commandstats").lines().filter(line -> line.startsWith("cmdstat_eval"))
+                .mapToLong(line -> Long.parseLong(line.replaceFirst(".*calls=(\\d+),.*", "$1"))).sum();
+    }
+
     /** What the monthly counters of a key add up to. */
     long counted(String keyId) {
         return keys("q:tokens:" + keyId + ":*").stream().mapToLong(key -> Long.parseLong(redis.opsForValue().get(key))).sum();

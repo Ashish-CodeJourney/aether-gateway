@@ -7,8 +7,10 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -169,6 +171,29 @@ public abstract class QuotaOverTimeContract {
 
         quota().renewConcurrencySlot(keyId, "over");
         quota().renewConcurrencySlot(keyId, "never-admitted");
+
+        assertThat(admits(1, "next")).isTrue();
+    }
+
+    /** More than any store renews in one go. */
+    @Test
+    void theSlotsOfManyRequestsAreRenewedTogether() {
+        List<String> streams = IntStream.range(0, 450).mapToObj(i -> "stream-" + i).toList();
+        streams.forEach(stream -> admits(451, stream));
+        admits(451, "over");
+        quota().releaseConcurrencySlot(keyId, "over");
+        pass(LEASE.minusMinutes(1));
+
+        quota().renewConcurrencySlots(keyId, Stream.concat(streams.stream(), Stream.of("over", "never-admitted")).toList());
+        pass(LEASE.minusMinutes(1));
+
+        assertThat(admits(450, "one-too-many")).as("every slot was kept").isFalse();
+        assertThat(admits(451, "the-last")).as("and none was taken").isTrue();
+    }
+
+    @Test
+    void renewingNothingDoesNothing() {
+        quota().renewConcurrencySlots(keyId, List.of());
 
         assertThat(admits(1, "next")).isTrue();
     }

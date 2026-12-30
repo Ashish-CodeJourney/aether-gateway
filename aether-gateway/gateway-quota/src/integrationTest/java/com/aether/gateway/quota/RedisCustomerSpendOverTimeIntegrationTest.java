@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -81,5 +82,17 @@ class RedisCustomerSpendOverTimeIntegrationTest extends CustomerSpendOverTimeCon
         spend.charge(keyId, CUSTOMER, new BigDecimal("0.30"));
 
         assertThat(spend.spentThisMonth(keyId, CUSTOMER)).isEqualByComparingTo("0.60");
+    }
+
+    @Test
+    void whatTheRequestsOfACustomerHoldIsRenewedInOneRoundTrip() {
+        var streams = IntStream.range(0, 200).mapToObj(i -> keyId + "-" + i).toList();
+        streams.forEach(stream -> admits(stream, "0.001"));
+        spend.renew(streams.getFirst());
+        long before = server.scriptsRun();
+
+        spend.renewAll(streams);
+
+        assertThat(server.scriptsRun() - before).isEqualTo(1);
     }
 }

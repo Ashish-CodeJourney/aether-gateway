@@ -3,6 +3,8 @@ package com.aether.gateway.core.port;
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
 
+import java.util.Collection;
+
 /**
  * Quota enforcement for API keys. gateway-router calls this port and
  * never talks to Redis directly, so a fake implementation can stand in
@@ -38,5 +40,16 @@ public interface QuotaPort {
      * whose slots do not free themselves needs not implement it.
      */
     default void renewConcurrencySlot(String keyId, String requestId) {
+    }
+
+    /**
+     * {@link #renewConcurrencySlot} for many requests of one key. A store
+     * that is asked over a network should answer in one round trip or a few,
+     * since the gateway calls this every now and then with everything the
+     * key has in flight. The caller gives up a call that takes too long by
+     * interrupting it.
+     */
+    default void renewConcurrencySlots(String keyId, Collection<String> requestIds) {
+        requestIds.forEach(requestId -> renewConcurrencySlot(keyId, requestId));
     }
 }

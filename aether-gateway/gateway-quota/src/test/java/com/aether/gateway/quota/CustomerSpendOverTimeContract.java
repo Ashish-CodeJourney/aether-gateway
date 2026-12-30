@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,6 +63,26 @@ public abstract class CustomerSpendOverTimeContract {
         assertThat(admits(UUID.randomUUID().toString(), "0.60")).isFalse();
         spend().release(stream);
         assertThat(admits(UUID.randomUUID().toString(), "0.60")).isTrue();
+    }
+
+    /** More than any store renews in one go, of two customers. */
+    @Test
+    void whatManyRequestsHoldIsRenewedTogether() {
+        List<String> streams = IntStream.range(0, 250).mapToObj(i -> UUID.randomUUID().toString()).toList();
+        streams.forEach(stream -> admits(stream, "0.004"));
+        String ofAnother = UUID.randomUUID().toString();
+        spend().reserve(keyId, "another", ofAnother, LIMIT, new BigDecimal("0.60"));
+        String over = UUID.randomUUID().toString();
+        spend().release(over);
+        pass(LEASE.minusMinutes(1));
+
+        spend().renewAll(Stream.concat(streams.stream(), Stream.of(ofAnother, over, "never-held")).toList());
+        pass(LEASE.minusMinutes(1));
+
+        assertThat(admits(UUID.randomUUID().toString(), "0.001")).as("all 250 are kept").isFalse();
+        assertThat(spend().reserve(keyId, "another", UUID.randomUUID().toString(), LIMIT, new BigDecimal("0.60"))).isFalse();
+        streams.forEach(spend()::release);
+        assertThat(admits(UUID.randomUUID().toString(), "1.00")).as("and nothing else").isTrue();
     }
 
     @Test
