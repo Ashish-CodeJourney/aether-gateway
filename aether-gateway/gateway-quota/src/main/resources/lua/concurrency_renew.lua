@@ -1,22 +1,24 @@
--- Moves the deadline of the slot of a request that is still running. A
+-- Moves the deadlines of the slots of requests that are still running. A
 -- slot that was freed, or aged out and was removed, is not taken again.
 --
--- KEYS[1] = q:slots:{q:conc:{keyId}}
--- ARGV[1] = requestId
--- ARGV[2] = lease_millis
+-- KEYS[1]  = q:slots:{q:conc:{keyId}}
+-- ARGV[1]  = lease_millis
+-- ARGV[2+] = requestIds
 --
--- Returns 1 if renewed, 0 if there is no such slot.
-
-if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
-    return 0
-end
+-- Returns how many were renewed.
 
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local lease = tonumber(ARGV[2])
+local lease = tonumber(ARGV[1])
+local renewed = 0
 
-redis.call('ZADD', KEYS[1], now + lease, ARGV[1])
-if redis.call('PTTL', KEYS[1]) < lease then
+for i = 2, #ARGV do
+    if redis.call('ZSCORE', KEYS[1], ARGV[i]) then
+        redis.call('ZADD', KEYS[1], now + lease, ARGV[i])
+        renewed = renewed + 1
+    end
+end
+if renewed > 0 and redis.call('PTTL', KEYS[1]) < lease then
     redis.call('PEXPIRE', KEYS[1], lease)
 end
-return 1
+return renewed

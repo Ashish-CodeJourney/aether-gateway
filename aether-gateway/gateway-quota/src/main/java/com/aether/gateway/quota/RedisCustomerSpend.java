@@ -9,10 +9,14 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Per-customer monthly spend in Redis, reserved atomically by
@@ -80,10 +84,18 @@ public class RedisCustomerSpend implements CustomerSpendPort {
 
     @Override
     public void renew(String requestId) {
-        String holds = holdsByRequest.get(requestId);
-        if (holds != null) {
-            redisTemplate.execute(LuaScripts.CUSTOMER_BUDGET_RENEW, List.of(holds), requestId, String.valueOf(lease.toSeconds()));
-        }
+        renewAll(List.of(requestId));
+    }
+
+    /** One round trip for each customer they are of. */
+    @Override
+    public void renewAll(Collection<String> requestIds) {
+        Map<Optional<String>, List<String>> requestsByHolds = requestIds.stream()
+                .collect(Collectors.groupingBy(requestId -> Optional.ofNullable(holdsByRequest.get(requestId))));
+        requestsByHolds.forEach((holds, requests) -> holds.ifPresent(key -> redisTemplate.execute(
+                LuaScripts.CUSTOMER_BUDGET_RENEW,
+                List.of(key),
+                Stream.concat(Stream.of(String.valueOf(lease.toSeconds())), requests.stream()).toArray())));
     }
 
     @Override

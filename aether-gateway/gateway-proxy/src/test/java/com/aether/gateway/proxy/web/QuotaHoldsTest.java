@@ -436,7 +436,8 @@ class QuotaHoldsTest {
     @Test
     void oneRenewalThatFailsDoesNotKeepTheOthersFromTheirs() {
         IntStream.range(0, 3).forEach(i -> holds.open().reserve(
-                new ApiKeyContext("key-" + i, null, 1, null), "r" + i, 1, budgetOf("1000")));
+                new ApiKeyContext("key-" + i, null, 1, null), "r" + i, 1, QuotaHolds.CustomerCharge.NONE));
+        reserve(holds.open(), "of-a-customer");
         AtomicInteger calls = new AtomicInteger();
         quota.beforeRenewing = () -> {
             if (calls.getAndIncrement() == 0) {
@@ -446,8 +447,8 @@ class QuotaHoldsTest {
 
         holds.renewAll(Duration.ZERO);
 
-        assertThat(quota.renewed).hasSize(2);
-        assertThat(spend.renewed).containsExactlyInAnyOrder("r0", "r1", "r2");
+        assertThat(quota.renewed).hasSize(3);
+        assertThat(spend.renewed).containsExactly("of-a-customer");
         assertThat(failures).as("nothing was left behind").isEmpty();
     }
 

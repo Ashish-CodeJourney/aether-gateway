@@ -3,7 +3,9 @@ package com.aether.gateway.quota;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Concurrency cap: each request in flight holds a slot with a deadline of
@@ -39,7 +41,13 @@ public class RedisConcurrencyCap {
 
     /** Keeps the slot of a request that is still running for another lease. */
     public void renew(String keyId, String requestId) {
-        redisTemplate.execute(LuaScripts.CONCURRENCY_RENEW, List.of(slotsKey(keyId)), requestId, leaseMillis);
+        renewAll(keyId, List.of(requestId));
+    }
+
+    /** {@link #renew} for many requests of one key, in one round trip. */
+    public void renewAll(String keyId, Collection<String> requestIds) {
+        Object[] leaseAndRequests = Stream.concat(Stream.of(leaseMillis), requestIds.stream()).toArray();
+        redisTemplate.execute(LuaScripts.CONCURRENCY_RENEW, List.of(slotsKey(keyId)), leaseAndRequests);
     }
 
     public void release(String keyId, String requestId) {

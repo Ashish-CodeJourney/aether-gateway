@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 
+import java.util.Collection;
 import java.util.function.Consumer;
 
 /**
@@ -121,6 +122,11 @@ public class RedisQuotaAdapter implements QuotaPort {
     @Override
     public void renewConcurrencySlot(String keyId, String requestId) {
         concurrencyCap.renew(keyId, requestId);
+    }
+
+    @Override
+    public void renewConcurrencySlots(String keyId, Collection<String> requestIds) {
+        concurrencyCap.renewAll(keyId, requestIds);
     }
 
     private void giveBackLater(String what, String keyId, String requestId, Runnable release) {

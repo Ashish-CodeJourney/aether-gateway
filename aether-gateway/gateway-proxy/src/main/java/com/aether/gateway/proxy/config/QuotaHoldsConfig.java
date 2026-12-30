@@ -45,7 +45,7 @@ public class QuotaHoldsConfig {
             public void start() {
                 renewals = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("aether-quota-renewal").factory());
                 long period = lease.renewal().toMillis();
-                renewals.scheduleWithFixedDelay(() -> quotaHolds.renewAll(lease.renewal()), period, period, TimeUnit.MILLISECONDS);
+                renewals.scheduleAtFixedRate(() -> quotaHolds.renewAll(lease.renewal()), period, period, TimeUnit.MILLISECONDS);
             }
 
             @Override
