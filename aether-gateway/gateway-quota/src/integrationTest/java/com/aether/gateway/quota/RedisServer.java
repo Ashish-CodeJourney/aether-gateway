@@ -1,5 +1,6 @@
 package com.aether.gateway.quota;
 
+import org.springframework.data.redis.connection.RedisClusterConfiguration;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -7,6 +8,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.net.InetAddress;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -37,6 +39,8 @@ final class RedisServer implements AutoCloseable {
     static RedisServer startCluster() {
         // Redis asks for this acknowledgement. The bus port is not published: only this machine's containers reach it, for as long as the test runs.
         RedisServer node = new RedisServer("redis-server", "--cluster-enabled", "yes", "--cluster-bus-port-protected-mode", "no");
+        node.cli("config", "set", "cluster-announce-ip", InetAddress.getLoopbackAddress().getHostAddress());
+        node.cli("config", "set", "cluster-announce-port", String.valueOf(node.container.getMappedPort(PORT)));
         node.cli("cluster", "addslotsrange", "0", "16383");
         while (!node.cli("cluster", "info").contains("cluster_state:ok")) {
             Thread.onSpinWait();
@@ -60,8 +64,17 @@ final class RedisServer implements AutoCloseable {
     }
 
     StringRedisTemplate connect(String host, int port, Duration commandTimeout) {
-        var factory = new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port),
-                LettuceClientConfiguration.builder().commandTimeout(commandTimeout).build());
+        return connect(new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port),
+                LettuceClientConfiguration.builder().commandTimeout(commandTimeout).build()));
+    }
+
+    /** With the client that asks the node which hash slots it has, and sends a command where its keys are. */
+    StringRedisTemplate connectAsToACluster() {
+        return connect(new LettuceConnectionFactory(
+                new RedisClusterConfiguration(List.of(container.getHost() + ":" + container.getMappedPort(PORT)))));
+    }
+
+    private StringRedisTemplate connect(LettuceConnectionFactory factory) {
         factory.afterPropertiesSet();
         connections.add(factory);
         var template = new StringRedisTemplate(factory);
