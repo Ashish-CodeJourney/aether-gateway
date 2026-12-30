@@ -124,6 +124,28 @@ class RequestLogKeepsEveryRowIntegrationTest {
     }
 
     @Test
+    void rowsLoggedWhileTheDatabaseAnswersThatItCannotWriteAreKept() throws InterruptedException {
+        observer.sql("""
+                CREATE FUNCTION disk_full() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'no space left on device' USING ERRCODE = '53100'; END $$""").update();
+        observer.sql("CREATE TRIGGER disk_full BEFORE INSERT ON request_log FOR EACH STATEMENT EXECUTE FUNCTION disk_full()").update();
+        JdbcRequestLogWriter writer = writer();
+        try {
+            for (int i = 0; i < 20; i++) {
+                writer.log(row());
+            }
+            Thread.sleep(1_000);
+        } finally {
+            observer.sql("DROP FUNCTION disk_full() CASCADE").update();
+        }
+        waitForRows(20);
+        writer.shutdown();
+
+        assertThat(rowsWritten()).isEqualTo(20);
+        assertThat(dropped()).isZero();
+    }
+
+    @Test
     void aRowPostgresRefusesDoesNotTakeItsBatchWithIt() {
         JdbcRequestLogWriter writer = writer();
         for (int i = 0; i < 400; i++) {
