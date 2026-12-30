@@ -71,7 +71,14 @@ stream, has its request logged as `CANCELLED` with the code
 `request_cancelled` (the `499` of the
 [routing guide](../guides/routing.md#timeouts)). Its quota
 reservation, concurrency slot and customer-budget hold are
-[given back](../guides/api.md#requests-that-end-early) at once.
+[given back](../guides/api.md#requests-that-end-early) at once. A request
+that is cut because the gateway stops ends in the same way: it gets no
+answer, its connection closes and its row says `CANCELLED`.
+
+Rows reach the request log in the background, usually within a fraction
+of a second, and are
+[best effort](../guides/observability.md#request-log-delivery): lost rows
+are counted, and the quota counters decide what a key was charged.
 
 ### `POST /v1/responses` (OpenAI Responses API)
 

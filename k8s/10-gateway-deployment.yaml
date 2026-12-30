@@ -17,9 +17,10 @@
 #      cancellation guarantee is what makes "finish naturally" safe
 #      at all), up to timeout-per-shutdown-phase (30s,
 #      application.yml).
-#   4. terminationGracePeriodSeconds (50s) is preStop-sleep +
+#   4. terminationGracePeriodSeconds (60s) is preStop-sleep +
 #      timeout-per-shutdown-phase + up to 3s to give back the quota of
-#      cut requests (AETHER_QUOTA_SHUTDOWN_WAIT) + a 7s buffer - if a stream is still
+#      cut requests (AETHER_QUOTA_SHUTDOWN_WAIT) + up to 5s to write the
+#      request log (AETHER_REQUEST_LOG_SHUTDOWN_WAIT) + a 12s buffer - if a stream is still
 #      running past that, Kubernetes SIGKILLs the pod; this is the
 #      ceiling the proof test (500 concurrent streams, zero broken)
 #      needs to stay well under.
@@ -48,7 +49,7 @@ spec:
       labels:
         app: gateway
     spec:
-      terminationGracePeriodSeconds: 50
+      terminationGracePeriodSeconds: 60
       containers:
         - name: gateway
           # Pinned release from Docker Hub, so every replica (and every

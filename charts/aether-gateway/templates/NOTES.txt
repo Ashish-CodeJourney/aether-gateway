@@ -55,13 +55,15 @@ WARNING: no Postgres password is configured (postgres.existingSecret), so the
 gateway falls back to its development default.
 {{- end }}
 {{- end }}
-{{- $quotaSeconds := include "aether-gateway.quotaShutdownSeconds" . | int }}
-{{- $needed := add (int .Values.preStopSleepSeconds) 30 $quotaSeconds }}
+{{- $quotaSeconds := include "aether-gateway.shutdownSeconds" (dict "env" .Values.extraEnv "name" "AETHER_QUOTA_SHUTDOWN_WAIT" "default" "3") | int }}
+{{- $logSeconds := include "aether-gateway.shutdownSeconds" (dict "env" .Values.extraEnv "name" "AETHER_REQUEST_LOG_SHUTDOWN_WAIT" "default" "5") | int }}
+{{- $needed := add (int .Values.preStopSleepSeconds) 30 $quotaSeconds $logSeconds }}
 {{- if lt (int .Values.terminationGracePeriodSeconds) $needed }}
 
 WARNING: terminationGracePeriodSeconds ({{ .Values.terminationGracePeriodSeconds }}) is shorter than preStopSleepSeconds ({{ .Values.preStopSleepSeconds }})
-+ 30 to drain + {{ $quotaSeconds }} to give back the quota of cut requests (AETHER_QUOTA_SHUTDOWN_WAIT).
-A pod killed before it has given it back leaves keys' concurrency slots and
++ 30 to drain + {{ $quotaSeconds }} to give back the quota of cut requests (AETHER_QUOTA_SHUTDOWN_WAIT)
++ {{ $logSeconds }} to write the request log (AETHER_REQUEST_LOG_SHUTDOWN_WAIT).
+A pod killed earlier loses the request-log rows it had not written, and leaves keys' concurrency slots and
 customers' budget holds taken until they expire. Set it to {{ $needed }} or more.
 {{- end }}
 

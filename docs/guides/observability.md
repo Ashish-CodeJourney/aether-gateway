@@ -49,6 +49,10 @@ Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `
 | `aether_gateway_tool_result_classifier_total` | counter | `outcome` | Consultations of the optional tool-result classifier: `injection`, `clean`, `fail_open`, `fail_closed` |
 | `aether_gateway_key_refusals_total` | counter | `reason` (`ip_not_allowed`, `key_paused_anomaly`) | Requests with a valid key refused before quota: outside the key's [IP allowlist](security.md#per-key-ip-allowlists), or the key is paused after a [spend anomaly](security.md#spend-anomaly-alerts) |
 | `aether_gateway_quota_settle_failures_total` | counter | `what` (`tokens`, `concurrency_slot`, `customer_budget`, `late_usage`) | Times the quota of [a request that had ended](api.md#requests-that-end-early) could not be settled as it should. For the first three the store failed: a slot or a customer-budget hold then [expires by itself](api.md#requests-that-end-early), but tokens stay counted against the key's month. `late_usage` is [usage reported too late](#abandoned-requests) |
+| `aether_gateway_request_log_written_total` | counter | none | Rows written to the [request log](#request-log-delivery) |
+| `aether_gateway_request_log_dropped_total` | counter | `reason` (`queue_full`, `write_failed`, `shutdown`) | Request-log rows that were [not written](#request-log-delivery). Should stay at `0` |
+| `aether_gateway_request_log_queue_depth` | gauge | none | Request-log rows held in memory, waiting or being written, at most `AETHER_REQUEST_LOG_QUEUE_CAPACITY` |
+| `aether_gateway_request_log_write_duration_seconds` | timer | none | Time to write one batch of rows. Failed writes are not included |
 | `aether_gateway_spend_anomalies_total` | counter | `action` (`alert`, `block`) | [Spend anomalies](security.md#spend-anomaly-alerts) detected |
 | `aether_gateway_policy_matches_total` | counter | `rule`, `outcome` | Requests a policy rule denied (`deny`), would have denied in dry-run (`would_deny`) or changed (`force`) |
 | `aether_gateway_canary_leaks_total` | counter | `route`, `action` (`flag`, `block`) | Responses that revealed the route's [canary marker](security.md#canary-tokens-system-prompt-leakage) |
@@ -77,7 +81,61 @@ Every Aether metric at `/actuator/prometheus`. Timers export `_seconds_count`, `
 | `gen_ai_client_operation_duration_seconds` | timer (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `error_type` | OpenTelemetry GenAI operation duration |
 | `gen_ai_client_token_usage__token_` | distribution summary (histogram buckets) | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_response_model`, `gen_ai_token_type` | OpenTelemetry GenAI token usage per operation (`input`, and `output` for chat) |
 
-The audit counters exist only when audit export is enabled.
+The audit counters exist only when audit export is enabled. The four `request_log` metrics do not exist in lite mode without `AETHER_LITE_DATA_DIR`, where rows go straight to memory.
+
+## Request-log delivery
+
+The request log is **best effort, with every loss counted**. Rows are queued in memory and written to Postgres (or SQLite, in lite mode with a data directory) in batches by one background thread, in the order they were logged. A request is never delayed or failed because of the log, so a row can be lost. Each lost row is counted in `aether_gateway_request_log_dropped_total`:
+
+| `reason` | When | What to do |
+|---|---|---|
+| `queue_full` | The queue holds `AETHER_REQUEST_LOG_QUEUE_CAPACITY` rows (default `50000`), because the database is away for long or slower than the traffic. The new row is dropped, the queued ones are kept | Look at the database and `aether_gateway_request_log_write_duration_seconds`; raise the capacity to ride out longer outages |
+| `write_failed` | The database refused this one row, for example because its API key was deleted meanwhile. The rest of its batch is written | The `WARN` line names the row and the error |
+| `shutdown` | The gateway stopped before the row was written | Raise `AETHER_REQUEST_LOG_SHUTDOWN_WAIT` and the [grace period](../design/kubernetes-deployment.md#the-graceful-drain-chain) |
+
+- **Database down.** The batch is tried again every 0.1 to 2 seconds until it succeeds. Nothing is lost until the queue is full: the default holds 50 seconds of 1,000 requests a second.
+- **Shutdown.** Once the web server has stopped, requests that are still open are cut and logged as `CANCELLED`, and the queue is written before the database connections close, in at most `AETHER_REQUEST_LOG_SHUTDOWN_WAIT` (default `5s`).
+- **Killed process.** `SIGKILL`, a crash or an out-of-memory kill loses the queue, normally the last tenth of a second. No counter can show it.
+- **Log lines.** Drops and failed writes are logged as `WARN`, at most one line per reason every 10 seconds, with the number since the last one.
+
+Alert on any loss, and on a queue that does not empty:
+
+```yaml
+groups:
+  - name: aether-request-log
+    rules:
+      - alert: AetherRequestLogRowsDropped
+        expr: sum by (reason) (increase(aether_gateway_request_log_dropped_total[5m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Request-log rows were dropped ({{ $labels.reason }})"
+      - alert: AetherRequestLogFallingBehind
+        expr: min_over_time(aether_gateway_request_log_queue_depth[5m]) > 5000
+        labels: {severity: warning}
+```
+
+### Checking the log against what was charged
+
+What a key was charged in tokens is decided by its **quota counter** (`q:tokens:<key id>:<yyyyMM>` in Redis, the `quota_usage` table in SQLite), not by the request log. The counter is what budgets are enforced against, and it is settled whether or not a row is written. To compare the two for a month (UTC):
+
+```sql
+SELECT api_key_id, sum(input_tokens + output_tokens) AS tokens
+FROM request_log
+WHERE created_at >= '2026-12-01T00:00Z' AND created_at < '2027-01-01T00:00Z'
+  AND cache_outcome NOT LIKE '%HIT'   -- a cache hit has tokens in its row and is not charged
+GROUP BY api_key_id;
+```
+
+```bash
+redis-cli GET q:tokens:$KEY_ID:202612   # also tokens_to_date in GET /admin/keys/$KEY_ID/forecast
+```
+
+Compare while the key is idle: running requests are counted at their estimate until they end, and queued rows are not there yet. When the numbers differ:
+
+- **The counter is higher.** Rows were dropped (see the counter above and the `WARN` lines), or tokens [could not be given back](api.md#requests-that-end-early) (`aether_gateway_quota_settle_failures_total{what="tokens"}`), or batches are still running, which hold their estimate.
+- **The rows are higher.** Usage was reported after its request had been abandoned (`what="late_usage"`), or a request began in one month and ended in the next.
+
+Spend in USD per request exists only in the rows. `aether_gateway_cost_usd_total` counts it separately, so it includes requests whose row was dropped.
 
 ## Abandoned requests
 

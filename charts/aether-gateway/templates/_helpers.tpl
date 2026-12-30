@@ -162,13 +162,15 @@ Call with (dict "root" . "name" ENV_NAME "existingSecret" ... "key" ... "value" 
 {{- end }}
 
 {{/*
-Seconds the gateway may take at shutdown to give back quota: its default of 3,
-or AETHER_QUOTA_SHUTDOWN_WAIT from extraEnv when that is in whole seconds.
+Seconds a step of the gateway's shutdown may take: the default, or the
+setting's variable from extraEnv when that is in whole seconds.
+  include "aether-gateway.shutdownSeconds" (dict "env" .Values.extraEnv "name" "AETHER_..." "default" "3")
 */}}
-{{- define "aether-gateway.quotaShutdownSeconds" -}}
-{{- $seconds := "3" }}
-{{- range .Values.extraEnv }}
-{{- if and (eq .name "AETHER_QUOTA_SHUTDOWN_WAIT") (regexMatch "^[0-9]+s$" (toString .value)) }}
+{{- define "aether-gateway.shutdownSeconds" -}}
+{{- $seconds := .default }}
+{{- $name := .name }}
+{{- range .env }}
+{{- if and (eq .name $name) (regexMatch "^[0-9]+s$" (toString .value)) }}
 {{- $seconds = trimSuffix "s" .value }}
 {{- end }}
 {{- end }}
