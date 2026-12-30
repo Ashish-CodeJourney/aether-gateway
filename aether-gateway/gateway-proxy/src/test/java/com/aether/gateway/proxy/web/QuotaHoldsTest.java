@@ -492,7 +492,7 @@ class QuotaHoldsTest {
             holds.renewAll(Duration.ofNanos(1));
         });
 
-        assertThat(new HashSet<>(quota.renewed)).hasSizeGreaterThan(110);
+        assertThat(new HashSet<>(quota.renewed)).hasSizeGreaterThan(150);
     }
 
     @Test

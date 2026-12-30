@@ -11,6 +11,7 @@ import reactor.core.scheduler.Schedulers;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Gatherers;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -57,7 +59,7 @@ public final class QuotaHolds {
 
     /** Few enough for a store to renew within a millisecond, during which Redis does nothing else. */
     private static final int RENEWED_PER_CALL = 200;
-    private static final int RENEWALS_AT_ONCE = 32;
+    private static final int RENEWALS_AT_ONCE = 128;
 
     private static final Duration LONGEST_SHUTDOWN = Duration.ofDays(1);
     /** Reported to {@code onFailure}: usage that was reported when the reservation had already been released without it. */
@@ -311,6 +313,7 @@ public final class QuotaHolds {
         }
     }
 
+    /** In random order, so that a round that has to end early does not leave out the same requests every time. */
     private static List<Renewal> renewalsOf(List<Reserved> held) {
         Map<Shared, List<String>> requestIds = new LinkedHashMap<>();
         held.forEach(reserved -> {
@@ -321,11 +324,13 @@ public final class QuotaHolds {
                     .computeIfAbsent(new Shared.BudgetOf(reserved.keyId(), customer, reserved.budgets()), of -> new ArrayList<>())
                     .add(reserved.requestId()));
         });
-        return requestIds.entrySet().stream()
+        List<Renewal> renewals = requestIds.entrySet().stream()
                 .flatMap(shared -> shared.getValue().stream()
                         .gather(Gatherers.windowFixed(RENEWED_PER_CALL))
                         .map(some -> new Renewal(shared.getKey(), some)))
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
+        Collections.shuffle(renewals);
+        return renewals;
     }
 
     private Callable<Void> call(Renewal renewal) {
