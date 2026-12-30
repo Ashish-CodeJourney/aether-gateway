@@ -22,6 +22,7 @@ const LINKS = {
   usage: `${base}/docs/usage/`,
   starter: `${base}/docs/spring-boot-starter/`,
   status: `${base}/docs/guides/feature-status/`,
+  testing: `${base}/docs/guides/testkit-quickstart/`,
   adr: `${base}/docs/adr/hexagonal-module-layout/`,
   architecture: `${base}/docs/design/architecture-diagram/`,
   github: REPO,
@@ -195,6 +196,30 @@ const PROVIDER_GROUPS: {status: Status; note: string; types: string[]}[] = [
   },
 ];
 
+const TESTING: {title: string; body: string; icon: string; href: string; label: string}[] = [
+  {
+    title: 'Take a provider down',
+    body: 'Script a 503, a rate limit, a timeout or a broken stream, and assert where the request went. Time is virtual, so nothing waits.',
+    icon: 'route',
+    href: `${base}/docs/guides/testkit/#simulating-failures`,
+    label: 'Simulating failures',
+  },
+  {
+    title: 'Replay what a model said',
+    body: 'Record real calls once, with keys and personal data masked where they can be recognised, then run offline with no key.',
+    icon: 'check',
+    href: `${base}/docs/guides/testkit/#record-and-replay`,
+    label: 'Record and replay',
+  },
+  {
+    title: 'Keep your own routing file',
+    body: 'One annotation on a Spring Boot test puts a scripted provider behind every provider in it. No provider is called through Aether.',
+    icon: 'plug',
+    href: `${base}/docs/guides/testkit-spring/`,
+    label: 'TestKit in Spring tests',
+  },
+];
+
 const statusClass = (status: Status): string => `status status-${status.toLowerCase()}`;
 
 const ICONS: Record<string, string> = {
@@ -236,7 +261,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
   {label: 'MCP gateway', cells: [`Yes ${BETA}`, 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
   {label: 'PII redaction', cells: ['Yes, reversible', 'Yes (Presidio)', `Yes ${ENT}`, `Yes ${ENT}`, 'Yes (DLP)']},
   {label: 'Batch API', cells: [`Yes ${BETA}`, 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
-  {label: 'Record / replay testing', cells: ['Not yet', CHECK, CHECK, CHECK, CHECK]},
+  {label: 'Record / replay testing', cells: [`Yes, in the Java TestKit, not yet released ${EXPERIMENTAL}`, CHECK, CHECK, CHECK, CHECK]},
 ];
 ---
 
@@ -604,7 +629,44 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         </div>
       </section>
 
-      <section class="section" aria-labelledby="flow-title">
+      <section id="testing" class="section" aria-labelledby="testing-title">
+        <div class="container">
+          <div class="section-head section-head-center reveal">
+            <p class="eyebrow">Testing</p>
+            <h2 id="testing-title" class="section-title">Test the failover before you need it.</h2>
+            <p class="section-lede">
+              The TestKit runs the production router inside your tests, on providers you script or record. It is for
+              Java applications. <span class={statusClass('Experimental')}>Experimental</span> Not yet released: build
+              it from the repository.
+            </p>
+          </div>
+          <ul class="outcome-grid">
+            {
+              TESTING.map((t, i) => (
+                <li class="outcome reveal" style={`--d:${i * 80}ms`}>
+                  <span class="feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[t.icon]} />
+                  </span>
+                  <h3 class="outcome-title">{t.title}</h3>
+                  <p class="feature-body">{t.body}</p>
+                  <p class="feature-links">
+                    <a href={t.href}>
+                      {t.label} <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </p>
+                </li>
+              ))
+            }
+          </ul>
+          <p class="section-link reveal">
+            <a class="button button-primary button-lg" href={LINKS.testing}>
+              Write your first failover test <span aria-hidden="true">&rarr;</span>
+            </a>
+          </p>
+        </div>
+      </section>
+
+      <section class="section section-tint" aria-labelledby="flow-title">
         <div class="container">
           <div class="section-head reveal">
             <p class="eyebrow">How it works</p>
@@ -633,7 +695,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         </div>
       </section>
 
-      <section id="compare" class="section section-tint" aria-labelledby="compare-title">
+      <section id="compare" class="section" aria-labelledby="compare-title">
         <div class="container">
           <div class="section-head reveal">
             <p class="eyebrow">Compare</p>
@@ -742,6 +804,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <li><a href={LINKS.docs}>Introduction</a></li>
             <li><a href={LINKS.start}>Getting started</a></li>
             <li><a href={LINKS.usage}>Usage guide</a></li>
+            <li><a href={LINKS.testing}>Test your LLM code</a></li>
             <li><a href={LINKS.adr}>Architecture decisions</a></li>
           </ul>
         </nav>
