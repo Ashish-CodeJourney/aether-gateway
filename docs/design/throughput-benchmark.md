@@ -32,7 +32,8 @@ The output folder (`BENCH_OUT`, default `benchmark/compare/out/<time>`)
 holds `summary.md`, `environment.json`, `closing.json`, one JSON file per
 measured window under `results/`, and the proxies' logs. A run that is
 interrupted continues where it stopped when started again with the same
-`BENCH_OUT`.
+`BENCH_OUT`. Its count of requests sent then covers only the last process,
+so do not compare it with the request log's rows.
 
 | Variable | Default | Quick | Meaning |
 |---|---|---|---|
@@ -108,6 +109,12 @@ The mock upstream answers in the OpenAI format after a fixed delay; a stream
 is 20 chunks, a fixed gap apart. The `direct` rows show how far it and the
 generator can go.
 
+### Reference machine
+
+Intel Core i7-10750H (6 cores, 12 threads, 2.6 GHz base, 5.0 GHz turbo),
+31 GiB of RAM, Linux 5.15.0-117, Docker 26.1.3 with cgroup v1: a laptop, not
+a server. `environment.json` records the machine of each run.
+
 ### Versions
 
 | What | Pinned to |
@@ -122,7 +129,8 @@ generator can go.
 
 Both proxies authenticate every request by API key. Neither has a cache or
 guardrails switched on. Retries, circuit breakers and timeouts are each
-product's defaults.
+product's defaults. Both are given the same price for the mock model, so
+spend is computed for real.
 
 | Variant | Settings | Request log |
 |---|---|---|
@@ -135,9 +143,17 @@ product's defaults.
 The production settings follow LiteLLM's
 [production guide](https://docs.litellm.ai/docs/proxy/prod). All LiteLLM
 variants set `LITELLM_LOCAL_MODEL_COST_MAP=True`, because the network has no
-route out. The pairs to compare are `aether-lite` with the two LiteLLM
+route out. LiteLLM
+is run as the image ships, which includes its default HTTP server and
+connection limits. The pairs to compare are `aether-lite` with the two LiteLLM
 variants without a database, and `aether-full` with `litellm-db`. The
 configuration files are in `benchmark/compare/config/`.
+
+Between two versions of Aether the variants are `head-<mode>` and
+`base-<sha>-<mode>`, each full-mode one with its own database. They run with
+the default bulkhead, because builds before the setting existed have 50
+built in: keep the levels at 32 or below when such a build is compared, and
+set `BENCH_BULKHEAD` to compare two later builds above 50.
 
 ### Where the comparison is not like for like
 

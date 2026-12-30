@@ -4,3 +4,6 @@ model_list:
       model: openai/mock
       api_base: http://mock:9000/v1
       api_key: sk-dummy-upstream
+    model_info:
+      input_cost_per_token: 0.0000005
+      output_cost_per_token: 0.0000015
