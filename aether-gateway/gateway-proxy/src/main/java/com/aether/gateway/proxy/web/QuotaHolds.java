@@ -348,6 +348,11 @@ public final class QuotaHolds {
                 + "those not renewed in time stop counting", holds, why);
     }
 
+    /** How long the oldest hold has been kept that is not settled yet; zero without any. */
+    public Duration oldestHold() {
+        return Duration.ZERO;
+    }
+
     /** Each part on its own, so that one that fails leaves none of the others held. */
     private void giveBack(Reserved reserved, long actualTokens) {
         step("tokens", reserved, () -> quota.reconcile(reserved.keyId(), reserved.requestId(), actualTokens));

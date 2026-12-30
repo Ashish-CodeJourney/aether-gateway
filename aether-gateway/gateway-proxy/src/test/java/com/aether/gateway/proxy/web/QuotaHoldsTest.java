@@ -493,6 +493,30 @@ class QuotaHoldsTest {
         assertThat(round.join(Duration.ofMillis(900))).isTrue();
     }
 
+    @Test
+    void theAgeOfTheOldestHoldShowsOneThatSomethingForgot() {
+        assertThat(holds.oldestHold()).isZero();
+        reserve(holds.open(), "forgotten");
+        LockSupport.parkNanos(Duration.ofMillis(300).toNanos());
+        holds.open().reserve(new ApiKeyContext("other", null, null, null), "young", 1, QuotaHolds.CustomerCharge.NONE);
+
+        assertThat(holds.oldestHold()).isBetween(Duration.ofMillis(300), Duration.ofSeconds(30));
+    }
+
+    @Test
+    void aHoldCountsUntilTheStoreHasWhatItHeld() {
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        quota.beforeSettling = () -> await(storeAnswers);
+
+        hold.settle(1);
+        assertThat(holds.oldestHold()).isGreaterThanOrEqualTo(QuotaHolds.PATIENCE);
+        storeAnswers.countDown();
+
+        eventually("nothing is held", () -> holds.oldestHold().isZero());
+    }
+
     private static void join(Thread thread) {
         try {
             assertThat(thread.join(SettlementBench.SOON)).isTrue();

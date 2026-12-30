@@ -81,4 +81,24 @@ class QuotaHoldsConfigTest {
             org.mockito.Mockito.verify(quota, org.mockito.Mockito.timeout(8_000).atLeast(2)).renewConcurrencySlots("k", java.util.List.of("stream"));
         });
     }
+
+    @Test
+    void theAgeOfTheOldestHoldIsAGauge() {
+        waiting("3s").run(context -> {
+            QuotaPort quota = context.getBean(QuotaPort.class);
+            var key = new com.aether.gateway.core.domain.ApiKeyContext("k", null, 1, null);
+            org.mockito.Mockito.when(quota.checkAndReserve(key, "forgotten", 1))
+                    .thenReturn(new com.aether.gateway.core.domain.QuotaDecision.Allowed("forgotten", 1, false));
+            var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+            context.getBean(io.micrometer.core.instrument.binder.MeterBinder.class).bindTo(registry);
+            var gauge = registry.get("aether_gateway_quota_oldest_hold_seconds").gauge();
+            assertThat(gauge.value()).isZero();
+
+            context.getBean(com.aether.gateway.proxy.web.QuotaHolds.class).open()
+                    .reserve(key, "forgotten", 1, com.aether.gateway.proxy.web.QuotaHolds.CustomerCharge.NONE);
+            Thread.sleep(50);
+
+            assertThat(gauge.value()).isBetween(0.05, 30.0);
+        });
+    }
 }

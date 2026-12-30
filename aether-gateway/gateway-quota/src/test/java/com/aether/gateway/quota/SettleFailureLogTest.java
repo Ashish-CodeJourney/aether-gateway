@@ -1,0 +1,81 @@
+package com.aether.gateway.quota;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Timeout(30)
+class SettleFailureLogTest {
+
+    private static final RuntimeException DOWN = new IllegalStateException("connection refused");
+
+    private final List<String> lines = new CopyOnWriteArrayList<>();
+
+    @Test
+    void aFailureIsLoggedAtOnceWithWhatItIsAboutAndWhy() {
+        new SettleFailureLog(lines::add, Duration.ofMinutes(1)).failed("tokens", "key-1", "request-1", DOWN);
+
+        assertThat(lines).singleElement().asString()
+                .contains("tokens", "key-1", "request-1", "connection refused");
+    }
+
+    @Test
+    void thousandsOfFailuresAreSummedUpInOneLineAnInterval() {
+        var log = new SettleFailureLog(lines::add, Duration.ofMillis(500));
+
+        IntStream.range(0, 3_000).parallel().forEach(i -> log.failed(i % 3 == 0 ? "tokens" : "concurrency_slot", "k", "r" + i, DOWN));
+
+        waitForLines(2);
+        String summed = String.join("\n", lines.subList(1, lines.size()));
+        assertThat(lines).hasSizeLessThan(20);
+        assertThat(summed).contains("tokens").contains("concurrency_slot").contains("connection refused");
+        waitForQuiet();
+        assertThat(lines.stream().skip(1).mapToLong(SettleFailureLogTest::failuresIn).sum()).isEqualTo(2_999);
+    }
+
+    @Test
+    void afterAnIntervalWithoutFailuresTheNextIsLoggedAtOnceAgain() {
+        var log = new SettleFailureLog(lines::add, Duration.ofMillis(50));
+        log.failed("tokens", "k", "first", DOWN);
+        pause(Duration.ofMillis(500));
+        assertThat(lines).as("no summary of nothing").hasSize(1);
+
+        log.failed("tokens", "k", "much-later", DOWN);
+
+        assertThat(lines).hasSize(2);
+        assertThat(lines.getLast()).contains("much-later");
+    }
+
+    private static long failuresIn(String line) {
+        return java.util.regex.Pattern.compile("(\\d+) (?:tokens|concurrency_slot)").matcher(line).results()
+                .mapToLong(found -> Long.parseLong(found.group(1))).sum();
+    }
+
+    private void waitForLines(int count) {
+        while (lines.size() < count) {
+            pause(Duration.ofMillis(10));
+        }
+    }
+
+    private void waitForQuiet() {
+        int before;
+        do {
+            before = lines.size();
+            pause(Duration.ofMillis(1_200));
+        } while (lines.size() > before);
+    }
+
+    private static void pause(Duration time) {
+        try {
+            Thread.sleep(time);
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+}
