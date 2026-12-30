@@ -13,6 +13,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -430,7 +431,7 @@ class QuotaHoldsTest {
         holds.renewAll(Duration.ofNanos(1));
 
         assertThat(quota.renewed).hasSize(500);
-        assertThat(most.get()).isBetween(8, 32);
+        assertThat(most.get()).isBetween(33, 128);
     }
 
     @Test
@@ -472,6 +473,26 @@ class QuotaHoldsTest {
         quota.beforeRenewing = () -> { };
         holds.renewAll(Duration.ZERO);
         assertThat(quota.renewed).containsExactly("r1");
+    }
+
+    /** Else those at the end would lose their slots, round after round. */
+    @Test
+    void aStoreTooSlowForAllIsNotAskedForTheSameOnesFirstEveryTime() {
+        IntStream.range(0, 400).forEach(i -> holds.open().reserve(
+                new ApiKeyContext("key-" + i, null, 1, null), "r" + i, 1, QuotaHolds.CustomerCharge.NONE));
+
+        IntStream.range(0, 2).forEach(round -> {
+            AtomicInteger calls = new AtomicInteger();
+            quota.beforeRenewing = () -> {
+                if (calls.incrementAndGet() > 100) {
+                    LockSupport.parkNanos(Duration.ofMinutes(1).toNanos());
+                    throw DOWN;
+                }
+            };
+            holds.renewAll(Duration.ofNanos(1));
+        });
+
+        assertThat(new HashSet<>(quota.renewed)).hasSizeGreaterThan(110);
     }
 
     @Test
