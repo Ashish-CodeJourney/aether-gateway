@@ -425,7 +425,8 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
           await sleep(220);
           continue;
         }
-        attempts += 1;
+        const retried = p.down && p.breaker === 'closed';
+        attempts += retried ? 2 : 1;
         if (p.breaker === 'open') {
           p.breaker = 'half';
           render(p);
@@ -440,7 +441,7 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
           p.el.classList.add('is-failed');
           packet.classList.add('is-bad');
           if (result) result.textContent = '503';
-          trace.push(entry('bad', `<b>${p.name}</b> → 503 · breaker ${wasHalf ? 're-opened' : 'tripped to OPEN'}`));
+          trace.push(entry('bad', `<b>${p.name}</b> → 503${retried ? ', retried once → 503' : ''} · breaker ${wasHalf ? 're-opened' : 'tripped to OPEN'}`));
           write(trace);
           await sleep(420);
           packet.classList.remove('is-bad');

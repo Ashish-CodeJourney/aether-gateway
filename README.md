@@ -117,13 +117,15 @@ X-Aether-Provider: mock-primary
 # Same prompt again: served from the exact-match cache, no provider call, no cost
 X-Aether-Cache: EXACT_HIT
 X-Aether-Cost-USD: 0
+X-Aether-Attempts: 0
 
 # Make the primary provider fail, then send a new prompt.
-# The gateway fails over to the fallback. The client changes nothing.
+# The gateway tries the primary twice, then fails over. The client changes nothing.
 $ curl -sS -X POST http://localhost:8082/_mock/config \
     -H "Content-Type: application/json" -d '{"fail_mode":"503","fail_rate":1.0}'
 X-Aether-Cache: MISS
-X-Aether-Attempts: 1
+X-Aether-Attempts: 3
+X-Aether-Failover-Chain: mock-primary,mock-fallback
 X-Aether-Provider: mock-fallback
 ```
 
@@ -180,7 +182,8 @@ Not every feature is equally proven, so each one carries a maturity label:
   implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")
   ```
 - **Spring AI.** `Experimental` The optional `aether-spring-ai` module puts a Spring AI `ChatModel` and `EmbeddingModel` on the starter's router, so `ChatClient`, tool calling and streaming get failover across every provider a route lists; see [Spring AI](https://ashish-codejourney.github.io/aether-gateway/docs/guides/spring-ai/).
-- **TestKit for Spring tests.** `Experimental` `aether-testkit-spring` puts scripted providers behind an application's own routing file with one annotation, and records and replays the model calls of any Spring AI application, with no key and no network; see [TestKit in Spring tests](https://ashish-codejourney.github.io/aether-gateway/docs/guides/testkit-spring/).
+- **TestKit.** `Experimental` `aether-testkit` tests the code that calls a model on scripted and recorded providers behind the production router, without a gateway. Not yet released. Start with the [quickstart](https://ashish-codejourney.github.io/aether-gateway/docs/guides/testkit-quickstart/); see [TestKit](https://ashish-codejourney.github.io/aether-gateway/docs/guides/testkit/).
+- **TestKit for Spring tests.** `Experimental` `aether-testkit-spring` puts scripted providers behind an application's own routing file with one annotation, and records and replays the model calls of any Spring AI application, with no key and no network. Not yet released; see [TestKit in Spring tests](https://ashish-codejourney.github.io/aether-gateway/docs/guides/testkit-spring/).
 - **MCP gateway.** `Beta` Register remote MCP servers once; clients reach them through `/mcp/{server}` with their Aether key, with per-key tool grants, credentials kept out of clients, and every tool call audited. See [MCP gateway](docs/guides/agents.md#mcp-gateway).
 - **Batch API.** `Beta` (`Experimental` on Vertex and Bedrock) OpenAI's file and batch endpoints and Anthropic's Message Batches endpoints for offline work at batch prices, on every provider with a batch API (OpenAI-compatible, Anthropic, Gemini, Vertex, Bedrock), with the budget reserved up front, settled when the batch ends, and the same keys, request log and admin view. See [Batch API](docs/guides/api.md#batch-api).
 - **Cost-aware tiered routing.** `Beta` A tiered route sends easy prompts to a cheap route and the rest to a strong one, with a heuristic or small-model classifier, a shadow mode for rollout, and estimated savings against always using the strong tier. See [tiered routing](docs/guides/routing.md#cost-aware-tiered-routing).

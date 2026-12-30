@@ -78,6 +78,12 @@ class TestKitSpringDocumentationTest {
         });
     }
 
+    @Test
+    void theRoutingFileOfTheQuickstartIsOneATestRunsOn() throws IOException {
+        assertThat(read("docs/guides/testkit-quickstart.md")).contains(
+                "```yaml\n" + Files.readString(Path.of("src/test/resources/routing-quickstart.yaml")) + "```");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"docs/guides/testkit.md", "docs/guides/spring-ai.md", "docs/spring-boot-starter.md", "docs/guides/feature-status.md"})
     void theGuideIsLinkedFromTheGuidesAReaderComesFrom(String page) throws IOException {
@@ -86,6 +92,7 @@ class TestKitSpringDocumentationTest {
 
     @Test
     void theGuideIsInTheSidebarOfTheDocsSite() throws IOException {
-        assertThat(read("docs-site/astro.config.mjs")).contains("link: '/docs/guides/testkit-spring/'");
+        assertThat(read("docs-site/astro.config.mjs")).contains(
+                "link: '/docs/guides/testkit-quickstart/'", "link: '/docs/guides/testkit-spring/'");
     }
 }
