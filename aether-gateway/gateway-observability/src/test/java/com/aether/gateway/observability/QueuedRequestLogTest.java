@@ -44,7 +44,7 @@ class QueuedRequestLogTest {
         private final CountDownLatch called = new CountDownLatch(1);
         private volatile CountDownLatch gate = new CountDownLatch(0);
         private volatile boolean down;
-        private volatile boolean downAfterARefusal;
+        private volatile int downOnceWritten;
         private volatile int attempts;
 
         @Override
@@ -60,10 +60,10 @@ class QueuedRequestLogTest {
                 throw new Down();
             }
             if (rows.stream().anyMatch(row -> refused.contains(row.id()))) {
-                down = downAfterARefusal;
                 throw new IllegalStateException("INSERT and hundreds of rows", new IllegalArgumentException("a row the store does not take"));
             }
             batches.add(rows.stream().map(RequestLogEntry::id).toList());
+            down = batches.size() == downOnceWritten;
         }
 
         @Override
@@ -177,10 +177,12 @@ class QueuedRequestLogTest {
     }
 
     @Test
-    void aFullBatchDoesNotWaitForTheFlushInterval() {
+    void aFullBatchDoesNotWaitForTheFlushInterval() throws InterruptedException {
         QueuedRequestLog log = open(100, 3, Duration.ofMinutes(1), LONG);
 
-        rows(3).forEach(log::log);
+        rows(2).forEach(log::log);
+        Thread.sleep(100);
+        log.log(row());
 
         until(() -> store.rows().size() == 3);
     }
@@ -318,14 +320,14 @@ class QueuedRequestLogTest {
     void aStoreThatGoesDownWhileABadRowIsSoughtLosesNothing() throws InterruptedException {
         QueuedRequestLog log = open(1_000, 100, Duration.ZERO, LONG);
         List<RequestLogEntry> rows = rows(100);
-        store.refused.add(rows.get(60).id());
-        store.downAfterARefusal = true;
+        store.refused.add(rows.get(30).id());
+        store.downOnceWritten = 2;
         holdTheStoreWith(log, row());
         rows.forEach(log::log);
         store.gate.countDown();
 
         until(() -> store.down);
-        store.downAfterARefusal = false;
+        assertThat(store.rows()).as("the first row and the first quarter").hasSize(26);
         store.down = false;
         until(() -> written() == 100);
 

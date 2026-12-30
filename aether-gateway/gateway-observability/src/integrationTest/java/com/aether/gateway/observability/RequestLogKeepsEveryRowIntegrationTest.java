@@ -97,7 +97,9 @@ class RequestLogKeepsEveryRowIntegrationTest {
 
     @Test
     void rowsLoggedWhileTheDatabaseIsAwayAreWrittenOnceItIsBack() throws InterruptedException {
-        JdbcRequestLogWriter writer = writer();
+        // One by one, so that a failure taken for a row's own would drop that row at once.
+        JdbcRequestLogWriter writer = new JdbcRequestLogWriter(
+                jdbcClient, new RequestLogQueueSettings(50_000, 1, Duration.ZERO, Duration.ofSeconds(5)), registry);
         writer.log(row());
         waitForRows(1);
         // From another database: connections of this one are what is taken away.
