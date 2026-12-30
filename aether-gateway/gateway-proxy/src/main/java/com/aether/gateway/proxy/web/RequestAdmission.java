@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 
 /**
  * Authentication and quota admission for a {@code /v1/*} request, with the
@@ -35,6 +36,10 @@ public class RequestAdmission {
         }
 
         record Admitted(ApiKeyContext key, QuotaDecision.Allowed allowed, QuotaHolds.Hold hold) implements Admission {
+        }
+
+        /** The request was over before its reservation was made: it holds nothing, and nobody waits for an answer. */
+        record GivenUp(ApiKeyContext key) implements Admission {
         }
 
         /** {@code remainingQuota} is null unless the refusal came from a key's own quota. */
@@ -172,7 +177,13 @@ public class RequestAdmission {
     }
 
     private Admission reserve(QuotaHolds.Hold hold, ApiKeyContext key, long estimatedTokens, QuotaHolds.CustomerCharge customer) {
-        return switch (hold.reserve(key, UUID.randomUUID().toString(), estimatedTokens, customer)) {
+        QuotaHolds.Outcome outcome;
+        try {
+            outcome = hold.reserve(key, UUID.randomUUID().toString(), estimatedTokens, customer);
+        } catch (CancellationException clientGone) {
+            return new Admission.GivenUp(key);
+        }
+        return switch (outcome) {
             case QuotaHolds.Outcome.Admitted admitted -> new Admission.Admitted(key, admitted.allowed(), hold);
             case QuotaHolds.Outcome.OverCustomerBudget over ->
                     new Admission.Refused(429, CustomerBudgetGate.ERROR_CODE, customerBudgets.exceededMessage(customer.attribution()), null);

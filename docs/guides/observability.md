@@ -86,7 +86,7 @@ A request whose client disconnects has a request-log row with `status` `CANCELLE
 - **Before any answer**, `error_code` is `request_cancelled` and `attempt_count` says how many [calls had reached a provider](routing.md#attempt-counts), `0` if it left earlier. Cost and tokens are zero, unless the provider still reported usage for the call.
 - **In the middle of a stream**, `error_code` is `request_cancelled` too, and the row has the usage reported so far, or else the pre-request estimate.
 
-A request abandoned before its quota was checked has reserved nothing and has no row.
+This includes a request whose client left while its quota was being reserved: whatever the reservation took is given back. Only a request abandoned earlier, before the gateway began to reserve quota for it (while its key was being looked up, for example), has no row. It has reserved nothing.
 
 A provider call whose client has left is cancelled and has one second to end. After that the key's quota is given back in full without it. If the call still reports usage later, the row and the cost metrics have it, but the key's token budget does not; `aether_gateway_quota_settle_failures_total{what="late_usage"}` counts these.
 

@@ -160,6 +160,11 @@ public class EmbeddingsController {
                     refusalStatus(refused), refused.code()), startNanos);
             return refusal(refused);
         }
+        if (admission instanceof Admission.GivenUp) {
+            record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
+                    "CANCELLED", REQUEST_CANCELLED), startNanos);
+            return error(499, REQUEST_CANCELLED, "The client closed the request", null);
+        }
         String policyDryRunRule = null;
         if (admission instanceof Admission.Admitted admitted) {
             var policyRequest = PolicyRequests.forRoute(Optional.of(admitted.key()), received.model(),
@@ -280,7 +285,12 @@ public class EmbeddingsController {
     }
 
     private void record(EmbeddingRequest request, RequestAttribution attribution, Admission admission, Outcome outcome, long startNanos) {
-        ApiKeyContext key = admission instanceof Admission.Admitted admitted ? admitted.key() : null;
+        ApiKeyContext key = switch (admission) {
+            case Admission.Admitted admitted -> admitted.key();
+            case Admission.GivenUp givenUp -> givenUp.key();
+            case Admission.Refused refused -> null;
+            case Admission.Unmetered unmetered -> null;
+        };
         int totalMs = (int) ((System.nanoTime() - startNanos) / 1_000_000);
         RequestLogEntry entry = new RequestLogEntry(
                 UUID.randomUUID(), key != null ? UUID.fromString(key.keyId()) : ANONYMOUS_API_KEY_ID, null,

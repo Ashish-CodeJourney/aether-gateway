@@ -286,6 +286,74 @@ class AbandonedRequestTest {
         assertLoggedAsAbandoned(1, List.of("only"));
     }
 
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void oneLeftWhileItsReservationWasBeingMadeIsLoggedAndChargedNothing(Endpoint endpoint) {
+        CountDownLatch reserving = new CountDownLatch(1);
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        bench.quota.beforeReserving = () -> {
+            reserving.countDown();
+            await(storeAnswers);
+        };
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(reserving);
+
+        client.dispose();
+        storeAnswers.countDown();
+
+        assertLoggedAsAbandoned(0, List.of());
+        assertThat(logged().apiKeyId()).hasToString(SettlementBench.KEY_ID);
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertThat(bench.spend.calls).containsExactly("hold", "release");
+        assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    /** The embeddings endpoint finishes its work without its client, but gives its quota back a second after the client left. */
+    @ParameterizedTest
+    @EnumSource(Endpoint.class)
+    void soIsOneWhoseStoreAnswersLongAfterItsClientLeft(Endpoint endpoint) {
+        CountDownLatch reserving = new CountDownLatch(1);
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        bench.quota.beforeReserving = () -> {
+            reserving.countDown();
+            await(storeAnswers);
+        };
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(reserving);
+
+        client.dispose();
+        java.util.concurrent.locks.LockSupport.parkNanos(Duration.ofMillis(1500).toNanos());
+        storeAnswers.countDown();
+
+        assertLoggedAsAbandoned(0, List.of());
+        assertThat(logged().apiKeyId()).hasToString(SettlementBench.KEY_ID);
+        bench.awaitCalls(3, 2);
+        assertThat(bench.quota.calls).containsExactly("reserve", "settle at 0", "free the slot");
+        assertThat(bench.provider.called.getCount()).isEqualTo(1);
+    }
+
+    /** Its client left before the refusal could be sent. */
+    @ParameterizedTest
+    @EnumSource(value = Endpoint.class, names = "EMBEDDINGS", mode = EnumSource.Mode.EXCLUDE)
+    void oneLeftWhileItWasBeingRefusedIsLoggedOnce(Endpoint endpoint) {
+        CountDownLatch reserving = new CountDownLatch(1);
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        bench.concurrencyLimit = 0;
+        bench.quota.beforeReserving = () -> {
+            reserving.countDown();
+            await(storeAnswers);
+        };
+        Disposable client = read(bench.response(endpoint)).subscribe();
+        await(reserving);
+
+        client.dispose();
+        storeAnswers.countDown();
+
+        assertLoggedAsAbandoned(0, List.of());
+        assertThat(bench.spend.calls).isEmpty();
+    }
+
     /** The cache, the PII policy and the like are asked between the reservation and the provider. */
     @ParameterizedTest
     @EnumSource(value = Endpoint.class, names = {"CHAT", "CHAT_STREAMED"})

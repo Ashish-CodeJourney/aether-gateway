@@ -1294,14 +1294,10 @@ public class ChatCompletionController {
         } else {
             ApiKeyContext key = resolvedKey.get();
             key.requireThinkingWithinCap(domainRequest.thinking());
-            outcome = checkQuotaForKey(inFlight.hold(), key, domainRequest, sessionId, runLimits);
+            outcome = checkQuotaForKey(inFlight, key, domainRequest, sessionId, runLimits, requestStartNanos);
         }
-        switch (outcome) {
-            case QuotaOutcome.Proceed proceed -> inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(
-                    proceed.session(), domainRequest, proceed.key(), requestStartNanos));
-            case QuotaOutcome.Unmetered unmetered -> inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(
-                    unmetered.session(), domainRequest, null, requestStartNanos));
-            default -> { }
+        if (outcome instanceof QuotaOutcome.Unmetered unmetered) {
+            inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(unmetered.session(), domainRequest, null, requestStartNanos));
         }
         return outcome;
     }
@@ -1344,11 +1340,15 @@ public class ChatCompletionController {
     }
 
     private QuotaOutcome checkQuotaForKey(
-            QuotaHolds.Hold hold, ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits) {
+            RequestInFlight inFlight, ApiKeyContext key, ChatCompletionRequest domainRequest, Optional<SessionId> sessionId, RunLimits runLimits,
+            long requestStartNanos) {
         SessionGate.Check session = sessionGate.check(key.keyId(), sessionId, domainRequest.messages(), runLimits);
         if (session instanceof SessionGate.Check.Rejected rejection) {
             return new QuotaOutcome.SessionRejected(key, rejection);
         }
+        // Before anything is reserved: the client may leave while it is.
+        inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(session, domainRequest, key, requestStartNanos));
+        QuotaHolds.Hold hold = inFlight.hold();
         long estimatedTokens = tokenEstimator.estimatePessimisticTotal(domainRequest);
         try {
             return switch (hold.reserve(key, UUID.randomUUID().toString(), estimatedTokens, customerCharge(domainRequest, estimatedTokens))) {
