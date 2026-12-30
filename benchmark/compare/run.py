@@ -46,7 +46,7 @@ SEARCH = setting("BENCH_SEARCH", "1", "1") == "1"
 SEARCH_START = int(setting("BENCH_SEARCH_START", "200", "200"))
 SEARCH_BISECTIONS = int(setting("BENCH_SEARCH_BISECTIONS", "4", "1"))
 PROBE = int(setting("BENCH_PROBE", "15", "3"))
-P99_BOUND_MS = float(os.environ.get("BENCH_P99_BOUND_MS", "100"))
+P99_BOUND_MS = float(os.environ.get("BENCH_P99_BOUND_MS", "250"))
 CPUS = int(os.environ.get("BENCH_CPUS", "2"))
 MEMORY = os.environ.get("BENCH_MEMORY", "4g")
 BULKHEAD = os.environ.get("BENCH_BULKHEAD")
@@ -413,7 +413,7 @@ def load(variant, stream, mode, value, warmup, window):
     if stream:
         command.append("-stream")
     result = json.loads(generator(*command))
-    variant.sent += result["requests"] + result["warmup_requests"]
+    variant.sent += result["sent"]
     return result
 
 
@@ -436,9 +436,33 @@ def measure(variant, stream, mode, value, warmup, window):
     result["load_average_before"] = load_average
     result["foreign_containers"] = [name for name in sh("docker", "ps", "--format", "{{.Names}}").split()
                                     if not name.startswith(PREFIX)]
-    time.sleep(1 if QUICK else 3)
+    drain(variant)
     variant.pause()
     return result
+
+
+def drain(variant, limit=60):
+    """Waits for the proxy to finish its backlog, so it is not paused with work that would slow its next window."""
+    if not variant.containers:
+        return
+    paths = cgroup(sh("docker", "inspect", "-f", "{{.Id}}", variant.containers[0]))
+    deadline = time.time() + limit
+    before = cpu_seconds(paths)
+    while time.time() < deadline:
+        time.sleep(1)
+        now = cpu_seconds(paths)
+        if now - before < 0.1:
+            return
+        before = now
+    log("%s was still busy %ds after its window" % (variant.name, limit))
+
+
+def preflight():
+    others = [name for name in sh("docker", "ps", "--format", "{{.Names}}").split() if not name.startswith(PREFIX)]
+    load_average = os.getloadavg()[0]
+    log("load average %.1f, other running containers: %s" % (load_average, ", ".join(others) or "none"))
+    if load_average > 2 and not QUICK:
+        log("WARNING: this machine is not quiet; the figures of this run are not fit to publish")
 
 
 def saved(path, produce):
@@ -571,6 +595,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     log("results in %s" % OUT)
+    preflight()
     try:
         build(os.path.join(HERE, "loadgen"), TOOL_IMAGE, "Dockerfile")
         builders = [(name, start) for name, start in

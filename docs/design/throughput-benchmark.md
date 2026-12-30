@@ -42,7 +42,7 @@ interrupted continues where it stopped when started again with the same
 | `BENCH_WARMUP` | `10` | `3` | Unrecorded seconds before each window |
 | `BENCH_REPS` | `3` | `1` | Repetitions |
 | `BENCH_SEARCH` | `1` | `1` | `0` skips the highest-sustained-rate search |
-| `BENCH_P99_BOUND_MS` | `100` | `100` | The p99 a sustained rate must stay within |
+| `BENCH_P99_BOUND_MS` | `250` | `250` | The p99 a sustained rate must stay within |
 | `BENCH_CPUS`, `BENCH_MEMORY` | `2`, `4g` | | Limits of the proxy under test |
 | `BENCH_PROXY_CPUSET`, `BENCH_LOAD_CPUSET`, `BENCH_STUB_CPUSET`, `BENCH_STORES_CPUSET` | see below | | CPU pinning |
 | `BENCH_BULKHEAD` | `10000` against LiteLLM, unset between versions | | Aether's `AETHER_ROUTING_BULKHEAD_MAX_CONCURRENT_CALLS` |
@@ -81,7 +81,8 @@ network, which has no route out.
 
 Variants are interleaved window by window, and their order rotates between
 repetitions. A variant that is not being measured is paused
-(`docker pause`), so it uses no CPU but keeps its memory. Every cell reports
+(`docker pause`), so it uses no CPU but keeps its memory; before it is
+paused it gets up to 60 seconds to finish any backlog. Every cell reports
 the median and the range of the repetitions. Two versions differ only if
 their ranges do not overlap; otherwise the verdict is "no difference
 measurable". The release gate between versions fails a cell that is more

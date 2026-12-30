@@ -44,6 +44,7 @@ type Report struct {
 	ErrorKinds  map[string]int `json:"error_kinds"`
 	Dropped     int            `json:"dropped"`
 	Warmup      int            `json:"warmup_requests"`
+	Sent        int            `json:"sent"`
 	Achieved    float64        `json:"achieved_rps"`
 	Latency     Percentiles    `json:"latency_ms"`
 	FirstChunk  Percentiles    `json:"first_chunk_ms"`
@@ -189,6 +190,7 @@ func openLoop(t *target, c *collector, rate float64, inFlight int, from, until t
 func summarise(c *collector, report *Report, from, until time.Time) {
 	var latencies, firsts []float64
 	completedInside := 0
+	report.Sent = len(c.samples)
 	for _, s := range c.samples {
 		finished := s.start.Add(time.Duration(s.latency * float64(time.Millisecond)))
 		belongs := !s.start.Before(from) && s.start.Before(until)
