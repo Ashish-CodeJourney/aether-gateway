@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestPercentileUsesNearestRank(t *testing.T) {
 	values := []float64{5, 1, 4, 2, 3, 6, 7, 8, 9, 10}
@@ -35,5 +38,22 @@ func TestStreamNeedsContentAndATerminator(t *testing.T) {
 		if s.complete() != c.ok {
 			t.Errorf("%s: complete=%v", name, s.complete())
 		}
+	}
+}
+
+// Request-log rows are compared with this, so it includes the warm-up and
+// the requests still in flight when the window closed.
+func TestSentCountsEveryRequestWhereverItFinished(t *testing.T) {
+	from := time.Unix(100, 0)
+	until := from.Add(10 * time.Second)
+	c := &collector{samples: []sample{
+		{start: from.Add(-time.Second), latency: 10},
+		{start: from.Add(time.Second), latency: 10},
+		{start: until.Add(-time.Millisecond), latency: 5000},
+	}}
+	report := Report{Mode: "closed", Seconds: 10, ErrorKinds: map[string]int{}}
+	summarise(c, &report, from, until)
+	if report.Sent != 3 {
+		t.Fatalf("sent %d", report.Sent)
 	}
 }
