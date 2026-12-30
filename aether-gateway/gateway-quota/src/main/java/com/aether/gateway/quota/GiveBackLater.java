@@ -1,6 +1,7 @@
 package com.aether.gateway.quota;
 
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.TransientDataAccessResourceException;
 
 import java.time.Duration;
 import java.util.List;
@@ -22,9 +23,9 @@ final class GiveBackLater {
 
     private final Semaphore room = new Semaphore(AT_ONCE);
 
-    void giveBack(Runnable release, Consumer<DataAccessException> onFailure) {
+    void giveBack(Runnable release, Consumer<RuntimeException> onFailure) {
         if (!room.tryAcquire()) {
-            onFailure.accept(new org.springframework.dao.TransientDataAccessResourceException(
+            onFailure.accept(new TransientDataAccessResourceException(
                     AT_ONCE + " reservations with an unknown outcome are being given back already"));
             return;
         }
@@ -37,8 +38,8 @@ final class GiveBackLater {
         });
     }
 
-    private static Optional<DataAccessException> attempts(Runnable release) {
-        DataAccessException last = null;
+    private static Optional<RuntimeException> attempts(Runnable release) {
+        RuntimeException last = null;
         for (Duration pause : PAUSES) {
             try {
                 Thread.sleep(pause);
@@ -46,6 +47,8 @@ final class GiveBackLater {
                 return Optional.empty();
             } catch (DataAccessException stillUnavailable) {
                 last = stillUnavailable;
+            } catch (RuntimeException cannotBeMended) {
+                return Optional.of(cannotBeMended);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;

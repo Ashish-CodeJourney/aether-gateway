@@ -130,7 +130,7 @@ public class RedisQuotaAdapter implements QuotaPort {
         });
     }
 
-    private void settleFailed(String what, String keyId, String requestId, DataAccessException e) {
+    private void settleFailed(String what, String keyId, String requestId, RuntimeException e) {
         log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until its deadline; "
                         + "tokens stay counted against the key's month",
                 what, requestId, keyId, e);
