@@ -121,7 +121,9 @@ decisions that are expensive to change later.
    cannot be recorded at all, since the domain types have none. Masking
    cannot rewrite a JSON field name or a number, so the finished file is
    then searched for configured secrets and key shapes, and if one is
-   found the recording fails and nothing is written. Replay masks the
+   found the recording fails and nothing is written. (Since narrowed to
+   free text and widened to parts of a secret: see
+   [ADR-044](044-testkit-in-spring-tests.md).) Replay masks the
    incoming request the same way before matching, and answers with the
    masked text; restoring originals would require storing them.
    `PiiCategory` (`gateway-core`) appears in `Redaction`'s API and so

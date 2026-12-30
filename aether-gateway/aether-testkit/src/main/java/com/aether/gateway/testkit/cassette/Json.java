@@ -125,11 +125,17 @@ final class Json {
     private final String text;
     private final int maxDepth;
     private final Map<String, Position> positions;
+    private final boolean fieldsMayRepeat;
     private int position;
     private int depth;
     private int[] lineStarts;
 
     private Json(String text, int maxDepth, Map<String, Position> positions) {
+        this(text, maxDepth, positions, false);
+    }
+
+    private Json(String text, int maxDepth, Map<String, Position> positions, boolean fieldsMayRepeat) {
+        this.fieldsMayRepeat = fieldsMayRepeat;
         this.text = text;
         this.maxDepth = maxDepth;
         this.positions = positions;
@@ -142,6 +148,16 @@ final class Json {
     /** Parses a document that will itself be nested inside another, so that the whole stays within {@link #MAX_DEPTH}. */
     static Object parse(String text, int maxDepth) {
         return new Json(text, maxDepth, null).document();
+    }
+
+    /** Whether a text somebody else wrote is JSON. The grammar lets a field appear twice, and some do. */
+    static boolean isValid(String text, boolean fieldsMayRepeat) {
+        try {
+            new Json(text, MAX_DEPTH, null, fieldsMayRepeat).document();
+            return true;
+        } catch (SyntaxException invalid) {
+            return false;
+        }
     }
 
     static Document read(String text) {
@@ -342,7 +358,7 @@ final class Json {
             }
             int keyAt = position;
             String key = string();
-            if (members.containsKey(key)) {
+            if (!fieldsMayRepeat && members.containsKey(key)) {
                 position = keyAt;
                 throw error("field " + quote(key) + " appears twice");
             }

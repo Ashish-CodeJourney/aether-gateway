@@ -11,6 +11,7 @@ import com.aether.gateway.core.port.ProviderAttemptObserver;
 import com.aether.gateway.router.resilience.ResilientEmbeddingRouter;
 import com.aether.gateway.router.resilience.ResilientRouter;
 
+import java.util.Objects;
 import java.util.concurrent.Flow;
 
 /**
@@ -48,13 +49,30 @@ public final class AetherRouter {
     private final Runnable forgetFailures;
 
     AetherRouter(ResilientRouter chat, ResilientEmbeddingRouter embedding) {
-        this.chatCompletion = new ChatCompletionOnly(chat);
-        this.chatStream = new ChatStreamOnly(chat);
-        this.embedding = new EmbeddingOnly(embedding);
-        this.forgetFailures = () -> {
+        this(chat, chat, embedding, () -> {
             chat.forgetFailures();
             embedding.forgetFailures();
-        };
+        });
+    }
+
+    private AetherRouter(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding, Runnable forgetFailures) {
+        this.chatCompletion = new ChatCompletionOnly(chatCompletion);
+        this.chatStream = new ChatStreamOnly(chatStream);
+        this.embedding = new EmbeddingOnly(embedding);
+        this.forgetFailures = forgetFailures;
+    }
+
+    /**
+     * A router that serves the use cases with these instead. Declared as
+     * a bean it takes the place of the starter's own, also under the
+     * application's beans that wrap it, and the routing file is not read.
+     * It is for tests and for tools that build on the starter.
+     *
+     * @param forgetFailures what {@link #forgetFailures()} does, as only the caller knows what stands behind these
+     */
+    public static AetherRouter of(ChatCompletionUseCase chatCompletion, ChatStreamUseCase chatStream, EmbeddingUseCase embedding,
+                                  Runnable forgetFailures) {
+        return new AetherRouter(chatCompletion, chatStream, embedding, Objects.requireNonNull(forgetFailures, "forgetFailures"));
     }
 
     /** Non-streamed chat completions through the route's provider chain. */

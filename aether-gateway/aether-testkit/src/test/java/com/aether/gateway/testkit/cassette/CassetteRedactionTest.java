@@ -217,22 +217,22 @@ class CassetteRedactionTest {
                 .hasMessage("""
                         Cassette "refunds" was not written: it would contain a secret that masking could not remove.
                           line 18: a configured secret value
-                        Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. \
+                        Masking rewrites text values. A secret in a name, such as that of a field, a tool or a model, or in a number stays where it is, so the recording is refused. \
                         Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).""");
         assertThat(store.read(NAME)).contains("the cassette recorded last week");
     }
 
     @Test
-    void aKeyShapedFieldNameOrASecretNumberBlocksTheRecordingToo() {
+    void aKeyShapedFieldNameOrALongSecretNumberBlocksTheRecordingToo() {
         ChatCompletionRequest keyShapedFieldName = new ChatCompletionRequest("gpt-4o", List.of(new ChatMessage("user", "Use the tool")), false, null,
                 List.of("{\"type\":\"function\",\"function\":{\"name\":\"t\",\"parameters\":{\"" + API_KEY + "\":{\"type\":\"string\"}}}}"));
         ChatCompletionRequest pinAsSeed = new ChatCompletionRequest("gpt-4o", List.of(new ChatMessage("user", "hi")), false, null, List.of(),
-                null, null, new GenerationOptions(null, List.of(), null, null, 90210477L));
+                null, null, new GenerationOptions(null, List.of(), null, null, 902104779021L));
         CassetteStore store = CassetteStore.inMemory();
 
         CassetteSession keyShaped = recording(store, Redaction.defaults());
         keyShaped.chat("primary", keyShapedFieldName, () -> Recorded.answer("Done"));
-        CassetteSession pin = recording(store, Redaction.defaults().secrets("90210477"));
+        CassetteSession pin = recording(store, Redaction.defaults().secrets("902104779021"));
         pin.chat("primary", pinAsSeed, () -> Recorded.answer("Done"));
 
         assertThatThrownBy(keyShaped::close)
@@ -243,6 +243,14 @@ class CassetteRedactionTest {
                 .isInstanceOf(CassetteSecretException.class)
                 .hasMessageContaining("a configured secret value");
         assertThat(store.read(NAME)).isEmpty();
+    }
+
+    @Test
+    void aShortSecretThatIsAlsoANumberStaysWhereItIsOne() {
+        ChatCompletionRequest seeded = new ChatCompletionRequest("gpt-4o", List.of(new ChatMessage("user", "my pin is 90210477")), false, null, List.of(),
+                null, null, new GenerationOptions(null, List.of(), null, null, 90210477L));
+
+        assertThat(record(Redaction.defaults().secrets("90210477"), seeded, "Done")).contains("my pin is [SECRET_1]", "\"seed\": 90210477");
     }
 
     @Test

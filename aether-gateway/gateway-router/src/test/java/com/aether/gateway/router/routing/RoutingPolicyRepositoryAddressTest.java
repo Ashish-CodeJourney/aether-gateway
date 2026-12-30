@@ -540,4 +540,39 @@ class RoutingPolicyRepositoryAddressTest {
         assertThat(errorOf(primary.invoke(chat())).errorCode()).isEqualTo("provider_unreachable");
         assertThat(warnings).hasSize(2);
     }
+
+    @Test
+    void aTestCanLoadTheFileWithoutLookingUpAnyHost() throws IOException {
+        RoutingPolicyRepository repository = load("""
+                providers:
+                  hosted:
+                    type: openai-compatible
+                    baseUrl: https://no-such-host.invalid/v1
+                routes:
+                  - alias: chat
+                    chain:
+                      - provider: hosted
+                        model: some-model
+                """, RoutingLoadOptions.defaults().reportingWarningsTo(warnings::add).withoutResolvingHosts());
+
+        assertThat(repository.adapterFor("hosted")).isPresent();
+        assertThat(warnings).noneMatch(warning -> warning.contains("no-such-host.invalid"));
+    }
+
+    @Test
+    void anAddressWrittenInTheFileIsStillCheckedWhenNoHostIsLookedUp() {
+        assertThatThrownBy(() -> load("""
+                providers:
+                  internal:
+                    type: openai-compatible
+                    baseUrl: http://10.0.0.5/v1
+                routes:
+                  - alias: chat
+                    chain:
+                      - provider: internal
+                        model: some-model
+                """, RoutingLoadOptions.defaults().withoutResolvingHosts()))
+                .isInstanceOf(SsrfProtectionException.class)
+                .hasMessageContaining("10.0.0.5");
+    }
 }

@@ -10,7 +10,7 @@ sidebar:
 
 `aether-testkit` tests the part of your application that talks to an LLM, without a network, an API key or a running gateway. You script what each provider answers, or how it fails, or [replay what real providers answered](#record-and-replay), and the **production router** runs in-process on those answers: the failover, retries, circuit breakers and timeout budget your tests see are the ones your application gets in production.
 
-[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. A Spring test slice is planned and not part of this version.
+[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. For Spring Boot tests, see [TestKit in Spring tests](testkit-spring.md).
 
 ## A first test
 
@@ -181,7 +181,7 @@ A streamed tool call arrives as real providers send it: a chunk with its id and 
 
 `Streaming` controls chunking (`byWord`, `chunks(n)`, `chunkSize(characters)`), the delay between chunks, and a failure after N chunks: `dropAfter(n)` loses the connection, `truncateAfter(n)` ends it without a finish reason, and `failAfter(n, failure)` takes any failure in the last column above. Once a stream has started the router cannot fail over, so the caller sees the error, as in production.
 
-A stream is a call once it is subscribed to. Each subscription to the publisher `stream(request)` returns is a call of its own in `calls()`, with its own attempts and quota reservation; a stream nobody subscribes to is no call.
+A stream is a call once it is subscribed to. Each subscription to the publisher `stream(request)` returns is a call of its own in `calls()`, with its own attempts and quota reservation; a stream nobody subscribes to is no call. With a [cassette](#record-and-replay), each subscription is a recording of its own, and a request that is not in the cassette, or cannot be recorded, fails when the stream is read. Read a stream before its test ends; later it fails with an `IllegalStateException`.
 
 ### Time
 
@@ -420,17 +420,17 @@ class OrderAssistantReplayTest {
 - **Replay is the default, and replay never touches the network.** No adapter is called, the class named in `live` is not even instantiated, and no API key is needed. `madeNoExternalProviderCalls()` passes on a replaying gateway and fails on a recording one.
 - **A test without a cassette fails.** The message gives the path it looked at and how to record.
 - **One cassette per test.** The file is `<TestClass>/<method>.json`, and a nested class is `Outer.Inner`. `cassette` on a method names its cassette, on a class it names the directory, and `dir` moves the root. Each test has its own session, so tests can run in parallel.
-- **Repeated and parameterized tests** have one cassette per invocation, numbered in the order JUnit runs them: `method-1.json`, `method-2.json`. In a parameterized class the class's number comes first: `method-2-1.json`. The number is a position, not the argument, so inserting an argument in the middle moves the later invocations to other cassettes; the mismatch diff shows it, and `record-missing` fills the gap after you rename the files.
+- **Repeated and parameterized tests** have one cassette per invocation, numbered in the order JUnit runs them: `method-1.json`, `method-2.json`. A name you give gets the number too: `cassette = "colours"` becomes `colours-1.json`. In a parameterized class the class's number comes first: `method-2-1.json`. The number is a position, not the argument, so inserting an argument in the middle moves the later invocations to other cassettes; the mismatch diff shows it, and `record-missing` fills the gap after you rename the files.
 - **Two test methods with the same name** in one class would share a cassette, so the extension refuses them until each names its own: `@AetherReplay(cassette = "...")` on the method.
 - **The working directory does not matter for replay.** A cassette that is not found in the directory is read from the test classpath (`aether-cassettes/<name>.json` for the default directory), where the build copies it. An IDE that runs a module's tests from the project root therefore still finds it. A not-found message lists both places.
 - **Provider names and retries** come from `@AetherTest` when the class has it too. `@AetherMock` cannot be combined with `@AetherReplay`: a provider answers from a mock or from a cassette, not both.
 - **Inspecting the cassette.** Take a `CassetteSession` parameter: `unusedInteractions()` lists recordings the test never asked for, and `verifyAllInteractionsUsed()` fails if there are any.
 
-The [support assistant sample](../../examples/support-assistant/README.md) tests with mocks only so far; a replay test will be added there with the Spring test slice ([#176](https://github.com/Ashish-CodeJourney/aether-gateway/issues/176)), which is built on the `CassetteSession` described [below](#without-junit). A Spring AI `ChatModel` replays a cassette today: see [Testing](spring-ai.md#testing) in the Spring AI guide.
+The [support assistant sample](../../examples/support-assistant/README.md) has a replay test, `SupportReplayTest`, on the [Spring test slice](testkit-spring.md#replay-instead-of-scripts). A Spring AI application that does not use Aether can [record its own model](testkit-spring.md#a-spring-ai-application-without-aether). A Spring AI `ChatModel` replays a cassette today: see [Testing](spring-ai.md#testing) in the Spring AI guide.
 
 ### Recording
 
-Recording is an explicit choice, made on the command line for one run:
+Recording is an explicit choice, made on the command line for one run. One that sends back an earlier answer with a masked value in it can be [refused](testkit-spring.md#when-a-recording-is-refused).
 
 ```bash
 # Maven passes -D properties on to the tests
@@ -486,7 +486,7 @@ Any `ProviderAdapter` can be recorded, whichever provider type it speaks to. The
 
 - **Where a recording goes.** Always to the directory, never to the classpath copy. A relative directory is resolved against the JVM's working directory, so each recording publishes a JUnit report entry with the absolute path it wrote: `Recorded cassette "OrderAssistantReplayTest/cancelsAnOrder" to /home/you/shop/src/test/resources/aether-cassettes/OrderAssistantReplayTest/cancelsAnOrder.json`. If that is not your module, set `aether.testkit.cassettes.dir` to an absolute path.
 - **A cassette is written only when its test passes.** A failing test leaves the previous cassette as it was. The file is replaced in one step (written beside the target, then moved over it), so a parallel reader never sees half of one.
-- **CI only replays.** When the `CI` environment variable is set, as CI services set it, `record` and a `record-missing` that would record are refused with an error. `-Daether.testkit.record-in-ci=true` or `AETHER_TESTKIT_RECORD_IN_CI=true` overrides that, for a scheduled job whose purpose is to refresh cassettes.
+- **CI only replays.** When an environment variable a CI service sets is there (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, `TF_BUILD`, `BUILDKITE`, `CIRCLECI`, `TEAMCITY_VERSION`), `record` and a `record-missing` that would record are refused with an error. `-Daether.testkit.record-in-ci=true` or `AETHER_TESTKIT_RECORD_IN_CI=true` overrides that, for a scheduled job whose purpose is to refresh cassettes.
 - **`mode` on the annotation** is what a test does when the command line says nothing. Leave it at `replay` in code you commit.
 - **Model names.** Like `@AetherTest`, `@AetherReplay` sends a model name unchanged to every provider. When providers need different upstream model names, build the gateway with its builder and `route(...)`, as shown under [Without JUnit](#without-junit).
 - **Read the diff before you commit.** A cassette holds the prompts your application sent and the answers it got. Masking, below, removes what it can recognise; it cannot know that a paragraph of text is confidential.
@@ -521,30 +521,54 @@ The error is an `AssertionError` (`CassetteMismatchError`). If the application c
 
 ### What is masked
 
-Masking happens while recording, before anything is written. A masked value becomes a placeholder such as `[EMAIL_1]` or `[SECRET_2]`, and within one interaction the same value always gets the same placeholder, so an answer that repeats an address from the prompt still reads correctly.
+Masking happens while recording, before anything is written. A masked value becomes a placeholder such as `[EMAIL_1]` or `[SECRET_2]`, and within one interaction the same value always gets the same placeholder, so an answer that repeats an address from the prompt still reads correctly. A placeholder that is already in a request, because an earlier answer was masked, keeps its number to itself.
 
 | Masked | How it is recognised |
 |---|---|
 | API keys and tokens | By shape: `sk-...`, `sk-ant-...`, AWS access key ids, GitHub tokens, JWTs, private key blocks, Google, Groq, xAI, Hugging Face and Slack keys, and whatever follows `Bearer` |
-| Your own secrets | The exact values from `LiveProviders.secrets()` or `Redaction.secrets(...)` |
+| Your own secrets | The values from `LiveProviders.secrets()`, `Redaction.secrets(...)` or `Redaction.secretOf(setting, value)`, of 6 characters or more, and parts of them: see [What of a secret is found](#what-of-a-secret-is-found) |
 | Personal data | The gateway's own PII detector: email addresses, phone numbers, card numbers, IBANs, US social security numbers and IP addresses |
 | Anything else you name | `Redaction.pattern("CUSTOMER", Pattern.compile("cust_\\d+"))` |
 
-- **Where.** Every text value of the request, the response, an error and each stream chunk. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
+- **Where.** The free text of the request, the response, an error and each stream chunk: message contents, tool arguments and results, thinking, descriptions, attachments. Ids, roles, model, provider and tool names, finish reasons, field names and numbers are never rewritten. Placeholders already in a text are not searched. A value the provider streamed in pieces, such as an email address split across three chunks or a key inside a tool call's arguments, is found across the pieces.
+- **JSON stays JSON.** In a text that is JSON, such as the arguments of a tool call or a structured answer, what is masked is masked inside its strings: `{"orderId":998877,"note":"pin [SECRET_1]"}`. If a text would still not be JSON afterwards, the recording fails.
 - **Leaving fields out.** `excludeFields = {"response.id", "request.messages[*].attachments[*].data"}` on the annotation, or `Redaction.excludeFields(...)`. A text value becomes `[REDACTED]`; anything else is removed. An excluded request field takes no part in matching.
 - **Headers are never stored.** A cassette holds the gateway's request and response types, which have no headers, so an `Authorization` header or an `x-api-key` cannot be recorded.
-- **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The answer it gets is the masked one: `Refund approved for [EMAIL_1].` While recording, the test sees the provider's real answer.
+- **Replay masks too.** The request a test sends is masked the same way before it is compared, so a prompt with a real email address still finds its recording. The recorded request is compared as it is in the file, so a request written into a cassette by hand has to have its placeholders. The answer it gets is the masked one: `Refund approved for [EMAIL_1].`
+- **Recording shows what replay will show.** With `@AetherReplay` a test gets the masked answer while it records too, so that its assertions and its next request, such as the result of a tool, are the same in both runs. A stream is passed on once it has ended. With a session of your own, ask for it: `CassetteSession.builder().answeringAsReplayed()`.
+- **The provider gets its own words back, for the message object you were given.** Two customers' answers can look the same once they are masked, so nothing is ever put back because of how it looks. Send an earlier answer back as the `ChatMessage` you received, and the provider gets what it really said. A message your code built itself is sent exactly as you built it, and if it holds a placeholder the recording fails, because nobody can know whose value that was. A gateway message has no field to carry a hidden mark, so this also goes for a copy, for an answer read back from a database, and for one put together from the chunks of a stream. **The cost:** such an application can only record answers in which nothing was masked. Otherwise see [When a recording is refused](testkit-spring.md#when-a-recording-is-refused), or turn the masking of personal data off for that test and use data that belongs to nobody (`Redaction.withoutPii()`, or `maskPersonalData = false` in a [Spring test](testkit-spring.md)). Clear a history that tests share before each test: the answers of one recording are not known to another. Only assistant messages are checked: an answer quoted in a system or user message, or a tool result that repeats a masked argument, reaches the provider with the placeholder in it. After a stream you ended early, a Spring AI model is sent the part you were given, completed to the end of a masked value that had begun.
 - **Choosing the personal data.** `Redaction.defaults().pii(PiiCategory.EMAIL)` masks only those kinds and `withoutPii()` none. Keys and configured secrets are masked regardless. Replay a cassette with the redaction it was recorded with.
 
-Masking rewrites text. It cannot rewrite a field name or a number, so the finished cassette is searched once more before it is written. If a configured secret or key-shaped text is still there, the recording fails and no file is written:
+#### What of a secret is found
+
+- **The whole value**, if it has 6 characters or more. A shorter one would match ordinary words and is ignored.
+- **Any run of 12 or more consecutive characters** of it within one field, not only its beginning or end.
+- **In the text of a provider's error, any run of 6 or more**, because providers repeat part of a key they refuse.
+
+Upper and lower case make no difference. A secret is also found URL-encoded, with JSON escapes, in Base64, and in the Base64 of `user:secret` after `Basic`. The pieces of a streamed field are searched as one text. Findings that overlap become one placeholder.
+
+Masking rewrites text. It cannot rewrite a name or a number, so the finished cassette, every field of it, is searched once more before it is written. If a configured secret, a run of one as long as above, or key-shaped text is still there, the recording fails and no file is written:
 
 ```text
 Cassette "OrderAssistantTest/callsTheApi" was not written: it would contain a secret that masking could not remove.
   line 18: text shaped like an API key or token
-Masking rewrites text values. A secret in a field name or a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
+Masking rewrites text values. A secret in a name, such as that of a field, a tool or a model, or in a number stays where it is, so the recording is refused. Take the secret out of the request, or leave the field out with Redaction.excludeFields(...).
 ```
 
+A real provider that refused its key, or access with it, stops the recording too: nothing is written, and the message names the provider. A failure you script on a `MockLlm` is recorded.
+
 The message names the line and never repeats the secret. Personal data is masked but not checked for again; the check is for credentials.
+
+#### What masking does not find
+
+- Short pieces: a secret of fewer than 6 characters is ignored, and a run of fewer than 12 characters of a longer one stays. In the text of a provider's error a run of fewer than 6 stays, such as the last four characters a provider shows of a key.
+- Names: they are never rewritten. A secret of 6 to 11 characters that is also the name of a tool or a model, a call id or a value of a schema's enum stays; one of 12 or more refuses the file. The name of a field inside a JSON text is masked for a secret of 12 or more and for personal data, and keeps a shorter secret.
+- Numbers in JSON: they are never rewritten. A numeric secret of fewer than 12 characters stays where it is a JSON number, and so does personal data; a secret of 12 or more refuses the file.
+- Other transformations: HTML entities, hexadecimal, a secret broken up by spaces or invisible characters, or written backwards.
+- Pieces in different places: a run is searched within each field, joined across the chunks of one streamed field, and not across two messages.
+- JSON inside other text, such as in a Markdown code block or a provider's error: it is masked as text, and may not be JSON afterwards.
+
+Read a new cassette before you commit it.
 
 ### Without JUnit
 
@@ -621,7 +645,7 @@ A system property wins over the environment variable. For the mode, both win ove
 | System property | Environment variable | Default | Meaning |
 |---|---|---|---|
 | `aether.testkit.mode` | `AETHER_TESTKIT_MODE` | `replay` | `replay`, `record` or `record-missing` |
-| `aether.testkit.record-in-ci` | `AETHER_TESTKIT_RECORD_IN_CI` | `false` | `true` allows recording when `CI` is set |
+| `aether.testkit.record-in-ci` | `AETHER_TESTKIT_RECORD_IN_CI` | `false` | `true` allows recording on a CI service |
 | `aether.testkit.cassettes.dir` | `AETHER_TESTKIT_CASSETTES_DIR` | `src/test/resources/aether-cassettes` | The directory cassettes are kept in; `dir` on the annotation wins over it |
 
 ### Cassette format, version 2
@@ -678,6 +702,7 @@ The file is meant to be read in a code review. Fields are always written in the 
 |---|---|
 | `version` | The format version, `2`. Always the first field |
 | `format` | Always `aether-cassette` |
+| `maskedSettings` | When there are any: the names of the settings, such as `cache.key`, whose values were masked while recording. Never a value; a part of a name that looks like a key, or holds a secret, is written as `[SECRET]` |
 | `interactions` | The exchanges, in the order the requests were made |
 | `interactions[].provider` | The name of the provider adapter that was called |
 | `interactions[].operation` | `chat`, `stream` or `embedding` |
@@ -694,13 +719,12 @@ The file is meant to be read in a code review. Fields are always written in the 
 - **Tool definitions, tool choice and response schemas** are written as JSON with sorted keys. A tool call's `arguments` stay a string, exactly as the provider produced them, because that is what the application receives.
 - **Strict JSON.** The file is read as RFC 8259 JSON and nothing looser: no comments, trailing commas, unescaped control characters or repeated field names, nesting at most 200 deep. Every refusal names the line and column, for example `Field "status" at interactions[0].error (line 15, column 63) must be a number.` A character that cannot stand alone in UTF-8, such as half of an emoji a provider split across two chunks, is written as a `\uXXXX` escape.
 - **Not stored:** HTTP headers, the wait a provider asked for (`Retry-After`), the tokens a failed call used and the provider's own code for the failure, whether the request was strict, the gateway's attribution and cache hints, ids or timestamps other than the ones in the provider's response.
-- **Versions.** Version 2 added the penalties, `logitBias`, `parallelToolCalls` and `ignoredParameters`; version 1 cassettes replay unchanged. A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
+- **Versions.** Version 2 added the penalties, `logitBias`, `parallelToolCalls`, `ignoredParameters` and `maskedSettings`; version 1 cassettes replay unchanged. A newer TestKit reads every older format version; an older TestKit refuses a newer one with a message naming both versions. A TestKit always writes its own version. A field the version does not define is refused too, not skipped: a cassette is either read completely or not at all. Any change to the format, including a new optional field, therefore gets a new version number ([ADR-036](../adr/036-testkit-cassettes.md)).
 
 ## What it does not do yet
 
 - **Cassettes: no restoring of masked values.** Replay answers with the placeholders that were recorded, not with the original text.
 - **Cassettes: token counting and batches are not recorded.** Chat, streaming and embedding calls are.
-- **Spring test slice.** There is no auto-configuration that swaps the starter's router for the test gateway yet. Hand the gateway to your beans yourself, or declare it as a `@Bean` in a test configuration: it implements the three use cases, so the starter's own beans of those types back off, no `@Primary` is needed, and the application's `routing.yaml` is not read (the sample's [`SupportApiOnTestGatewayTest`](../../examples/support-assistant/src/test/java/com/example/support/SupportApiOnTestGatewayTest.java)). To keep the application's own `routing.yaml` and the starter's router in a Spring test, put a `MockLlm` behind each provider with a `ProviderAdapterFactory` bean instead; the sample's [`MockProviders`](../../examples/support-assistant/src/test/java/com/example/support/MockProviders.java) shows how.
-- **`routing.yaml`.** Routes are declared in code. Loading the application's own `routing.yaml` into the test gateway is planned.
+- **`routing.yaml` outside Spring.** Routes are declared in code. A Spring Boot test runs on the application's own file with [`@AetherSpringTest`](testkit-spring.md).
 - **Remote gateways.** The TestKit runs in-process only; it does not drive a deployed gateway.
 - **Caching, guardrails and the HTTP layer** are not part of the test gateway, which is the router alone.

@@ -1,8 +1,11 @@
 package com.aether.gateway.testkit.junit;
 
+import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
+import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
 import com.aether.gateway.core.domain.ProviderResponse;
+import com.aether.gateway.core.domain.ProviderResponse.StreamChunk;
 import com.aether.gateway.core.port.ProviderAdapter;
 import com.aether.gateway.testkit.AetherTestGateway;
 import com.aether.gateway.testkit.MockLlm;
@@ -34,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -483,6 +487,25 @@ class AetherReplayEngineTest {
     }
 
     @Fixture
+    static class NamesTheCassetteOfAParameterizedTest {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"red", "blue"})
+        @AetherReplay(cassette = "colours", live = ScriptedLive.class)
+        void asksAbout(String colour, AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "Tell me about " + colour);
+        }
+    }
+
+    @Test
+    void aNamedCassetteOfAParameterizedTestHasOneFilePerInvocationToo() throws IOException {
+        record(NamesTheCassetteOfAParameterizedTest.class).testEvents().assertStatistics(stats -> stats.succeeded(2));
+        replay(NamesTheCassetteOfAParameterizedTest.class).testEvents().assertStatistics(stats -> stats.succeeded(2));
+
+        assertThat(cassetteFiles()).containsExactly("colours-1.json", "colours-2.json");
+    }
+
+    @Fixture
     @ParameterizedClass
     @ValueSource(strings = {"en", "de"})
     @AetherReplay(live = ScriptedLive.class)
@@ -627,5 +650,159 @@ class AetherReplayEngineTest {
         record(GetsAnAdapterWithAnotherName.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
                 message(text -> text.contains("MisnamesItsAdapters.create(\"primary\") returned an adapter named \"openai\"; "
                         + "it must return the adapter for the provider it was asked for."))));
+    }
+
+    public static class SaysItsKey implements LiveProviders {
+        @Override
+        public ProviderAdapter create(String providerName) {
+            return new ProviderAdapter() {
+                @Override
+                public String providerName() {
+                    return providerName;
+                }
+
+                @Override
+                public ProviderResponse invoke(ChatCompletionRequest request) {
+                    throw new AssertionError("no such key: " + SECRET_KEY.substring(8, 30));
+                }
+
+                @Override
+                public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                    throw new AssertionError("no such key: " + SECRET_KEY);
+                }
+            };
+        }
+
+        @Override
+        public List<String> secrets() {
+            return List.of(SECRET_KEY);
+        }
+    }
+
+    @Fixture
+    @AetherReplay(live = SaysItsKey.class)
+    static class MeetsAnAdapterThatSaysItsKey {
+        @Test
+        void asksTheProvider(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "hi");
+        }
+    }
+
+    @Test
+    void aRecordingRunThatFailsDoesNotTellAKey() {
+        run(MeetsAnAdapterThatSaysItsKey.class, Map.of("aether.testkit.mode", "record", "aether.testkit.record-in-ci", "true"))
+                .testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(instanceOf(AssertionError.class), message("no such key: [SECRET_1]")));
+    }
+
+    public static class KnowsAnAddress implements LiveProviders {
+        @Override
+        public ProviderAdapter create(String providerName) {
+            return MockLlm.named(providerName).alwaysReplies("Mail bob@example.com");
+        }
+    }
+
+    @Fixture
+    @AetherReplay(live = KnowsAnAddress.class)
+    static class SeesTheRecordedAnswer {
+        @Test
+        void asksTheProvider(AetherTestGateway gateway) {
+            assertThat(gateway.chat("gpt-4o", "Who?").text()).isEqualTo("Mail [EMAIL_1]");
+        }
+    }
+
+    @Test
+    void aTestSeesWhileRecordingWhatItWillSeeOnReplay() {
+        run(SeesTheRecordedAnswer.class, Map.of("aether.testkit.mode", "record", "aether.testkit.record-in-ci", "true"))
+                .testEvents().assertStatistics(stats -> stats.succeeded(1));
+        run(SeesTheRecordedAnswer.class, Map.of()).testEvents().assertStatistics(stats -> stats.succeeded(1));
+    }
+
+    /** Knows two customers whose addresses look the same once they are masked. */
+    public static class KnowsTwoAddresses implements LiveProviders {
+        static final List<List<String>> ASKED = new CopyOnWriteArrayList<>();
+
+        static List<List<String>> askedToGoOnWithAnna() {
+            return ASKED.stream().filter(texts -> texts.size() > 1 && texts.getFirst().contains("Anna")).toList();
+        }
+
+        @Override
+        public ProviderAdapter create(String providerName) {
+            return new ProviderAdapter() {
+                @Override
+                public String providerName() {
+                    return providerName;
+                }
+
+                @Override
+                public ProviderResponse invoke(ChatCompletionRequest request) {
+                    List<String> texts = request.messages().stream().map(ChatMessage::content).toList();
+                    ASKED.add(texts);
+                    String answer = "Mail " + (texts.getFirst().contains("Anna") ? "anna" : "bert") + "@example.com";
+                    return new ProviderResponse.Completion(new ChatCompletionResponse("1", "chat.completion", 0, request.model(),
+                            List.of(new ChatCompletionChoice(0, ChatMessage.assistant(answer), "stop")), null));
+                }
+
+                @Override
+                public Flow.Publisher<StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                    throw new UnsupportedOperationException();
+                }
+            };
+        }
+    }
+
+    private static ChatCompletionRequest goingOn(String customer, ChatMessage earlier) {
+        return new ChatCompletionRequest("gpt-4o", List.of(ChatMessage.user(customer), earlier, ChatMessage.user("Go on")), false);
+    }
+
+    @Fixture
+    @AetherReplay(live = KnowsTwoAddresses.class)
+    static class SendsBackTheMessageItWasGiven {
+        @Test
+        void goesOn(AetherTestGateway gateway) {
+            gateway.chat("gpt-4o", "I am Bert");
+            ChatMessage toAnna = gateway.chat("gpt-4o", "I am Anna").completion().choices().getFirst().message();
+            gateway.chat("gpt-4o", "I am Bert");
+            gateway.chat(goingOn("I am Anna", toAnna));
+        }
+    }
+
+    @Test
+    void aProviderGetsItsOwnWordsBackForTheMessageTheTestWasGiven() {
+        record(SendsBackTheMessageItWasGiven.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
+
+        List<List<String>> goneOn = KnowsTwoAddresses.askedToGoOnWithAnna();
+        assertThat(goneOn).containsExactly(List.of("I am Anna", "Mail anna@example.com", "Go on"));
+        replay(SendsBackTheMessageItWasGiven.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
+        assertThat(KnowsTwoAddresses.askedToGoOnWithAnna()).isEqualTo(goneOn);
+    }
+
+    @Fixture
+    @AetherReplay(live = KnowsTwoAddresses.class)
+    static class SendsBackOnlyTheText {
+        @Test
+        void goesOn(AetherTestGateway gateway) {
+            gateway.chat(goingOn("I am Anna", ChatMessage.assistant(gateway.chat("gpt-4o", "I am Anna").text())));
+        }
+    }
+
+    @Test
+    void aMaskedAnswerThatComesBackAsTextFailsTheRecording() throws IOException {
+        record(SendsBackOnlyTheText.class).testEvents().assertThatEvents().haveExactly(1, finishedWithFailure(
+                instanceOf(AssertionError.class), message(text -> text.contains("message object") && !text.contains("example.com"))));
+        assertThat(cassetteFiles()).isEmpty();
+    }
+
+    @Fixture
+    @AetherReplay(live = KnowsTwoAddresses.class)
+    static class ShowsAnExample {
+        @Test
+        void asks(AetherTestGateway gateway) {
+            gateway.chat(goingOn("I am Bert", ChatMessage.assistant("Hold the button [DOC_1].")));
+        }
+    }
+
+    @Test
+    void anExampleWithAMarkOfItsOwnIsNoMaskedAnswer() {
+        record(ShowsAnExample.class).testEvents().assertStatistics(stats -> stats.succeeded(1));
     }
 }

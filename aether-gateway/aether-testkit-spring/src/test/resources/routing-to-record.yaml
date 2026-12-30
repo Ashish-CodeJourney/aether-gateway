@@ -1,0 +1,9 @@
+providers:
+  hosted:
+    type: openai-compatible
+    baseUrl: ${RECORDING_TEST_URL:http://localhost:1/v1}
+    apiKeyEnvVar: RECORDING_TEST_LLM
+routes:
+  - alias: support
+    chain:
+      - { provider: hosted, model: gpt-5-mini }

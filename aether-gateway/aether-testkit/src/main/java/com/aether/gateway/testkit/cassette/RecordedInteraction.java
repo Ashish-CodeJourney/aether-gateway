@@ -10,6 +10,7 @@ import com.aether.gateway.testkit.Operation;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -37,15 +38,25 @@ public sealed interface RecordedInteraction
     /** How long the provider took, when timings were recorded. */
     Duration latency();
 
-    /** {@code response} is a completion or a provider error, never a stream chunk. */
-    record Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency, Set<RequestParameter> ignoredParameters)
-            implements RecordedInteraction {
+    /**
+     * {@code response} is a completion or a provider error, never a stream chunk.
+     * {@code uncheckedOptions} are the values the model was asked with that
+     * {@code request} cannot hold, such as a {@code maxTokens} of -1; it is
+     * empty for a request that came through the gateway.
+     */
+    record Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency, Set<RequestParameter> ignoredParameters,
+                Map<String, Number> uncheckedOptions) implements RecordedInteraction {
+        public Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency, Set<RequestParameter> ignoredParameters) {
+            this(provider, request, response, latency, ignoredParameters, Map.of());
+        }
+
         public Chat(String provider, ChatCompletionRequest request, ProviderResponse response, Duration latency) {
             this(provider, request, response, latency, Set.of());
         }
 
         public Chat {
             ignoredParameters = Set.copyOf(ignoredParameters);
+            uncheckedOptions = Map.copyOf(uncheckedOptions);
             Objects.requireNonNull(provider, "provider");
             Objects.requireNonNull(request, "request");
             Objects.requireNonNull(latency, "latency");
@@ -60,15 +71,21 @@ public sealed interface RecordedInteraction
         }
     }
 
-    /** {@code chunkDelays} has the wait before each chunk, one entry per chunk, or is empty when timings were not recorded. */
+    /** {@code chunkDelays} has the wait before each chunk, one entry per chunk, or is empty when timings were not recorded. {@code uncheckedOptions} as in {@link Chat}. */
     record Stream(String provider, ChatCompletionRequest request, List<StreamChunk> chunks, StreamEnd end, List<Duration> chunkDelays,
-                  Set<RequestParameter> ignoredParameters) implements RecordedInteraction {
+                  Set<RequestParameter> ignoredParameters, Map<String, Number> uncheckedOptions) implements RecordedInteraction {
+        public Stream(String provider, ChatCompletionRequest request, List<StreamChunk> chunks, StreamEnd end, List<Duration> chunkDelays,
+                      Set<RequestParameter> ignoredParameters) {
+            this(provider, request, chunks, end, chunkDelays, ignoredParameters, Map.of());
+        }
+
         public Stream(String provider, ChatCompletionRequest request, List<StreamChunk> chunks, StreamEnd end, List<Duration> chunkDelays) {
             this(provider, request, chunks, end, chunkDelays, Set.of());
         }
 
         public Stream {
             ignoredParameters = Set.copyOf(ignoredParameters);
+            uncheckedOptions = Map.copyOf(uncheckedOptions);
             Objects.requireNonNull(provider, "provider");
             Objects.requireNonNull(request, "request");
             Objects.requireNonNull(end, "end");

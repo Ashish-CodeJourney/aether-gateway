@@ -123,6 +123,7 @@ public class AetherAutoConfiguration {
     // an application that replaces all three never reads routing.yaml.
     @Bean
     @Lazy
+    @ConditionalOnMissingBean
     public AetherRouter aetherRouter(
             AetherProperties properties, RoutingPolicyRepository routing, CircuitBreakerRegistry breakers,
             BulkheadRegistry bulkheads, RetryBackoff backoff) {

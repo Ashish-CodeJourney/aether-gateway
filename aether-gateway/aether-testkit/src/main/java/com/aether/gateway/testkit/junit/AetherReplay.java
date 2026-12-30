@@ -38,6 +38,13 @@ import java.lang.annotation.Target;
  * the cassette only if the test passes. A request the cassette did not
  * record fails the test with a diff against the closest recording.
  *
+ * <p>While recording, a test is given what it will be given on replay:
+ * masked values as their placeholders, excluded fields left out, and a
+ * stream once it has ended. The provider still gets its own words back
+ * when the test sends an earlier answer back as the message object it
+ * was given. Any other message is sent as it is, and if it holds a
+ * placeholder, the recording fails.
+ *
  * <p>The provider names and retry count come from {@link AetherTest}
  * when it is present too. On a test method the annotation replaces the
  * class's; a {@code @Nested} class without its own uses its enclosing

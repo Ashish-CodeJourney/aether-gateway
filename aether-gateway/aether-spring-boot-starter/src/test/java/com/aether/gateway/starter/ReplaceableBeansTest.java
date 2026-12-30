@@ -40,10 +40,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The audit behind "define your own bean to replace the starter's": every
- * bean the auto-configuration contributes is either replaceable, and
- * shown here to back off for an application bean of its type, or named as
- * internal. A new {@code @Bean} fails this test until it is put in one of
- * the two lists.
+ * bean the auto-configuration contributes is replaceable, and shown here
+ * to back off for an application bean of its type. A new {@code @Bean}
+ * fails this test until it is in the list.
  */
 class ReplaceableBeansTest {
 
@@ -54,8 +53,6 @@ class ReplaceableBeansTest {
             return type.getSimpleName();
         }
     }
-
-    private static final List<Class<?>> INTERNAL = List.of(AetherRouter.class);
 
     private static final ApplicationContextRunner RUNNER = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(AetherAutoConfiguration.class))
@@ -73,6 +70,9 @@ class ReplaceableBeansTest {
                         () -> new ProviderCredentialVault(new InMemoryCredentialStore(), Optional.empty(), clock)),
                 new Replaceable<>(RoutingPolicyRepository.class,
                         () -> new RoutingPolicyRepository(classpathFile("/routing.yaml"), provider -> new EchoProviderAdapter(provider.name()))),
+                new Replaceable<>(AetherRouter.class, () -> AetherRouter.of(request -> null, request -> subscriber -> {
+                }, request -> null, () -> {
+                })),
                 new Replaceable<>(ChatCompletionUseCase.class, () -> request -> null),
                 new Replaceable<>(ChatStreamUseCase.class, () -> request -> subscriber -> {
                 }),
@@ -96,11 +96,11 @@ class ReplaceableBeansTest {
     }
 
     @Test
-    void everyBeanTheStarterContributesIsReplaceableOrNamedAsInternal() {
+    void everyBeanTheStarterContributesIsReplaceable() {
         List<Class<?>> replaceable = replaceableBeans().<Class<?>>map(Replaceable::type).toList();
 
         assertThat(beanMethods().map(Method::getReturnType))
-                .containsExactlyInAnyOrderElementsOf(Stream.concat(replaceable.stream(), INTERNAL.stream()).toList());
+                .containsExactlyInAnyOrderElementsOf(replaceable);
         assertThat(beanMethods().filter(method -> method.isAnnotationPresent(ConditionalOnMissingBean.class)).map(Method::getReturnType))
                 .containsExactlyInAnyOrderElementsOf(replaceable);
     }
