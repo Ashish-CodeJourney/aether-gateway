@@ -16,6 +16,9 @@ public class McpGatewaySteps {
 
     private static final Map<String, String> STREAMABLE_HTTP_ACCEPT = Map.of("Accept", "application/json, text/event-stream");
 
+    private static final long MINUTE_MILLIS = 60_000;
+    private static final long ROOM_FOR_THE_CALLS_MILLIS = 15_000;
+
     private final GatewayClient client = new GatewayClient();
     private HttpResponse<String> response;
     private String apiKey;
@@ -80,8 +83,17 @@ public class McpGatewaySteps {
     }
 
     @Given("an API key granted all tools on {string} with {int} tool call(s) per minute")
-    public void anApiKeyGrantedAllToolsWithLimit(String server, int limit) {
+    public void anApiKeyGrantedAllToolsWithLimit(String server, int limit) throws InterruptedException {
         grant("{\"servers\":{\"" + server + "\":[\"*\"]},\"tool_calls_per_minute\":" + limit + "}");
+        awaitRoomInTheCurrentMinute();
+    }
+
+    /** The limit counts per calendar minute, so calls on both sides of a minute boundary do not add up. */
+    private static void awaitRoomInTheCurrentMinute() throws InterruptedException {
+        long untilNextMinute = MINUTE_MILLIS - System.currentTimeMillis() % MINUTE_MILLIS;
+        if (untilNextMinute < ROOM_FOR_THE_CALLS_MILLIS) {
+            Thread.sleep(untilNextMinute);
+        }
     }
 
     private void grant(String body) {

@@ -73,7 +73,7 @@ class RoutingPolicyRepositoryCredentialsTest {
                     .map(variable -> "environment variable " + variable + " (apiKeyEnvVar) is not set");
 
     private RoutingLoadOptions options() {
-        return RoutingLoadOptions.defaults().checkingCredentialsWith(missingCredentials).reportingWarningsTo(warnings::add);
+        return RoutingLoadOptions.defaults().checkingCredentialsWith(missingCredentials).reportingWarningsTo(warnings::add).withoutResolvingHosts();
     }
 
     private Path routing(String yaml) throws IOException {

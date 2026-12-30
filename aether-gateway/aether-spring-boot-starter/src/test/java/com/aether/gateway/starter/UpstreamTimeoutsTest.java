@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -90,7 +90,7 @@ class UpstreamTimeoutsTest {
     /** A provider type whose adapter never returns until it is interrupted, and which records the limits it was built with. */
     private static final class HangingType implements ProviderAdapterFactory {
         private final Map<String, UpstreamTimeouts> builtWith = new ConcurrentHashMap<>();
-        private final AtomicInteger cancelled = new AtomicInteger();
+        private final CountDownLatch cancelled = new CountDownLatch(1);
 
         @Override
         public Optional<ProviderAdapter> create(com.aether.gateway.core.domain.provider.ProviderDefinition provider,
@@ -118,7 +118,7 @@ class UpstreamTimeoutsTest {
                 @Override
                 public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
                     return JdkFlowAdapter.publisherToFlowPublisher(
-                            Flux.<ProviderResponse.StreamChunk>never().doOnCancel(cancelled::incrementAndGet));
+                            Flux.<ProviderResponse.StreamChunk>never().doOnCancel(cancelled::countDown));
                 }
             });
         }
@@ -127,7 +127,7 @@ class UpstreamTimeoutsTest {
             try {
                 new CountDownLatch(1).await();
             } catch (InterruptedException interrupted) {
-                cancelled.incrementAndGet();
+                cancelled.countDown();
             }
             throw new IllegalStateException("cancelled before any answer");
         }
@@ -247,7 +247,7 @@ class UpstreamTimeoutsTest {
                         assertThat(completion.servedByProvider()).isEqualTo("echo");
                         assertThat(completion.failoverChain()).containsExactly("hanging", "echo");
                     });
-                    assertThat(type.cancelled.get()).isPositive();
+                    assertThat(type.cancelled.await(WELL_WITHIN_A_TEST.toSeconds(), TimeUnit.SECONDS)).isTrue();
                 });
     }
 
@@ -263,7 +263,7 @@ class UpstreamTimeoutsTest {
                             .collectList().block(WELL_WITHIN_A_TEST);
 
                     assertThat(streamed).isNotEmpty();
-                    assertThat(type.cancelled.get()).isPositive();
+                    assertThat(type.cancelled.await(WELL_WITHIN_A_TEST.toSeconds(), TimeUnit.SECONDS)).isTrue();
                 });
     }
 
@@ -282,7 +282,7 @@ class UpstreamTimeoutsTest {
                         assertThat(failure.error().errorCode()).isEqualTo("provider_timeout");
                         assertThat(failure.error().failoverChain()).containsExactly("hanging", "echo");
                     });
-                    assertThat(type.cancelled.get()).isPositive();
+                    assertThat(type.cancelled.await(WELL_WITHIN_A_TEST.toSeconds(), TimeUnit.SECONDS)).isTrue();
                 });
     }
 
