@@ -31,7 +31,7 @@ Yes, once you allow-list its host. To prevent SSRF, the gateway by default refus
 
 | | Lite (`:lite` image) | Full (Compose, Kubernetes) |
 |---|---|---|
-| Needs | One container | Postgres with pgvector, Redis |
+| Needs | One container | Postgres with pgvector, Redis 5 or newer |
 | Replicas | One | Many |
 | State | In memory, or one SQLite file with `AETHER_LITE_DATA_DIR` | Postgres and Redis |
 | Cache | Exact match | Exact match and opt-in semantic |

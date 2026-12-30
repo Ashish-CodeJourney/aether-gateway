@@ -115,8 +115,17 @@ What each key turned out to be for:
 
 ### Consequences
 
-- A settled request leaves one small key for ten minutes. At 100 requests
-  per second that is 60,000 keys.
+- A settled request leaves one small key for ten minutes, the mark of its
+  tokens. One of a customer with a budget (ADR-021) that cost something
+  leaves a second, the mark of its charge. At 100 requests per second that
+  is 60,000 keys, or 120,000.
+- A counter that Redis lost while a reservation in it survived goes below
+  zero when that is settled. Redis 5 is the oldest that runs the scripts.
+- Renewals go out in batches, by key and by customer, side by side, in
+  rounds that end after an eighth of the lease. A round that is too slow
+  leaves out different requests each time.
+- A hold that some path forgets to settle is renewed for as long as its
+  gateway runs; `aether_gateway_quota_oldest_hold_seconds` shows it.
 - If Redis cannot be reached for longer than the lease, the slots of
   requests that ran through the outage can stop counting, and their key can
   exceed its limit by as many. They are not taken again: a renewal that did

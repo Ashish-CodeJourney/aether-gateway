@@ -14,8 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The quota contract with a cluster client, on one node in cluster mode. It
  * proves that the keys of every script are in one hash slot, and named to
- * it: the node refuses a script otherwise. It says nothing of several
- * nodes: no request is ever sent on from one to another, none fails over.
+ * it: the node refuses a script otherwise. It says nothing about several
+ * nodes: no command is redirected from one to another, and none fails over.
  */
 class RedisHashSlotsIntegrationTest extends QuotaContract {
 

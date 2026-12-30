@@ -93,7 +93,7 @@ helm install aether charts/aether-gateway -n aether-gateway \
   --set lite.bootstrapApiKey.existingSecret=aether-lite
 ```
 
-**Full mode** needs Postgres with pgvector, and Redis. Create a Secret for each credential, then describe your services and routes in a values file:
+**Full mode** needs Postgres with pgvector, and Redis 5 or newer. Create a Secret for each credential, then describe your services and routes in a values file:
 
 ```bash
 kubectl -n aether-gateway create secret generic aether-admin \

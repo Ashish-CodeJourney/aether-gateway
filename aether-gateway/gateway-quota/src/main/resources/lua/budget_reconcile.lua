@@ -2,7 +2,9 @@
 -- counter it was reserved in. Applied once per request, however often and
 -- however late it arrives.
 --
--- What was reserved is read from the reservation. If that is gone (Redis
+-- What was reserved is read from the reservation, and taken back in full:
+-- if Redis lost the counter but not the reservation, the counter goes below
+-- zero, by what it had counted and lost. If the reservation is gone (Redis
 -- evicted it, somebody deleted it) the gateway says what it had reserved,
 -- of which no more is taken back than the counter holds: the counter may
 -- be gone as well. A request that reserved nothing is charged its usage.
