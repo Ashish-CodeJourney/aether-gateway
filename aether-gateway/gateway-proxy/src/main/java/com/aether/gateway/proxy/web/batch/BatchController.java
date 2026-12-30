@@ -51,6 +51,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,6 +61,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -128,6 +131,8 @@ public class BatchController {
     private final RequestLogPort requestLog;
     private final InstantSource clock;
     private final Scheduler virtualThreadScheduler;
+    /** How long a client whose batch could not be stored waits for its provider to cancel it. */
+    Duration cancelPatience = Duration.ofSeconds(10);
 
     public BatchController(ApiKeyLookupPort keys, RoutingSource routing, BatchStorePort store, CostModelPort costs, QuotaPort quota,
                            RequestLogPort requestLogPort, InstantSource gatewayClock, Scheduler virtualThreadScheduler) {
@@ -312,10 +317,16 @@ public class BatchController {
         return job;
     }
 
-    /** Whether the provider gave up the batch before it had done any of it. If not it may bill for it, and the key stays charged. */
+    /**
+     * Whether the provider agreed in time to give up the batch, and
+     * reported no finished line when it did. If not it may bill for it, and
+     * the key stays charged. Some providers count finished lines only once
+     * the batch has ended, so it may still bill for a few.
+     */
     private boolean cancelledUnused(BatchCapability batches, BatchJob job) {
         try {
-            ProviderBatch cancelled = batches.cancel(job.providerBatchId());
+            ProviderBatch cancelled = CompletableFuture.supplyAsync(() -> batches.cancel(job.providerBatchId()), Thread::startVirtualThread)
+                    .orTimeout(cancelPatience.toMillis(), TimeUnit.MILLISECONDS).join();
             return Set.of("cancelling", "cancelled").contains(cancelled.status()) && cancelled.counts().completed() == 0;
         } catch (RuntimeException e) {
             log.warn("Batch {} could not be cancelled at provider {}; its estimate stays charged", job.providerBatchId(), job.provider(), e);

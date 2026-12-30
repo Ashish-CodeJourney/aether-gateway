@@ -636,6 +636,26 @@ class BatchControllerTest {
     }
 
     @Test
+    void aProviderThatDoesNotAnswerTheCancellationDoesNotKeepTheClientWaiting() {
+        var fixture = fixtureThatCannotStoreJobs();
+        var providerAnswers = new java.util.concurrent.CountDownLatch(1);
+        fixture.controller().cancelPatience = java.time.Duration.ofMillis(200);
+        fixture.batches().beforeCancelling = () -> {
+            try {
+                providerAnswers.await(1, java.util.concurrent.TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.batches().cancelled).as("still being asked").isEmpty();
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+        providerAnswers.countDown();
+    }
+
+    @Test
     void anAcceptedBatchThatWasDoneBeforeItCouldBeCancelledStaysCharged() {
         var fixture = fixtureThatCannotStoreJobs();
         fixture.batches().statusWhenCancelled = "completed";
