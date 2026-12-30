@@ -1,0 +1,13 @@
+providers:
+  primary:
+    type: gemini
+    apiKeyEnvVar: GEMINI_API_KEY
+  fallback:
+    type: mistral
+    apiKeyEnvVar: MISTRAL_API_KEY
+
+routes:
+  - alias: support
+    chain:
+      - { provider: primary, model: gemini-2.5-flash }
+      - { provider: fallback, model: mistral-small-latest }

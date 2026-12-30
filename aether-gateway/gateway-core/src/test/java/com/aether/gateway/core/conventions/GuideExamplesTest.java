@@ -88,7 +88,7 @@ class GuideExamplesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"spring-boot-starter.md", "guides/testkit.md"})
+    @ValueSource(strings = {"spring-boot-starter.md", "guides/testkit.md", "guides/testkit-quickstart.md"})
     void everyJavaBlockIsTestedCodeWithItsImports(String guide) {
         List<Code> sources = guideSources().stream().map(GuideExamplesTest::read).map(Code::of).toList();
         String page = read(GUIDES.resolve(guide));
