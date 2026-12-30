@@ -2,6 +2,7 @@ package com.aether.gateway.quota;
 
 import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
+import com.aether.gateway.quota.inmemory.MutableClock;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -186,6 +188,60 @@ class SettlingLongAfterwardsIntegrationTest {
             assertThat(quota.checkAndReserve(limited, "next", 5)).isInstanceOf(QuotaDecision.Allowed.class);
             assertThat(failures).isEmpty();
         }
+    }
+
+    @Test
+    void theSlotOfARequestRefusedForWantOfAnAnswerIsFreedLongBeforeItsDeadline() throws Exception {
+        try (AnswerLosingProxy proxy = server.proxy()) {
+            var limited = new ApiKeyContext(keyId, null, 1, null);
+            var through = quotaOn(server.connect("localhost", proxy.port(), Duration.ofSeconds(1)));
+            through.checkAndReserve(limited, "warm-up", 0);
+            through.releaseConcurrencySlot(keyId, "warm-up");
+            proxy.holdAnswers();
+
+            assertThat(through.checkAndReserve(limited, requestId, 0)).isEqualTo(new QuotaDecision.Rejected("quota_store_unavailable", 0));
+            proxy.deliverAnswers();
+
+            eventually(() -> !server.redis.hasKey("q:slots:{q:conc:" + keyId + "}"));
+        }
+    }
+
+    @Test
+    void aReservationIsStillGivenBackWhenRedisCannotBeReachedAtFirst() throws Exception {
+        try (AnswerLosingProxy proxy = server.proxy()) {
+            List<String> failures = new CopyOnWriteArrayList<>();
+            var redis = server.connect("localhost", proxy.port(), Duration.ofSeconds(1));
+            var through = new RedisQuotaAdapter(new RedisTokenBucket(redis), new RedisConcurrencyCap(redis), new RedisMonthlyBudget(redis), failures::add);
+            through.checkAndReserve(key, "warm-up", 0);
+            through.reconcile(keyId, "warm-up", 0);
+            proxy.holdAnswers();
+            CompletableFuture<QuotaDecision> reserving = CompletableFuture.supplyAsync(() -> through.checkAndReserve(key, requestId, 101));
+            eventually(() -> server.counted(keyId) == 101);
+
+            proxy.cutOff();
+            assertThat(reserving.get(30, TimeUnit.SECONDS)).isInstanceOf(QuotaDecision.Rejected.class);
+            Thread.sleep(1_500);
+            assertThat(server.counted(keyId)).as("the first attempt could not reach Redis").isEqualTo(101);
+            proxy.reconnect();
+
+            eventually(() -> server.counted(keyId) == 0);
+            assertThat(failures).isEmpty();
+        }
+    }
+
+    /** Whoever settles: the month is the one Redis knows the request from. */
+    @Test
+    void aGatewayThatDidNotReserveSettlesInTheRightMonthToo() {
+        var clock = new MutableClock(Instant.parse("2026-11-30T23:00:00Z"));
+        new RedisMonthlyBudget(server.redis, clock).checkAndReserve(keyId, requestId, BUDGET, 101);
+        clock.advance(Duration.ofHours(2));
+
+        var other = new RedisMonthlyBudget(server.redis, clock);
+        other.reconcile(keyId, requestId, 18);
+        other.reconcile(keyId, requestId, 18);
+
+        assertThat(server.redis.opsForValue().get("q:tokens:" + keyId + ":202611")).isEqualTo("18");
+        assertThat(server.redis.hasKey("q:tokens:" + keyId + ":202612")).isFalse();
     }
 
     /** Redis may see the reservation only after it was given up: it sat in the buffers of a connection that had broken. */

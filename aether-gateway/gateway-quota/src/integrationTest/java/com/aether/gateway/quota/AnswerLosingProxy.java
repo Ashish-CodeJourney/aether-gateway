@@ -26,6 +26,7 @@ final class AnswerLosingProxy implements AutoCloseable {
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition released = lock.newCondition();
     private boolean holding;
+    private volatile boolean cutOff;
 
     AnswerLosingProxy(String redisHost, int redisPort) {
         this.redisHost = redisHost;
@@ -58,6 +59,16 @@ final class AnswerLosingProxy implements AutoCloseable {
         holding(false);
     }
 
+    /** From now on nothing reaches Redis, until {@link #reconnect()}. What was held back is lost. */
+    void cutOff() {
+        cutOff = true;
+        loseAnswers();
+    }
+
+    void reconnect() {
+        cutOff = false;
+    }
+
     private void holding(boolean value) {
         lock.lock();
         try {
@@ -72,6 +83,10 @@ final class AnswerLosingProxy implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket client = server.accept();
+                if (cutOff) {
+                    client.close();
+                    continue;
+                }
                 Socket redis = new Socket(redisHost, redisPort);
                 sockets.addAll(List.of(client, redis));
                 Thread.ofVirtual().start(() -> pump(client, redis, false));

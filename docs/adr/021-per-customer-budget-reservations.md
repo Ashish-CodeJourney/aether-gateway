@@ -33,7 +33,8 @@ every one of them.
    request can briefly count twice, which only makes admission more
    conservative.
 3. **Self-healing reservations.** A Redis reservation stores its own expiry
-   (five minutes) and expired ones are dropped on the next admission, so a
+   (five minutes; renewed while the request runs, see the revision below)
+   and expired ones are dropped on the next admission, so a
    gateway that dies mid-request cannot leave a customer blocked for the
    rest of the month.
 4. **Estimates are pessimistic but cheap.** A chat request reserves its
@@ -58,3 +59,25 @@ every one of them.
   with `'*'` as the default row, which no valid customer id can collide
   with). The same migration adds `customer_id`/`feature_id` to `batch_job`
   so a batch's billed results keep the attribution it was created with.
+
+## Revision, December 2026: held for as long as the request runs
+
+Issue #274. A reservation's five minutes also ended for requests that were
+still running: from then on they were not counted, and concurrent requests
+could overrun the budget together. Changes:
+
+- The gateway renews the reservation while the request runs, together with
+  its concurrency slot ([ADR-006](006-reservation-and-reconciliation-for-token-quotas.md)),
+  in Redis and in memory. The in-memory store, which kept reservations for
+  ever, now drops those that are not renewed as well.
+- The gateway remembers where a request's reservation is, so the pointer key
+  `cb:reservation:{requestId}` is gone. Its hash slot differed from the
+  budget's, so on a Redis Cluster no customer budget could work.
+- A charge is applied once even when the Redis client sends it twice.
+
+A cost is still charged to the month in which it is reported, unlike tokens,
+which are charged to the month the request began in. The request log dates
+the cost the same way, and it is the source of truth for what a customer
+spent: reports add it up by month, and lite mode rebuilds the counters from
+it. A reservation that is open at midnight UTC on the first does not count
+against the new month, so the new month can be overrun by those requests.
