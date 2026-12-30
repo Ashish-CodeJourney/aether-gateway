@@ -82,6 +82,7 @@ class BatchControllerTest {
         private volatile Runnable beforeCreating = () -> { };
         private volatile Runnable beforeCancelling = () -> { };
         private volatile String statusWhenCancelled = "cancelling";
+        private volatile int doneWhenCancelled;
 
         @Override
         public String uploadInput(byte[] jsonl) {
@@ -111,7 +112,7 @@ class BatchControllerTest {
         public ProviderBatch cancel(String providerBatchId) {
             beforeCancelling.run();
             cancelled.add(providerBatchId);
-            return new ProviderBatch(providerBatchId, statusWhenCancelled, null, new BatchCounts(2, 0, 0));
+            return new ProviderBatch(providerBatchId, statusWhenCancelled, null, new BatchCounts(2, doneWhenCancelled, 0));
         }
 
         @Override
@@ -641,6 +642,17 @@ class BatchControllerTest {
 
         createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
 
+        assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
+    }
+
+    @Test
+    void anAcceptedBatchOfWhichSomeWasDoneWhenItWasCancelledStaysCharged() {
+        var fixture = fixtureThatCannotStoreJobs();
+        fixture.batches().doneWhenCancelled = 1;
+
+        createBatch(fixture, RAW_KEY, uploadedFileId(fixture)).expectStatus().is5xxServerError();
+
+        assertThat(fixture.batches().cancelled).containsExactly("batch-up-1");
         assertThat(fixture.quota()).extracting(Reconciled::tokens).containsExactly(202L);
     }
 

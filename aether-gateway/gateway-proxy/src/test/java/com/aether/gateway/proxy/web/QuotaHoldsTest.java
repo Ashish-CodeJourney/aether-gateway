@@ -275,6 +275,20 @@ class QuotaHoldsTest {
     }
 
     @Test
+    void aGraceThatEndsAfterTheHoldWasSettledChangesNothing() throws InterruptedException {
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+
+        hold.releaseAfter(Duration.ofMillis(100));
+        hold.settle(42);
+        Thread.sleep(500);
+        hold.settle(42);
+
+        assertThat(quota.calls).containsExactly("reserve", "settle at 42", "free the slot");
+        assertThat(failures).isEmpty();
+    }
+
+    @Test
     void aReservationStillBeingMadeAtShutdownIsGivenBackToo() {
         CountDownLatch reserving = new CountDownLatch(1);
         CountDownLatch storeAnswers = new CountDownLatch(1);
