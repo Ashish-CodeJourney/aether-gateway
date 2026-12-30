@@ -36,6 +36,16 @@ public interface CustomerSpendPort {
 
     void release(String requestId);
 
+    /**
+     * Called every now and then while a request is running, so that its
+     * reservation is kept: one that is neither renewed nor released is
+     * dropped after a while, because the gateway that made it may have
+     * died. Does nothing when there is none. A store that keeps every
+     * reservation until it is released needs not implement it.
+     */
+    default void renew(String requestId) {
+    }
+
     void charge(String keyId, String customerId, BigDecimal costUsd);
 
     BigDecimal spentThisMonth(String keyId, String customerId);
