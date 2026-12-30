@@ -1,7 +1,7 @@
 name: Helm chart
 
 # Checks charts/aether-gateway whenever the chart, the raw manifests it
-# mirrors, or the cost model it bundles changes:
+# mirrors, the cost model it bundles, or the gateway's settings change:
 #   validate: helm lint, helm template with the default values and every
 #             values file in ci/, kubeconform, and assertions on the
 #             rendered output (.github/scripts/chart-validate.sh), on
@@ -17,6 +17,7 @@ on:
       - "charts/**"
       - "k8s/**"
       - "aether-gateway/cost-model.yaml"
+      - "aether-gateway/gateway-proxy/src/main/resources/application.yml"
       - ".github/scripts/chart-validate.sh"
       - ".github/workflows/chart.yml"
   pull_request:
@@ -25,6 +26,7 @@ on:
       - "charts/**"
       - "k8s/**"
       - "aether-gateway/cost-model.yaml"
+      - "aether-gateway/gateway-proxy/src/main/resources/application.yml"
       - ".github/scripts/chart-validate.sh"
       - ".github/workflows/chart.yml"
   workflow_dispatch:

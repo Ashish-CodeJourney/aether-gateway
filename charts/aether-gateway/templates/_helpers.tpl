@@ -160,3 +160,17 @@ Call with (dict "root" . "name" ENV_NAME "existingSecret" ... "key" ... "value" 
 {{- fail (printf "terminationGracePeriodSeconds (%v) must be at least preStopSleepSeconds (%v) + 30, the gateway's shutdown phase timeout, or in-flight streams are killed mid-drain." .Values.terminationGracePeriodSeconds .Values.preStopSleepSeconds) }}
 {{- end }}
 {{- end }}
+
+{{/*
+Seconds the gateway may take at shutdown to give back quota: its default of 3,
+or AETHER_QUOTA_SHUTDOWN_WAIT from extraEnv when that is in whole seconds.
+*/}}
+{{- define "aether-gateway.quotaShutdownSeconds" -}}
+{{- $seconds := "3" }}
+{{- range .Values.extraEnv }}
+{{- if and (eq .name "AETHER_QUOTA_SHUTDOWN_WAIT") (regexMatch "^[0-9]+s$" (toString .value)) }}
+{{- $seconds = trimSuffix "s" .value }}
+{{- end }}
+{{- end }}
+{{- $seconds }}
+{{- end }}
