@@ -4,22 +4,22 @@ import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.SoftLimitCalculator;
 import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.quota.inmemory.Reservations.Reservation;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 
 /**
  * Lite mode: quota enforcement for a single process. Each
  * key's RPS bucket, concurrency slots and monthly budget live in one
- * immutable {@link KeyState}, replaced atomically per key by
+ * {@link KeyState}, changed atomically per key by
  * {@link ConcurrentHashMap#compute}, so the RPS, concurrency and budget
  * checks happen as one step and a rejection never leaves anything
  * partially acquired. There is no store to lose, so unlike the Redis
@@ -31,65 +31,36 @@ import java.util.stream.Collectors;
  * tokens; a reservation that is never settled stays charged; and a
  * concurrency slot that is neither released nor renewed frees itself one
  * lease (five minutes unless set) after it was taken or last renewed. The
- * budget counter starts afresh each UTC month.
+ * budget counter starts afresh each UTC month. A call costs the same
+ * however many requests of its key are in flight.
  */
 public class InMemoryQuotaAdapter implements QuotaPort {
 
     private static final Duration DEFAULT_LEASE = Duration.ofMinutes(5);
-    /** Longer than any request; only a caller that never settles leaves a reservation behind. */
-    private static final Duration RESERVATION_KEPT = Duration.ofDays(40);
 
-    private record Reservation(long tokens, YearMonth month, Instant forgottenAt) {
-        static Reservation at(Instant now, long tokens) {
-            return new Reservation(tokens, monthOf(now), now.plus(RESERVATION_KEPT));
-        }
-    }
-
-    private record KeyState(
-            TokenBucket bucket,
-            Map<String, Instant> slotExpiries,
-            YearMonth month,
-            long usedThisMonth,
-            Map<String, Reservation> reservations) {
+    /** {@code slots} is the one part that changes in place, and only while its key is being computed. */
+    private record KeyState(TokenBucket bucket, Slots slots, YearMonth month, long usedThisMonth) {
 
         static KeyState empty(Instant now) {
-            return new KeyState(null, Map.of(), monthOf(now), 0, Map.of());
+            return new KeyState(null, new Slots(), monthOf(now), 0);
         }
 
-        KeyState expiredAt(Instant now) {
+        KeyState at(Instant now) {
+            slots.freeExpiredAt(now);
             YearMonth currentMonth = monthOf(now);
-            return new KeyState(
-                    bucket,
-                    onlyUnexpired(slotExpiries, expiry -> expiry.isAfter(now)),
-                    currentMonth,
-                    currentMonth.equals(month) ? usedThisMonth : 0,
-                    onlyUnexpired(reservations, reservation -> reservation.forgottenAt().isAfter(now)));
+            return currentMonth.equals(month) ? this : new KeyState(bucket, slots, currentMonth, 0);
         }
 
         KeyState withBucket(TokenBucket newBucket) {
-            return new KeyState(newBucket, slotExpiries, month, usedThisMonth, reservations);
+            return new KeyState(newBucket, slots, month, usedThisMonth);
         }
 
-        KeyState withSlot(String requestId, Instant expiresAt) {
-            return new KeyState(bucket, with(slotExpiries, requestId, expiresAt), month, usedThisMonth, reservations);
+        KeyState using(long tokens) {
+            return new KeyState(bucket, slots, month, usedThisMonth + tokens);
         }
 
-        KeyState withoutSlot(String requestId) {
-            return new KeyState(bucket, without(slotExpiries, requestId), month, usedThisMonth, reservations);
-        }
-
-        KeyState withReservation(String requestId, Reservation reservation) {
-            return new KeyState(bucket, slotExpiries, month, usedThisMonth + reservation.tokens(),
-                    with(reservations, requestId, reservation));
-        }
-
-        KeyState reconciled(String requestId, long actualTokens) {
-            Reservation reservation = reservations.get(requestId);
-            if (reservation == null) {
-                return new KeyState(bucket, slotExpiries, month, usedThisMonth + actualTokens, reservations);
-            }
-            long change = reservation.month().equals(month) ? actualTokens - reservation.tokens() : 0;
-            return new KeyState(bucket, slotExpiries, month, usedThisMonth + change, without(reservations, requestId));
+        KeyState settling(Reservation reservation, long actualTokens) {
+            return reservation.month().equals(month) ? using(actualTokens - reservation.tokens()) : this;
         }
 
         long remaining(Long budget) {
@@ -103,6 +74,7 @@ public class InMemoryQuotaAdapter implements QuotaPort {
     private final InstantSource clock;
     private final Duration lease;
     private final Map<String, KeyState> states = new ConcurrentHashMap<>();
+    private final Reservations reservations = new Reservations();
 
     public InMemoryQuotaAdapter(InstantSource clock) {
         this(clock, DEFAULT_LEASE);
@@ -138,8 +110,7 @@ public class InMemoryQuotaAdapter implements QuotaPort {
             afterRps = state.withBucket(bucket.withOneTokenTaken());
         }
 
-        if (key.concurrencyLimit() != null && !afterRps.slotExpiries().containsKey(requestId)
-                && afterRps.slotExpiries().size() >= key.concurrencyLimit()) {
+        if (key.concurrencyLimit() != null && !afterRps.slots().admits(requestId, key.concurrencyLimit())) {
             return new Transition(afterRps, new QuotaDecision.Rejected("concurrency_exceeded", afterRps.remaining(budget)));
         }
 
@@ -147,15 +118,16 @@ public class InMemoryQuotaAdapter implements QuotaPort {
             return new Transition(afterRps, new QuotaDecision.Rejected("budget_exceeded", afterRps.remaining(budget)));
         }
 
-        KeyState withSlot = key.concurrencyLimit() == null
-                ? afterRps
-                : afterRps.withSlot(requestId, now.plus(lease));
+        if (key.concurrencyLimit() != null) {
+            afterRps.slots().holdUntil(requestId, now.plus(lease));
+        }
+        long reservedTokens = budget == null ? 0 : estimatedTokens;
+        reservations.add(key.keyId(), requestId, new Reservation(reservedTokens, afterRps.month(), now));
         if (budget == null) {
-            return new Transition(withSlot.withReservation(requestId, Reservation.at(now, 0)),
-                    new QuotaDecision.Allowed(requestId, Long.MAX_VALUE, false));
+            return new Transition(afterRps, new QuotaDecision.Allowed(requestId, Long.MAX_VALUE, false));
         }
 
-        KeyState reserved = withSlot.withReservation(requestId, Reservation.at(now, estimatedTokens));
+        KeyState reserved = afterRps.using(reservedTokens);
         long remaining = reserved.remaining(budget);
         return new Transition(reserved,
                 new QuotaDecision.Allowed(requestId, remaining, SoftLimitCalculator.isNearMonthlyLimit(remaining, budget)));
@@ -164,44 +136,45 @@ public class InMemoryQuotaAdapter implements QuotaPort {
     @Override
     public void reconcile(String keyId, String requestId, long actualTokens) {
         Instant now = clock.instant();
-        states.compute(keyId, (ignored, current) -> stateOrEmpty(current, now).reconciled(requestId, actualTokens));
+        Optional<Reservation> reservation = reservations.take(keyId, requestId);
+        states.compute(keyId, (ignored, current) -> {
+            KeyState state = stateOrEmpty(current, now);
+            return reservation.map(reserved -> state.settling(reserved, actualTokens))
+                    .orElseGet(() -> state.using(actualTokens));
+        });
+    }
+
+    /**
+     * For a store that keeps the tokens itself: forgets an admitted request
+     * without charging anything. Returns the UTC month in which it was
+     * admitted, empty if it is not known or was forgotten or reconciled.
+     */
+    public Optional<YearMonth> forget(String keyId, String requestId) {
+        return reservations.take(keyId, requestId).map(Reservation::month);
     }
 
     @Override
     public void releaseConcurrencySlot(String keyId, String requestId) {
-        states.computeIfPresent(keyId, (ignored, current) -> current.withoutSlot(requestId));
+        states.computeIfPresent(keyId, (ignored, current) -> {
+            current.slots().free(requestId);
+            return current;
+        });
     }
 
     @Override
     public void renewConcurrencySlot(String keyId, String requestId) {
         Instant deadline = clock.instant().plus(lease);
-        states.computeIfPresent(keyId, (ignored, current) ->
-                current.slotExpiries().containsKey(requestId) ? current.withSlot(requestId, deadline) : current);
+        states.computeIfPresent(keyId, (ignored, current) -> {
+            current.slots().renewUntil(requestId, deadline);
+            return current;
+        });
     }
 
     private static KeyState stateOrEmpty(KeyState current, Instant now) {
-        return current == null ? KeyState.empty(now) : current.expiredAt(now);
+        return current == null ? KeyState.empty(now) : current.at(now);
     }
 
     private static YearMonth monthOf(Instant instant) {
         return YearMonth.from(instant.atZone(ZoneOffset.UTC));
-    }
-
-    private static <V> Map<String, V> onlyUnexpired(Map<String, V> entries, java.util.function.Predicate<V> live) {
-        return entries.entrySet().stream()
-                .filter(entry -> live.test(entry.getValue()))
-                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
-    }
-
-    private static <V> Map<String, V> with(Map<String, V> entries, String key, V value) {
-        Map<String, V> copy = new HashMap<>(entries);
-        copy.put(key, value);
-        return Map.copyOf(copy);
-    }
-
-    private static <V> Map<String, V> without(Map<String, V> entries, String key) {
-        Map<String, V> copy = new HashMap<>(entries);
-        copy.remove(key);
-        return Map.copyOf(copy);
     }
 }

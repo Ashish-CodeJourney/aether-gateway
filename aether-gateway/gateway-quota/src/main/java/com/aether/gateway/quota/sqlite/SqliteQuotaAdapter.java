@@ -16,9 +16,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Durable lite mode: a key's monthly token budget in SQLite, so that it
@@ -35,10 +33,6 @@ public class SqliteQuotaAdapter implements QuotaPort {
     private final SqliteDatabase database;
     private final InstantSource clock;
     private final InMemoryQuotaAdapter rateAndConcurrency;
-    private final Map<Request, String> monthsOfUnbudgeted = new ConcurrentHashMap<>();
-
-    private record Request(String keyId, String requestId) {
-    }
 
     private record Reservation(long tokens, String month) {
     }
@@ -59,9 +53,6 @@ public class SqliteQuotaAdapter implements QuotaPort {
         var unbudgeted = new ApiKeyContext(key.keyId(), key.rpsLimit(), key.concurrencyLimit(), null);
         QuotaDecision admission = rateAndConcurrency.checkAndReserve(unbudgeted, requestId, estimatedTokens);
         if (key.monthlyTokenBudget() == null) {
-            if (admission instanceof QuotaDecision.Allowed) {
-                monthsOfUnbudgeted.put(new Request(key.keyId(), requestId), monthOf(clock.instant()));
-            }
             return admission;
         }
         if (admission instanceof QuotaDecision.Rejected rejected) {
@@ -69,7 +60,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
         }
         QuotaDecision decision = database.write(c -> reserve(c, key, requestId, estimatedTokens, clock.instant()));
         if (decision instanceof QuotaDecision.Rejected) {
-            rateAndConcurrency.reconcile(key.keyId(), requestId, 0);
+            rateAndConcurrency.forget(key.keyId(), requestId);
             rateAndConcurrency.releaseConcurrencySlot(key.keyId(), requestId);
         }
         return decision;
@@ -99,9 +90,8 @@ public class SqliteQuotaAdapter implements QuotaPort {
 
     @Override
     public void reconcile(String keyId, String requestId, long actualTokens) {
-        rateAndConcurrency.reconcile(keyId, requestId, 0);
-        String monthOfUnbudgeted = monthsOfUnbudgeted.remove(new Request(keyId, requestId));
-        Reservation nothing = new Reservation(0, monthOfUnbudgeted != null ? monthOfUnbudgeted : monthOf(clock.instant()));
+        String month = rateAndConcurrency.forget(keyId, requestId).map(YearMonth::toString).orElseGet(() -> monthOf(clock.instant()));
+        Reservation nothing = new Reservation(0, month);
         database.write(c -> {
             Reservation reserved = reservation(c, keyId, requestId).orElse(nothing);
             try (PreparedStatement delete = c.prepareStatement("DELETE FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
