@@ -737,11 +737,12 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
      * is taken, no attempt is reported and no limit starts to run, so a
      * stream that is dropped unread costs nothing. Each subscription is a
      * request of its own, and {@link AttributedStream#attribution()}
-     * speaks of the latest. An adapter that refuses the request by
-     * throwing fails the subscription with what it threw, except that a
-     * {@code ToolsNotSupportedException} becomes the
-     * {@code ProviderStreamException} with its code, which is what
-     * {@link #complete} answers with. Only the caller's interruption is
+     * speaks of the latest. A failure that an adapter throws is the same
+     * as one its stream reports: a {@code ProviderStreamException} fails
+     * over by the rule above, a {@code ToolsNotSupportedException} becomes
+     * the {@code ProviderStreamException} with its code, which is what
+     * {@link #complete} answers with, and anything else counts against the
+     * breaker and fails the subscription as it is. Only the caller's interruption is
      * looked at when the stream is asked for: a caller that has already
      * gone away gets a stream that ends as {@code request_cancelled}.
      */
@@ -827,7 +828,8 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
         private final CallerContext caller = CallerContext.capture();
         // What a reader that gives up is told. The walk itself is only ever
         // touched by the thread carrying the stream, so the cancelling thread
-        // reads this copy of it instead.
+        // reads this copy of it instead. Null once the reader has given up:
+        // no provider is called after that, so the copy it read is complete.
         private final AtomicReference<StreamAttribution> soFar = new AtomicReference<>(new StreamAttribution(null, 0, List.of()));
 
         StreamWalk(ChatCompletionRequest request, RouteConfig route, List<ChainMember> members, List<ChainMember> order,
@@ -887,7 +889,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 // An interrupted caller is refused a slot whether or not
                 // one is free, so the refusal says nothing about the provider.
                 if (Thread.currentThread().isInterrupted()) {
-                    return cancelledBeforeCalling(member, attemptNumber);
+                    return cancelled(member, attemptNumber);
                 }
                 turnedAway(member, "bulkhead_full", ignored);
                 return nextStep();
@@ -903,31 +905,28 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
                 turnedAway(member, "circuit_open", ignored);
                 return nextStep();
             }
+            upstreamCalls.incrementAndGet();
+            if (!publish(member)) {
+                breaker.releasePermission();
+                bulkhead.onComplete();
+                return Flux.empty();
+            }
             UpstreamTimeouts memberLimits = limits.of(route, member);
             AttemptLimit firstChunk = AttemptLimit.of(UpstreamLimit.FIRST_CHUNK, memberLimits.firstChunk(), budget, limits.requestBudgetOf(route));
             AttemptLimit betweenChunks = AttemptLimit.betweenChunks(memberLimits.streamIdle());
             AttemptContext context = context(ignored);
             StreamAttempt streamAttempt = new StreamAttempt(breaker, bulkhead, context.start(member), nanoClock, firstChunk.duration());
-            upstreamCalls.incrementAndGet();
-            publish(member);
             Flow.Publisher<ProviderResponse.StreamChunk> upstream;
             try {
                 upstream = caller.around(caller.get(() -> adapter.invokeStreaming(request.withModel(member.model()))));
-            } catch (ProviderStreamException e) {
-                if (!FailureClassifier.isMissingCredentials(e)) {
-                    streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
+            } catch (RuntimeException | Error thrown) {
+                // as in complete(): what it threw may only be the interruption
+                if (Thread.currentThread().isInterrupted()) {
+                    streamAttempt.ended(AttemptOutcome.failed(CANCELLED));
                     streamAttempt.abandon();
-                    settle(member, null, attemptNumber, Set.of());
-                    throw e;
+                    return cancelled(member, attemptNumber);
                 }
-                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(e));
-            } catch (ToolsNotSupportedException | WouldIgnoreParameterException refusal) {
-                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(refusal));
-            } catch (RuntimeException | Error e) {
-                streamAttempt.ended(AttemptOutcome.failed(e.getClass().getSimpleName()));
-                streamAttempt.abandon();
-                settle(member, null, attemptNumber, Set.of());
-                throw e;
+                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(thrown));
             }
             // The limits sit directly on the provider's stream: cutting
             // it there cancels the upstream call, and what follows sees
@@ -1074,19 +1073,27 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             context.moveOn(context.start(member), reason, budget.isExhausted());
         }
 
-        /** {@code member} is what the request is on now: being called, or waited for. */
-        private void publish(ChainMember member) {
-            soFar.set(new StreamAttribution(null, walk.membersTried(), walk.providersTried(), upstreamCalls.get(),
-                    Optional.of(EndedBy.of(member))));
+        /**
+         * {@code member} is what the request is on now: being called, or waited for.
+         *
+         * @return false when the reader has given up, and {@code member} is not to be called
+         */
+        private boolean publish(ChainMember member) {
+            StreamAttribution now = new StreamAttribution(null, walk.membersTried(), walk.providersTried(), upstreamCalls.get(),
+                    Optional.of(EndedBy.of(member)));
+            return soFar.updateAndGet(last -> last == null ? null : now) != null;
         }
 
         /** A reader that stops before anything was settled is still told what had been done for it. */
         private void givenUp() {
             endInDoubt.theRequestMovedOn();
-            attribution.compareAndSet(null, soFar.get());
+            StreamAttribution last = soFar.getAndSet(null);
+            if (last != null) {
+                attribution.compareAndSet(null, last);
+            }
         }
 
-        private Flux<ProviderResponse.StreamChunk> cancelledBeforeCalling(ChainMember member, int attemptNumber) {
+        private Flux<ProviderResponse.StreamChunk> cancelled(ChainMember member, int attemptNumber) {
             settle(member, null, attemptNumber, Set.of());
             ProviderResponse.ProviderError error = cancelledWhileCalling(member);
             return Flux.error(new ProviderStreamException(error.httpStatus(), error.errorCode(), error.message(), false));
