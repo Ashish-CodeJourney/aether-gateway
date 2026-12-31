@@ -74,18 +74,15 @@ export default defineConfig({
         },
         {
           tag: 'link',
-          attrs: {rel: 'preconnect', href: 'https://fonts.googleapis.com'},
+          attrs: {rel: 'preload', href: '/aether-gateway/fonts/inter-latin.woff2', as: 'font', type: 'font/woff2', crossorigin: true},
         },
         {
           tag: 'link',
-          attrs: {rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: true},
+          attrs: {rel: 'preload', href: '/aether-gateway/fonts/space-grotesk-latin.woff2', as: 'font', type: 'font/woff2', crossorigin: true},
         },
         {
           tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap',
-          },
+          attrs: {rel: 'stylesheet', href: '/aether-gateway/fonts/fonts.css'},
         },
       ],
       sidebar: [

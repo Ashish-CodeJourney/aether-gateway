@@ -13,7 +13,8 @@
  *   blue-600    #2563EB   secondary accent (5.2:1 on white, AA)
  *
  * Space Grotesk for headings, Inter for body, JetBrains Mono for code -
- * loaded via astro.config.mjs's Starlight `head` option.
+ * served from public/fonts and linked by astro.config.mjs's Starlight
+ * `head` option.
  */
 
 :root {
