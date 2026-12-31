@@ -54,7 +54,7 @@ Set `AETHER_MODEL` to another route alias to try a real provider.
 The examples above call the gateway over HTTP. [`examples/support-assistant`](../../examples/support-assistant/README.md) embeds it instead: a customer-support service on the [Spring Boot starter](/docs/spring-boot-starter/) with a primary and a fallback provider, a streaming endpoint, a tool the model can call and cost per answer, tested with the [TestKit](/docs/guides/testkit/). It needs no provider key, and CI builds, tests and starts it on Java 21 against the libraries of the same commit.
 
 ```bash
-(cd aether-gateway && ./gradlew publishToMavenLocal)   # until the release after 1.6.0 is on Maven Central
+(cd aether-gateway && ./gradlew publishToMavenLocal)   # needed while the sample's gradle.properties says 0.0.0-SNAPSHOT
 (cd examples/support-assistant && ./gradlew bootRun)
 ```
 

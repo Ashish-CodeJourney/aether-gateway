@@ -261,7 +261,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
   {label: 'MCP gateway', cells: [`Yes ${BETA}`, 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
   {label: 'PII redaction', cells: ['Yes, reversible', 'Yes (Presidio)', `Yes ${ENT}`, `Yes ${ENT}`, 'Yes (DLP)']},
   {label: 'Batch API', cells: [`Yes ${BETA}`, 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
-  {label: 'Record / replay testing', cells: [`Yes, in the Java TestKit, not yet released ${EXPERIMENTAL}`, CHECK, CHECK, CHECK, CHECK]},
+  {label: 'Record / replay testing', cells: [`Yes, in the Java TestKit, new in 1.7.0 ${EXPERIMENTAL}`, CHECK, CHECK, CHECK, CHECK]},
 ];
 ---
 
@@ -636,8 +636,8 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <h2 id="testing-title" class="section-title">Test the failover before you need it.</h2>
             <p class="section-lede">
               The TestKit runs the production router inside your tests, on providers you script or record. It is for
-              Java applications. <span class={statusClass('Experimental')}>Experimental</span> Not yet released: build
-              it from the repository.
+              Java applications. <span class={statusClass('Experimental')}>Experimental</span> New in 1.7.0, on Maven
+              Central.
             </p>
           </div>
           <ul class="outcome-grid">

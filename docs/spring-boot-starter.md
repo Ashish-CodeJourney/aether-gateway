@@ -184,7 +184,7 @@ aether:
 
 An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBackoff` bean replaces the starter's, and the matching properties then have no effect on it.
 
-**Testing.** The [TestKit quickstart](guides/testkit-quickstart.md) has a failover test on your own routing file (Experimental, not yet released).
+**Testing.** The [TestKit quickstart](guides/testkit-quickstart.md) has a failover test on your own routing file (Experimental, new in 1.7.0).
 
 **In tests**, the router lives as long as the Spring context. Failures scripted in one test can open a breaker for the next, and a provider that asked for a wait (`Retry-After`) is passed over until it is over. Keep the breakers closed with settings no test reaches, and add `aether.routing.retry-after.max-wait=0s` if a test scripts such a wait:
 
@@ -351,7 +351,7 @@ The starter puts a few hundred types on your compile classpath. These are the on
 | `com.aether.gateway.core.domain.cost` | `CostEstimator`, `CostEstimate` |
 | `com.aether.gateway.starter` | `AetherRouter`, to [wrap a use case](#replacing-a-bean) |
 
-Every example on this page is compiled and run by the build; only the `package` line is left out. The builder, `ChatMessage`'s factory methods, `ToolChoice`, `StreamCollector` and `Completion.message()` are new after 1.6.0 and [Experimental](guides/feature-status.md#experimental).
+Every example on this page is compiled and run by the build; only the `package` line is left out. The builder, `ChatMessage`'s factory methods, `ToolChoice`, `StreamCollector` and `Completion.message()` are new in 1.7.0 and [Experimental](guides/feature-status.md#experimental).
 
 ### Calling a use case
 
@@ -708,7 +708,7 @@ record ChatClientAssistant(ChatClient.Builder chatClientBuilder) {
 }
 ```
 
-See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with the release after 1.6.0.
+See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with 1.7.0.
 
 ## What this first version does not do
 

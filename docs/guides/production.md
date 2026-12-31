@@ -57,7 +57,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 - [ ] **Set every route's chain to at least two providers** for the routes that matter, so a provider outage fails over instead of failing.
 - [ ] **Set [timeouts](routing.md#timeouts) that match your models.** The defaults (`response` and `firstChunk` five minutes, `streamIdle` two, `request` ten) only stop a call that would hang for ever. Give interactive routes limits in seconds so a slow provider fails over while the user is still waiting ([Fast failover](routing.md#fast-failover)), and raise them for models that are slow by nature.
 
-- [ ] **If your application embeds the starter, test its failover** before you rely on it: the TestKit runs your own routing file against [scripted outages](testkit-quickstart.md) (Experimental, not yet released). It does not check that production accepts your provider hosts.
+- [ ] **If your application embeds the starter, test its failover** before you rely on it: the TestKit runs your own routing file against [scripted outages](testkit-quickstart.md) (Experimental, new in 1.7.0). It does not check that production accepts your provider hosts.
 
 ## Observability
 

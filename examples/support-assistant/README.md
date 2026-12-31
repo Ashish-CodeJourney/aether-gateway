@@ -22,13 +22,13 @@ The sample does not use Spring AI yet: it calls the starter's use cases directly
 
 - Java 21 or newer. The build uses a Java 21 toolchain and Gradle downloads one if none is installed.
 - Spring Boot 4.1 (set in `build.gradle.kts`).
-- The Aether libraries in a version that runs on Java 21 and includes the TestKit. **No released version does yet:** releases up to 1.6.0 were compiled for Java 25, and `aether-testkit` and `aether-testkit-spring` are first published with the release after 1.6.0. Until then, build them from this repository:
+- The Aether libraries in a version that runs on Java 21 and includes the TestKit. 1.7.0 is the first release that does: releases up to 1.6.0 were compiled for Java 25, and `aether-testkit` and `aether-testkit-spring` are first published with 1.7.0. This sample still builds against the libraries of this repository:
 
   ```bash
   (cd ../../aether-gateway && ./gradlew publishToMavenLocal)   # publishes version 0.0.0-SNAPSHOT to ~/.m2
   ```
 
-  That build uses a Java 25 toolchain, which Gradle downloads if it is not installed; the jars it publishes are Java 21 bytecode. `gradle.properties` holds the version (`aetherVersion=0.0.0-SNAPSHOT`). Once a later release is on Maven Central, set it to that version and skip the step above. The build looks in the local Maven repository only for the `io.github.ashish-codejourney` group.
+  That build uses a Java 25 toolchain, which Gradle downloads if it is not installed; the jars it publishes are Java 21 bytecode. `gradle.properties` holds the version (`aetherVersion=0.0.0-SNAPSHOT`). To use a release from Maven Central instead, set it to that version (1.7.0 or later) and skip the step above. The build looks in the local Maven repository only for the `io.github.ashish-codejourney` group.
 
 ## Run it
 
@@ -159,10 +159,10 @@ This sample was written from the public guides alone, to find what a new user tr
 
 | Issue | Workaround in the sample |
 |---|---|
-| [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` failed with a `NullPointerException` at startup | fixed in the release after 1.6.0: `anthropic` and `openai` default to their vendor's endpoint, and a type that needs a `baseUrl` says so by name. The providers in `routing-providers.yaml` keep theirs |
-| [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` took no `${...}` placeholders | fixed in the release after 1.6.0: `routing-providers.yaml` takes its base URLs and models from variables with defaults. A placeholder cannot expand a credential. The order of a chain is still not a placeholder, hence one route per starting provider |
-| [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable was silent at startup and ended the chain with a 401 | fixed in the release after 1.6.0: a warning at startup, and the provider is passed over (see above) |
-| [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that did not resolve stopped the application from starting | fixed in the release after 1.6.0: the application starts, warns and does not call that provider until its host resolves and passes the address check. `ProvidersProfileTest` no longer skips itself without DNS |
+| [#196](https://github.com/Ashish-CodeJourney/aether-gateway/issues/196) A provider with no `baseUrl` failed with a `NullPointerException` at startup | fixed in 1.7.0: `anthropic` and `openai` default to their vendor's endpoint, and a type that needs a `baseUrl` says so by name. The providers in `routing-providers.yaml` keep theirs |
+| [#197](https://github.com/Ashish-CodeJourney/aether-gateway/issues/197) `routing.yaml` took no `${...}` placeholders | fixed in 1.7.0: `routing-providers.yaml` takes its base URLs and models from variables with defaults. A placeholder cannot expand a credential. The order of a chain is still not a placeholder, hence one route per starting provider |
+| [#198](https://github.com/Ashish-CodeJourney/aether-gateway/issues/198) An unset key variable was silent at startup and ended the chain with a 401 | fixed in 1.7.0: a warning at startup, and the provider is passed over (see above) |
+| [#199](https://github.com/Ashish-CodeJourney/aether-gateway/issues/199) A provider host that did not resolve stopped the application from starting | fixed in 1.7.0: the application starts, warns and does not call that provider until its host resolves and passes the address check. `ProvidersProfileTest` no longer skips itself without DNS |
 
 The gateway bounds every provider call itself ([timeouts](https://ashish-codejourney.github.io/aether-gateway/docs/guides/routing/#timeouts): five minutes for an answer or a stream's first piece, two minutes of silence in a stream, ten minutes for a request, all configurable). `support.assistant.stream-timeout` is the application's own limit on a whole streamed reply, which the gateway does not have.
 
