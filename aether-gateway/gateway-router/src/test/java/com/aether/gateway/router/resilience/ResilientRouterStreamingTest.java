@@ -11,7 +11,9 @@ import com.aether.gateway.core.domain.RetryBackoff;
 import com.aether.gateway.core.domain.RouteConfig;
 import com.aether.gateway.core.domain.StreamAttribution;
 import com.aether.gateway.core.domain.ToolsNotSupportedException;
+import com.aether.gateway.core.domain.UpstreamFailure;
 import com.aether.gateway.core.port.ProviderAdapter;
+import com.aether.gateway.core.port.ProviderAttemptObserver;
 import com.aether.gateway.router.routing.RoutingSource;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
@@ -19,12 +21,14 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import reactor.adapter.JdkFlowAdapter;
+import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -519,6 +523,79 @@ class ResilientRouterStreamingTest {
             assertThat(fallback.streamInvocations).hasValue(0);
             assertThat(bulkheads.bulkhead("mock-primary").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
         }
+    }
+
+    @Test
+    void aProviderWhoseStreamsAlwaysFailByThrowingOpensItsCircuit() {
+        var primary = new StreamingAdapter("mock-primary", () -> {
+            throw new IllegalStateException("bug");
+        });
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+        var breakers = CircuitBreakerRegistry.of(io.github.resilience4j.circuitbreaker.CircuitBreakerConfig.custom()
+                .slidingWindowSize(3).minimumNumberOfCalls(3).build());
+        var router = router(primary, fallback, breakers);
+
+        for (int request = 1; request <= 3; request++) {
+            assertThat(drain(router.stream(streamingRequest())).error()).hasMessage("bug");
+        }
+
+        assertThat(breakers.circuitBreaker("mock-primary:mock").getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        assertThat(drain(router.stream(streamingRequest())).contents()).containsExactly("fallback");
+    }
+
+    @Test
+    void anAdapterThatThrowsBecauseItsCallerWasInterruptedIsNotHeldAgainstItsProvider() {
+        var primary = new StreamingAdapter("mock-primary", () -> {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("given up on");
+        });
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+        var breakers = CircuitBreakerRegistry.ofDefaults();
+        var bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(1).build());
+        var attempts = new RecordingAttemptObserver();
+        var stream = router(Map.of("mock-primary", primary, "mock-fallback", fallback), breakers, bulkheads).stream(streamingRequest(), attempts);
+        Throwable[] error = new Throwable[1];
+        boolean stillInterrupted;
+
+        try {
+            JdkFlowAdapter.flowPublisherToFlux(stream).subscribe(chunk -> { }, failure -> error[0] = failure);
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+
+        assertThat(error[0]).isInstanceOfSatisfying(ProviderStreamException.class, failure -> {
+            assertThat(failure.errorCode()).isEqualTo("request_cancelled");
+            assertThat(failure.httpStatus()).isEqualTo(499);
+        });
+        assertThat(stillInterrupted).as("the caller is still interrupted").isTrue();
+        assertThat(attributionOf(stream).upstreamAttempts()).isEqualTo(1);
+        assertThat(attempts.events()).containsExactly("start mock-primary#1", "end mock-primary#1 failed cancelled");
+        assertThat(fallback.streamInvocations).hasValue(0);
+        assertThat(breakers.circuitBreaker("mock-primary:mock").getMetrics().getNumberOfFailedCalls()).isZero();
+        assertThat(bulkheads.bulkhead("mock-primary").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void aReaderThatGivesUpBetweenTwoProvidersIsToldOfEveryCallThatWasMade() {
+        var primary = new StreamingAdapter("mock-primary", () -> Flux.error(UpstreamFailure.credentialsRefused(401).asStreamException()));
+        var fallback = new StreamingAdapter("mock-fallback", () -> serving("fallback"));
+        var breakers = breakersWithOneProbe();
+        breakers.circuitBreaker("mock-fallback:mock").transitionToOpenState();
+        breakers.circuitBreaker("mock-fallback:mock").transitionToHalfOpenState();
+        var bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(1).build());
+        var reader = new BaseSubscriber<ProviderResponse.StreamChunk>() {
+        };
+        // The first provider has failed and is not asked again; the next one has not been called yet.
+        ProviderAttemptObserver givingUp = attempt -> outcome -> reader.cancel();
+        var stream = router(Map.of("mock-primary", primary, "mock-fallback", fallback), breakers, bulkheads).stream(streamingRequest(), givingUp);
+
+        JdkFlowAdapter.flowPublisherToFlux(stream).subscribe(reader);
+
+        assertThat(primary.streamInvocations).hasValue(1);
+        assertThat(fallback.streamInvocations).hasValue(0);
+        assertThat(attributionOf(stream).upstreamAttempts()).isEqualTo(1);
+        assertThat(bulkheads.bulkhead("mock-fallback").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
+        assertThat(breakers.circuitBreaker("mock-fallback:mock").tryAcquirePermission()).as("the one probe is still to be had").isTrue();
     }
 
     @Test

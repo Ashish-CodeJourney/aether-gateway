@@ -26,6 +26,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import reactor.adapter.JdkFlowAdapter;
 import java.util.stream.Stream;
@@ -36,6 +37,7 @@ import reactor.core.Disposable;
 import com.aether.gateway.core.domain.EndedBy;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -45,6 +47,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -330,6 +333,119 @@ class AttemptObserverParityTest {
             assertThat(attribution.failoverChain()).containsExactly("primary", "fallback");
             assertThat(attribution.endedBy()).contains(new EndedBy("fallback", "m"));
         });
+    }
+
+    // ---- an adapter that throws instead of returning a stream ----
+
+    private enum Thrown {
+        IS_DOWN(new ProviderStreamException(503, "service_unavailable", "down", true)),
+        REFUSES_THE_REQUEST(new ProviderStreamException(400, "provider_error", "bad", false)),
+        REFUSES_THE_CREDENTIALS(UpstreamFailure.credentialsRefused(401).asStreamException()),
+        FORBIDS_THE_CALL(UpstreamFailure.credentialsRefused(403).asStreamException()),
+        HAS_NO_CREDENTIALS(UpstreamFailure.credentialsMissing("no key").asStreamException()),
+        HAS_A_BUG(new IllegalStateException("bug")),
+        LACKS_A_CLASS(new NoClassDefFoundError("missing")),
+        THROWS_A_CHECKED_EXCEPTION(new IOException("reset"));
+
+        private final Throwable failure;
+
+        Thrown(Throwable failure) {
+            this.failure = failure;
+        }
+    }
+
+    /** Throws the failure of a stream; a call that is not streamed reports the same one as its answer where it can. */
+    private static ProviderAdapter throwing(String name, Throwable failure) {
+        return new ProviderAdapter() {
+            @Override
+            public String providerName() {
+                return name;
+            }
+
+            @Override
+            public ProviderResponse invoke(ChatCompletionRequest request) {
+                if (failure instanceof ProviderStreamException reported) {
+                    return UpstreamFailure.from(reported).asProviderError();
+                }
+                throw AttemptObserverParityTest.<RuntimeException>undeclared(failure);
+            }
+
+            @Override
+            public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
+                throw AttemptObserverParityTest.<RuntimeException>undeclared(failure);
+            }
+        };
+    }
+
+    /** Throws it as Kotlin or {@code @SneakyThrows} would: a checked exception too, which no signature declares. */
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> T undeclared(Throwable failure) throws T {
+        throw (T) failure;
+    }
+
+    private record Counted(List<String> events, String ending, List<String> breakers, List<Integer> freeSlots) {
+    }
+
+    private static Counted count(ProviderAdapter primary, ProviderAdapter fallback, boolean streamed) {
+        CircuitBreakerRegistry breakers = CircuitBreakerRegistry.ofDefaults();
+        BulkheadRegistry bulkheads = BulkheadRegistry.of(BulkheadConfig.custom().maxConcurrentCalls(1).maxWaitDuration(Duration.ZERO).build());
+        ResilientRouter router = new ResilientRouter(routing(primary, fallback), breakers, bulkheads, new RetryBackoff(0, 0), 1,
+                Duration.ofMinutes(5), null);
+        ChatCompletionRequest request = new ChatCompletionRequest("smart", List.of(new ChatMessage("user", "hi")), streamed);
+        Recording recording = new Recording();
+        String ending = streamed ? endOfTheStream(router, request, recording) : endOfTheCall(router, request, recording);
+        List<String> names = List.of("primary", "fallback");
+        return new Counted(List.copyOf(recording.events), ending,
+                names.stream().map(name -> breakers.circuitBreaker(name + ":m").getMetrics())
+                        .map(counted -> counted.getNumberOfFailedCalls() + " failed, " + counted.getNumberOfSuccessfulCalls() + " fine").toList(),
+                names.stream().map(name -> bulkheads.bulkhead(name).getMetrics().getAvailableConcurrentCalls()).toList());
+    }
+
+    private static String endOfTheCall(ResilientRouter router, ChatCompletionRequest request, ProviderAttemptObserver observer) {
+        try {
+            return switch (router.complete(request, observer)) {
+                case ProviderResponse.Completion served -> "served " + served.failoverChain() + " " + served.upstreamAttempts();
+                case ProviderResponse.ProviderError failed ->
+                        failed.httpStatus() + " " + failed.errorCode() + " " + failed.failoverChain() + " " + failed.upstreamAttempts();
+                case ProviderResponse.StreamChunk chunk -> throw new AssertionError(chunk);
+            };
+        } catch (IllegalStateException | LinkageError thrown) {
+            return thrown.toString();
+        }
+    }
+
+    private static String endOfTheStream(ResilientRouter router, ChatCompletionRequest request, ProviderAttemptObserver observer) {
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = router.stream(request, observer);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        JdkFlowAdapter.flowPublisherToFlux(stream).onErrorResume(ended -> {
+            failure.set(ended);
+            return Flux.empty();
+        }).collectList().block(Duration.ofSeconds(5));
+        StreamAttribution attribution = ((AttributedStream) stream).attribution().orElseThrow();
+        String calls = " " + attribution.failoverChain() + " " + attribution.upstreamAttempts();
+        return switch (failure.get()) {
+            case null -> "served" + calls;
+            case ProviderStreamException failed -> failed.httpStatus() + " " + failed.errorCode() + calls;
+            case Throwable thrown -> thrown.toString();
+        };
+    }
+
+    @ParameterizedTest
+    @EnumSource(Thrown.class)
+    void aStreamThatItsFirstProviderFailsByThrowingIsCountedLikeACallThatIsNotStreamed(Thrown thrown) {
+        ProviderAdapter primary = throwing("primary", thrown.failure);
+        ProviderAdapter fallback = new Provider("fallback", Kind.SERVES);
+
+        assertThat(count(primary, fallback, true)).isEqualTo(count(primary, fallback, false));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Thrown.class)
+    void aStreamThatItsLastProviderFailsByThrowingIsCountedLikeACallThatIsNotStreamed(Thrown thrown) {
+        ProviderAdapter primary = new Provider("primary", Kind.FAILS);
+        ProviderAdapter fallback = throwing("fallback", thrown.failure);
+
+        assertThat(count(primary, fallback, true)).isEqualTo(count(primary, fallback, false));
     }
 
     private static ProviderAdapter streaming(String name, Supplier<Flux<ProviderResponse.StreamChunk>> answer) {
