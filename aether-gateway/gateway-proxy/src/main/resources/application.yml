@@ -162,6 +162,10 @@ aether:
     # after spring.lifecycle.timeout-per-shutdown-phase and must fit into
     # terminationGracePeriodSeconds with it.
     shutdown-wait: ${AETHER_QUOTA_SHUTDOWN_WAIT:3s}
+    # How long the concurrency slot and the customer-budget hold of a
+    # request stay taken after a gateway died with it in flight. A running
+    # gateway renews them, so it does not limit a request. 10s to 1h.
+    lease: ${AETHER_QUOTA_LEASE:5m}
   cache:
     # Where the embedding model is kept once downloaded. Not used when
     # embedding.model-dir names a directory that already holds it, as it

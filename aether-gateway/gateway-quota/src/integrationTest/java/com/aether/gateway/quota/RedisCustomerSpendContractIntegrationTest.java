@@ -18,6 +18,7 @@ class RedisCustomerSpendContractIntegrationTest extends CustomerSpendContract {
 
     private static GenericContainer<?> redis;
     private static StringRedisTemplate template;
+    private static RedisCustomerSpend spend;
 
     @BeforeAll
     static void startRedis() {
@@ -28,6 +29,7 @@ class RedisCustomerSpendContractIntegrationTest extends CustomerSpendContract {
         connectionFactory.afterPropertiesSet();
         template = new StringRedisTemplate(connectionFactory);
         template.afterPropertiesSet();
+        spend = new RedisCustomerSpend(template);
     }
 
     @AfterAll
@@ -37,7 +39,7 @@ class RedisCustomerSpendContractIntegrationTest extends CustomerSpendContract {
 
     @Override
     protected CustomerSpendPort spend() {
-        return new RedisCustomerSpend(template);
+        return spend;
     }
 
     @Test

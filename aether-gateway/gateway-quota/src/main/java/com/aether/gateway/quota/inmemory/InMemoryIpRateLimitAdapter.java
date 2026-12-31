@@ -1,6 +1,7 @@
 package com.aether.gateway.quota.inmemory;
 
 import com.aether.gateway.core.port.IpRateLimitPort;
+import com.aether.gateway.quota.internal.TokenBucket;
 
 import java.time.Instant;
 import java.time.InstantSource;

@@ -48,7 +48,7 @@ curl -sS http://localhost:8080/v1/chat/completions \
 
 ### Full mode: Postgres and Redis
 
-Full mode needs Postgres with the [pgvector](https://github.com/pgvector/pgvector) extension, and Redis. Create the Secrets first (or have External Secrets, Sealed Secrets or Vault create them), then point the chart at them:
+Full mode needs Postgres with the [pgvector](https://github.com/pgvector/pgvector) extension, and Redis 5 or newer. Create the Secrets first (or have External Secrets, Sealed Secrets or Vault create them), then point the chart at them:
 
 ```bash
 kubectl create namespace aether-gateway

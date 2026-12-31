@@ -5,6 +5,7 @@ import com.aether.gateway.core.port.CustomerBudgetStorePort;
 import com.aether.gateway.core.port.CustomerSpendPort;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.Optional;
 
 /**
@@ -27,14 +28,30 @@ public final class CustomerBudgetGate {
         this.spend = spend;
     }
 
+    enum Admission {
+        /** No budget applies: there is nothing to renew. */
+        UNLIMITED,
+        HELD,
+        REFUSED
+    }
+
     public boolean admit(String keyId, RequestAttribution attribution, String requestId, BigDecimal estimateUsd) {
+        return hold(keyId, attribution, requestId, estimateUsd) != Admission.REFUSED;
+    }
+
+    Admission hold(String keyId, RequestAttribution attribution, String requestId, BigDecimal estimateUsd) {
         return limitFor(keyId, attribution)
-                .map(limit -> spend.reserve(keyId, attribution.customerId(), requestId, limit, estimateUsd))
-                .orElse(true);
+                .map(limit -> spend.reserve(keyId, attribution.customerId(), requestId, limit, estimateUsd) ? Admission.HELD : Admission.REFUSED)
+                .orElse(Admission.UNLIMITED);
     }
 
     public void release(String requestId) {
         spend.release(requestId);
+    }
+
+    /** Keeps what running requests hold, which would age out otherwise. */
+    void renewAll(Collection<String> requestIds) {
+        spend.renewAll(requestIds);
     }
 
     public void charge(String keyId, RequestAttribution attribution, BigDecimal costUsd) {

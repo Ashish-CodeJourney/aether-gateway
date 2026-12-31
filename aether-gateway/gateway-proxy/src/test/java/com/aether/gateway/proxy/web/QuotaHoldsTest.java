@@ -8,16 +8,22 @@ import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
+import java.net.ConnectException;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
@@ -339,6 +345,255 @@ class QuotaHoldsTest {
         storeIsBack.countDown();
 
         assertThat(took).isBetween(Duration.ofMillis(450), Duration.ofSeconds(3));
+    }
+
+    @Test
+    void whatRunningRequestsHoldIsRenewedAndNothingElse() {
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 10, null);
+        QuotaHolds.Hold running = holds.open();
+        running.reserve(key, "running", 1, budgetOf("1000"));
+        QuotaHolds.Hold over = holds.open();
+        over.reserve(key, "over", 1, budgetOf("1000"));
+        over.settle(1);
+        holds.open();
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).containsExactly("running");
+        assertThat(spend.renewed).containsExactly("running");
+    }
+
+    @Test
+    void aRequestThatHasJustBegunNeedsNoRenewal() {
+        reserve(holds.open(), "young");
+
+        holds.renewAll(Duration.ofMinutes(1));
+
+        assertThat(quota.renewed).isEmpty();
+        assertThat(spend.renewed).isEmpty();
+    }
+
+    @Test
+    void aRequestWithoutACustomersBudgetRenewsItsSlotOnly() {
+        holds.open().reserve(KEY, "r1", 1, QuotaHolds.CustomerCharge.NONE);
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).containsExactly("r1");
+        assertThat(spend.renewed).isEmpty();
+    }
+
+    @Test
+    void aKeyWithoutAConcurrencyLimitHasNoSlotToRenew() {
+        holds.open().reserve(new ApiKeyContext(KEY.keyId(), null, null, null), "r1", 1, budgetOf("1000"));
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewals).hasValue(0);
+        assertThat(spend.renewed).containsExactly("r1");
+    }
+
+    @Test
+    void aCustomerWithoutABudgetHoldsNothingToRenew() {
+        var customer = new QuotaHolds.CustomerCharge(new CustomerBudgetGate(new InMemoryCustomerBudgetStore(), spend),
+                RequestAttribution.fromHeaders("acme", null), BigDecimal.ONE);
+        holds.open().reserve(KEY, "r1", 1, customer);
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(spend.renewals).hasValue(0);
+        assertThat(quota.renewed).containsExactly("r1");
+    }
+
+    /** One call for each would take a round of thousands of streams longer than their lease, when the store is not next door. */
+    @Test
+    void theStreamsOfAKeyAreRenewedInAFewCalls() {
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 8_000, null);
+        var customer = budgetOf("1000000");
+        IntStream.range(0, 1_000).forEach(i -> holds.open().reserve(key, "r" + i, 1, customer));
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).hasSize(1_000).doesNotHaveDuplicates();
+        assertThat(spend.renewed).hasSize(1_000).doesNotHaveDuplicates();
+        assertThat(quota.renewals).hasValue(5);
+        assertThat(spend.renewals).hasValue(5);
+    }
+
+    @Test
+    void thoseOfManyKeysAreRenewedSideBySideButNotAllAtOnce() {
+        AtomicInteger atOnce = new AtomicInteger();
+        AtomicInteger most = new AtomicInteger();
+        IntStream.range(0, 500).forEach(i -> holds.open().reserve(
+                new ApiKeyContext("key-" + i, null, 1, null), "r" + i, 1, QuotaHolds.CustomerCharge.NONE));
+        quota.beforeRenewing = () -> {
+            most.accumulateAndGet(atOnce.incrementAndGet(), Math::max);
+            LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
+            atOnce.decrementAndGet();
+        };
+
+        holds.renewAll(Duration.ofNanos(1));
+
+        assertThat(quota.renewed).hasSize(500);
+        assertThat(most.get()).isBetween(33, 128);
+    }
+
+    @Test
+    void oneRenewalThatFailsDoesNotKeepTheOthersFromTheirs() {
+        IntStream.range(0, 3).forEach(i -> holds.open().reserve(
+                new ApiKeyContext("key-" + i, null, 1, null), "r" + i, 1, QuotaHolds.CustomerCharge.NONE));
+        reserve(holds.open(), "of-a-customer");
+        AtomicInteger calls = new AtomicInteger();
+        quota.beforeRenewing = () -> {
+            if (calls.getAndIncrement() == 0) {
+                throw DOWN;
+            }
+        };
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(quota.renewed).hasSize(3);
+        assertThat(spend.renewed).containsExactly("of-a-customer");
+        assertThat(failures).as("nothing was left behind").isEmpty();
+    }
+
+    /** The client of a store may wait a minute for an answer that is lost, which is longer than a lease can be. */
+    @Test
+    void aStoreThatDoesNotAnswerHoldsUpARoundOfRenewalsOnlyForAWhileAndIsAskedAgain() {
+        reserve(holds.open(), "r1");
+        CountDownLatch givenUp = new CountDownLatch(1);
+        quota.beforeRenewing = () -> {
+            LockSupport.parkNanos(Duration.ofMinutes(1).toNanos());
+            givenUp.countDown();
+            throw DOWN;
+        };
+        long start = System.nanoTime();
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(10));
+        await(givenUp);
+        assertThat(spend.renewed).as("the other store answers").containsExactly("r1");
+        quota.beforeRenewing = () -> { };
+        holds.renewAll(Duration.ZERO);
+        assertThat(quota.renewed).containsExactly("r1");
+    }
+
+    /** Else those at the end would lose their slots, round after round. */
+    @Test
+    void aStoreTooSlowForAllIsNotAskedForTheSameOnesFirstEveryTime() {
+        IntStream.range(0, 400).forEach(i -> holds.open().reserve(
+                new ApiKeyContext("key-" + i, null, 1, null), "r" + i, 1, QuotaHolds.CustomerCharge.NONE));
+
+        IntStream.range(0, 2).forEach(round -> {
+            AtomicInteger calls = new AtomicInteger();
+            quota.beforeRenewing = () -> {
+                if (calls.incrementAndGet() > 100) {
+                    LockSupport.parkNanos(Duration.ofMinutes(1).toNanos());
+                    throw DOWN;
+                }
+            };
+            holds.renewAll(Duration.ofNanos(1));
+        });
+
+        assertThat(new HashSet<>(quota.renewed)).hasSizeGreaterThan(150);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aRoundThatFailsSaysHowManyAndWhyInOneLine(CapturedOutput output) {
+        reserve(holds.open(), "r1");
+        quota.beforeRenewing = () -> {
+            throw new IllegalStateException("Unable to connect to Redis", new ConnectException("Connection refused"));
+        };
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(output.getAll().lines().filter(line -> line.contains("Could not renew"))).singleElement().asString()
+                .contains("Could not renew 1 ", "Unable to connect to Redis", "ConnectException: Connection refused").doesNotContain("{}");
+        assertThat(output).doesNotContain("\tat ");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aCustomerBudgetStoreThatIsDownDoesNotFillTheLog(CapturedOutput output) {
+        spend.beforeReleasing = () -> {
+            throw new IllegalStateException("Unable to connect to Redis", new ConnectException("Connection refused"));
+        };
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 100, null);
+
+        IntStream.range(0, 50).forEach(i -> {
+            QuotaHolds.Hold hold = holds.open();
+            hold.reserve(key, "r" + i, 1, budgetOf("1000"));
+            hold.settle(1);
+        });
+
+        assertThat(failures).as("each is counted").hasSize(50).containsOnly("customer_budget");
+        assertThat(output.getAll().lines().filter(line -> line.contains("customer_budget"))).hasSizeBetween(1, 5).first().asString()
+                .contains("r0", "ConnectException: Connection refused");
+        assertThat(output).doesNotContain("\tat ");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aSlowStoreDoesNotFillTheLogEither(CapturedOutput output) {
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 100, null);
+        List<QuotaHolds.Hold> many = IntStream.range(0, 50).mapToObj(i -> {
+            QuotaHolds.Hold hold = holds.open();
+            hold.reserve(key, "r" + i, 1, QuotaHolds.CustomerCharge.NONE);
+            return hold;
+        }).toList();
+        quota.beforeSettling = () -> await(storeAnswers);
+
+        List<Thread> settling = many.stream().map(hold -> Thread.ofVirtual().start(() -> hold.settle(1))).toList();
+        settling.forEach(QuotaHoldsTest::join);
+        storeAnswers.countDown();
+
+        assertThat(output.getAll().lines().filter(line -> line.contains("takes longer"))).hasSizeBetween(1, 3);
+    }
+
+    @Test
+    void aShutdownEndsARoundOfRenewalsThatIsWaiting() throws InterruptedException {
+        reserve(holds.open(), "r1");
+        CountDownLatch asked = new CountDownLatch(1);
+        quota.beforeRenewing = () -> {
+            asked.countDown();
+            LockSupport.parkNanos(Duration.ofMinutes(1).toNanos());
+        };
+        Thread round = Thread.ofVirtual().start(() -> {
+            LockSupport.parkNanos(1);
+            holds.renewAll(Duration.ofNanos(1));
+        });
+        await(asked);
+
+        round.interrupt();
+
+        assertThat(round.join(Duration.ofMillis(900))).isTrue();
+    }
+
+    @Test
+    void theAgeOfTheOldestHoldShowsOneThatSomethingForgot() {
+        assertThat(holds.oldestHold()).isZero();
+        reserve(holds.open(), "forgotten");
+        LockSupport.parkNanos(Duration.ofMillis(300).toNanos());
+        holds.open().reserve(new ApiKeyContext("other", null, null, null), "young", 1, QuotaHolds.CustomerCharge.NONE);
+
+        assertThat(holds.oldestHold()).isBetween(Duration.ofMillis(300), Duration.ofSeconds(30));
+    }
+
+    @Test
+    void aHoldCountsUntilTheStoreHasWhatItHeld() {
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        QuotaHolds.Hold hold = holds.open();
+        reserve(hold, "r1");
+        quota.beforeSettling = () -> await(storeAnswers);
+
+        hold.settle(1);
+        assertThat(holds.oldestHold()).isGreaterThanOrEqualTo(QuotaHolds.PATIENCE);
+        storeAnswers.countDown();
+
+        eventually("nothing is held", () -> holds.oldestHold().isZero());
     }
 
     private static void join(Thread thread) {

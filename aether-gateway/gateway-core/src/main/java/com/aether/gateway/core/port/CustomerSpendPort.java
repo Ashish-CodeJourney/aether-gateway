@@ -1,6 +1,7 @@
 package com.aether.gateway.core.port;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 
 /**
  * A customer's spend this UTC month under one key, with
@@ -35,6 +36,25 @@ public interface CustomerSpendPort {
     boolean reserve(String keyId, String customerId, String requestId, BigDecimal limitUsd, BigDecimal estimateUsd);
 
     void release(String requestId);
+
+    /**
+     * Called every now and then while a request is running, so that its
+     * reservation is kept: one that is neither renewed nor released is
+     * dropped after a while, because the gateway that made it may have
+     * died. Does nothing when there is none. A store that keeps every
+     * reservation until it is released needs not implement it.
+     */
+    default void renew(String requestId) {
+    }
+
+    /**
+     * {@link #renew} for many requests, usually of one customer. A store
+     * that is asked over a network should answer in one round trip or a
+     * few. The caller gives up a call that takes too long by interrupting it.
+     */
+    default void renewAll(Collection<String> requestIds) {
+        requestIds.forEach(this::renew);
+    }
 
     void charge(String keyId, String customerId, BigDecimal costUsd);
 

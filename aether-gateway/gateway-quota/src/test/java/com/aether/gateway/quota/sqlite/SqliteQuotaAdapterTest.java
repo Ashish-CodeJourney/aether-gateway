@@ -78,13 +78,13 @@ class SqliteQuotaAdapterTest extends QuotaContract {
     }
 
     @Test
-    void anUnreconciledReservationIsForgottenAfterFiveMinutesButStaysCharged() {
+    void aReservationReconciledAfterFiveMinutesIsReplacedWithTheUsage() {
         adapter.checkAndReserve(budgeted("k"), "r1", 300);
 
         clock.advance(Duration.ofMinutes(5));
         adapter.reconcile("k", "r1", 100);
 
-        assertThat(adapter.checkAndReserve(budgeted("k"), "r2", 601)).isEqualTo(new QuotaDecision.Rejected("budget_exceeded", 600));
+        assertThat(adapter.checkAndReserve(budgeted("k"), "r2", 901)).isEqualTo(new QuotaDecision.Rejected("budget_exceeded", 900));
     }
 
     @Test
