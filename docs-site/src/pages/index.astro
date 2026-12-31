@@ -4,8 +4,7 @@ import DemoTabs from '../components/landing/DemoTabs.astro';
 import QuickstartTerminal from '../components/landing/QuickstartTerminal.astro';
 import {PROVIDERS, iconStyle} from '../components/landing/providers';
 
-// `trailingSlash: 'never'` (astro.config.mjs) also strips BASE_URL's own
-// trailing slash, so every link below explicitly joins with `/`.
+// BASE_URL without its trailing slash, so every link below joins with `/`.
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 const REPO = 'https://github.com/Ashish-CodeJourney/aether-gateway';

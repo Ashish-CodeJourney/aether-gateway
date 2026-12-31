@@ -9,7 +9,10 @@ import {docsLinksPlugin} from './src/plugins/docs-links.mjs';
 export default defineConfig({
   site: 'https://ashish-codejourney.github.io',
   base: '/aether-gateway/',
-  trailingSlash: 'never',
+  // GitHub Pages serves a page at the address that ends in a slash and
+  // redirects the one that does not, so links, canonical addresses and the
+  // sitemap all name the slash form.
+  trailingSlash: 'always',
   markdown: {
     processor: satteri({hastPlugins: [docsLinksPlugin({base: '/aether-gateway/'})]}),
   },
