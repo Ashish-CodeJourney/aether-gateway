@@ -113,3 +113,9 @@ ac-scorecard:
 # ---- BENCHMARKS.md assembly (task 12) ----
 benchmarks-md:
 	python3 $(SCRIPTS_DIR)/assemble-benchmarks-md.py
+
+# ---- Throughput benchmark: Aether against LiteLLM, or one git ref against another ----
+# Method, settings and knobs: docs/design/throughput-benchmark.md.
+.PHONY: bench-compare
+bench-compare:
+	python3 benchmark/compare/run.py

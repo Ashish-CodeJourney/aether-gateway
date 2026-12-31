@@ -48,3 +48,6 @@ docker/data/
 # load-generator binary in a Java source repo.
 .tools/
 __pycache__/
+
+# Throughput benchmark output (never committed)
+benchmark/compare/out/

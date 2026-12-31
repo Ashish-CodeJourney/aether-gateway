@@ -1,0 +1,12 @@
+providers:
+  mock:
+    baseUrl: http://mock:9000/v1
+    type: openai-compatible
+    apiKeyEnvVar: MOCK_API_KEY
+routes:
+  - alias: bench
+    chain:
+      - provider: mock
+        model: mock
+    cache:
+      enabled: false
