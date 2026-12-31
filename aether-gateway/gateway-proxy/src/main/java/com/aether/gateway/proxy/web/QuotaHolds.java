@@ -4,6 +4,7 @@ import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.quota.internal.SettleFailureLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.scheduler.Schedulers;
@@ -68,6 +69,8 @@ public final class QuotaHolds {
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-quota-", 1).factory());
     private static final ThreadFactory RENEWAL_THREADS = Thread.ofVirtual().name("aether-quota-renewal-", 1).factory();
 
+    private final SettleFailureLog failures = new SettleFailureLog(log::warn);
+    private final SettleFailureLog slowSettlements = new SettleFailureLog(log::warn);
     private final QuotaPort quota;
     private final Consumer<String> onFailure;
     private final Set<Hold> unsettled = ConcurrentHashMap.newKeySet();
@@ -235,12 +238,12 @@ public final class QuotaHolds {
          * call does anything. Never throws. Waits, briefly: not for an event loop.
          */
         public void settle(long actualTokens) {
-            settling(actualTokens).ifPresent(QuotaHolds::waitFor);
+            settling(actualTokens).ifPresent(QuotaHolds.this::waitFor);
         }
 
         /** {@link #settle} for a caller that may be on an event loop: there, it does not wait. */
         void settleSoon(long actualTokens) {
-            settling(actualTokens).filter(settling -> !Schedulers.isInNonBlockingThread()).ifPresent(QuotaHolds::waitFor);
+            settling(actualTokens).filter(settling -> !Schedulers.isInNonBlockingThread()).ifPresent(QuotaHolds.this::waitFor);
         }
 
         private Optional<Future<?>> settling(long actualTokens) {
@@ -349,8 +352,8 @@ public final class QuotaHolds {
             return;
         }
         int holds = failed.stream().mapToInt(i -> renewals.get(i).requestIds().size()).sum();
-        Object why = failed.stream().map(outcomes::get).filter(outcome -> outcome.state() == Future.State.FAILED).findFirst()
-                .<Object>map(Future::exceptionNow).orElse("the store did not answer in time");
+        String why = failed.stream().map(outcomes::get).filter(outcome -> outcome.state() == Future.State.FAILED).findFirst()
+                .map(outcome -> SettleFailureLog.causesOf(outcome.exceptionNow())).orElse("the store did not answer in time");
         log.warn("Could not renew {} concurrency slots and customer-budget holds of running requests: {}. It is tried again; "
                 + "those not renewed in time stop counting", holds, why);
     }
@@ -378,9 +381,7 @@ public final class QuotaHolds {
         try {
             settlement.run();
         } catch (RuntimeException | Error e) {
-            log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot and a customer's budget "
-                            + "are held until their deadline; tokens stay counted against the key's month",
-                    what, reserved.requestId(), reserved.keyId(), e);
+            failures.failed(what, reserved.keyId(), reserved.requestId(), e);
             countFailure(what);
         }
     }
@@ -393,13 +394,14 @@ public final class QuotaHolds {
         }
     }
 
-    private static void waitFor(Future<?> settlement) {
+    private void waitFor(Future<?> settlement) {
         try {
             settlement.get(PATIENCE.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException callerGone) {
             Thread.currentThread().interrupt();
         } catch (TimeoutException slowStore) {
-            log.warn("Settling a request's quota takes longer than {}; its answer is sent meanwhile", PATIENCE);
+            slowSettlements.log("slow_settlement", "Settling a request's quota takes longer than " + PATIENCE.toSeconds()
+                    + " s; its answer is sent meanwhile");
         } catch (ExecutionException e) {
             log.warn("Could not settle a request's quota", e.getCause());
         }

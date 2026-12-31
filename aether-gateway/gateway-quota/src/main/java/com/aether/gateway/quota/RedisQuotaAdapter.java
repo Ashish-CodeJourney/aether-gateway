@@ -9,7 +9,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 
-import java.time.Duration;
 import java.util.Collection;
 import java.util.function.Consumer;
 
@@ -35,7 +34,7 @@ public class RedisQuotaAdapter implements QuotaPort {
     private final RedisMonthlyBudget monthlyBudget;
     private final Consumer<String> onSettleFailure;
     private final GiveBackLater later = new GiveBackLater();
-    private final SettleFailureLog failures = new SettleFailureLog(log::warn, Duration.ofSeconds(10));
+    private final SettleFailureLog failures = new SettleFailureLog(log::warn);
 
     public RedisQuotaAdapter(RedisTokenBucket tokenBucket, RedisConcurrencyCap concurrencyCap, RedisMonthlyBudget monthlyBudget) {
         this(tokenBucket, concurrencyCap, monthlyBudget, what -> { });

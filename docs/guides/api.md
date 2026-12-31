@@ -38,7 +38,7 @@ What a request reserved on its key (tokens, a concurrency slot) and against its 
 | After part of a stream, with no usage reported | The pre-request estimate |
 | Before anything was received: the client left, a time limit, a failure, a refusal, a cache hit | Nothing |
 
-A request whose client went away is [in the request log](observability.md#abandoned-requests) as `CANCELLED`. If the quota store does not respond when a request ends, its answer is not affected: the failure is logged (at most one line every ten seconds) and counted in [`aether_gateway_quota_settle_failures_total`](observability.md#metrics-reference).
+A request whose client went away is [in the request log](observability.md#abandoned-requests) as `CANCELLED`. If the quota store does not respond when a request ends, its answer is not affected: the failure is logged with its cause, each kind of failure in at most one line every ten seconds, and counted in [`aether_gateway_quota_settle_failures_total`](observability.md#metrics-reference).
 
 **How long a request takes makes no difference.** It is charged by the table above after a second or after hours, to the UTC month in which it began; its cost counts against its customer's budget in the month it is written to the request log. While a request runs, the gateway keeps renewing its concurrency slot and its customer-budget hold.
 
