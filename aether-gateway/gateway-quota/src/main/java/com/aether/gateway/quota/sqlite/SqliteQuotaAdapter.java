@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.SoftLimitCalculator;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
+import com.aether.gateway.quota.internal.InMemoryQuota;
 import com.aether.gateway.sqlite.SqliteDatabase;
 
 import java.sql.Connection;
@@ -32,7 +33,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
 
     private final SqliteDatabase database;
     private final InstantSource clock;
-    private final InMemoryQuotaAdapter rateAndConcurrency;
+    private final InMemoryQuota rateAndConcurrency;
 
     private record Reservation(long tokens, String month) {
     }
@@ -45,7 +46,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
     public SqliteQuotaAdapter(SqliteDatabase database, InstantSource clock, Duration lease) {
         this.database = database;
         this.clock = clock;
-        this.rateAndConcurrency = new InMemoryQuotaAdapter(clock, lease);
+        this.rateAndConcurrency = new InMemoryQuota(clock, lease);
     }
 
     @Override

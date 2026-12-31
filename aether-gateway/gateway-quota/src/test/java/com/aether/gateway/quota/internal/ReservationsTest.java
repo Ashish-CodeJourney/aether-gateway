@@ -1,6 +1,6 @@
-package com.aether.gateway.quota.inmemory;
+package com.aether.gateway.quota.internal;
 
-import com.aether.gateway.quota.inmemory.Reservations.Reservation;
+import com.aether.gateway.quota.internal.Reservations.Reservation;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;

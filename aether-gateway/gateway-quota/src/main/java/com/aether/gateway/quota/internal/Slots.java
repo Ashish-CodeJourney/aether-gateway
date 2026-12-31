@@ -1,4 +1,4 @@
-package com.aether.gateway.quota.inmemory;
+package com.aether.gateway.quota.internal;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
