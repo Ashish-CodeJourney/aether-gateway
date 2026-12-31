@@ -11,6 +11,8 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.RequestLogQueryPort;
 import com.aether.gateway.core.port.UsageQueryPort;
+import com.aether.gateway.observability.QueuedRequestLog;
+import com.aether.gateway.observability.RequestLogQueueSettings;
 import com.aether.gateway.observability.sqlite.SqliteRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryBudgetAlertDedupe;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
@@ -19,6 +21,8 @@ import com.aether.gateway.quota.sqlite.SqliteBudgetAlertDedupe;
 import com.aether.gateway.quota.sqlite.SqliteQuotaAdapter;
 import com.aether.gateway.registry.sqlite.SqlitePromptRegistry;
 import com.aether.gateway.sqlite.SqliteDatabase;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor;
@@ -37,7 +41,9 @@ class InfrastructureModeSelectionTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(context -> context.addBeanFactoryPostProcessor(new LazyInitializationBeanFactoryPostProcessor()))
-            .withUserConfiguration(FullModeInfrastructureConfig.class, LiteModeInfrastructureConfig.class);
+            .withUserConfiguration(FullModeInfrastructureConfig.class, LiteModeInfrastructureConfig.class)
+            .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+            .withBean(RequestLogQueueSettings.class, () -> RequestLogQueueSettings.DEFAULTS);
 
     @Test
     void fullModeIsTheDefault() {
@@ -95,7 +101,7 @@ class InfrastructureModeSelectionTest {
             assertThat(context.getBean(IpRateLimitPort.class)).isInstanceOf(InMemoryIpRateLimitAdapter.class);
             assertThat(context.getBean(CachePort.class)).isInstanceOf(SqliteExactMatchCache.class);
             assertThat(context.getBean(PromptRegistryPort.class)).isInstanceOf(SqlitePromptRegistry.class);
-            assertThat(context.getBean(RequestLogPort.class)).isInstanceOf(SqliteRequestLog.class);
+            assertThat(context.getBean(RequestLogPort.class)).isInstanceOf(QueuedRequestLog.class);
             assertThat(context.getBean(RequestLogQueryPort.class)).isInstanceOf(SqliteRequestLog.class);
             assertThat(context.getBean(UsageQueryPort.class)).isInstanceOf(SqliteRequestLog.class);
             assertThat(context.getBean(BudgetAlertDedupePort.class)).isInstanceOf(SqliteBudgetAlertDedupe.class);

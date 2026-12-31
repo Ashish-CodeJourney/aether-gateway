@@ -9,6 +9,8 @@ import com.aether.gateway.observability.sqlite.SqliteBatchStore;
 import com.aether.gateway.observability.sqlite.SqliteMcpToolCallLog;
 import com.aether.gateway.registry.inmemory.InMemoryMcpServerRegistry;
 import com.aether.gateway.registry.sqlite.SqliteMcpServerRegistry;
+import com.aether.gateway.observability.QueuedRequestLog;
+import com.aether.gateway.observability.RequestLogQueueSettings;
 import com.aether.gateway.observability.sqlite.SqliteRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryApiKeyStore;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
@@ -31,6 +33,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 
 import java.nio.file.Path;
@@ -274,6 +277,14 @@ public class LiteModeInfrastructureConfig {
                 SqliteDatabase liteDatabase,
                 @Value("${aether.lite.request-log.capacity:10000}") int capacity) {
             return new SqliteRequestLog(liteDatabase, capacity);
+        }
+
+        /** What requests log through, so that none of them waits for the file. */
+        @Bean(destroyMethod = "close")
+        @Primary
+        public QueuedRequestLog requestLogPort(
+                SqliteRequestLog sqliteRequestLog, RequestLogQueueSettings settings, io.micrometer.core.instrument.MeterRegistry registry) {
+            return new QueuedRequestLog(sqliteRequestLog, settings, registry);
         }
 
         @Bean

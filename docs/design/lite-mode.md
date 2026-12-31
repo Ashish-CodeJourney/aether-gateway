@@ -54,7 +54,8 @@ curl -sS -D - http://localhost:8080/v1/chat/completions \
 ```
 
 Outside Docker, the same jar runs lite mode with
-`SPRING_PROFILES_ACTIVE=lite ROUTING_CONFIG_PATH=... java -jar gateway-proxy.jar`.
+`SPRING_PROFILES_ACTIVE=lite ROUTING_CONFIG_PATH=... java -jar gateway-proxy.jar`
+(Java 25.0.3 or newer).
 
 ## Durable lite mode
 
@@ -210,9 +211,11 @@ The in-memory sizes are tunable: `AETHER_LITE_REQUEST_LOG_CAPACITY`,
   counters on restart; durable lite mode (`AETHER_LITE_DATA_DIR`) keeps
   them. Whether to warn louder when budgeted keys run without a data
   directory is open.
-- **Durable request log writes are synchronous.** Each request log
-  entry is a small SQLite transaction on the request's own thread; it is
-  fast in WAL mode, but unlike full mode it is not buffered.
+- **Durable request log writes share the connection.** Rows are queued
+  and written in batches in the background, as in full mode
+  ([delivery](../guides/observability.md#request-log-delivery)), but
+  requests that need the SQLite file wait while a batch is written: some
+  6 ms for the 100 rows of a full one.
 - **Image size.** The lite image is the full image plus two config
   files: same glibc base, and the ONNX runtime jars are still on the
   classpath, although never loaded. A slimmer lite image would need a

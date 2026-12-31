@@ -58,9 +58,8 @@ public class EmbeddingsController {
     private static final UUID ANONYMOUS_API_KEY_ID = UUID.fromString("00000000-0000-0000-0000-000000000000");
     private static final String ANONYMOUS_TAG = "anonymous";
     private static final String NO_CACHE = "BYPASS";
-    private static final String REQUEST_CANCELLED = "request_cancelled";
     private static final EmbeddingOutcome GIVEN_UP_BEFORE_ANY_CALL = new EmbeddingOutcome.Failure(new ProviderResponse.ProviderError(
-            REQUEST_CANCELLED, "The request was cancelled before a provider was called", 499, false, 0, List.of(), 0));
+            ExchangeEnd.REQUEST_CANCELLED, "The request was cancelled before a provider was called", 499, false, 0, List.of(), 0));
 
     private final EmbeddingUseCase embeddingUseCase;
     private final RequestAdmission requestAdmission;
@@ -131,10 +130,11 @@ public class EmbeddingsController {
             ServerHttpRequest httpRequest) {
         long startNanos = System.nanoTime();
         String clientIp = clientIp(httpRequest);
-        return Mono.defer(() -> {
+        return Mono.deferContextual(context -> {
+                    ExchangeEnd exchange = ExchangeEnd.of(context);
                     QuotaHolds.Hold hold = requestAdmission.open();
                     return WorkToTheEnd.run(virtualThreadScheduler, hold,
-                            upstream -> handle(hold, upstream, authorization, clientIp, requestDto, attributionOf(httpRequest), startNanos));
+                            upstream -> handle(exchange, hold, upstream, authorization, clientIp, requestDto, attributionOf(httpRequest), startNanos));
                 })
                 .onErrorResume(InvalidAttributionException.class,
                         e -> Mono.just(error(400, InvalidAttributionException.ERROR_CODE, e.getMessage(), null)))
@@ -151,7 +151,7 @@ public class EmbeddingsController {
     }
 
     private ResponseEntity<Object> handle(
-            QuotaHolds.Hold hold, WorkToTheEnd.Upstream upstream, String authorization, String clientIp, EmbeddingsRequestDto dto, RequestAttribution attribution, long startNanos) {
+            ExchangeEnd exchange, QuotaHolds.Hold hold, WorkToTheEnd.Upstream upstream, String authorization, String clientIp, EmbeddingsRequestDto dto, RequestAttribution attribution, long startNanos) {
         EmbeddingRequest received = EmbeddingsDtoMapper.toDomain(dto);
         Admission admission = requestAdmission.admit(hold, authorization, clientIp, received.estimatedPromptTokens(), attribution, BigDecimal.ZERO);
         EmbeddingRequest request = received;
@@ -162,8 +162,8 @@ public class EmbeddingsController {
         }
         if (admission instanceof Admission.GivenUp) {
             record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, 0, List.of(),
-                    "CANCELLED", REQUEST_CANCELLED), startNanos);
-            return error(499, REQUEST_CANCELLED, "The client closed the request", null);
+                    "CANCELLED", exchange.cancelledAs()), startNanos);
+            return error(499, ExchangeEnd.REQUEST_CANCELLED, "The client closed the request", null);
         }
         String policyDryRunRule = null;
         if (admission instanceof Admission.Admitted admitted) {
@@ -214,7 +214,7 @@ public class EmbeddingsController {
                 }
                 record(request, attribution, admission, new Outcome(success.servedByProvider(), success.servedModel(),
                         success.response().promptTokens(), cost, success.upstreamAttempts(), success.failoverChain(),
-                        clientGone ? "CANCELLED" : "OK", clientGone ? REQUEST_CANCELLED : null), startNanos);
+                        clientGone ? "CANCELLED" : "OK", clientGone ? exchange.cancelledAs() : null), startNanos);
                 var builder = ResponseEntity.ok()
                         .header(ATTEMPTS_HEADER, String.valueOf(success.upstreamAttempts()))
                         .header(COST_HEADER, cost.stripTrailingZeros().toPlainString());
@@ -234,7 +234,7 @@ public class EmbeddingsController {
                 requestAdmission.settle(admission, 0);
                 ProviderResponse.ProviderError error = failure.error();
                 record(request, attribution, admission, new Outcome(null, request.model(), 0, BigDecimal.ZERO, error.upstreamAttempts(),
-                        error.failoverChain(), clientGone ? "CANCELLED" : "FAILED", clientGone ? REQUEST_CANCELLED : error.errorCode()), startNanos);
+                        error.failoverChain(), clientGone ? "CANCELLED" : "FAILED", clientGone ? exchange.cancelledAs() : error.errorCode()), startNanos);
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(ATTEMPTS_HEADER, String.valueOf(error.upstreamAttempts()));
                 RetryAfterHeader.add(builder, error.retryAfter());

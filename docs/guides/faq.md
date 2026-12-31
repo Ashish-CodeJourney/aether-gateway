@@ -9,7 +9,7 @@ No. The gateway is a server you run as a container; your applications talk to it
 
 ## Which Java versions are supported?
 
-Two, depending on what you run. The gateway server (its jars, the Docker images and the `aether` CLI) needs Java 25; the images bring their own, so this only matters when you run a jar yourself. The [Spring Boot starter](../spring-boot-starter.md) and the modules published with it to Maven Central run on Java 21 or newer with Spring Boot 4.1, in releases after 1.6.0. Releases up to 1.6.0 need Java 25. Java 17 is not supported. The reasoning is in [ADR-033](../adr/033-java-21-baseline-for-published-libraries.md).
+Two, depending on what you run. The gateway server (its jars, the Docker images and the `aether` CLI) needs Java 25, version 25.0.3 or newer because of [a timer bug in the first release](production.md#mode); the images bring their own, so this only matters when you run a jar yourself. The [Spring Boot starter](../spring-boot-starter.md) and the modules published with it to Maven Central run on Java 21 or newer with Spring Boot 4.1, in releases after 1.6.0. Releases up to 1.6.0 need Java 25. Java 17 is not supported. The reasoning is in [ADR-033](../adr/033-java-21-baseline-for-published-libraries.md).
 
 ## Which providers does it support?
 

@@ -45,7 +45,7 @@ requests need an API key created through the admin API.
 
 ## The graceful-drain chain
 
-Four pieces have to work together, in this order, for a rolling update
+These pieces have to work together, in this order, for a rolling update
 to be invisible to an in-flight stream (`k8s/10-gateway-deployment.yaml`):
 
 1. **Pod marked Terminating -> readiness flips first.**
@@ -70,15 +70,24 @@ to be invisible to an in-flight stream (`k8s/10-gateway-deployment.yaml`):
    cancelled cleanly rather than left dangling.
 
 4. **Cut requests give back their quota.** Once the web server has
-   stopped and before the connections to Redis and Postgres close, what
-   the cut requests had reserved is given back, in at most
+   stopped and before the connections to Redis and Postgres close, the
+   requests that are still open are cancelled, as if their clients had
+   left, and what they had reserved is given back, in at most
    `aether.quota.shutdown-wait` (3s, `AETHER_QUOTA_SHUTDOWN_WAIT`). It
    takes milliseconds unless Redis is slow or down.
 
-5. **`terminationGracePeriodSeconds` (50s) is the hard ceiling.**
-   preStop sleep (10s) + shutdown timeout (30s) + quota (3s) = 43s,
-   which leaves 7s to close the stores and flush what is queued. Raise
-   the grace period when you raise any of the three. Any
+5. **The request log is written out.** Cut requests are logged as
+   `CANCELLED`. The rows still queued in memory are written in at most
+   `aether.request-log.shutdown-wait` (5s,
+   `AETHER_REQUEST_LOG_SHUTDOWN_WAIT`). It takes about half a second, in
+   which the gateway makes sure that no more rows arrive, unless Postgres
+   is slow or down. Rows that are not written in time are
+   [counted and logged](../guides/observability.md#request-log-delivery).
+
+6. **`terminationGracePeriodSeconds` (60s) is the hard ceiling.**
+   preStop sleep (10s) + shutdown timeout (30s) + quota (3s) + request
+   log (5s) = 48s, which leaves 12s to close the stores. Raise
+   the grace period when you raise any of the four. Any
    stream still running past this gets SIGKILLed - the proof test needs
    its streams to finish well inside this window, not right at the edge
    of it.

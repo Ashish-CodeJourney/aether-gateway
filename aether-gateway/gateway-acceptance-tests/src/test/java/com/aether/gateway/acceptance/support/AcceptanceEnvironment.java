@@ -341,25 +341,12 @@ public final class AcceptanceEnvironment {
     }
 
     /**
-     * Phase 08 (M5) / F6.2: the request log is written asynchronously by
-     * design (never blocking the response path), so scenarios must poll
-     * rather than assume the entry is already there the instant the HTTP
-     * response comes back. Returns the most recent entry, read through
-     * {@code GET /admin/requests} - correct as long as a scenario sends
-     * requests one at a time and checks the log immediately after each,
-     * which is how every M5 scenario here is written. Keys are the API's
+     * The newest request-log entry, read through {@code GET /admin/requests},
+     * once there is one created after {@code since}. The log is written in
+     * batches just after the answer, so the newest entry when a client has
+     * its answer may still be an earlier request's. Correct as long as a
+     * scenario sends its requests one at a time. Keys are the API's
      * snake_case field names, which match the request_log columns.
-     */
-    public static Map<String, Object> mostRecentRequestLogEntry() {
-        return mostRecentRequestLogEntryCreatedAfter(Instant.EPOCH);
-    }
-
-    /**
-     * As {@link #mostRecentRequestLogEntry()}, but waits for an entry
-     * written after {@code since}: a streamed request's entry is written
-     * when the stream ends, which can be just after the client has read
-     * it, so the newest entry at that moment may still be the previous
-     * scenario's.
      */
     public static Map<String, Object> mostRecentRequestLogEntryCreatedAfter(Instant since) {
         long deadline = System.currentTimeMillis() + 5000;
