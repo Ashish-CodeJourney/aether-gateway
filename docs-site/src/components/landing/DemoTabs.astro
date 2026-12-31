@@ -4,8 +4,8 @@ import CacheDemo from './CacheDemo.astro';
 import StreamDemo from './StreamDemo.astro';
 import QuotaDemo from './QuotaDemo.astro';
 
-type Props = {benchmarksHref: string};
-const {benchmarksHref} = Astro.props;
+type Props = {benchmarksHref: string; routingHref: string};
+const {benchmarksHref, routingHref} = Astro.props;
 
 const TABS = [
   {id: 'failover', label: 'Failover', hint: 'Take a provider down', icon: '<path d="M4 6h6a4 4 0 0 1 4 4 4 4 0 0 0 4 4h2"/><circle cx="4" cy="6" r="1.6"/><circle cx="20" cy="14" r="1.6"/><path d="M4 18h4l3-3"/><circle cx="4" cy="18" r="1.6"/>'},
@@ -43,7 +43,7 @@ const TABS = [
 
   <div class="demo-panels">
     <section class="demo-panel is-active" role="tabpanel" id="demo-panel-failover" aria-labelledby="demo-tab-failover" data-panel="failover">
-      <FailoverDemo benchmarksHref={benchmarksHref} />
+      <FailoverDemo benchmarksHref={benchmarksHref} routingHref={routingHref} />
     </section>
     <section class="demo-panel" role="tabpanel" id="demo-panel-cache" aria-labelledby="demo-tab-cache" data-panel="cache">
       <CacheDemo />

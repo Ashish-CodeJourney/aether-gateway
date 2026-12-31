@@ -2,8 +2,8 @@
 import ProviderMark from './ProviderMark.astro';
 import {PROVIDERS} from './providers';
 
-type Props = {benchmarksHref: string};
-const {benchmarksHref} = Astro.props;
+type Props = {benchmarksHref: string; routingHref: string};
+const {benchmarksHref, routingHref} = Astro.props;
 
 const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDERS.filter((p) => p.id === id));
 ---
@@ -16,7 +16,9 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     </div>
     <p class="demo-desc">
       Click a provider to take it down, then send a request. Aether walks the chain for <code>model: "chat"</code> in
-      order; a failing provider trips its circuit breaker, and later requests skip it until it recovers.
+      order, with the <a href={routingHref}>default settings</a>: a failed call is retried once, and a provider&rsquo;s
+      circuit breaker opens when at least half of its last 5 calls failed, 3 calls at the least. It is then skipped
+      for 5 seconds and let back in on two trial calls.
     </p>
 
     <div class="fo-chain" data-fo-chain>
@@ -343,7 +345,22 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
   import {reducedMotion, sleep, watchVisibility} from '../../scripts/motion';
 
   type Breaker = 'closed' | 'open' | 'half';
-  type Provider = {id: string; name: string; down: boolean; breaker: Breaker; el: HTMLButtonElement};
+  type Provider = {
+    id: string;
+    name: string;
+    down: boolean;
+    breaker: Breaker;
+    calls: boolean[];
+    trials: boolean[];
+    openedAt: number;
+    el: HTMLButtonElement;
+  };
+
+  // The gateway's defaults, as the routing guide lists them.
+  const DEFAULTS = {retries: 1, window: 5, minimumCalls: 3, failureRate: 50, openTimeMs: 5000, halfOpenCalls: 2};
+
+  const failures = (calls: boolean[]): number => calls.filter(Boolean).length;
+  const failureRate = (calls: boolean[]): number => (100 * failures(calls)) / calls.length;
 
   const root = document.querySelector<HTMLElement>('[data-fo]');
   if (root) setup(root);
@@ -364,6 +381,9 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
       name: el.dataset.name ?? '',
       down: false,
       breaker: 'closed',
+      calls: [],
+      trials: [],
+      openedAt: 0,
       el,
     }));
 
@@ -378,6 +398,36 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
       p.el.setAttribute('aria-pressed', String(p.down));
     };
     providers.forEach(render);
+
+    const setBreaker = (p: Provider, state: Breaker) => {
+      p.breaker = state;
+      p.calls = [];
+      p.trials = [];
+      if (state === 'open') p.openedAt = Date.now();
+      render(p);
+    };
+    const openTimeLeft = (p: Provider): number => p.openedAt + DEFAULTS.openTimeMs - Date.now();
+
+    /** Counts one call against the provider's breaker and says what that changed, if anything. */
+    const record = (p: Provider, failed: boolean): string => {
+      if (p.breaker === 'half') {
+        p.trials = [...p.trials, failed];
+        if (p.trials.length < DEFAULTS.halfOpenCalls) {
+          return `trial call ${p.trials.length} of ${DEFAULTS.halfOpenCalls} ${failed ? 'failed' : 'passed'}`;
+        }
+        const failedTrials = failures(p.trials);
+        const reopens = failureRate(p.trials) >= DEFAULTS.failureRate;
+        setBreaker(p, reopens ? 'open' : 'closed');
+        return reopens
+          ? `${failedTrials} of ${DEFAULTS.halfOpenCalls} trial calls failed, breaker OPEN again`
+          : `every trial call passed, breaker CLOSED`;
+      }
+      p.calls = [...p.calls, failed].slice(-DEFAULTS.window);
+      if (p.calls.length < DEFAULTS.minimumCalls || failureRate(p.calls) < DEFAULTS.failureRate) return '';
+      const note = `${failures(p.calls)} of its last ${p.calls.length} calls failed, breaker OPEN`;
+      setBreaker(p, 'open');
+      return note;
+    };
 
     const moveTo = async (target: HTMLElement | null) => {
       const c = chainEl.getBoundingClientRect();
@@ -417,42 +467,44 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
       for (const p of providers) {
         const result = p.el.querySelector<HTMLElement>('[data-fo-result]');
         await moveTo(p.el);
-        if (p.breaker === 'open' && p.down) {
+        if (p.breaker === 'open' && openTimeLeft(p) > 0) {
           p.el.classList.add('is-skipped');
           if (result) result.textContent = 'skip';
-          trace.push(entry('warn', `<b>${p.name}</b> skipped · breaker OPEN, no call made`));
+          trace.push(entry('warn', `<b>${p.name}</b> skipped · breaker OPEN for ${Math.ceil(openTimeLeft(p) / 1000)} more s, no call made`));
           write(trace);
           await sleep(220);
           continue;
         }
-        const retried = p.down && p.breaker === 'closed';
-        attempts += retried ? 2 : 1;
-        if (p.breaker === 'open') {
-          p.breaker = 'half';
-          render(p);
+        if (p.breaker === 'open') setBreaker(p, 'half');
+
+        const outcomes: string[] = [];
+        let note = '';
+        let failed = false;
+        for (let tries = 0; tries <= DEFAULTS.retries; tries += 1) {
+          attempts += 1;
+          p.el.classList.remove('is-failed');
+          p.el.classList.add('is-trying');
+          await sleep(380);
+          p.el.classList.remove('is-trying');
+          failed = p.down;
+          outcomes.push(failed ? '503' : '200');
+          note = record(p, failed) || note;
+          if (!failed || p.breaker === 'open') break;
         }
-        p.el.classList.add('is-trying');
-        await sleep(380);
-        p.el.classList.remove('is-trying');
-        if (p.down) {
-          const wasHalf = p.breaker === 'half';
-          p.breaker = 'open';
-          render(p);
+        const line = `<b>${p.name}</b> → ${outcomes.join(', retried once → ')}${note ? ` · ${note}` : ''}`;
+        if (failed) {
           p.el.classList.add('is-failed');
           packet.classList.add('is-bad');
           if (result) result.textContent = '503';
-          trace.push(entry('bad', `<b>${p.name}</b> → 503${retried ? ', retried once → 503' : ''} · breaker ${wasHalf ? 're-opened' : 'tripped to OPEN'}`));
+          trace.push(entry('bad', line));
           write(trace);
           await sleep(420);
           packet.classList.remove('is-bad');
           continue;
         }
-        const recovered = p.breaker === 'half';
-        p.breaker = 'closed';
-        render(p);
         p.el.classList.add('is-served');
         if (result) result.textContent = '200';
-        trace.push(entry('ok', `<b>${p.name}</b> → 200${recovered ? ' · trial call passed, breaker CLOSED' : ''}`));
+        trace.push(entry('ok', line));
         write(trace);
         served = p;
         break;
@@ -477,8 +529,8 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
       } else {
         status.dataset.tone = 'bad';
         status.textContent = '502 Bad Gateway';
-        headers.innerHTML = `<code>${hl('status', '502 · every provider in the chain is unavailable', 'h-bad')}${hl('X-Aether-Attempts', String(attempts))}</code>`;
-        trace.push(entry('bad', 'Every provider is down or open: Aether returns 502 instead of hanging.'));
+        headers.innerHTML = `<code>${hl('error', 'no_healthy_provider', 'h-bad')}${hl('X-Aether-Attempts', String(attempts))}</code>`;
+        trace.push(entry('bad', 'Every provider failed or was skipped: Aether answers 502 no_healthy_provider instead of hanging.'));
       }
       write(trace);
       headers.classList.remove('flash');
@@ -518,25 +570,23 @@ const CHAIN = ['openai', 'anthropic', 'groq', 'ollama'].flatMap((id) => PROVIDER
     });
     watchVisibility(root, (v) => (visible = v), 0.35);
 
+    const setDown = (p: Provider, down: boolean) => () => {
+      p.down = down;
+      render(p);
+    };
+    const untilTrialCallsAreLetThrough = (p: Provider) => () =>
+      new Promise<void>((resolve) => setTimeout(resolve, p.breaker === 'open' ? Math.max(openTimeLeft(p), 0) : 0));
+
+    // Healthy, then the first provider fails until its breaker opens, is
+    // skipped, recovers, and is let back in on its two trial calls.
+    const first = providers[0];
     const SCRIPT: (() => void | Promise<void>)[] = [
       send,
-      () => {
-        providers[0].down = true;
-        render(providers[0]);
-      },
+      setDown(first, true),
       send,
       send,
-      () => {
-        providers[1].down = true;
-        render(providers[1]);
-      },
-      send,
-      () => {
-        providers[0].down = false;
-        providers[1].down = false;
-        render(providers[0]);
-        render(providers[1]);
-      },
+      setDown(first, false),
+      untilTrialCallsAreLetThrough(first),
       send,
       send,
     ];
