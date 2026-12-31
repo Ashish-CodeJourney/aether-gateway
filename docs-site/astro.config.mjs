@@ -69,6 +69,10 @@ export default defineConfig({
         },
         {
           tag: 'meta',
+          attrs: {property: 'og:image:alt', content: 'Aether Gateway: the LLM gateway for Java teams. Self-hosted, OpenAI-compatible, MIT.'},
+        },
+        {
+          tag: 'meta',
           attrs: {property: 'og:type', content: 'website'},
         },
         {

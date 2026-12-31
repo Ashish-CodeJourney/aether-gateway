@@ -16,6 +16,22 @@ const TITLE = 'Aether Gateway - the LLM gateway for Java teams';
 const DESCRIPTION =
   'The LLM gateway for Java teams: self-hosted, OpenAI-compatible and MIT licensed. Any language can call it over HTTP, and Spring Boot applications can also embed it with the starter. Provider failover, caching, quotas and the cost of every call.';
 
+const CARD_ALT = 'Aether Gateway: the LLM gateway for Java teams. Self-hosted, OpenAI-compatible, MIT.';
+
+// What search engines are told about the project: only what the repository itself states.
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareSourceCode',
+  name: 'Aether Gateway',
+  description: DESCRIPTION,
+  url: `${SITE}/`,
+  codeRepository: REPO,
+  programmingLanguage: 'Java',
+  runtimePlatform: 'Java 25, Spring Boot 4.1',
+  license: 'https://opensource.org/license/mit',
+  image: `${SITE}/img/social-card.jpg`,
+};
+
 const LINKS = {
   start: `${base}/docs/getting-started/`,
   docs: `${base}/docs/`,
@@ -301,10 +317,14 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <meta property="og:image" content={`${SITE}/img/social-card.jpg`} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={CARD_ALT} />
+    <meta property="og:site_name" content="Aether Gateway" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={TITLE} />
     <meta name="twitter:description" content={DESCRIPTION} />
     <meta name="twitter:image" content={`${SITE}/img/social-card.jpg`} />
+    <meta name="twitter:image:alt" content={CARD_ALT} />
+    <script type="application/ld+json" set:html={JSON.stringify(STRUCTURED_DATA)} />
     <script is:inline>
       document.documentElement.classList.replace('no-js', 'js');
     </script>
