@@ -19,11 +19,13 @@ import static com.aether.gateway.starter.WireStandIns.text;
  * The provider APIs of {@link WireStandIns}, each ending its answer in
  * one other way than well, as its real API does it. The answer has
  * the text {@value #TEXT} before it ends that way; the endings that only
- * a stream can have are for streamed calls.
+ * a stream can have are for streamed calls. Claude, asked for JSON by a
+ * forced tool, answers with {@value #JSON} as the input of that tool.
  */
 final class EndingStandIns extends Dispatcher {
 
     static final String TEXT = "On its ";
+    static final String JSON = "{\"status\":\"" + TEXT + "\"}";
 
     enum Ending {
         /** The answer reached the most tokens it may have. */
@@ -48,7 +50,9 @@ final class EndingStandIns extends Dispatcher {
     @Override
     public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
         String path = request.getRequestUrl().encodedPath();
-        boolean streamed = request.getBody().clone().readUtf8().contains("\"stream\":true");
+        String body = request.getBody().clone().readUtf8();
+        boolean streamed = body.contains("\"stream\":true");
+        boolean forcedJson = body.contains("aether_json_output");
         if (path.endsWith("/token")) {
             return tokens.dispatch(request);
         }
@@ -71,14 +75,14 @@ final class EndingStandIns extends Dispatcher {
             return json(gemini(geminiReason()));
         }
         if (path.endsWith("/invoke-with-response-stream")) {
-            return eventStream(claudeEvents().map(event -> frame("chunk", "{\"bytes\":\""
+            return eventStream(claudeEvents(forcedJson).map(event -> frame("chunk", "{\"bytes\":\""
                     + Base64.getEncoder().encodeToString(event.getBytes(StandardCharsets.UTF_8)) + "\"}")));
         }
         if (path.endsWith(":streamRawPredict") || path.endsWith("/messages") && streamed) {
-            return serverSentEvents(claudeEvents());
+            return serverSentEvents(claudeEvents(forcedJson));
         }
         if (path.endsWith("/messages") || path.endsWith(":rawPredict") || path.endsWith("/invoke")) {
-            return json(claude());
+            return json(claude(forcedJson));
         }
         if (path.endsWith("/converse")) {
             return json(converse());
@@ -159,16 +163,26 @@ final class EndingStandIns extends Dispatcher {
         return "\"stop_reason\":\"" + reason("max_tokens", "refusal") + "\"";
     }
 
-    private String claude() {
-        return "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"" + TEXT + "\"}],"
+    private static String jsonOutputTool(String input) {
+        return "{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"aether_json_output\",\"input\":" + input + "}";
+    }
+
+    private String claude(boolean forcedJson) {
+        String content = forcedJson ? jsonOutputTool(JSON) : "{\"type\":\"text\",\"text\":\"" + TEXT + "\"}";
+        return "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[" + content + "],"
                         + claudeReason() + ",\"usage\":{\"input_tokens\":1000,\"output_tokens\":500}}";
     }
 
-    private Stream<String> claudeEvents() {
-        return Stream.concat(Stream.of(
+    private Stream<String> claudeEvents(boolean forcedJson) {
+        Stream<String> answer = forcedJson
+                ? Stream.of("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":" + jsonOutputTool("{}") + "}",
+                        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\""
+                                + JSON.replace("\"", "\\\"") + "\"}}")
+                : Stream.of("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + TEXT + "\"}}");
+        Stream<String> start = Stream.of(
                 "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],"
-                        + "\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}",
-                "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + TEXT + "\"}}"), closing(CLAUDE_ERROR,
+                        + "\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}");
+        return Stream.concat(Stream.concat(start, answer), closing(CLAUDE_ERROR,
                 "{\"type\":\"message_delta\",\"delta\":{" + claudeReason() + "},\"usage\":{\"output_tokens\":500}}",
                 "{\"type\":\"message_stop\"}"));
     }

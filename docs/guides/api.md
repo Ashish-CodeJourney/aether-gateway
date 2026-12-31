@@ -229,7 +229,7 @@ The JSON comes back as the message `content`, streamed or not.
 | `openai`, OpenAI-compatible | `response_format`, unchanged |
 | `gemini`, `vertex` with `publisher: google` | `responseMimeType: application/json` plus `responseSchema` |
 | `ollama` | `format`: the schema, or `"json"` |
-| `anthropic`, `bedrock`, `vertex` (`publisher: anthropic`) | A forced tool `aether_json_output`; its input is returned as message text with `finish_reason: stop` |
+| `anthropic`, `bedrock`, `vertex` (`publisher: anthropic`) | A forced tool `aether_json_output`; its input is returned as message text with `finish_reason: stop`, or `length` when the token limit cut it |
 | `bedrock-converse` | Refused: `400 response_format_not_supported` |
 
 On Anthropic-family providers, a JSON format combined with thinking or with `tools` is refused with `400 response_format_not_supported`. Requests that differ in `response_format` don't share an exact-match cache entry.

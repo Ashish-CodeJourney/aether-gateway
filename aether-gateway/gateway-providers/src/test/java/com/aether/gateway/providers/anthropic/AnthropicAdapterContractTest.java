@@ -11,6 +11,8 @@ import com.aether.gateway.providers.ProviderAdapterContractTest;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -186,16 +188,17 @@ class AnthropicAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(result.response().usage().completionTokens()).isEqualTo(2);
     }
 
-    @Test
-    void normalisesStopReasonToTheOpenAiVocabularyTheDomainModelUses() {
+    @ParameterizedTest
+    @ValueSource(strings = {"max_tokens", "model_context_window_exceeded"})
+    void normalisesStopReasonToTheOpenAiVocabularyTheDomainModelUses(String stopReason) {
         server.enqueue(jsonResponse(200, """
                 {
                   "id": "msg_02", "type": "message", "role": "assistant", "model": "claude-sonnet-4-5",
                   "content": [{"type": "text", "text": "truncated"}],
-                  "stop_reason": "max_tokens",
+                  "stop_reason": "%s",
                   "usage": {"input_tokens": 5, "output_tokens": 4096}
                 }
-                """));
+                """.formatted(stopReason)));
 
         var result = (ProviderResponse.Completion) adapter.invoke(request(new ChatMessage("user", "hi")));
 

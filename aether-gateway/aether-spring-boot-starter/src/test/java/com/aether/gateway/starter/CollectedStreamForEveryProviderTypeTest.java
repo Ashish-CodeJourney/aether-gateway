@@ -6,6 +6,7 @@ import com.aether.gateway.core.domain.EndedBy;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderResponse.Completion;
 import com.aether.gateway.core.domain.ProviderResponse.ProviderError;
+import com.aether.gateway.core.domain.ResponseFormat;
 import com.aether.gateway.core.domain.StreamCollector;
 import com.aether.gateway.core.domain.ToolCall;
 import com.aether.gateway.core.port.ChatCompletionUseCase;
@@ -87,6 +88,24 @@ class CollectedStreamForEveryProviderTypeTest {
                         assertSameError(error(collected), error(whole), ending);
                     }
                 })));
+    }
+
+    /** Converse has no JSON format. */
+    @TestFactory
+    Stream<DynamicTest> aJsonAnswerCutByTheTokenLimitSaysSoStreamedOrNot() {
+        return providersThatCallOut().filter(provider -> !"bedrock-converse".equals(provider)).map(provider -> DynamicTest.dynamicTest(provider, () -> {
+            Completion whole = answer(answeredBy(provider, Ending.TOKEN_LIMIT, (chat, streams, question) -> chat.complete(asJson(question))));
+            Completion collected = answer(answeredBy(provider, Ending.TOKEN_LIMIT, (chat, streams, question) -> StreamCollector.ignoringText()
+                    .within(Duration.ofSeconds(20)).collect(streams.stream(asJson(question).toBuilder().streamed().build()))));
+
+            assertThat(whole.message().content()).contains(EndingStandIns.TEXT);
+            assertThat(whole.response().choices().getFirst().finishReason()).isEqualTo("length");
+            assertSameAnswer(collected, whole);
+        }));
+    }
+
+    private static ChatCompletionRequest asJson(ChatCompletionRequest question) {
+        return question.toBuilder().responseFormat(new ResponseFormat.JsonObject()).build();
     }
 
     @TestFactory

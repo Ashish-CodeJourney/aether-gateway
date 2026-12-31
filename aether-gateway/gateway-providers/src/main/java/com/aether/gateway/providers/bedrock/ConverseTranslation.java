@@ -281,7 +281,7 @@ final class ConverseTranslation {
             return null;
         }
         return switch (stopReason) {
-            case "max_tokens" -> "length";
+            case "max_tokens", "model_context_window_exceeded" -> "length";
             case "tool_use" -> "tool_calls";
             case GUARDRAIL_INTERVENED, CONTENT_FILTERED -> "content_filter";
             default -> "stop";

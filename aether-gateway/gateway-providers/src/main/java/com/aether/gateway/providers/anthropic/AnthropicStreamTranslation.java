@@ -100,7 +100,7 @@ public final class AnthropicStreamTranslation {
             guardrail.ifPresent(did -> AnthropicMessages.requireNotBlocked(did, AnthropicMessages.reported(usage)));
             return new State(responseId, nextIndex + 1, toolOrdinals, null, usage, new StreamChunk(
                     responseId, nextIndex, "", true, List.of(),
-                    AnthropicMessages.finishReason(guardrail, jsonOutputIndex != null ? "stop" : AnthropicMessages.mapStopReason(stopReason)),
+                    AnthropicMessages.finishReason(guardrail, AnthropicMessages.mapStopReason(stopReason, jsonOutputIndex != null)),
                     streamedUsage()), jsonOutputIndex, guardrail);
         }
 

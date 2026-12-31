@@ -177,7 +177,7 @@ public final class AnthropicMessages {
         var choice = new ChatCompletionChoice(
                 0, new ChatMessage("assistant", text, toolCalls, null, null, thinking),
                 finishReason(guardrailIntervention(wire.guardrailAction(), wire.guardrailTrace()),
-                        jsonOutput.isPresent() ? "stop" : mapStopReason(wire.stopReason())));
+                        mapStopReason(wire.stopReason(), jsonOutput.isPresent())));
         Usage usage = (wire.usage() == null ? WireAnthropicUsage.NONE : wire.usage()).toUsage();
         return new ChatCompletionResponse(
                 wire.id(), "chat.completion", System.currentTimeMillis() / 1000,
@@ -197,12 +197,18 @@ public final class AnthropicMessages {
         return guardrail.filter(GuardrailIntervention.UNKNOWN::equals).map(unknown -> "content_filter").orElse(otherwise);
     }
 
-    static String mapStopReason(String stopReason) {
+    /** JSON output is asked for as a tool call, which the caller must not see: such an answer ends as a text does. */
+    static String mapStopReason(String stopReason, boolean jsonOutput) {
+        String mapped = mapStopReason(stopReason);
+        return jsonOutput && (mapped == null || "tool_calls".equals(mapped)) ? "stop" : mapped;
+    }
+
+    private static String mapStopReason(String stopReason) {
         if (stopReason == null) {
             return null;
         }
         return switch (stopReason) {
-            case "max_tokens" -> "length";
+            case "max_tokens", "model_context_window_exceeded" -> "length";
             case "tool_use" -> "tool_calls";
             case REFUSAL -> "content_filter";
             default -> "stop";

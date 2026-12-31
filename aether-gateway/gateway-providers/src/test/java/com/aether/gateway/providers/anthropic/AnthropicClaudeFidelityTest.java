@@ -13,6 +13,8 @@ import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
@@ -387,6 +389,41 @@ class AnthropicClaudeFidelityTest {
         assertThat(chunks.stream().map(ProviderResponse.StreamChunk::deltaContent).reduce("", String::concat)).isEqualTo("{\"city\":\"Paris\"}");
         assertThat(chunks).allSatisfy(chunk -> assertThat(chunk.toolCallDeltas()).isEmpty());
         assertThat(chunks.getLast().finishReason()).isEqualTo("stop");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "max_tokens, length",
+            "model_context_window_exceeded, length",
+            "tool_use, stop",
+            "end_turn, stop",
+            "stop_sequence, stop"
+    })
+    void aJsonAnswerGivesTheReasonTheProviderGaveStreamedOrNot(String stopReason, String finishReason) {
+        server.enqueue(json("""
+                {"id":"msg_1","type":"message","role":"assistant","model":"claude-x",
+                 "content":[{"type":"tool_use","id":"toolu_1","name":"aether_json_output","input":{}}],
+                 "stop_reason":"%s","usage":{"input_tokens":10,"output_tokens":5}}
+                """.formatted(stopReason)));
+        server.enqueue(sse("""
+                data: {"type":"message_start","message":{"id":"msg_01","usage":{"input_tokens":3,"output_tokens":1}}}
+
+                data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"aether_json_output","input":{}}}
+
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\": \\"Par"}}
+
+                data: {"type":"message_delta","delta":{"stop_reason":"%s"},"usage":{"output_tokens":7}}
+
+                data: {"type":"message_stop"}
+
+                """.formatted(stopReason)));
+
+        var completion = (ProviderResponse.Completion) adapter().invoke(formatted(WEATHER, List.of(), null, false));
+        var chunks = stream(adapter(), formatted(WEATHER, List.of(), null, true));
+
+        assertThat(completion.response().choices().getFirst().finishReason()).isEqualTo(finishReason);
+        assertThat(chunks.getLast().finishReason()).isEqualTo(finishReason);
+        assertThat(chunks).extracting(ProviderResponse.StreamChunk::deltaContent).containsExactly("{\"city\": \"Par", "");
     }
 
     @Test

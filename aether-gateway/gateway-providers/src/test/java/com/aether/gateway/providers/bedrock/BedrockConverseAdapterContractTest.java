@@ -22,6 +22,8 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 import okio.Buffer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.adapter.JdkFlowAdapter;
@@ -279,11 +281,12 @@ class BedrockConverseAdapterContractTest extends ProviderAdapterContractTest {
         assertThat(completion.response().model()).isEqualTo(MODEL_ID);
     }
 
-    @Test
-    void mapsStopReasonsToOpenAiFinishReasons() {
+    @ParameterizedTest
+    @ValueSource(strings = {"max_tokens", "model_context_window_exceeded"})
+    void mapsStopReasonsToOpenAiFinishReasons(String stopReason) {
         server.enqueue(jsonResponse(200, """
-                {"output":{"message":{"role":"assistant","content":[{"text":"cut"}]}},"stopReason":"max_tokens","usage":{"inputTokens":1,"outputTokens":1}}
-                """));
+                {"output":{"message":{"role":"assistant","content":[{"text":"cut"}]}},"stopReason":"%s","usage":{"inputTokens":1,"outputTokens":1}}
+                """.formatted(stopReason)));
 
         var length = (ProviderResponse.Completion) adapter.invoke(request(false));
 
