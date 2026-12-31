@@ -275,7 +275,8 @@ publishedModules.forEach { (moduleName, summary) ->
         tasks.withType<Javadoc>().configureEach {
             (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")
             isFailOnError = false
-            exclude("com/aether/gateway/*/internal/**")
+            exclude("com/aether/gateway/testkit/internal/**")
+            exclude("com/aether/gateway/quota/internal/**")
         }
 
         // Dependency versions come from the Spring Boot BOM via the
