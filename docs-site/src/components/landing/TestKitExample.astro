@@ -1,0 +1,189 @@
+---
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
+import {Code} from 'astro:components';
+
+type Props = {quickstartHref: string};
+const {quickstartHref} = Astro.props;
+
+// The code shown here is read from the TestKit quickstart when the site is
+// built, so the homepage cannot show a test the guide does not. The guide's
+// own blocks are checked against sources the Gradle build compiles and runs.
+const GUIDE = 'docs/guides/testkit-quickstart.md';
+const guide = readFileSync(path.resolve(process.cwd(), '..', GUIDE), 'utf8');
+
+const blockAfter = (heading: string, lang: string): string => {
+  const at = guide.indexOf(`\n${heading}\n`);
+  const block = at < 0 ? null : guide.slice(at).match(new RegExp(`^\`\`\`${lang}\\n([\\s\\S]*?)^\`\`\`$`, 'm'));
+  if (!block) throw new Error(`${GUIDE}: no ${lang} block under "${heading}". The homepage shows that block.`);
+  return block[1].trimEnd();
+};
+
+const withoutImports = (java: string): string =>
+  java
+    .split('\n')
+    .filter((line) => !line.startsWith('import '))
+    .join('\n')
+    .trim();
+
+const test = blockAfter('## 3. Write the test', 'java');
+const routing = blockAfter('## 2. Name two providers', 'yaml');
+
+const TABS = [
+  {id: 'test', file: 'SupportAssistantTest.java', lang: 'java', shown: withoutImports(test), copied: test},
+  {id: 'routing', file: 'routing.yaml', lang: 'yaml', shown: routing, copied: routing},
+] as const;
+
+// Long lines wrap instead of scrolling sideways; each line carries its own
+// indent so that the wrapped part hangs under it. Nothing scrolls, so the
+// block is not a tab stop.
+const hangingIndent = (code: string) => {
+  const indents = code.split('\n').map((line) => line.length - line.trimStart().length);
+  return {
+    name: 'hanging-indent',
+    pre(node: {properties: Record<string, unknown>}) {
+      delete node.properties.tabindex;
+    },
+    line(node: {properties: Record<string, unknown>}, line: number) {
+      node.properties.style = `--indent:${indents[line - 1] ?? 0}`;
+    },
+  };
+};
+---
+
+<figure class="tk">
+  <div class="code-window tk-window" role="group" aria-label="A failover test written with the TestKit">
+    {
+      TABS.map((tab, i) => (
+        <input class="tab-input" type="radio" name="tk-file" id={`tk-tab-${tab.id}`} checked={i === 0} aria-label={tab.file} />
+      ))
+    }
+    <div class="code-bar">
+      <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div class="tab-labels">
+        {TABS.map((tab) => <label for={`tk-tab-${tab.id}`} data-tab={tab.id}>{tab.file}</label>)}
+      </div>
+      {
+        TABS.map((tab) => (
+          <button type="button" class="copy-btn copy-btn-dark tk-copy" data-tab={tab.id} data-copy={tab.copied}>
+            <span data-copy-label>Copy</span>
+            <span class="visually-hidden"> {tab.file}</span>
+          </button>
+        ))
+      }
+    </div>
+    <div class="code-panels">
+      {
+        TABS.map((tab) => (
+          <div class="code-panel tk-panel" data-tab={tab.id}>
+            <Code code={tab.shown} lang={tab.lang} theme="css-variables" transformers={[hangingIndent(tab.shown)]} />
+          </div>
+        ))
+      }
+    </div>
+  </div>
+  <figcaption class="tk-caption">
+    Taken from the <a href={quickstartHref}>quickstart</a>, imports left out. <code>primary</code> and
+    <code>fallback</code> are the names in your own routing file, whichever provider types they are. No provider is
+    called, so the test needs no API key and no network.
+  </figcaption>
+</figure>
+
+<style is:global>
+  .tk {
+    max-width: 62rem;
+    margin: 0 auto 3rem;
+  }
+  .tk-window {
+    --astro-code-foreground: var(--code-text);
+    --astro-code-background: transparent;
+    --astro-code-token-constant: #c4b5fd;
+    --astro-code-token-string: #fde68a;
+    --astro-code-token-comment: var(--code-dim);
+    --astro-code-token-keyword: #67e8f9;
+    --astro-code-token-parameter: #e2e8f0;
+    --astro-code-token-function: #93c5fd;
+    --astro-code-token-string-expression: #fde68a;
+    --astro-code-token-punctuation: #94a3b8;
+    --astro-code-token-link: #93c5fd;
+  }
+  .tk-window .tab-labels label {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+  .tk-window .tab-labels {
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .tk-panel {
+    overflow-x: visible;
+    font-size: 0.82rem;
+    line-height: 1.7;
+  }
+  .tk-panel pre {
+    margin: 0;
+    padding: 0;
+    background: transparent !important;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: visible !important;
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .tk-panel code {
+    display: grid;
+    --hang: 8;
+  }
+  .tk-panel .line {
+    min-height: 1.7em;
+    padding-left: calc((var(--indent, 0) + var(--hang)) * 1ch);
+    text-indent: calc((var(--indent, 0) + var(--hang)) * -1ch);
+  }
+  #tk-tab-test:checked ~ .code-panels [data-tab='test'],
+  #tk-tab-routing:checked ~ .code-panels [data-tab='routing'] {
+    visibility: visible;
+    animation: panel-in 0.3s ease;
+  }
+  #tk-tab-test:checked ~ .code-bar label[data-tab='test'],
+  #tk-tab-routing:checked ~ .code-bar label[data-tab='routing'] {
+    color: #ffffff;
+    border-bottom-color: #22d3ee;
+  }
+  #tk-tab-test:focus-visible ~ .code-bar label[data-tab='test'],
+  #tk-tab-routing:focus-visible ~ .code-bar label[data-tab='routing'] {
+    outline: 2px solid #22d3ee;
+    outline-offset: -4px;
+    border-radius: 6px;
+  }
+  .tk-copy {
+    display: none;
+    margin-left: auto;
+  }
+  .js #tk-tab-test:checked ~ .code-bar .tk-copy[data-tab='test'],
+  .js #tk-tab-routing:checked ~ .code-bar .tk-copy[data-tab='routing'] {
+    display: inline-flex;
+  }
+  .tk-caption {
+    margin-top: 0.9rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+    text-align: center;
+    text-wrap: pretty;
+  }
+  @media (max-width: 640px) {
+    .tk-panel {
+      font-size: 0.74rem;
+      padding: 1rem 0.9rem;
+    }
+    .tk-panel code {
+      --hang: 4;
+    }
+    .tk-window .code-dots {
+      display: none;
+    }
+    .tk-caption {
+      text-align: left;
+    }
+  }
+</style>
