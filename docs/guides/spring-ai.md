@@ -10,16 +10,16 @@ sidebar:
 
 `aether-spring-ai` gives a Spring AI application a `ChatModel` and an `EmbeddingModel` that go through Aether's router instead of one provider's client. The model name is an Aether **route**, so a single `ChatClient` gets failover, retries, circuit breakers and bulkheads across every provider that route lists, of any [provider type](providers.md), and the application code stays plain Spring AI.
 
-[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release. [What it does not carry](#what-it-does-not-carry) is listed below.
+[Experimental](feature-status.md#experimental) · New in 1.7.0. The API may change in a minor release. [What it does not carry](#what-it-does-not-carry) is listed below.
 
 ## Adding it
 
-It is released together with the [Spring Boot starter](../spring-boot-starter.md), under the same version and the same Java requirement (Spring Boot 4.1, Java 21 or newer). It is first published with the release after 1.6.0; until then, build it locally with `./gradlew publishToMavenLocal` in `aether-gateway/`.
+It is released together with the [Spring Boot starter](../spring-boot-starter.md), under the same version and the same Java requirement (Spring Boot 4.1, Java 21 or newer). It is on Maven Central from 1.7.0.
 
 ```kotlin
 dependencies {
-    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:<version>")
-    implementation("io.github.ashish-codejourney:aether-spring-ai:<version>")
+    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.7.0")
+    implementation("io.github.ashish-codejourney:aether-spring-ai:1.7.0")
 
     // Spring AI's ChatClient and the auto-configuration of ChatClient.Builder
     implementation(platform("org.springframework.ai:spring-ai-bom:2.0.0"))

@@ -17,13 +17,13 @@ The starter is published to Maven Central from release 1.4.1 onwards, under the 
 | The starter and the modules it brings in from Maven Central | 21 or newer |
 | The gateway server (jars, Docker images, the `aether` CLI) | 25 |
 
-Releases up to 1.6.0 were compiled for Java 25 only, so on Java 21 use a later release. Every class in the published jars is checked to be Java 21 bytecode, and the starter's tests run on a Java 21 runtime in CI ([ADR-033](adr/033-java-21-baseline-for-published-libraries.md)).
+Releases up to 1.6.0 were compiled for Java 25 only, so on Java 21 use 1.7.0 or later. Every class in the published jars is checked to be Java 21 bytecode, and the starter's tests run on a Java 21 runtime in CI ([ADR-033](adr/033-java-21-baseline-for-published-libraries.md)).
 
 Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.6.0")
+    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.7.0")
 }
 ```
 
@@ -33,7 +33,7 @@ Maven:
 <dependency>
     <groupId>io.github.ashish-codejourney</groupId>
     <artifactId>aether-spring-boot-starter</artifactId>
-    <version>1.6.0</version>
+    <version>1.7.0</version>
 </dependency>
 ```
 
@@ -184,7 +184,7 @@ aether:
 
 An application's own `CircuitBreakerRegistry`, `BulkheadRegistry` or `RetryBackoff` bean replaces the starter's, and the matching properties then have no effect on it.
 
-**Testing.** The [TestKit quickstart](guides/testkit-quickstart.md) has a failover test on your own routing file (Experimental, not yet released).
+**Testing.** The [TestKit quickstart](guides/testkit-quickstart.md) has a failover test on your own routing file (Experimental, new in 1.7.0).
 
 **In tests**, the router lives as long as the Spring context. Failures scripted in one test can open a breaker for the next, and a provider that asked for a wait (`Retry-After`) is passed over until it is over. Keep the breakers closed with settings no test reaches, and add `aether.routing.retry-after.max-wait=0s` if a test scripts such a wait:
 
@@ -351,7 +351,7 @@ The starter puts a few hundred types on your compile classpath. These are the on
 | `com.aether.gateway.core.domain.cost` | `CostEstimator`, `CostEstimate` |
 | `com.aether.gateway.starter` | `AetherRouter`, to [wrap a use case](#replacing-a-bean) |
 
-Every example on this page is compiled and run by the build; only the `package` line is left out. The builder, `ChatMessage`'s factory methods, `ToolChoice`, `StreamCollector` and `Completion.message()` are new after 1.6.0 and [Experimental](guides/feature-status.md#experimental).
+Every example on this page is compiled and run by the build; only the `package` line is left out. The builder, `ChatMessage`'s factory methods, `ToolChoice`, `StreamCollector` and `Completion.message()` are new in 1.7.0 and [Experimental](guides/feature-status.md#experimental).
 
 ### Calling a use case
 
@@ -708,7 +708,7 @@ record ChatClientAssistant(ChatClient.Builder chatClientBuilder) {
 }
 ```
 
-See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with the release after 1.6.0.
+See the [Spring AI guide](guides/spring-ai.md) for the dependencies, what is mapped and what is not. [Experimental](guides/feature-status.md#experimental); first published with 1.7.0.
 
 ## What this first version does not do
 

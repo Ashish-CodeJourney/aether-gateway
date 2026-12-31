@@ -68,7 +68,7 @@ Those have broader provider coverage and larger communities. Aether is a smaller
 
 ## Can I test my application's LLM calls without provider keys?
 
-Yes, on the JVM, with the TestKit: scripted providers that answer or fail as you say, and recordings of real answers replayed offline. The router in the test is the production one. It is [Experimental](feature-status.md#experimental) and not yet released. Start with the [quickstart](testkit-quickstart.md).
+Yes, on the JVM, with the TestKit: scripted providers that answer or fail as you say, and recordings of real answers replayed offline. The router in the test is the production one. It is [Experimental](feature-status.md#experimental), new in 1.7.0. Start with the [quickstart](testkit-quickstart.md).
 
 ## Do I need to run the gateway to use the TestKit?
 

@@ -15,12 +15,12 @@ sidebar:
 | uses [`aether-spring-boot-starter`](../spring-boot-starter.md) (with or without [`aether-spring-ai`](spring-ai.md)) | [`@AetherSpringTest`](#an-application-on-aethers-starter) | A scripted provider behind every provider in **your own routing file**. Script answers, outages, rate limits and timeouts, and see your real failover order run |
 | uses Spring AI with any provider, and not Aether | [`@SpringAiCassettes`](#a-spring-ai-application-without-aether) | Its `ChatModel` calls recorded once from the real provider, then replayed |
 
-[Experimental](feature-status.md#experimental) · New and not yet released. The API may change in a minor release.
+[Experimental](feature-status.md#experimental) · New in 1.7.0. The API may change in a minor release.
 
 ## Add it
 
 ```kotlin
-testImplementation("io.github.ashish-codejourney:aether-testkit-spring:<version>")
+testImplementation("io.github.ashish-codejourney:aether-testkit-spring:1.7.0")
 ```
 
 ```xml
@@ -32,7 +32,7 @@ testImplementation("io.github.ashish-codejourney:aether-testkit-spring:<version>
 </dependency>
 ```
 
-It is first published with the release after 1.6.0; until then, build it with `./gradlew publishToMavenLocal` in `aether-gateway/`, and use the same version for the starter. The [quickstart](testkit-quickstart.md) goes from here to a first failover test.
+It is on Maven Central from 1.7.0; use the same version for the starter. The [quickstart](testkit-quickstart.md) goes from here to a first failover test.
 
 It brings the [TestKit](testkit.md) with it. It does not bring Spring Boot, Spring AI, JUnit, AssertJ or Aether's starter: it uses the ones your application has. It needs Java 21, Spring Boot 4.1, JUnit 6 and `spring-boot-starter-test`, and Spring AI 2.0 for `@SpringAiCassettes`.
 

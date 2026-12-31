@@ -209,7 +209,7 @@ A self-hosted model usually sits on a private address: `localhost`, `host.docker
 - **Metadata addresses are never allowed.** Link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the AWS IPv6 metadata addresses (`fd00:ec2::254`, `fd00:ec2::23`) are refused whatever the list says: `0.0.0.0/0` or `169.254.0.0/16` does not open them, and a listed host name that resolves to one is rejected.
 - **Set at startup.** The list comes from the environment, not from `routing.yaml`, and a reload does not change it. Restart to change it.
 - **Provider base URLs only.** MCP servers have [their own list](agents.md#mcp-gateway); Azure and Vertex token endpoints and alert webhooks are checked as before.
-- **Version.** The setting was added after 1.6.0. Until the next release, use the `:edge-lite` or `:edge` image.
+- **Version.** The setting needs gateway 1.7.0 or newer.
 
 ### Ollama on the same machine as a Docker gateway
 

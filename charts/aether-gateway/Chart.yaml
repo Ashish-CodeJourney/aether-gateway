@@ -5,8 +5,8 @@ description: >-
   LLM providers, speaking the OpenAI and Anthropic APIs, with failover,
   caching, quotas and per-request cost tracking.
 type: application
-version: 0.1.0
-appVersion: "1.6.0"
+version: 0.2.0
+appVersion: "1.7.0"
 kubeVersion: ">=1.25.0-0"
 home: https://ashish-codejourney.github.io/aether-gateway/
 icon: https://raw.githubusercontent.com/Ashish-CodeJourney/aether-gateway/trunk/docs-site/public/logo-mark.svg

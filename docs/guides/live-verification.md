@@ -13,7 +13,7 @@ A provider is **verified live** when that workflow can reach it and its last nig
 
 | Provider type | Verified live |
 |---|---|
-| `ollama` | every night, with no secrets ([how](#ollama-no-secrets)). The job had not yet had a scheduled run when this was written: every check passed against Ollama `0.40.25` when the suite was run by hand on 2026-12-26. Replace this note with `yes` after the first green nightly run |
+| `ollama` | yes: every night, with no secrets ([how](#ollama-no-secrets)) |
 | `openai` | no (secrets not configured) |
 | `anthropic` | no (secrets not configured) |
 | `gemini` | no (secrets not configured) |
@@ -31,6 +31,8 @@ A provider is **verified live** when that workflow can reach it and its last nig
 | `cohere` | no (secrets not configured) |
 
 `echo` and `mock` run in-process, so there is nothing to verify them against. The result of the latest run, provider by check, is the summary of the newest run under **Actions > Live provider verification**. Update this table when a provider's secrets are added.
+
+The project has no AWS or Google Cloud account, so `bedrock`, `bedrock-converse`, `vertex` and `vertex-google` are tested against stub servers only. Anyone with an account can [run the live suite](#running-it) with their own credentials.
 
 ## What is checked
 
