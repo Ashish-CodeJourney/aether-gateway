@@ -220,7 +220,7 @@ models:
     cacheReadPricePerMillion: 0.5
 
   # Google Gemini API - https://ai.google.dev/gemini-api/docs/pricing
-  # Paid tier, Standard. gemini-3.8-flash and gemini-3.6-flash rise to $1.50 / $7.50 (cache $0.15) on 2027-01-01. Cache storage per hour is not modelled.
+  # Paid tier, Standard. gemini-3.8-flash and gemini-3.6-flash cost $1.50 / $7.50 (cache $0.15) since 2027-01-01; before: $0.75 / $3.75 (cache $0.075). Cache storage per hour is not modelled.
   - provider: "*"
     model: gemini-4-carbon
     inputPricePerMillion: 4
@@ -238,14 +238,14 @@ models:
     cacheReadPricePerMillion: 0.075
   - provider: "*"
     model: gemini-3.8-flash
-    inputPricePerMillion: 0.75
-    outputPricePerMillion: 3.75
-    cacheReadPricePerMillion: 0.075
+    inputPricePerMillion: 1.5
+    outputPricePerMillion: 7.5
+    cacheReadPricePerMillion: 0.15
   - provider: "*"
     model: gemini-3.6-flash
-    inputPricePerMillion: 0.75
-    outputPricePerMillion: 3.75
-    cacheReadPricePerMillion: 0.075
+    inputPricePerMillion: 1.5
+    outputPricePerMillion: 7.5
+    cacheReadPricePerMillion: 0.15
   - provider: "*"
     model: gemini-3.5-flash-lite
     inputPricePerMillion: 0.3

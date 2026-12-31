@@ -10,36 +10,28 @@ sidebar:
 
 You have a Spring Boot application that calls an LLM. This page ends with a test that takes its first provider down and shows that your code still gets an answer. It needs no API key and no network.
 
-[Experimental](feature-status.md#experimental) · The TestKit is new and **not yet released**: it is not in 1.6.0 or on Maven Central. The API may change in a minor release.
+[Experimental](feature-status.md#experimental) · The TestKit is new in 1.7.0, its first release on Maven Central. The API may change in a minor release.
 
 The test is about [Aether's failover](routing.md#which-failures-fail-over), so the application has to call the model through [Aether's Spring Boot starter](../spring-boot-starter.md). If yours uses Spring AI without Aether, there is no Aether failover to test, but you can [record its model calls and replay them](testkit-spring.md#a-spring-ai-application-without-aether).
 
 ## 1. Add the dependency
 
-You need Java 21 or newer, Spring Boot 4.1 and `spring-boot-starter-test`. Until the first release that has the TestKit, build the libraries from a checkout of the repository:
-
-```bash
-# publishes version 0.0.0-SNAPSHOT to ~/.m2
-cd aether-gateway && ./gradlew publishToMavenLocal
-```
-
-Then use that one version for both the starter and the TestKit:
+You need Java 21 or newer, Spring Boot 4.1 and `spring-boot-starter-test`. Use one version, 1.7.0 or later, for both the starter and the TestKit:
 
 ```kotlin
 repositories {
-    mavenLocal()
     mavenCentral()
 }
 
 dependencies {
-    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:0.0.0-SNAPSHOT")
-    testImplementation("io.github.ashish-codejourney:aether-testkit-spring:0.0.0-SNAPSHOT")
+    implementation("io.github.ashish-codejourney:aether-spring-boot-starter:1.7.0")
+    testImplementation("io.github.ashish-codejourney:aether-testkit-spring:1.7.0")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 ```
 
-With Maven, `mvn` reads `~/.m2` already: add `aether-spring-boot-starter`, and `aether-testkit-spring` in the `test` scope, both in version `0.0.0-SNAPSHOT`.
+With Maven, add `io.github.ashish-codejourney:aether-spring-boot-starter`, and `io.github.ashish-codejourney:aether-testkit-spring` in the `test` scope, both in version `1.7.0`.
 
 ## 2. Name two providers
 

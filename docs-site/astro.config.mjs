@@ -9,7 +9,10 @@ import {docsLinksPlugin} from './src/plugins/docs-links.mjs';
 export default defineConfig({
   site: 'https://ashish-codejourney.github.io',
   base: '/aether-gateway/',
-  trailingSlash: 'never',
+  // GitHub Pages serves a page at the address that ends in a slash and
+  // redirects the one that does not, so links, canonical addresses and the
+  // sitemap all name the slash form.
+  trailingSlash: 'always',
   markdown: {
     processor: satteri({hastPlugins: [docsLinksPlugin({base: '/aether-gateway/'})]}),
   },
@@ -66,6 +69,10 @@ export default defineConfig({
         },
         {
           tag: 'meta',
+          attrs: {property: 'og:image:alt', content: 'Aether Gateway: the LLM gateway for Java teams. Self-hosted, OpenAI-compatible, MIT.'},
+        },
+        {
+          tag: 'meta',
           attrs: {property: 'og:type', content: 'website'},
         },
         {
@@ -74,18 +81,15 @@ export default defineConfig({
         },
         {
           tag: 'link',
-          attrs: {rel: 'preconnect', href: 'https://fonts.googleapis.com'},
+          attrs: {rel: 'preload', href: '/aether-gateway/fonts/inter-latin.woff2', as: 'font', type: 'font/woff2', crossorigin: true},
         },
         {
           tag: 'link',
-          attrs: {rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: true},
+          attrs: {rel: 'preload', href: '/aether-gateway/fonts/space-grotesk-latin.woff2', as: 'font', type: 'font/woff2', crossorigin: true},
         },
         {
           tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap',
-          },
+          attrs: {rel: 'stylesheet', href: '/aether-gateway/fonts/fonts.css'},
         },
       ],
       sidebar: [

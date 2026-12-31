@@ -22,8 +22,8 @@ Published on Docker Hub as [`ashishvaghelaa/aether-gateway-proxy`](https://hub.d
 
 | Tag | Contents |
 |---|---|
-| `1.6.0`, `1.6`, `latest` | Full mode (needs Postgres and Redis) |
-| `1.6.0-lite`, `1.6-lite`, `lite` | Lite mode, with a bundled `routing.yaml` and `cost-model.yaml` |
+| `1.7.0`, `1.7`, `latest` | Full mode (needs Postgres and Redis) |
+| `1.7.0-lite`, `1.7-lite`, `lite` | Lite mode, with a bundled `routing.yaml` and `cost-model.yaml` |
 | `edge`, `edge-lite` | Latest `trunk` build |
 
 Pin an exact version in anything you deploy.
@@ -38,7 +38,7 @@ docker run -d --name aether -p 8080:8080 \
   -e AETHER_LITE_DATA_DIR=/data -v aether-data:/data \
   -e OPENAI_API_KEY \
   -v "$PWD/routing.yaml:/app/config/routing.yaml:ro" \
-  ashishvaghelaa/aether-gateway-proxy:1.6.0-lite
+  ashishvaghelaa/aether-gateway-proxy:1.7.0-lite
 ```
 
 - `AETHER_LITE_DATA_DIR` keeps keys, prompts, the request log, budgets and the exact-match cache in one SQLite file on the volume. Never point two containers at the same directory.
@@ -148,7 +148,7 @@ The main values (the chart's [README](https://github.com/Ashish-CodeJourney/aeth
 | Value | Default | What it sets |
 |---|---|---|
 | `mode` | `full` | `full`, or `lite` for one pod with no external services |
-| `image.tag` | chart `appVersion` (`1.6.0`) | Image version; `-lite` is appended in lite mode |
+| `image.tag` | chart `appVersion` (`1.7.0`) | Image version; `-lite` is appended in lite mode |
 | `replicaCount` | `3` | Replicas in full mode. Lite mode always runs one, with the `Recreate` strategy |
 | `postgres.host`, `postgres.existingSecret` | `postgres`, none | Postgres address and the Secret with its password |
 | `redis.host`, `redis.existingSecret` | `redis`, none | Redis address and the Secret with its password |
@@ -181,7 +181,7 @@ routing:
             model: llama3.2
 ```
 
-The chart passes the list to the gateway as `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`. The setting was added after 1.6.0, so until the next release also set `image.tag` to `edge` (`edge-lite` in lite mode). With `networkPolicy.enabled`, the model server also needs an egress rule in `networkPolicy.egress.extra`, because the default rules only allow DNS, Postgres, Redis and port 443. Entry forms and limits: [Self-hosted models](providers.md#self-hosted-models-ollama-vllm-and-others).
+The chart passes the list to the gateway as `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`. The setting needs gateway 1.7.0 or newer. With `networkPolicy.enabled`, the model server also needs an egress rule in `networkPolicy.egress.extra`, because the default rules only allow DNS, Postgres, Redis and port 443. Entry forms and limits: [Self-hosted models](providers.md#self-hosted-models-ollama-vllm-and-others).
 
 ### Plain manifests
 

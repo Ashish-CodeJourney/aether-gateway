@@ -1,5 +1,6 @@
 ---
 title: Introduction
+description: "What Aether Gateway is: a self-hosted, OpenAI-compatible LLM gateway for Java teams. What it does, which providers it fronts, and when to use it or not."
 sidebar:
   order: 1
 ---
@@ -20,7 +21,7 @@ Your code sends OpenAI- or Anthropic-format requests to one endpoint; the gatewa
 - **Cost on every response:** `X-Aether-Cost-USD` and related headers, budgets, signed receipts ([Cost](guides/cost.md)).
 - **Governance and agents:** PII redaction, policy rules, tool-result screening, an MCP gateway, session and run budgets ([Agents](guides/agents.md)).
 - **Operations:** a prompt registry, Prometheus metrics and a Grafana dashboard, OpenTelemetry traces, an admin API, CLI and console.
-- **Testing (Experimental, not yet released):** test a Java application's LLM calls with scripted providers and recorded answers, with no key and no network ([quickstart](guides/testkit-quickstart.md)).
+- **Testing (Experimental, new in 1.7.0):** test a Java application's LLM calls with scripted providers and recorded answers, with no key and no network ([quickstart](guides/testkit-quickstart.md)).
 
 These are not all equally proven. Every feature and provider type is labelled [Stable](guides/feature-status.md#stable), [Beta](guides/feature-status.md#beta) or [Experimental](guides/feature-status.md#experimental); [Feature status](guides/feature-status.md) shows what each label was tested against.
 

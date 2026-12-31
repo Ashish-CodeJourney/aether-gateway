@@ -9,7 +9,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 
 - [ ] **Run full mode** (the default image tag, not `:lite`; `mode: full` in the Helm chart) for more than one replica, the semantic cache, or state you can't lose. Lite mode enforces limits per process, and without `AETHER_LITE_DATA_DIR` it forgets keys, prompts, the request log and budgets on restart ([Lite mode](../design/lite-mode.md)).
 - [ ] **Run the jar on Java 25.0.3 or newer** if you run it without the image. The first Java 25 release (25+36) has a timer bug: a short sleep may never wake, so a request can hang. The images bring a current Java 25.
-- [ ] **Pin an exact image version** (`ashishvaghelaa/aether-gateway-proxy:1.6.0`), not `latest` or `edge`, so every replica and every rollback runs the same build. The Helm chart pins its `appVersion` unless you set `image.tag`.
+- [ ] **Pin an exact image version** (`ashishvaghelaa/aether-gateway-proxy:1.7.0`), not `latest` or `edge`, so every replica and every rollback runs the same build. The Helm chart pins its `appVersion` unless you set `image.tag`.
 
 ## Authentication and the admin key
 
@@ -57,7 +57,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 - [ ] **Set every route's chain to at least two providers** for the routes that matter, so a provider outage fails over instead of failing.
 - [ ] **Set [timeouts](routing.md#timeouts) that match your models.** The defaults (`response` and `firstChunk` five minutes, `streamIdle` two, `request` ten) only stop a call that would hang for ever. Give interactive routes limits in seconds so a slow provider fails over while the user is still waiting ([Fast failover](routing.md#fast-failover)), and raise them for models that are slow by nature.
 
-- [ ] **If your application embeds the starter, test its failover** before you rely on it: the TestKit runs your own routing file against [scripted outages](testkit-quickstart.md) (Experimental, not yet released). It does not check that production accepts your provider hosts.
+- [ ] **If your application embeds the starter, test its failover** before you rely on it: the TestKit runs your own routing file against [scripted outages](testkit-quickstart.md) (Experimental, new in 1.7.0). It does not check that production accepts your provider hosts.
 
 ## Observability
 
@@ -119,3 +119,14 @@ The gateway also unpacks the tokenizer's native library from its own jar at star
 - [ ] **Migrations run automatically.** Flyway applies new database migrations when the gateway starts, so there is no manual schema step. Back up Postgres first.
 - [ ] **Roll out one version at a time** with a rolling update; keep the previous image tag ready for rollback.
 - [ ] **Reload instead of restarting** for routing changes: `POST /admin/routes/reload` validates the new file and keeps the old policy if it is invalid. Environment changes (new provider keys) need a restart. `helm upgrade` rolls the pods on a routing change unless `rollOnConfigChange` is `false`.
+
+### Rolling back to 1.6.0
+
+1.7.0 adds no database migration and does not change the lite-mode SQLite schema, so 1.6.0 reads the same tables and no restore is needed. In full mode:
+
+- **Redis stays as it is.** 1.6.0 runs with the keys 1.7.0 added present. Token and customer budgets are shared between the two versions.
+- **Concurrency limits are looser during the rollback.** 1.6.0 does not see the slots 1.7.0 gateways hold, so while both versions run a key can have up to twice its concurrency limit in flight.
+- **Put back the configuration you ran with 1.6.0.** Settings that are new in 1.7.0 do not work there. For example, 1.6.0 does not fill in `${...}` placeholders in `routing.yaml`, and it ignores `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`, so it refuses a provider on a private address.
+- **The 1.6.0 image downloads the embedding model** (about 530MB) when it starts, unless the model is already on a volume. Allow the time and the network access.
+
+Request-log rows that 1.7.0 wrote keep their meaning: `attempt_count` in them counts every call that reached a provider ([counts](routing.md#counts-before-and-after-160)).

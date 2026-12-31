@@ -56,7 +56,7 @@ spec:
           # rollback) runs the same build. To test a local build instead,
           # `docker build` it, `kind load docker-image` it, and point this
           # at that tag.
-          image: ashishvaghelaa/aether-gateway-proxy:1.6.0
+          image: ashishvaghelaa/aether-gateway-proxy:1.7.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
@@ -80,14 +80,12 @@ spec:
               value: /config/routing.yaml
             - name: COST_MODEL_CONFIG_PATH
               value: /config/cost-model.yaml
-            # Images after 1.6.0 carry the semantic cache's embedding
-            # model and download nothing at startup
-            # (docs/adr/040-bundled-pinned-embedding-model.md). The image
-            # pinned above is 1.6.0, which still downloads the model and
-            # DJL's PyTorch library on a cold start; these two settings
-            # keep both on the onnx-cache volume so a restart does not
-            # fetch them again. With a newer image they are harmless, and
-            # they and the volume can be removed.
+            # The image carries the semantic cache's embedding model and
+            # downloads nothing at startup
+            # (docs/adr/040-bundled-pinned-embedding-model.md). These two
+            # settings serve an image that downloads it (1.6.0 and
+            # earlier), and DJL_CACHE_DIR gives the tokenizer's native
+            # library a writable place to be unpacked.
             - name: AETHER_CACHE_ONNX_RESOURCE_CACHE_DIR
               value: /onnx-cache
             - name: DJL_CACHE_DIR
@@ -142,11 +140,11 @@ spec:
               exec:
                 command: ["sh", "-c", "sleep 10"]
           # readiness and liveness are suspended until this succeeds.
-          # The 1.6.0 image pinned above downloads the embedding model
-          # into the onnx-cache volume on a cold start, which can exceed
-          # a liveness window: without a startupProbe the liveness probe
-          # would kill the container mid-download, restart it, and repeat.
-          # Images after 1.6.0 carry the model and start in seconds.
+          # The image carries the embedding model and starts in seconds.
+          # The budget is kept for a rollback to 1.6.0 or earlier, which
+          # downloads the model on a cold start: without a startupProbe
+          # the liveness probe would kill the container mid-download,
+          # restart it, and repeat.
           startupProbe:
             httpGet:
               path: /actuator/health/readiness
@@ -170,12 +168,10 @@ spec:
           configMap:
             name: gateway-config
         - name: onnx-cache
-          # Only the 1.6.0 image pinned above needs this: hostPath, not
-          # emptyDir, because these manifests target a single-node kind
-          # cluster, so every replica lands on the same node and shares
-          # one downloaded copy of the model instead of each fetching it
-          # from GitHub on every cold start. Images after 1.6.0 carry
-          # the model, on every node, with no shared volume.
+          # The image carries the model, so this needs no shared volume.
+          # hostPath, not emptyDir, serves a rollback to 1.6.0 or
+          # earlier: these manifests target a single-node kind cluster,
+          # so every replica shares one downloaded copy of the model.
           hostPath:
             path: /var/aether-onnx-cache
             type: DirectoryOrCreate

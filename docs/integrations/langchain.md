@@ -1,5 +1,6 @@
 ---
 title: LangChain
+description: "Use LangChain's ChatOpenAI with Aether Gateway in Python and JavaScript: the gateway's /v1 URL as the base URL and a route alias as the model."
 ---
 
 LangChain's `ChatOpenAI` takes a custom base URL in both languages. Point it at the gateway's `/v1` URL and use a route alias as the model. It sends `POST /v1/chat/completions`.

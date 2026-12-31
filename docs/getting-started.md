@@ -1,5 +1,6 @@
 ---
 title: Getting Started
+description: "A first request through Aether Gateway in five minutes with Docker only: run one container, call the built-in echo model, then add a real provider."
 sidebar:
   order: 2
 ---
@@ -139,4 +140,4 @@ The operator console (API keys, prompts, cache stats, request log) runs with `cd
 - [Agents](/docs/guides/agents/): sessions, run budgets and the [MCP gateway](/docs/guides/agents/#mcp-gateway).
 - [Prompts](/docs/guides/prompts/): the registry and [prompt evaluation](/docs/guides/prompts/#evaluating-a-prompt-version-before-promoting-it).
 - [Configuration reference](/docs/configuration): every environment variable, with its default.
-- Spring Boot application? [Test its failover](guides/testkit-quickstart.md) with no provider key (the TestKit, Experimental and not yet released).
+- Spring Boot application? [Test its failover](guides/testkit-quickstart.md) with no provider key (the TestKit, Experimental, new in 1.7.0).

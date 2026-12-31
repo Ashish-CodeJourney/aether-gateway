@@ -1,5 +1,6 @@
 ---
 title: Cursor and Windsurf
+description: "What is known about sending Cursor's and Windsurf's model traffic through Aether Gateway, and the limits of each. Unverified: neither can be tested in CI."
 ---
 
 > **Unverified:** both are desktop applications that CI cannot drive, and neither vendor documents a gateway setup we could test against. Read the limits below before relying on either.

@@ -2,10 +2,10 @@
 import RequestFlow from '../components/landing/RequestFlow.astro';
 import DemoTabs from '../components/landing/DemoTabs.astro';
 import QuickstartTerminal from '../components/landing/QuickstartTerminal.astro';
+import TestKitExample from '../components/landing/TestKitExample.astro';
 import {PROVIDERS, iconStyle} from '../components/landing/providers';
 
-// `trailingSlash: 'never'` (astro.config.mjs) also strips BASE_URL's own
-// trailing slash, so every link below explicitly joins with `/`.
+// BASE_URL without its trailing slash, so every link below joins with `/`.
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 const REPO = 'https://github.com/Ashish-CodeJourney/aether-gateway';
@@ -15,6 +15,22 @@ const SITE = `https://ashish-codejourney.github.io${base}`;
 const TITLE = 'Aether Gateway - the LLM gateway for Java teams';
 const DESCRIPTION =
   'The LLM gateway for Java teams: self-hosted, OpenAI-compatible and MIT licensed. Any language can call it over HTTP, and Spring Boot applications can also embed it with the starter. Provider failover, caching, quotas and the cost of every call.';
+
+const CARD_ALT = 'Aether Gateway: the LLM gateway for Java teams. Self-hosted, OpenAI-compatible, MIT.';
+
+// What search engines are told about the project: only what the repository itself states.
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareSourceCode',
+  name: 'Aether Gateway',
+  description: DESCRIPTION,
+  url: `${SITE}/`,
+  codeRepository: REPO,
+  programmingLanguage: 'Java',
+  runtimePlatform: 'Java 25, Spring Boot 4.1',
+  license: 'https://opensource.org/license/mit',
+  image: `${SITE}/img/social-card.jpg`,
+};
 
 const LINKS = {
   start: `${base}/docs/getting-started/`,
@@ -261,7 +277,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
   {label: 'MCP gateway', cells: [`Yes ${BETA}`, 'Yes', 'Yes', `Yes ${ENT}`, CHECK]},
   {label: 'PII redaction', cells: ['Yes, reversible', 'Yes (Presidio)', `Yes ${ENT}`, `Yes ${ENT}`, 'Yes (DLP)']},
   {label: 'Batch API', cells: [`Yes ${BETA}`, 'Yes', `Yes ${ENT}`, 'Yes', CHECK]},
-  {label: 'Record / replay testing', cells: [`Yes, in the Java TestKit, not yet released ${EXPERIMENTAL}`, CHECK, CHECK, CHECK, CHECK]},
+  {label: 'Record / replay testing', cells: [`Yes, in the Java TestKit, new in 1.7.0 ${EXPERIMENTAL}`, CHECK, CHECK, CHECK, CHECK]},
 ];
 ---
 
@@ -301,19 +317,20 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <meta property="og:image" content={`${SITE}/img/social-card.jpg`} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={CARD_ALT} />
+    <meta property="og:site_name" content="Aether Gateway" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={TITLE} />
     <meta name="twitter:description" content={DESCRIPTION} />
     <meta name="twitter:image" content={`${SITE}/img/social-card.jpg`} />
+    <meta name="twitter:image:alt" content={CARD_ALT} />
+    <script is:inline type="application/ld+json" set:html={JSON.stringify(STRUCTURED_DATA)} />
     <script is:inline>
       document.documentElement.classList.replace('no-js', 'js');
     </script>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" href={`${base}/fonts/inter-latin.woff2`} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={`${base}/fonts/space-grotesk-latin.woff2`} as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href={`${base}/fonts/fonts.css`} />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -327,6 +344,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         <nav aria-label="Primary">
           <ul class="nav-links">
             <li class="nav-hide-sm"><a href={LINKS.docs}>Docs</a></li>
+            <li class="nav-hide-md"><a href="#testing">TestKit</a></li>
             <li class="nav-hide-sm"><a href="#demos">See it work</a></li>
             <li class="nav-hide-md"><a href="#benchmarks">Benchmarks</a></li>
             <li class="nav-hide-md"><a href="#compare">Compare</a></li>
@@ -390,6 +408,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
           </div>
           <p class="hero-meta reveal">
             <code class="hero-cmd"><span aria-hidden="true">$ </span>{LITE_RUN}</code>
+            <button type="button" class="copy-btn" data-copy={LITE_RUN}>
+              <span data-copy-label>Copy</span><span class="visually-hidden"> the docker run command</span>
+            </button>
           </p>
           <p class="hero-lang reveal">
             Not on the JVM? Call it from Python, Node, Go or plain <code>curl</code>: any OpenAI-compatible SDK works
@@ -432,6 +453,46 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             <a href={`${LINKS.status}#provider-types`}>See each provider&rsquo;s status</a>.
           </p>
           <p class="trademark-note">Product names and logos are trademarks of their respective owners. Aether is not affiliated with them.</p>
+        </div>
+      </section>
+
+      <section id="testing" class="section section-tint" aria-labelledby="testing-title">
+        <div class="container">
+          <div class="section-head section-head-center reveal">
+            <p class="eyebrow">For Java teams</p>
+            <h2 id="testing-title" class="section-title">Test the failover before you need it.</h2>
+            <p class="section-lede">
+              The TestKit runs the production router inside your tests, on providers you script or record. It is for
+              Java applications. <span class={statusClass('Experimental')}>Experimental</span> New in 1.7.0, on Maven
+              Central.
+            </p>
+          </div>
+          <div class="reveal">
+            <TestKitExample quickstartHref={LINKS.testing} />
+          </div>
+          <ul class="outcome-grid">
+            {
+              TESTING.map((t, i) => (
+                <li class="outcome reveal" style={`--d:${i * 80}ms`}>
+                  <span class="feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[t.icon]} />
+                  </span>
+                  <h3 class="outcome-title">{t.title}</h3>
+                  <p class="feature-body">{t.body}</p>
+                  <p class="feature-links">
+                    <a href={t.href}>
+                      {t.label} <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </p>
+                </li>
+              ))
+            }
+          </ul>
+          <p class="section-link reveal">
+            <a class="button button-primary button-lg" href={LINKS.testing}>
+              Write your first failover test <span aria-hidden="true">&rarr;</span>
+            </a>
+          </p>
         </div>
       </section>
 
@@ -485,7 +546,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
               preload="none"
               width="1920"
               height="1080"
-              poster={`${base}/demo/aether-demo-poster.png`}
+              poster={`${base}/demo/aether-demo-poster.webp`}
               aria-label="Aether Gateway product demo"
             >
               <source src={`${base}/demo/aether-demo.mp4`} type="video/mp4" />
@@ -509,7 +570,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
             </p>
           </div>
           <div class="reveal">
-            <DemoTabs benchmarksHref={LINKS.benchmarks} />
+            <DemoTabs benchmarksHref={LINKS.benchmarks} routingHref={`${guide('routing')}#retries-circuit-breakers-and-bulkheads`} />
           </div>
         </div>
       </section>
@@ -629,44 +690,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         </div>
       </section>
 
-      <section id="testing" class="section" aria-labelledby="testing-title">
-        <div class="container">
-          <div class="section-head section-head-center reveal">
-            <p class="eyebrow">Testing</p>
-            <h2 id="testing-title" class="section-title">Test the failover before you need it.</h2>
-            <p class="section-lede">
-              The TestKit runs the production router inside your tests, on providers you script or record. It is for
-              Java applications. <span class={statusClass('Experimental')}>Experimental</span> Not yet released: build
-              it from the repository.
-            </p>
-          </div>
-          <ul class="outcome-grid">
-            {
-              TESTING.map((t, i) => (
-                <li class="outcome reveal" style={`--d:${i * 80}ms`}>
-                  <span class="feature-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={ICONS[t.icon]} />
-                  </span>
-                  <h3 class="outcome-title">{t.title}</h3>
-                  <p class="feature-body">{t.body}</p>
-                  <p class="feature-links">
-                    <a href={t.href}>
-                      {t.label} <span aria-hidden="true">&rarr;</span>
-                    </a>
-                  </p>
-                </li>
-              ))
-            }
-          </ul>
-          <p class="section-link reveal">
-            <a class="button button-primary button-lg" href={LINKS.testing}>
-              Write your first failover test <span aria-hidden="true">&rarr;</span>
-            </a>
-          </p>
-        </div>
-      </section>
-
-      <section class="section section-tint" aria-labelledby="flow-title">
+      <section class="section" aria-labelledby="flow-title">
         <div class="container">
           <div class="section-head reveal">
             <p class="eyebrow">How it works</p>
@@ -882,6 +906,23 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
         } catch {}
         if (stored === 'light' || stored === 'dark') return;
         applyTheme(e.matches ? 'dark' : 'light');
+      });
+
+      document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+        const label = button.querySelector<HTMLElement>('[data-copy-label]');
+        const say = (text: string) => {
+          if (!label) return;
+          label.textContent = text;
+          setTimeout(() => (label.textContent = 'Copy'), 2000);
+        };
+        button.addEventListener('click', () => {
+          const text = button.dataset.copy ?? '';
+          if (!navigator.clipboard) return say('Select and copy');
+          navigator.clipboard.writeText(text).then(
+            () => say('Copied'),
+            () => say('Select and copy'),
+          );
+        });
       });
 
       const marquee = document.querySelector<HTMLElement>('[data-marquee]');
@@ -1218,6 +1259,41 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
       }
       .chip-btn-quiet {
         background: transparent;
+      }
+      .copy-btn {
+        display: inline-flex;
+        align-items: center;
+        min-height: 2rem;
+        padding: 0.3rem 0.75rem;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--ink-2);
+        font: 600 0.78rem/1 var(--font-body);
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          border-color 0.15s ease,
+          color 0.15s ease;
+      }
+      .copy-btn:hover {
+        border-color: var(--cyan-500);
+        color: var(--teal);
+      }
+      .copy-btn-dark {
+        border-color: #334155;
+        background: transparent;
+        color: var(--code-text);
+      }
+      .copy-btn-dark:hover {
+        border-color: #22d3ee;
+        color: #67e8f9;
+      }
+      .copy-btn-dark:focus-visible {
+        outline-color: #22d3ee;
+      }
+      .no-js .copy-btn {
+        display: none;
       }
       .sim-label {
         display: inline-flex;
@@ -1667,6 +1743,9 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
           radial-gradient(50rem 24rem at 90% 100%, var(--dk-peri-wash, rgba(220, 232, 255, 0.5)), transparent 70%),
           var(--tint);
         border-block: 1px solid var(--border);
+      }
+      .providers + .section-tint {
+        border-top: 0;
       }
       @media (max-width: 640px) {
         .section {
