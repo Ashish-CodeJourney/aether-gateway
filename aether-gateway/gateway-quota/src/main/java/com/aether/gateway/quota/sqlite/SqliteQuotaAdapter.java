@@ -5,6 +5,7 @@ import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.SoftLimitCalculator;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.quota.inmemory.InMemoryQuotaAdapter;
+import com.aether.gateway.quota.internal.InMemoryQuota;
 import com.aether.gateway.sqlite.SqliteDatabase;
 
 import java.sql.Connection;
@@ -16,19 +17,36 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.Optional;
 
+/**
+ * Durable lite mode: a key's monthly token budget in SQLite, so that it
+ * survives a restart, and its rate and concurrency limits in memory, so
+ * that a restart frees every slot. Charges and slots follow the same rules
+ * as in {@link InMemoryQuotaAdapter}.
+ */
 public class SqliteQuotaAdapter implements QuotaPort {
 
-    private static final Duration RESERVATION_TTL = Duration.ofMinutes(5);
+    private static final Duration DEFAULT_LEASE = Duration.ofMinutes(5);
+    /** Longer than any request: what is older was left behind by a gateway that died. */
+    private static final Duration RESERVATION_KEPT = Duration.ofDays(40);
 
     private final SqliteDatabase database;
     private final InstantSource clock;
-    private final InMemoryQuotaAdapter rateAndConcurrency;
+    private final InMemoryQuota rateAndConcurrency;
+
+    private record Reservation(long tokens, String month) {
+    }
 
     public SqliteQuotaAdapter(SqliteDatabase database, InstantSource clock) {
+        this(database, clock, DEFAULT_LEASE);
+    }
+
+    /** {@code lease}: how long a concurrency slot is held unless it is renewed or released. */
+    public SqliteQuotaAdapter(SqliteDatabase database, InstantSource clock, Duration lease) {
         this.database = database;
         this.clock = clock;
-        this.rateAndConcurrency = new InMemoryQuotaAdapter(clock);
+        this.rateAndConcurrency = new InMemoryQuota(clock, lease);
     }
 
     @Override
@@ -43,6 +61,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
         }
         QuotaDecision decision = database.write(c -> reserve(c, key, requestId, estimatedTokens, clock.instant()));
         if (decision instanceof QuotaDecision.Rejected) {
+            rateAndConcurrency.forget(key.keyId(), requestId);
             rateAndConcurrency.releaseConcurrencySlot(key.keyId(), requestId);
         }
         return decision;
@@ -63,7 +82,7 @@ public class SqliteQuotaAdapter implements QuotaPort {
             insert.setString(1, key.keyId());
             insert.setString(2, requestId);
             insert.setLong(3, estimatedTokens);
-            insert.setLong(4, now.plus(RESERVATION_TTL).toEpochMilli());
+            insert.setLong(4, now.plus(RESERVATION_KEPT).toEpochMilli());
             insert.executeUpdate();
         }
         long remaining = Math.max(0, budget - used - estimatedTokens);
@@ -72,16 +91,16 @@ public class SqliteQuotaAdapter implements QuotaPort {
 
     @Override
     public void reconcile(String keyId, String requestId, long actualTokens) {
-        Instant now = clock.instant();
+        String month = rateAndConcurrency.forget(keyId, requestId).map(YearMonth::toString).orElseGet(() -> monthOf(clock.instant()));
+        Reservation nothing = new Reservation(0, month);
         database.write(c -> {
-            forgetExpiredReservations(c, keyId, now);
-            long reserved = reservedTokens(c, keyId, requestId);
+            Reservation reserved = reservation(c, keyId, requestId).orElse(nothing);
             try (PreparedStatement delete = c.prepareStatement("DELETE FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
                 delete.setString(1, keyId);
                 delete.setString(2, requestId);
                 delete.executeUpdate();
             }
-            charge(c, keyId, monthOf(now), actualTokens - reserved);
+            charge(c, keyId, reserved.month(), actualTokens - reserved.tokens());
             return null;
         });
     }
@@ -89,6 +108,11 @@ public class SqliteQuotaAdapter implements QuotaPort {
     @Override
     public void releaseConcurrencySlot(String keyId, String requestId) {
         rateAndConcurrency.releaseConcurrencySlot(keyId, requestId);
+    }
+
+    @Override
+    public void renewConcurrencySlot(String keyId, String requestId) {
+        rateAndConcurrency.renewConcurrencySlot(keyId, requestId);
     }
 
     private long remaining(ApiKeyContext key) {
@@ -105,13 +129,16 @@ public class SqliteQuotaAdapter implements QuotaPort {
         }
     }
 
-    private static long reservedTokens(Connection c, String keyId, String requestId) throws SQLException {
+    /** The month it was made in is how long it is kept before the end of that. */
+    private static Optional<Reservation> reservation(Connection c, String keyId, String requestId) throws SQLException {
         try (PreparedStatement select = c.prepareStatement(
-                "SELECT tokens FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
+                "SELECT tokens, expires_at FROM quota_reservation WHERE key_id = ? AND request_id = ?")) {
             select.setString(1, keyId);
             select.setString(2, requestId);
             try (ResultSet rs = select.executeQuery()) {
-                return rs.next() ? rs.getLong(1) : 0;
+                return rs.next()
+                        ? Optional.of(new Reservation(rs.getLong(1), monthOf(Instant.ofEpochMilli(rs.getLong(2)).minus(RESERVATION_KEPT))))
+                        : Optional.empty();
             }
         }
     }

@@ -9,6 +9,8 @@ import com.aether.gateway.observability.sqlite.SqliteBatchStore;
 import com.aether.gateway.observability.sqlite.SqliteMcpToolCallLog;
 import com.aether.gateway.registry.inmemory.InMemoryMcpServerRegistry;
 import com.aether.gateway.registry.sqlite.SqliteMcpServerRegistry;
+import com.aether.gateway.observability.QueuedRequestLog;
+import com.aether.gateway.observability.RequestLogQueueSettings;
 import com.aether.gateway.observability.sqlite.SqliteRequestLog;
 import com.aether.gateway.quota.inmemory.InMemoryApiKeyStore;
 import com.aether.gateway.quota.inmemory.InMemoryIpRateLimitAdapter;
@@ -31,6 +33,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 
 import java.nio.file.Path;
@@ -48,6 +51,7 @@ import java.time.InstantSource;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "aether.mode", havingValue = "lite")
+@org.springframework.context.annotation.Import(QuotaLease.class)
 public class LiteModeInfrastructureConfig {
 
     private static final String BOOTSTRAP_KEY_NAME = "bootstrap (AETHER_LITE_BOOTSTRAP_API_KEY)";
@@ -101,8 +105,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend inMemoryCustomerSpend() {
-            return new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend inMemoryCustomerSpend(QuotaLease lease) {
+            return new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend(java.time.Clock.systemUTC(), lease.duration());
         }
 
         @Bean
@@ -137,8 +141,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock) {
-            return new InMemoryQuotaAdapter(liteModeClock);
+        public InMemoryQuotaAdapter inMemoryQuotaAdapter(InstantSource liteModeClock, QuotaLease lease) {
+            return new InMemoryQuotaAdapter(liteModeClock, lease.duration());
         }
 
         @Bean
@@ -218,8 +222,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend restoredCustomerSpend(SqliteDatabase liteDatabase) {
-            var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend();
+        public com.aether.gateway.quota.inmemory.InMemoryCustomerSpend restoredCustomerSpend(SqliteDatabase liteDatabase, QuotaLease lease) {
+            var spend = new com.aether.gateway.quota.inmemory.InMemoryCustomerSpend(java.time.Clock.systemUTC(), lease.duration());
             com.aether.gateway.quota.sqlite.SqliteCustomerSpendHistory.restoreInto(liteDatabase, spend, java.time.Clock.systemUTC());
             return spend;
         }
@@ -245,8 +249,8 @@ public class LiteModeInfrastructureConfig {
         }
 
         @Bean
-        public SqliteQuotaAdapter sqliteQuotaAdapter(SqliteDatabase liteDatabase, InstantSource liteModeClock) {
-            return new SqliteQuotaAdapter(liteDatabase, liteModeClock);
+        public SqliteQuotaAdapter sqliteQuotaAdapter(SqliteDatabase liteDatabase, InstantSource liteModeClock, QuotaLease lease) {
+            return new SqliteQuotaAdapter(liteDatabase, liteModeClock, lease.duration());
         }
 
         @Bean
@@ -273,6 +277,14 @@ public class LiteModeInfrastructureConfig {
                 SqliteDatabase liteDatabase,
                 @Value("${aether.lite.request-log.capacity:10000}") int capacity) {
             return new SqliteRequestLog(liteDatabase, capacity);
+        }
+
+        /** What requests log through, so that none of them waits for the file. */
+        @Bean(destroyMethod = "close")
+        @Primary
+        public QueuedRequestLog requestLogPort(
+                SqliteRequestLog sqliteRequestLog, RequestLogQueueSettings settings, io.micrometer.core.instrument.MeterRegistry registry) {
+            return new QueuedRequestLog(sqliteRequestLog, settings, registry);
         }
 
         @Bean

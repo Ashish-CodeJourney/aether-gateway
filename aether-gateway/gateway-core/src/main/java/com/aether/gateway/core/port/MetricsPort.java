@@ -118,7 +118,9 @@ public interface MetricsPort {
      * {@code customer_budget}, which stay held until they expire, or
      * {@code tokens}, which stay counted against the key's month. It is
      * {@code late_usage} when the provider reported tokens after the
-     * reservation of an abandoned request had already been given back.
+     * reservation of an abandoned request had already been given back, and
+     * {@code renewal} when a round of keeping what running requests hold
+     * broke off unexpectedly.
      */
     default void recordQuotaSettleFailure(String what) {
     }

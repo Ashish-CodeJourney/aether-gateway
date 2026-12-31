@@ -17,7 +17,7 @@ cp LICENSE "$stage/$name/LICENSE"
 cat > "$stage/$name/README" <<README
 aether $version: command-line client for the Aether Gateway admin API.
 
-Requires Java 25 (java on PATH, or JAVA_HOME set).
+Requires Java 25.0.3 or newer (java on PATH, or JAVA_HOME set).
 Put bin/ on your PATH, or link bin/aether into a directory that is:
 
   ln -s "\$PWD/bin/aether" ~/.local/bin/aether

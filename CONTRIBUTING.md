@@ -186,6 +186,12 @@ Not cached by us, because their tools already retry or cache: Testcontainers
 images (Testcontainers retries pulls), image base layers (BuildKit), Helm,
 kind and Trivy (their actions).
 
+Every job has a `timeout-minutes`, about three times its slowest green run
+and never under five minutes, and the steps that wait for the network (image
+builds and pulls, the model download, the kind cluster, npm and pip) have a
+shorter one of their own. A new job gets one too. When a job gets slower for
+a good reason, raise its limit in the same pull request.
+
 When a job fails for an infrastructure reason, read the log for the URL that
 failed before re-running it. A re-run is fine for an outage; if the download
 is neither cached nor retried, that is a bug to fix here.

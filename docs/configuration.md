@@ -24,6 +24,10 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 | `COST_MODEL_CONFIG_PATH` | `aether.cost-model.config-path` | `cost-model.yaml` | Prices file |
 | `POLICIES_CONFIG_PATH` | `aether.policies.config-path` | `policies.yaml` | [Policy rules](/docs/guides/security/#policy-rules) file |
 | `AETHER_REQUEST_LOG_PARTITION_MONTHS_AHEAD` | `aether.request-log.partition-months-ahead` | `6` | Months of `request_log` partitions kept created ahead of the current one (full mode). The table has no default partition, so running out stops request logging |
+| `AETHER_REQUEST_LOG_QUEUE_CAPACITY` | `aether.request-log.queue-capacity` | `50000` | Request-log rows held in memory until they are written, 1 to 10,000,000. A row that finds the queue full is [dropped and counted](guides/observability.md#request-log-delivery). A full default queue takes some tens of MB |
+| `AETHER_REQUEST_LOG_BATCH_SIZE` | `aether.request-log.batch-size` | `500` (`100` in lite mode) | Most rows written in one transaction, 1 to 2,000 |
+| `AETHER_REQUEST_LOG_FLUSH_INTERVAL` | `aether.request-log.flush-interval` | `100ms` | The longest a row waits for others to be written with, `0s` to `1m`. `0s` writes at once; a number without a unit is in milliseconds |
+| `AETHER_REQUEST_LOG_SHUTDOWN_WAIT` | `aether.request-log.shutdown-wait` | `5s` | The longest a shutdown waits, after requests have given back their quota, for queued rows to be written. A number without a unit is in seconds. Must be longer than zero, or the gateway does not start; more than a day counts as a day. Must fit into the pod's [grace period](design/kubernetes-deployment.md#the-graceful-drain-chain) |
 
 ## Lite mode
 
@@ -55,6 +59,7 @@ Not listed here: the settings of the `mock-provider` test server and of the benc
 |---|---|---|---|
 | `AETHER_ATTACHMENTS_MAX_BYTES` | `aether.attachments.max-bytes` | `10485760` | Decoded bytes of inline images and documents one request may carry; over it, `413 attachments_too_large` |
 | `AETHER_QUOTA_ASSUMED_MAX_OUTPUT_TOKENS` | `aether.quota.assumed-max-output-tokens` | `500` | Output tokens assumed when reserving quota for a request that sets no `max_tokens` |
+| `AETHER_QUOTA_LEASE` | `aether.quota.lease` | `5m` | How long the concurrency slot and the customer-budget hold of a request stay taken after its gateway died, or could not reach the quota store when the request ended. A running gateway renews them four times as often, so this does not limit how long a request may take. From `10s` to `1h`, or the gateway does not start; the same on every replica. Shorter frees slots sooner after a crash; longer tolerates a longer outage of Redis before the slots of requests still running stop counting |
 | `AETHER_QUOTA_SHUTDOWN_WAIT` | `aether.quota.shutdown-wait` | `3s` | The longest a shutdown waits, after the web server has stopped, for requests that were cut to give back their quota. Must be longer than zero, or the gateway does not start; more than a day counts as a day. Must fit into the pod's [grace period](design/kubernetes-deployment.md#the-graceful-drain-chain) |
 | `AETHER_SESSION_TOOL_LOOP_THRESHOLD` | `aether.session.tool-loop-threshold` | `5` | Repeats of the same tool call that count as a loop in an [agent session](/docs/guides/agents/#agent-sessions-and-runaway-guards); `0` turns detection off |
 | `AETHER_CACHE_DEFAULT_THRESHOLD` | `aether.cache.default-threshold` | `0.94` | Similarity a semantic cache hit needs on routes whose `cache.threshold` is not set |

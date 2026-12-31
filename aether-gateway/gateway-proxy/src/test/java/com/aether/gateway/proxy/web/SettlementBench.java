@@ -62,12 +62,14 @@ import tools.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.InstantSource;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
@@ -227,6 +229,9 @@ final class SettlementBench {
         final java.util.Set<String> slots = java.util.concurrent.ConcurrentHashMap.newKeySet();
         final List<String> wrong = new CopyOnWriteArrayList<>();
         final java.util.Set<String> calledOn = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final List<String> renewed = new CopyOnWriteArrayList<>();
+        final AtomicInteger renewals = new AtomicInteger();
+        volatile Runnable beforeRenewing = () -> { };
         volatile long estimate;
         volatile Runnable beforeReserving = () -> { };
         volatile Runnable beforeSettling = () -> { };
@@ -266,6 +271,14 @@ final class SettlementBench {
             quota.releaseConcurrencySlot(keyId, requestId);
         }
 
+        @Override
+        public void renewConcurrencySlots(String keyId, Collection<String> requestIds) {
+            renewals.incrementAndGet();
+            beforeRenewing.run();
+            renewed.addAll(requestIds);
+            quota.renewConcurrencySlots(keyId, requestIds);
+        }
+
         long usedTokens() {
             var unlimited = new ApiKeyContext(KEY_ID, null, null, MONTHLY_TOKENS);
             var probe = (QuotaDecision.Allowed) quota.checkAndReserve(unlimited, "probe", 0);
@@ -287,6 +300,8 @@ final class SettlementBench {
     static final class Spend implements CustomerSpendPort {
         private final InMemoryCustomerSpend spend = new InMemoryCustomerSpend();
         final List<String> calls = new CopyOnWriteArrayList<>();
+        final List<String> renewed = new CopyOnWriteArrayList<>();
+        final AtomicInteger renewals = new AtomicInteger();
         volatile Runnable beforeReleasing = () -> { };
 
         @Override
@@ -303,6 +318,13 @@ final class SettlementBench {
             calls.add("release");
             beforeReleasing.run();
             spend.release(requestId);
+        }
+
+        @Override
+        public void renewAll(Collection<String> requestIds) {
+            renewals.incrementAndGet();
+            renewed.addAll(requestIds);
+            spend.renewAll(requestIds);
         }
 
         @Override

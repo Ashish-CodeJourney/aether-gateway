@@ -80,7 +80,8 @@ public class ObservabilitySteps {
 
     @Then("a request log entry exists for this request")
     public void aRequestLogEntryExistsForThisRequest() {
-        lastLogEntry = AcceptanceEnvironment.mostRecentRequestLogEntry();
+        lastLogEntry = AcceptanceEnvironment.mostRecentRequestLogEntryCreatedAfter(
+                GatewayClient.lastPostSentAt().minusMillis(1));
         assertThat(lastLogEntry).isNotNull();
     }
 

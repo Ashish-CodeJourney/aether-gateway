@@ -38,7 +38,19 @@ What a request reserved on its key (tokens, a concurrency slot) and against its 
 | After part of a stream, with no usage reported | The pre-request estimate |
 | Before anything was received: the client left, a time limit, a failure, a refusal, a cache hit | Nothing |
 
-A request whose client went away is [in the request log](observability.md#abandoned-requests) as `CANCELLED`. If the quota store does not respond when a request ends, its answer is not affected: the failure is logged and counted in [`aether_gateway_quota_settle_failures_total`](observability.md#metrics-reference), and what is still held expires by itself, the customer-budget hold after five minutes and the concurrency slot five minutes after the key's latest request started. Tokens do not: an estimate that was never settled stays counted against the key until its monthly budget starts over.
+A request whose client went away is [in the request log](observability.md#abandoned-requests) as `CANCELLED`. If the quota store does not respond when a request ends, its answer is not affected: the failure is logged with its cause, each kind of failure in at most one line every ten seconds, and counted in [`aether_gateway_quota_settle_failures_total`](observability.md#metrics-reference).
+
+**How long a request takes makes no difference.** It is charged by the table above after a second or after hours, to the UTC month in which it began; its cost counts against its customer's budget in the month it is written to the request log. While a request runs, the gateway keeps renewing its concurrency slot and its customer-budget hold.
+
+**What a request that was never settled leaves behind**, because its gateway was killed or the quota store failed when it ended:
+
+| Held | Until |
+|---|---|
+| Its concurrency slot | Its own deadline, one lease (`AETHER_QUOTA_LEASE`, five minutes) after it was taken or last renewed, however busy the key is |
+| Its share of the customer's budget | The same deadline |
+| Its tokens | The key's monthly budget starts over: the pre-request estimate stays counted |
+
+A request that is refused with `quota_store_unavailable` because the quota store did not answer in time should hold nothing: whatever the store had taken for it is given back in the background. The gateway tries that five times over about 80 seconds, longer if the store accepts connections but does not answer. If the store is still away then, or more than 10,000 such steps are waiting already, the gateway gives up and counts a [settle failure](observability.md#metrics-reference): the slot goes at its deadline, and the estimate stays charged as in the table above.
 
 **Errors** are [problem details](../design/api-contract.md#error-envelope): `type`, `title` (a short code such as `invalid_request`), `status`, `detail` and `instance`. There is no OpenAI-style `error` object next to them on this endpoint; [embeddings](#embeddings) have both, and the [Responses](#openai-responses-api) and [Messages](#anthropic-messages-api) APIs use the shape of the API they serve.
 
