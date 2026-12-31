@@ -110,7 +110,7 @@ Every request passes through these, and every acceptance scenario exercises them
 | [Tool-result screening](security.md#tool-result-screening-prompt-injection) | [Beta](#beta) | Acceptance `m14_tool_result_screening`; rule-based, with an optional model classifier tested against a stub; completed in 1.6.0 |
 | [Canary tokens](security.md#canary-tokens-system-prompt-leakage) | [Beta](#beta) | Unit only; no acceptance scenario; since 1.5.0 |
 | [Policy rules](security.md#policy-rules) | [Beta](#beta) | Acceptance `m15_policy_rules`; completed in 1.6.0 |
-| [Default cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex) for Bedrock and Vertex | [Beta](#beta) | Stub token and metadata endpoints; the SigV4 signer is checked against AWS's published test vectors. Never used against AWS or Google ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
+| [Default cloud credentials](security.md#cloud-credentials-for-bedrock-and-vertex) for Bedrock and Vertex | [Beta](#beta) | Stub token and metadata endpoints; the SigV4 signer is checked against AWS's published test vectors. Never used against AWS or Google: tested against stubs only, and anyone with an account can run the [live suite](live-verification.md#running-it) |
 
 ## Agents and tools
 
@@ -170,18 +170,18 @@ A provider type is Stable when a live test against the real API covers plain cha
 | `groq` | [Beta](#beta) | Preset tests and the contract suite against a stub; the generic OpenAI-compatible live tests can be pointed at it | No recorded live run with the preset |
 | `cohere` | [Beta](#beta) | Preset tests and the contract suite against a stub | The provider's real API |
 | `gemini` | [Beta](#beta) | Contract suite against a stub; opt-in live test for tool calling, streamed and not, against the real Gemini API | Everything outside the tool-calling live test: embeddings, batch, attachments, reasoning, token counting |
-| `vertex` (publisher `google`) | [Beta](#beta) | Contract suite and service-account token flow against stubs | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
+| `vertex` (publisher `google`) | [Beta](#beta) | Contract suite and service-account token flow against stubs | Has never served a real request; anyone with an account can run the [live suite](live-verification.md#running-it) |
 | `anthropic` | [Beta](#beta) | Contract and fidelity tests against a stub; one real Claude request recorded in the product demo | No live test in the repository |
-| `vertex` (publisher `anthropic`) | [Beta](#beta) | Contract suite and service-account token flow against stubs | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
-| `bedrock` | [Beta](#beta) | Contract suite and event-stream decoding against a stub; SigV4 signer against AWS's published test vectors | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
-| `bedrock-converse` | [Beta](#beta) | Contract suite against a stub; SigV4 signer against AWS's published test vectors | Has never served a real request ([#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13)) |
+| `vertex` (publisher `anthropic`) | [Beta](#beta) | Contract suite and service-account token flow against stubs | Has never served a real request; anyone with an account can run the [live suite](live-verification.md#running-it) |
+| `bedrock` | [Beta](#beta) | Contract suite and event-stream decoding against a stub; SigV4 signer against AWS's published test vectors | Has never served a real request; anyone with an account can run the [live suite](live-verification.md#running-it) |
+| `bedrock-converse` | [Beta](#beta) | Contract suite against a stub; SigV4 signer against AWS's published test vectors | Has never served a real request; anyone with an account can run the [live suite](live-verification.md#running-it) |
 | `ollama` | [Stable](#stable) | Contract suite against a stub; the [live suite](live-verification.md#ollama-no-secrets) against a real Ollama server (`0.40.25`): chat, streaming, a tool call, error mapping, embeddings and usage, every night on the workflow's runner and run by hand on 2026-12-26 before the first scheduled run; opt-in live test for tool calling, streamed and not | Structured output (`format`) and inline images against a real server; any model other than the two small ones the nightly run pulls; GPU hosts |
 | `azure-openai` | [Beta](#beta) | Contract suite and Entra ID token flows against stubs; added in 1.6.0 | Has never called a real Azure resource |
 | `echo`, `mock` | [Stable](#stable) | `echo` answers in-process; `mock` is the stub provider behind every acceptance scenario | Nothing: neither calls an outside service |
 
 ## How a label changes
 
-- **Beta to Stable:** the feature is exercised against the real service it talks to, with the run recorded in the repository, or it has gone a release without a behaviour change. For Bedrock and Vertex that work is [#13](https://github.com/Ashish-CodeJourney/aether-gateway/issues/13).
+- **Beta to Stable:** the feature is exercised against the real service it talks to, with the run recorded in the repository, or it has gone a release without a behaviour change. The project has no AWS or Google Cloud account, so Bedrock and Vertex are tested against stubs only; anyone with an account can run the [live suite](live-verification.md#running-it).
 - **Experimental to Beta:** the open accuracy or design question is closed. For the semantic cache that means meeting its hit-rate and false-hit targets on held-out data.
 - A label is changed in the same pull request as the evidence, on this page, in the [provider support matrix](providers.md#provider-support-matrix) and in the README.
 

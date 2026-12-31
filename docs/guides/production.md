@@ -119,3 +119,14 @@ The gateway also unpacks the tokenizer's native library from its own jar at star
 - [ ] **Migrations run automatically.** Flyway applies new database migrations when the gateway starts, so there is no manual schema step. Back up Postgres first.
 - [ ] **Roll out one version at a time** with a rolling update; keep the previous image tag ready for rollback.
 - [ ] **Reload instead of restarting** for routing changes: `POST /admin/routes/reload` validates the new file and keeps the old policy if it is invalid. Environment changes (new provider keys) need a restart. `helm upgrade` rolls the pods on a routing change unless `rollOnConfigChange` is `false`.
+
+### Rolling back to 1.6.0
+
+1.7.0 adds no database migration and does not change the lite-mode SQLite schema, so 1.6.0 reads the same tables and no restore is needed. In full mode:
+
+- **Redis stays as it is.** 1.6.0 runs with the keys 1.7.0 added present. Token and customer budgets are shared between the two versions.
+- **Concurrency limits are looser during the rollback.** 1.6.0 does not see the slots 1.7.0 gateways hold, so while both versions run a key can have up to twice its concurrency limit in flight.
+- **Put back the configuration you ran with 1.6.0.** Settings that are new in 1.7.0 do not work there. For example, 1.6.0 does not fill in `${...}` placeholders in `routing.yaml`, and it ignores `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS`, so it refuses a provider on a private address.
+- **The 1.6.0 image downloads the embedding model** (about 530MB) when it starts, unless the model is already on a volume. Allow the time and the network access.
+
+Request-log rows that 1.7.0 wrote keep their meaning: `attempt_count` in them counts every call that reached a provider ([counts](routing.md#counts-before-and-after-160)).
