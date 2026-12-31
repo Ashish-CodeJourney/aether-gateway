@@ -6,8 +6,11 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.quota.QuotaContract;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -89,5 +92,14 @@ class InMemoryQuotaAdapterTest extends QuotaContract {
         adapter.checkAndReserve(key, "r1", 30);
 
         assertThat(adapter.checkAndReserve(key, "r2", 1)).isEqualTo(new QuotaDecision.Rejected("rps_exceeded", 70));
+    }
+
+    /** Whatever else a store needs to work with the other lite stores is not for its callers. */
+    @Test
+    void offersItsCallersTheQuotaPortAndNothingElse() {
+        assertThat(InMemoryQuotaAdapter.class.getDeclaredMethods())
+                .filteredOn(method -> Modifier.isPublic(method.getModifiers()))
+                .extracting(Method::getName)
+                .isSubsetOf(Arrays.stream(QuotaPort.class.getMethods()).map(Method::getName).toList());
     }
 }
