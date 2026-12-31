@@ -9,7 +9,7 @@ Not every feature is equally proven. Each feature and provider type carries one 
 
 ### Stable
 
-Covered by unit, integration and acceptance tests, and exercised against the real dependency it talks to (real Postgres and Redis, a real HTTP provider process), or it needs none. Behaviour and configuration are not expected to change in a minor release.
+Covered by unit, integration and acceptance tests, and exercised against the real dependency it talks to (real Postgres and Redis, a real HTTP provider process), or it needs none. Behaviour and configuration are not expected to change in a minor release. Quotas, failover and timeouts, and the request log are still Stable although 1.7.0 made corrective changes to their behaviour, listed in that release's upgrade notes.
 
 ### Beta
 
