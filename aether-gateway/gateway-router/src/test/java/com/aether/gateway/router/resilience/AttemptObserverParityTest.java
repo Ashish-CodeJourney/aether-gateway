@@ -37,6 +37,7 @@ import reactor.core.Disposable;
 import com.aether.gateway.core.domain.EndedBy;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -343,7 +344,8 @@ class AttemptObserverParityTest {
         FORBIDS_THE_CALL(UpstreamFailure.credentialsRefused(403).asStreamException()),
         HAS_NO_CREDENTIALS(UpstreamFailure.credentialsMissing("no key").asStreamException()),
         HAS_A_BUG(new IllegalStateException("bug")),
-        LACKS_A_CLASS(new NoClassDefFoundError("missing"));
+        LACKS_A_CLASS(new NoClassDefFoundError("missing")),
+        THROWS_A_CHECKED_EXCEPTION(new IOException("reset"));
 
         private final Throwable failure;
 
@@ -365,21 +367,20 @@ class AttemptObserverParityTest {
                 if (failure instanceof ProviderStreamException reported) {
                     return UpstreamFailure.from(reported).asProviderError();
                 }
-                throw unchecked();
+                throw AttemptObserverParityTest.<RuntimeException>undeclared(failure);
             }
 
             @Override
             public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
-                throw unchecked();
-            }
-
-            private RuntimeException unchecked() {
-                if (failure instanceof Error error) {
-                    throw error;
-                }
-                return (RuntimeException) failure;
+                throw AttemptObserverParityTest.<RuntimeException>undeclared(failure);
             }
         };
+    }
+
+    /** Throws it as Kotlin or {@code @SneakyThrows} would: a checked exception too, which no signature declares. */
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> T undeclared(Throwable failure) throws T {
+        throw (T) failure;
     }
 
     private record Counted(List<String> events, String ending, List<String> breakers, List<Integer> freeSlots) {

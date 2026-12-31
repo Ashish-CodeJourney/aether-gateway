@@ -260,7 +260,12 @@ final class UpstreamCalls {
         if (cause instanceof Error error) {
             throw error;
         }
-        return cause instanceof RuntimeException unchecked ? unchecked : new IllegalStateException(cause);
+        return (RuntimeException) unchecked(cause);
+    }
+
+    /** What an adapter threw, as the caller gets it: a checked exception inside an {@code IllegalStateException}. */
+    static Throwable unchecked(Throwable thrown) {
+        return thrown instanceof RuntimeException || thrown instanceof Error ? thrown : new IllegalStateException(thrown);
     }
 
     /**

@@ -742,7 +742,7 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
      * over by the rule above, a {@code ToolsNotSupportedException} becomes
      * the {@code ProviderStreamException} with its code, which is what
      * {@link #complete} answers with, and anything else counts against the
-     * breaker and fails the subscription as it is. Only the caller's interruption is
+     * breaker and fails the subscription as {@link #complete} throws it. Only the caller's interruption is
      * looked at when the stream is asked for: a caller that has already
      * gone away gets a stream that ends as {@code request_cancelled}.
      */
@@ -919,14 +919,14 @@ public class ResilientRouter implements ChatCompletionUseCase, ChatStreamUseCase
             Flow.Publisher<ProviderResponse.StreamChunk> upstream;
             try {
                 upstream = caller.around(caller.get(() -> adapter.invokeStreaming(request.withModel(member.model()))));
-            } catch (RuntimeException | Error thrown) {
+            } catch (Throwable thrown) { // a checked exception too, which Kotlin and @SneakyThrows do not declare
                 // as in complete(): what it threw may only be the interruption
                 if (Thread.currentThread().isInterrupted()) {
                     streamAttempt.ended(AttemptOutcome.failed(CANCELLED));
                     streamAttempt.abandon();
                     return cancelled(member, attemptNumber);
                 }
-                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(thrown));
+                upstream = JdkFlowAdapter.publisherToFlowPublisher(Flux.error(UpstreamCalls.unchecked(thrown)));
             }
             // The limits sit directly on the provider's stream: cutting
             // it there cancels the upstream call, and what follows sees
