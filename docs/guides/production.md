@@ -9,7 +9,7 @@ Work through this list before real traffic reaches the gateway. The shipped Comp
 
 - [ ] **Run full mode** (the default image tag, not `:lite`; `mode: full` in the Helm chart) for more than one replica, the semantic cache, or state you can't lose. Lite mode enforces limits per process, and without `AETHER_LITE_DATA_DIR` it forgets keys, prompts, the request log and budgets on restart ([Lite mode](../design/lite-mode.md)).
 - [ ] **Run the jar on Java 25.0.3 or newer** if you run it without the image. The first Java 25 release (25+36) has a timer bug: a short sleep may never wake, so a request can hang. The images bring a current Java 25.
-- [ ] **Pin an exact image version** (`ashishvaghelaa/aether-gateway-proxy:1.6.0`), not `latest` or `edge`, so every replica and every rollback runs the same build. The Helm chart pins its `appVersion` unless you set `image.tag`.
+- [ ] **Pin an exact image version** (`ashishvaghelaa/aether-gateway-proxy:1.7.0`), not `latest` or `edge`, so every replica and every rollback runs the same build. The Helm chart pins its `appVersion` unless you set `image.tag`.
 
 ## Authentication and the admin key
 

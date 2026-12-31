@@ -4,7 +4,7 @@ Installs [Aether Gateway](https://ashish-codejourney.github.io/aether-gateway/) 
 
 The chart installs the gateway only. It does not install Postgres or Redis.
 
-- Chart version `0.1.0`, gateway version (`appVersion`) `1.6.0`
+- Chart version `0.2.0`, gateway version (`appVersion`) `1.7.0`
 - Kubernetes 1.25 or newer
 - Helm 3 or Helm 4 (CI checks the chart with 3.19 and 4.3)
 
@@ -175,7 +175,7 @@ routing:
 
 - An entry is a host name, an IP address or a CIDR range, with no scheme or port. A host name must be spelled as in `baseUrl`: `ollama` does not allow `ollama.models.svc.cluster.local`.
 - The list is rendered as `AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS` and read at startup, so a change rolls the pods.
-- The setting was added after gateway 1.6.0, which ignores it. Until the next release, set `image.tag` to `edge` (`edge-lite` in lite mode).
+- The setting needs gateway 1.7.0 or newer; 1.6.0 and earlier ignore it.
 - With `networkPolicy.enabled`, add an egress rule for the model server (below).
 
 vLLM and other OpenAI-compatible servers work the same way with `type: openai-compatible` and a `baseUrl` such as `http://vllm:8000/v1`. The entry forms and their limits: [self-hosted models](https://ashish-codejourney.github.io/aether-gateway/docs/guides/providers/#self-hosted-models-ollama-vllm-and-others).
@@ -188,7 +188,7 @@ vLLM and other OpenAI-compatible servers work the same way with `type: openai-co
 |---|---|---|
 | `mode` | `full` | `full` (Postgres + Redis, many replicas) or `lite` (one pod, no external services) |
 | `image.repository` | `ashishvaghelaa/aether-gateway-proxy` | Image repository |
-| `image.tag` | `""` | Empty: the chart's `appVersion` (`1.6.0`), with a `-lite` suffix in lite mode |
+| `image.tag` | `""` | Empty: the chart's `appVersion` (`1.7.0`), with a `-lite` suffix in lite mode |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy |
 | `imagePullSecrets` | `[]` | Pull secrets for a private registry |
 | `nameOverride`, `fullnameOverride` | `""` | Override the generated resource names |
