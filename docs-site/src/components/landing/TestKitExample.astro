@@ -76,7 +76,7 @@ const hangingIndent = (code: string) => {
       {
         TABS.map((tab) => (
           <div class="code-panel tk-panel" data-tab={tab.id}>
-            <Code code={tab.shown} lang={tab.lang} theme="css-variables" transformers={[hangingIndent(tab.shown)]} />
+            <Code code={tab.shown} lang={tab.lang} theme="css-variables" wrap transformers={[hangingIndent(tab.shown)]} />
           </div>
         ))
       }
