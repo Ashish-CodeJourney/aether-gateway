@@ -1,5 +1,6 @@
 ---
 title: Anthropic SDK
+description: "Point the Anthropic Python and TypeScript SDKs at Aether Gateway: the base URL without /v1, a gateway API key, and a route alias as the model."
 ---
 
 The Anthropic SDKs send `POST /v1/messages`, which the gateway serves for every provider behind a route (see [Anthropic Messages API](/docs/guides/api/#anthropic-messages-api)). Set the base URL to the gateway **without** `/v1`, since the SDK appends `/v1/messages` itself, and pass a gateway API key as the API key. The Python SDK documents `base_url` and the `ANTHROPIC_BASE_URL` environment variable ([Anthropic docs: Python SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/python)); the TypeScript SDK's equivalent option is `baseURL` ([TypeScript SDK](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/typescript), confirmed by the CI example below).

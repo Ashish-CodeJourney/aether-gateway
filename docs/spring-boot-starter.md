@@ -1,5 +1,6 @@
 ---
 title: Spring Boot starter
+description: "aether-spring-boot-starter runs the gateway's routing, failover, circuit breakers, bulkheads and retries inside your own Spring Boot application, with no separate gateway process."
 sidebar:
   order: 5
 ---

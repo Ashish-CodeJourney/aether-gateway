@@ -1,5 +1,6 @@
 ---
 title: Setup prompt for coding agents
+description: "A prompt to paste into a coding agent that routes a project's LLM calls through Aether Gateway without putting a key in the chat."
 ---
 
 Paste the prompt below into a coding agent (Claude Code, Codex, Cursor, Aider or any other) from the root of your project. It wires the project's LLM calls through Aether, without ever asking you to paste a key into the chat: keys stay in environment variables that you set yourself.

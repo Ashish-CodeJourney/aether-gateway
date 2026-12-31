@@ -1,5 +1,6 @@
 ---
 title: Integrations
+description: "Send a framework's or an agent's LLM traffic through Aether Gateway: the base URL, API key and model to set, and a guide for each client."
 sidebar:
   hidden: true
 ---

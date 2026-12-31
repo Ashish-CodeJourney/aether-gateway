@@ -1,5 +1,6 @@
 ---
 title: Configuration reference
+description: "Every setting the gateway reads at startup, grouped by area: the Spring property, its environment variable, the default and what it means."
 sidebar:
   order: 6
 ---

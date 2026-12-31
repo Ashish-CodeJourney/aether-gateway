@@ -1,5 +1,6 @@
 ---
 title: n8n
+description: "Reach Aether Gateway from n8n with the Custom Endpoint Chat Model node. Unverified: follows n8n's documentation and is not run in CI."
 ---
 
 > **Unverified:** n8n is a hosted or self-hosted workflow application that CI does not run. These steps follow n8n's documentation at the time of writing.

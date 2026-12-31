@@ -1,5 +1,6 @@
 ---
 title: Vercel AI SDK
+description: "Use the Vercel AI SDK's OpenAI-compatible provider with Aether Gateway: the gateway's /v1 URL, a gateway API key and a route alias as the model."
 ---
 
 Use the AI SDK's OpenAI-compatible provider, `@ai-sdk/openai-compatible`, with the gateway's `/v1` URL ([AI SDK docs: OpenAI Compatible Providers](https://ai-sdk.dev/providers/openai-compatible-providers)). It sends `POST /v1/chat/completions`.

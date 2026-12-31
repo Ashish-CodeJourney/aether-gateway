@@ -1,5 +1,6 @@
 ---
 title: Getting Started
+description: "A first request through Aether Gateway in five minutes with Docker only: run one container, call the built-in echo model, then add a real provider."
 sidebar:
   order: 2
 ---

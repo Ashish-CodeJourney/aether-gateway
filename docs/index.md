@@ -1,5 +1,6 @@
 ---
 title: Introduction
+description: "What Aether Gateway is: a self-hosted, OpenAI-compatible LLM gateway for Java teams. What it does, which providers it fronts, and when to use it or not."
 sidebar:
   order: 1
 ---

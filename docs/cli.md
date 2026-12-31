@@ -1,5 +1,6 @@
 ---
 title: CLI (aether)
+description: "The aether command-line client for the gateway's admin API: manage API keys, inspect and reload routing, report cost, follow the request log and set up clients."
 sidebar:
   order: 4
 ---
