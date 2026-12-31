@@ -118,8 +118,6 @@ public final class ExchangeEnd {
                             end.listeners.forEach(Runnable::run);
                         })
                         .contextWrite(context -> context.put(ExchangeEnd.class, end))
-                        // Outermost, so that it is known before what is cancelled asks.
-                        .doOnCancel(end::isOver)
                         .takeUntilOther(cut.asMono().doOnTerminate(() -> wasCut.set(true)))
                         .doFinally(signal -> open.remove(cut))
                         .then(Mono.defer(() -> wasCut.get() ? Mono.never() : Mono.empty()));

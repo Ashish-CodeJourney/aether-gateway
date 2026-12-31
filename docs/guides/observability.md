@@ -90,11 +90,11 @@ The request log is **best effort, with every loss counted**. Rows are queued in 
 | `reason` | When | What to do |
 |---|---|---|
 | `queue_full` | The queue holds `AETHER_REQUEST_LOG_QUEUE_CAPACITY` rows (default `50000`), because the database is away for long or slower than the traffic. The new row is dropped, the queued ones are kept | Look at the database and `aether_gateway_request_log_write_duration_seconds`; raise the capacity to ride out longer outages |
-| `write_failed` | The database refused this one row, for example because its API key was deleted meanwhile. The rest of its batch is written | The `WARN` line names the row and the error |
+| `write_failed` | The database refused this one row, for example because its API key was deleted meanwhile. The rest of its batch is written. A fault in the gateway itself while it writes is counted here too, with its whole batch | The `WARN` line names the row and the error |
 | `shutdown` | The gateway stopped before the row was written | Raise `AETHER_REQUEST_LOG_SHUTDOWN_WAIT` and the [grace period](../design/kubernetes-deployment.md#the-graceful-drain-chain) |
 
 - **Database down.** The batch is tried again every 0.1 to 2 seconds until it succeeds. Nothing is lost until the queue is full: the default holds 50 seconds of 1,000 requests a second.
-- **Shutdown.** Once the web server has stopped, requests that are still open are cut and logged as `CANCELLED`, and the queue is written before the database connections close, in at most `AETHER_REQUEST_LOG_SHUTDOWN_WAIT` (default `5s`).
+- **Shutdown.** Once the web server has stopped, requests that are still open are cut and [logged as `CANCELLED`](#abandoned-requests), and the queue is written before the database connections close, in at most `AETHER_REQUEST_LOG_SHUTDOWN_WAIT` (default `5s`).
 - **Killed process.** `SIGKILL`, a crash or an out-of-memory kill loses the queue, normally the last tenth of a second. No counter can show it.
 - **Log lines.** Drops and failed writes are logged as `WARN`, at most one line per reason every 10 seconds, with the number since the last one.
 
@@ -139,10 +139,17 @@ Spend in USD per request exists only in the rows. `aether_gateway_cost_usd_total
 
 ## Abandoned requests
 
-A request whose client disconnects has a request-log row with `status` `CANCELLED`:
+A request that ends before its answer does, because its client disconnected or the gateway stopped, has a request-log row with `status` `CANCELLED`. Its `error_code` says which:
 
-- **Before any answer**, `error_code` is `request_cancelled` and `attempt_count` says how many [calls had reached a provider](routing.md#attempt-counts), `0` if it left earlier. Cost and tokens are zero, unless the provider still reported usage for the call.
-- **In the middle of a stream**, `error_code` is `request_cancelled` too, and the row has the usage reported so far, or else the pre-request estimate.
+| `error_code` | Who ended the request |
+|---|---|
+| `request_cancelled` | The client disconnected |
+| `gateway_shutdown` | The gateway stopped, and the request was still open when the [time to finish](../design/kubernetes-deployment.md#the-graceful-drain-chain) was over |
+
+What else the row has depends on how far the request had come:
+
+- **Before any answer**, `attempt_count` says how many [calls had reached a provider](routing.md#attempt-counts), `0` if it left earlier. Cost and tokens are zero, unless the provider still reported usage for the call.
+- **In the middle of a stream**, the row has the usage reported so far, or else the pre-request estimate.
 
 This includes a request whose client left while its quota was being reserved: whatever the reservation took is given back. Only a request abandoned earlier, before the gateway began to reserve quota for it (while its key was being looked up, for example), has no row. It has reserved nothing.
 

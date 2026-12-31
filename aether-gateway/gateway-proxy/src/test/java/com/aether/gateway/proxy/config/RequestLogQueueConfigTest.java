@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -121,6 +122,41 @@ class RequestLogQueueConfigTest {
                     context.getBean(DefaultLifecycleProcessor.class).stop();
 
                     assertThat(events).containsExactly("web server stopped", "quota given back", "row OK", "row CANCELLED", "stores closed");
+                });
+    }
+
+    /** A drain that ran out of time takes no more rows, until the gateway is started again. */
+    @Test
+    void aGatewayThatIsStartedAgainLogsAgain() {
+        AtomicBoolean down = new AtomicBoolean(true);
+        List<String> written = new CopyOnWriteArrayList<>();
+        RequestLogBatchStore store = new RequestLogBatchStore() {
+            @Override
+            public void write(List<RequestLogEntry> rows) {
+                if (down.get()) {
+                    throw new IllegalStateException("down");
+                }
+                rows.forEach(row -> written.add(row.status()));
+            }
+
+            @Override
+            public boolean isUnavailable(Throwable failure) {
+                return true;
+            }
+        };
+        gateway().withBean(QueuedRequestLog.class, () -> new QueuedRequestLog(store,
+                        new RequestLogQueueSettings(1000, 100, Duration.ZERO, Duration.ofMillis(100)), new SimpleMeterRegistry()))
+                .run(context -> {
+                    QueuedRequestLog log = context.getBean(QueuedRequestLog.class);
+                    log.log(row("BEFORE"));
+                    context.getBean(DefaultLifecycleProcessor.class).stop();
+                    down.set(false);
+
+                    context.getBean(DefaultLifecycleProcessor.class).start();
+                    log.log(row("AFTER"));
+                    log.close();
+
+                    assertThat(written).containsExactly("AFTER");
                 });
     }
 

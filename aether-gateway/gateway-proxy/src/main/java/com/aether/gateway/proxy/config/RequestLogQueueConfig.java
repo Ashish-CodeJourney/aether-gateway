@@ -34,7 +34,7 @@ public class RequestLogQueueConfig {
             return Integer.parseInt(value.strip());
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(
-                    "aether.request-log." + setting + " must be a whole number of at most " + Integer.MAX_VALUE + ", was " + value);
+                    "aether.request-log." + setting + " must be a whole number that fits in 32 bits, was " + value);
         }
     }
 

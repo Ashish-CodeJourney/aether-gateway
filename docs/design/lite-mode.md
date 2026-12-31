@@ -54,7 +54,8 @@ curl -sS -D - http://localhost:8080/v1/chat/completions \
 ```
 
 Outside Docker, the same jar runs lite mode with
-`SPRING_PROFILES_ACTIVE=lite ROUTING_CONFIG_PATH=... java -jar gateway-proxy.jar`.
+`SPRING_PROFILES_ACTIVE=lite ROUTING_CONFIG_PATH=... java -jar gateway-proxy.jar`
+(Java 25.0.3 or newer).
 
 ## Durable lite mode
 

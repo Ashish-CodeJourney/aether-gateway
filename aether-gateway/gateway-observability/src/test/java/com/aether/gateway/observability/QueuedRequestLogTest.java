@@ -532,26 +532,30 @@ class QueuedRequestLogTest {
     }
 
     @Test
-    void aLogThatIsReopenedDoesNotTryAgainWhatItGaveUp() {
+    void aLogThatIsReopenedDoesNotTryAgainWhatItGaveUp() throws InterruptedException {
         QueuedRequestLog log = open(1_000, 10, Duration.ZERO, Duration.ofMillis(100));
         store.down = true;
-        rows(4).forEach(log::log);
+        holdTheStoreWith(log, row());
         log.drain();
 
         log.reopen();
+        store.gate.countDown();
+        Thread.sleep(200);
         store.down = false;
         RequestLogEntry after = row();
         log.log(after);
         until(() -> written() == 1);
 
         assertThat(store.rows()).containsExactly(after.id());
-        assertThat(dropped("shutdown")).isEqualTo(4);
+        assertThat(store.attempts).isEqualTo(2);
+        assertThat(dropped("shutdown")).isEqualTo(1);
     }
 
     @Test
     void reopeningALogThatIsClosedForGoodDoesNothing() {
         QueuedRequestLog log = open(1_000, 10, Duration.ZERO, LONG);
         log.close();
+        log.drain();
 
         log.reopen();
         log.log(row());

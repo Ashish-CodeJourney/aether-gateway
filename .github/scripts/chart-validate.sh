@@ -120,6 +120,9 @@ if [ $((prestop_seconds + drain_seconds + quota_seconds + log_seconds)) -le "$gr
 else
   fail "preStop ${prestop_seconds}s + drain ${drain_seconds}s + quota ${quota_seconds}s + request log ${log_seconds}s do not fit into the grace period of ${grace_seconds}s"
 fi
+for compose in docker-compose.yml docker-compose.lite.yml; do
+  check "$compose gives the gateway the same time to stop" "${grace_seconds}s" "$(yq '.services.gateway.stop_grace_period' "$ROOT/$compose")"
+done
 check "readiness probe path" "/actuator/health/readiness" \
   "$(deployment default '.spec.template.spec.containers[0].readinessProbe.httpGet.path')"
 check "liveness probe path" "/actuator/health/liveness" \

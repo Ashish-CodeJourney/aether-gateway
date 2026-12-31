@@ -72,8 +72,9 @@ stream, has its request logged as `CANCELLED` with the code
 [routing guide](../guides/routing.md#timeouts)). Its quota
 reservation, concurrency slot and customer-budget hold are
 [given back](../guides/api.md#requests-that-end-early) at once. A request
-that is cut because the gateway stops ends in the same way: it gets no
-answer, its connection closes and its row says `CANCELLED`.
+that is cut because the gateway stops ends in the same way, but with the
+code `gateway_shutdown`: its row says `CANCELLED`, its connection closes,
+and it gets no answer, or no more of the stream it was reading.
 
 Rows reach the request log in the background, usually within a fraction
 of a second, and are
