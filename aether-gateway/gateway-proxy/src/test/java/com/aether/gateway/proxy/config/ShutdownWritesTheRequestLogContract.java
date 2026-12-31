@@ -10,6 +10,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -23,7 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
@@ -52,6 +55,13 @@ abstract class ShutdownWritesTheRequestLogContract {
             List.of("/v1/responses", "{\"model\":\"slow\",\"stream\":true,\"input\":\"hi\"}"),
             List.of("/v1/embeddings", "{\"model\":\"slow\",\"input\":\"hi\"}"));
 
+    private static final List<List<String>> BROKEN_OFF_STREAMS = List.of(
+            List.of("/v1/chat/completions", "{\"model\":\"breaks-off\",\"stream\":true," + CHAT),
+            List.of("/v1/messages", "{\"model\":\"breaks-off\",\"stream\":true," + CHAT),
+            List.of("/v1/responses", "{\"model\":\"breaks-off\",\"stream\":true,\"input\":\"hi\"}"));
+
+    private static final List<String> QUICK = List.of("/v1/chat/completions", "{\"model\":\"quick\"," + CHAT);
+
     @TempDir
     private Path directory;
 
@@ -60,8 +70,8 @@ abstract class ShutdownWritesTheRequestLogContract {
     /** @param settings what the test sets, as command line arguments */
     protected abstract ConfigurableApplicationContext start(List<String> settings);
 
-    /** Rows of the log by status, read when the gateway has stopped. */
-    protected abstract Map<String, Integer> rowsByStatus() throws Exception;
+    /** Rows of the log by status and error code, as in {@code CANCELLED gateway_shutdown}, read when the gateway has stopped. */
+    protected abstract Map<String, Integer> rowsByEnd() throws Exception;
 
     /** Input and output tokens of all rows. */
     protected abstract long tokensInRows() throws Exception;
@@ -69,48 +79,101 @@ abstract class ShutdownWritesTheRequestLogContract {
     /** What the key's month was charged, read when the gateway has stopped. */
     protected abstract long tokensCharged(String keyId) throws Exception;
 
+    /** A test context that is paused, or a checkpoint that is restored. */
+    @Test
+    void aGatewayThatIsStoppedAndStartedAgainAnswersAndLogsAgain() throws Exception {
+        Provider provider = new Provider();
+        ConfigurableApplicationContext gateway = start(settings(provider.port()));
+        try {
+            assertThat(send(urlOf(gateway), createKey(urlOf(gateway)).rawKey(), QUICK).get(60, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+
+            gateway.stop();
+            gateway.start();
+
+            URI url = urlOf(gateway);
+            HttpResponse<String> readiness = http.send(
+                    HttpRequest.newBuilder(url.resolve("/actuator/health/readiness")).timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(readiness.body()).contains("\"UP\"");
+            HttpResponse<String> answer = send(url, createKey(url).rawKey(), QUICK).get(60, TimeUnit.SECONDS);
+            assertThat(answer.statusCode()).isEqualTo(200);
+            assertThat(answer.body()).contains("hello");
+            gateway.close();
+            assertThat(rowsByEnd()).isEqualTo(Map.of("OK", 2));
+        } finally {
+            gateway.close();
+            provider.close();
+        }
+    }
+
     @Test
     void everyAnsweredAndEveryCutRequestHasItsRow() throws Exception {
         int cut = SLOW_REQUESTS.size() * CUT_PER_ENDPOINT;
-        CountDownLatch waiting = new CountDownLatch(cut);
-        HttpServer provider = provider(waiting);
-        ConfigurableApplicationContext gateway = start(settings(provider.getAddress().getPort()));
+        int brokenOff = BROKEN_OFF_STREAMS.size() * CUT_PER_ENDPOINT;
+        Provider provider = new Provider();
+        ConfigurableApplicationContext gateway = start(settings(provider.port()));
         try {
-            URI url = URI.create("http://127.0.0.1:" + ((WebServerApplicationContext) gateway).getWebServer().getPort());
-            HttpResponse<String> created = http.send(HttpRequest.newBuilder(url.resolve("/admin/api-keys"))
-                    .header("X-Aether-Admin-Key", "admin").header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"k\",\"tags\":[],\"concurrency_limit\":1000,\"monthly_token_budget\":10000000}"))
-                    .build(), HttpResponse.BodyHandlers.ofString());
-            assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
-            var key = JsonMapper.builder().build().readTree(created.body());
-            String rawKey = key.path("raw_key").asString();
-            List<CompletableFuture<HttpResponse<String>>> answers = IntStream.range(0, ANSWERED)
-                    .mapToObj(i -> send(url, rawKey, List.of("/v1/chat/completions", "{\"model\":\"quick\"," + CHAT))).toList();
+            URI url = urlOf(gateway);
+            Key key = createKey(url);
+            List<CompletableFuture<HttpResponse<String>>> answers = IntStream.range(0, ANSWERED).mapToObj(i -> send(url, key.rawKey(), QUICK)).toList();
             assertThat(answers).allSatisfy(answer -> assertThat(answer.get(60, TimeUnit.SECONDS).statusCode()).isEqualTo(200));
-            IntStream.range(0, CUT_PER_ENDPOINT).forEach(round -> SLOW_REQUESTS.forEach(request -> send(url, rawKey, request)));
-            assertThat(waiting.await(60, TimeUnit.SECONDS)).as("every request has reached the provider").isTrue();
-            assertThat(rowsByStatus()).as("the rows are still queued").isEmpty();
+            IntStream.range(0, CUT_PER_ENDPOINT).forEach(round -> SLOW_REQUESTS.forEach(request -> send(url, key.rawKey(), request)));
+            List<CompletableFuture<Integer>> begun = IntStream.range(0, CUT_PER_ENDPOINT).boxed()
+                    .flatMap(round -> BROKEN_OFF_STREAMS.stream()).map(request -> firstByteOf(url, key.rawKey(), request)).toList();
+            assertThat(begun).allSatisfy(stream -> assertThat(stream.get(60, TimeUnit.SECONDS)).isPositive());
+            assertThat(provider.waitingFor(cut)).as("every request has reached the provider").isTrue();
+            assertThat(rowsByEnd()).as("the rows are still queued").isEmpty();
 
             long start = System.nanoTime();
             gateway.close();
             Duration took = Duration.ofNanos(System.nanoTime() - start);
 
-            assertThat(rowsByStatus()).isEqualTo(Map.of("OK", ANSWERED, "CANCELLED", cut));
-            assertThat(tokensInRows()).isEqualTo((long) ANSWERED * TOKENS_PER_ANSWER);
-            assertThat(tokensCharged(key.path("summary").path("id").asString())).isEqualTo(tokensInRows());
+            assertThat(rowsByEnd()).isEqualTo(Map.of("OK", ANSWERED, "CANCELLED gateway_shutdown", cut + brokenOff));
+            assertThat(tokensInRows()).as("a stream that had begun is charged its estimate").isGreaterThan((long) ANSWERED * TOKENS_PER_ANSWER);
+            assertThat(tokensCharged(key.id())).isEqualTo(tokensInRows());
             assertThat(took).isLessThan(DRAIN.plus(QUOTA_WAIT).plus(LOG_WAIT).plusSeconds(4));
         } finally {
             gateway.close();
-            provider.stop(0);
+            provider.close();
         }
     }
 
+    private record Key(String id, String rawKey) {
+    }
+
+    private Key createKey(URI url) throws Exception {
+        HttpResponse<String> created = http.send(HttpRequest.newBuilder(url.resolve("/admin/api-keys"))
+                .header("X-Aether-Admin-Key", "admin").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"k\",\"tags\":[],\"concurrency_limit\":1000,\"monthly_token_budget\":10000000}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+        var key = JsonMapper.builder().build().readTree(created.body());
+        return new Key(key.path("summary").path("id").asString(), key.path("raw_key").asString());
+    }
+
+    private static URI urlOf(ConfigurableApplicationContext gateway) {
+        return URI.create("http://127.0.0.1:" + ((WebServerApplicationContext) gateway).getWebServer().getPort());
+    }
+
+    private CompletableFuture<Integer> firstByteOf(URI url, String rawKey, List<String> request) {
+        return http.sendAsync(post(url, rawKey, request), HttpResponse.BodyHandlers.ofInputStream()).thenApply(answer -> {
+            try {
+                return answer.body().read();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
     private CompletableFuture<HttpResponse<String>> send(URI url, String rawKey, List<String> request) {
-        return http.sendAsync(HttpRequest.newBuilder(url.resolve(request.getFirst()))
+        return http.sendAsync(post(url, rawKey, request), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpRequest post(URI url, String rawKey, List<String> request) {
+        return HttpRequest.newBuilder(url.resolve(request.getFirst()))
                 .header("Authorization", "Bearer " + rawKey)
                 .header("Content-Type", "application/json")
                 .header("X-Aether-No-Cache", "true")
-                .POST(HttpRequest.BodyPublishers.ofString(request.getLast())).build(), HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofString(request.getLast())).build();
     }
 
     private List<String> settings(int providerPort) throws IOException {
@@ -128,6 +191,10 @@ abstract class ShutdownWritesTheRequestLogContract {
                     chain:
                       - provider: only
                         model: quick
+                  - alias: breaks-off
+                    chain:
+                      - provider: only
+                        model: breaks-off
                 """.formatted(providerPort));
         return List.of(
                 "--server.port=0",
@@ -143,33 +210,62 @@ abstract class ShutdownWritesTheRequestLogContract {
                 "--AETHER_SECURITY_ALLOWED_PROVIDER_HOSTS=127.0.0.1");
     }
 
-    private static HttpServer provider(CountDownLatch waiting) throws IOException {
-        HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        provider.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-        provider.createContext("/", call -> {
-            if (new String(call.getRequestBody().readAllBytes(), StandardCharsets.UTF_8).contains("\"quick\"")) {
-                answer(call);
+    /** Answers for the model {@code quick}, begins to for {@code breaks-off}, and otherwise lets its caller wait. */
+    private static final class Provider implements AutoCloseable {
+        private final ExecutorService calls = Executors.newVirtualThreadPerTaskExecutor();
+        private final Semaphore waiting = new Semaphore(0);
+        private final CountDownLatch closed = new CountDownLatch(1);
+        private final HttpServer server;
+
+        private Provider() throws IOException {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(calls);
+            server.createContext("/", this::answer);
+            server.start();
+        }
+
+        private int port() {
+            return server.getAddress().getPort();
+        }
+
+        private boolean waitingFor(int callers) throws InterruptedException {
+            return waiting.tryAcquire(callers, 60, TimeUnit.SECONDS);
+        }
+
+        private void answer(HttpExchange call) throws IOException {
+            String request = new String(call.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (request.contains("\"quick\"")) {
+                byte[] body = """
+                        {"id":"1","object":"chat.completion","created":1,"model":"quick",
+                         "choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],
+                         "usage":{"prompt_tokens":7,"completion_tokens":5,"total_tokens":12}}""".getBytes(StandardCharsets.UTF_8);
+                call.getResponseHeaders().add("Content-Type", "application/json");
+                call.sendResponseHeaders(200, body.length);
+                call.getResponseBody().write(body);
+                call.close();
                 return;
             }
-            waiting.countDown();
-            try {
-                Thread.sleep(Duration.ofMinutes(5));
-            } catch (InterruptedException stopped) {
-                call.close();
+            if (request.contains("\"breaks-off\"")) {
+                call.getResponseHeaders().add("Content-Type", "text/event-stream");
+                call.sendResponseHeaders(200, 0);
+                call.getResponseBody().write(("data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"breaks-off\","
+                        + "\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hel\"}}]}\n\n").getBytes(StandardCharsets.UTF_8));
+                call.getResponseBody().flush();
+            } else {
+                waiting.release();
             }
-        });
-        provider.start();
-        return provider;
-    }
+            try {
+                closed.await();
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        }
 
-    private static void answer(HttpExchange call) throws IOException {
-        byte[] body = """
-                {"id":"1","object":"chat.completion","created":1,"model":"quick",
-                 "choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],
-                 "usage":{"prompt_tokens":7,"completion_tokens":5,"total_tokens":12}}""".getBytes(StandardCharsets.UTF_8);
-        call.getResponseHeaders().add("Content-Type", "application/json");
-        call.sendResponseHeaders(200, body.length);
-        call.getResponseBody().write(body);
-        call.close();
+        @Override
+        public void close() {
+            closed.countDown();
+            server.stop(0);
+            calls.shutdownNow();
+        }
     }
 }

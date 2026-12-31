@@ -90,7 +90,16 @@ public class JdbcRequestLogWriter extends QueuedRequestLog {
                     entry.status(), entry.errorCode(), Timestamp.from(entry.createdAt()), entry.sessionId(),
                     entry.toolCalls().toArray(new String[0]), entry.tier(), entry.tierClassified(), entry.abArm(),
                     entry.customerId(), entry.featureId(), entry.tierSavingsUsd(),
-                    entry.toolResultFlags().toArray(new String[0]), entry.linkedRequestId()});
+                    entry.toolResultFlags().toArray(new String[0]), entry.linkedRequestId()}).map(PostgresRows::withoutNul);
+        }
+
+        /** Postgres takes any character in a text but this one, and clients name some of what is logged. */
+        private static Object withoutNul(Object value) {
+            return switch (value) {
+                case String text -> text.replace("\u0000", "");
+                case String[] texts -> Arrays.stream(texts).map(text -> text.replace("\u0000", "")).toArray(String[]::new);
+                case null, default -> value;
+            };
         }
     }
 }

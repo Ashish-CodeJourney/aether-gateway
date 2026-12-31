@@ -62,8 +62,13 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
     private final Deque<RequestLogEntry> waiting = new ArrayDeque<>();
     private int beingWritten;
     private Phase phase = Phase.OPEN;
+    /** How often the rows held were given up. A batch taken before that is no longer the log's. */
+    private int givenUpOn;
+    private volatile boolean closedForGood;
     private long lastArrival;
     private long shutdownDeadline;
+    /** {@link #givenUpOn} when the writer took its batch. Only the writer uses it. */
+    private int batchTakenAt;
 
     private final Counter written;
     private final Timer writeDuration;
@@ -96,6 +101,10 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
         Drops refusedBy = accept(entry);
         if (refusedBy != null) {
             refusedBy.add(1);
+            if (closedForGood) {
+                // Nobody comes by later to say what is held back now.
+                refusedBy.warnOfTheLast();
+            }
         }
     }
 
@@ -148,9 +157,26 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
         finish(Phase.CLOSING);
     }
 
+    /**
+     * Takes and writes rows again after a {@link #drain}, for a gateway
+     * that is stopped and started again. Rows given up by the drain stay
+     * given up. Does nothing to a log that is open, or was {@linkplain
+     * #close closed}.
+     */
+    public void reopen() {
+        locked(() -> {
+            if (!closedForGood) {
+                phase = Phase.OPEN;
+            }
+            return null;
+        });
+    }
+
     private void finish(Phase next) {
         int givenUp = locked(() -> {
+            closedForGood = closedForGood || next == Phase.CLOSING;
             if (phase == Phase.CLOSED) {
+                writerHasWork.signal();
                 return 0;
             }
             long now = System.nanoTime();
@@ -165,6 +191,7 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
             }
             int left = held();
             phase = Phase.CLOSED;
+            givenUpOn++;
             waiting.clear();
             beingWritten = 0;
             writerHasWork.signal();
@@ -176,6 +203,7 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
         if (next == Phase.CLOSING) {
             queueFull.warnOfTheLast();
             writeFailed.warnOfTheLast();
+            shutdown.warnOfTheLast();
         }
     }
 
@@ -197,21 +225,37 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
     }
 
     private void writeUntilClosed() {
-        try {
-            for (List<RequestLogEntry> batch = nextBatch(); !batch.isEmpty(); batch = nextBatch()) {
+        while (true) {
+            try {
+                List<RequestLogEntry> batch = nextBatch();
+                if (batch.isEmpty()) {
+                    return;
+                }
                 writeOrRetry(batch);
+            } catch (RuntimeException | Error fault) {
+                giveUpTheBatch(fault);
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
         }
     }
 
-    /** Empty once the log is closed. */
-    private List<RequestLogEntry> nextBatch() throws InterruptedException {
-        lock.lockInterruptibly();
+    /** For a fault that is not a failed write: whatever it is, the rows that come next must find a writer. */
+    private void giveUpTheBatch(Throwable fault) {
+        try {
+            int rows = locked(() -> givenUpOn == batchTakenAt ? beingWritten : 0);
+            if (settle(rows, () -> writeFailed.count(rows))) {
+                writeFailed.warn(rows, ": " + causeOf(fault));
+            }
+        } catch (RuntimeException | Error again) {
+            // The metrics or the log are at fault. There is nobody left to tell.
+        }
+    }
+
+    /** Empty once the log is closed for good. */
+    private List<RequestLogEntry> nextBatch() {
+        lock.lock();
         try {
             while (waiting.isEmpty()) {
-                if (phase == Phase.CLOSED) {
+                if (phase == Phase.CLOSED && closedForGood) {
                     return List.of();
                 }
                 warnOfWhatWasNotSaid();
@@ -220,28 +264,39 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
             for (long left = settings.flushInterval().toNanos();
                     left > 0 && phase == Phase.OPEN && waiting.size() < fullBatch;
                     left = flushAt - System.nanoTime()) {
-                writerHasWork.awaitNanos(left);
+                await(writerHasWork, left);
             }
             List<RequestLogEntry> batch = new ArrayList<>(Math.min(waiting.size(), settings.batchSize()));
             while (!waiting.isEmpty() && batch.size() < settings.batchSize()) {
                 batch.add(waiting.removeFirst());
             }
             beingWritten = batch.size();
+            batchTakenAt = givenUpOn;
             return batch;
         } finally {
             lock.unlock();
         }
     }
 
-    private void warnOfWhatWasNotSaid() throws InterruptedException {
-        writerHasWork.awaitNanos(pace.betweenWarnings().toNanos());
+    private void warnOfWhatWasNotSaid() {
+        await(writerHasWork, pace.betweenWarnings().toNanos());
         queueFull.warnIfDue();
         writeFailed.warnIfDue();
+        shutdown.warnIfDue();
     }
 
-    private void writeOrRetry(List<RequestLogEntry> batch) throws InterruptedException {
+    /** For the writer's waits, each of which looks again at what it waits for. Nobody interrupts the writer to stop it. */
+    private static void await(Condition condition, long nanos) {
+        try {
+            condition.awaitNanos(nanos);
+        } catch (InterruptedException e) {
+            // Cleared by being thrown.
+        }
+    }
+
+    private void writeOrRetry(List<RequestLogEntry> batch) {
         List<RequestLogEntry> left = write(batch);
-        for (Duration pause = pace.firstPause(); !left.isEmpty() && pauseUnlessClosed(pause); pause = longer(pause)) {
+        for (Duration pause = pace.firstPause(); !left.isEmpty() && pauseUnlessGivenUp(pause); pause = longer(pause)) {
             left = write(left);
         }
     }
@@ -251,18 +306,18 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
         return twice.compareTo(pace.longestPause()) > 0 ? pace.longestPause() : twice;
     }
 
-    /** False when the log was closed meanwhile. */
-    private boolean pauseUnlessClosed(Duration pause) throws InterruptedException {
-        lock.lockInterruptibly();
+    /** False when the batch was given up meanwhile. */
+    private boolean pauseUnlessGivenUp(Duration pause) {
+        lock.lock();
         try {
             long pausedAt = System.nanoTime();
-            while (phase != Phase.CLOSED) {
+            while (givenUpOn == batchTakenAt) {
                 Duration allowed = phase == Phase.OPEN || pause.compareTo(LONGEST_PAUSE_IN_A_SHUTDOWN) < 0 ? pause : LONGEST_PAUSE_IN_A_SHUTDOWN;
                 long left = allowed.toNanos() - (System.nanoTime() - pausedAt);
                 if (left <= 0) {
                     return true;
                 }
-                writerHasWork.awaitNanos(left);
+                await(writerHasWork, left);
             }
             return false;
         } finally {
@@ -273,13 +328,15 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
     /** Writes the rows, in halves when a row among them is refused. Returns those to try again, because the store is unavailable. */
     private List<RequestLogEntry> write(List<RequestLogEntry> rows) {
         long start = System.nanoTime();
+        // A store may have left the thread interrupted, which would break the next write.
+        Thread.interrupted();
         try {
             store.write(rows);
         } catch (RuntimeException | Error failure) {
             if (store.isUnavailable(failure)) {
                 unavailable.count(1, times -> log.warn(
                         "The request log cannot be written at the moment ({} failed attempts, {} rows waiting) and is tried again: {}",
-                        times, rowsHeld(), causeOf(failure)));
+                        times, rowsHeld(), causeOf(failure).toString()));
                 return rows;
             }
             return rows.size() == 1 ? refused(rows.getFirst(), failure) : writeInHalves(rows);
@@ -315,7 +372,7 @@ public class QueuedRequestLog implements RequestLogPort, AutoCloseable {
     /** False, and nothing is counted, when a shutdown has given the rows up: it has counted them as dropped, whatever became of them. */
     private boolean settle(int rows, Runnable count) {
         return locked(() -> {
-            if (phase == Phase.CLOSED) {
+            if (givenUpOn != batchTakenAt) {
                 return false;
             }
             beingWritten -= rows;

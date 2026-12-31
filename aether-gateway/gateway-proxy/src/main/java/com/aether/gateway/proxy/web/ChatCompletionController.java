@@ -153,9 +153,8 @@ public class ChatCompletionController {
     private static final String SIMILARITY_HEADER = "X-Aether-Similarity";
     private static final String PROVIDER_HEADER = "X-Aether-Provider";
     private static final String ATTEMPTS_HEADER = "X-Aether-Attempts";
-    /** The request log's status and code of a request whose client went away. */
+    /** The request log's status of a request that its client, or the gateway when it stops, ended before its answer. */
     private static final String CANCELLED = "CANCELLED";
-    private static final String REQUEST_CANCELLED = "request_cancelled";
     /** The attempts of an answer no provider was called for. */
     private static final int NOTHING_CALLED = 0;
     private static final String FAILOVER_CHAIN_HEADER = "X-Aether-Failover-Chain";
@@ -185,7 +184,7 @@ public class ChatCompletionController {
     private static final String CACHE_VERIFY_COST_HEADER = "X-Aether-Cache-Verify-Cost-USD";
     private static final Usage NO_USAGE = Usage.of(0, 0);
     private static final ProviderResponse GIVEN_UP_BEFORE_ANY_CALL = new ProviderResponse.ProviderError(
-            REQUEST_CANCELLED, "The request was cancelled before a provider was called", 499, false, NOTHING_CALLED, List.of(), NOTHING_CALLED);
+            ExchangeEnd.REQUEST_CANCELLED, "The request was cancelled before a provider was called", 499, false, NOTHING_CALLED, List.of(), NOTHING_CALLED);
     private static final StreamAttribution UNATTRIBUTED_STREAM = new StreamAttribution(null, 1, List.of());
     private static final StreamAttribution NOTHING_TRIED = new StreamAttribution(null, NOTHING_CALLED, List.of());
     private static final String ANONYMOUS_NAMESPACE = "anonymous";
@@ -1297,7 +1296,7 @@ public class ChatCompletionController {
             outcome = checkQuotaForKey(inFlight, key, domainRequest, sessionId, runLimits, requestStartNanos);
         }
         if (outcome instanceof QuotaOutcome.Unmetered unmetered) {
-            inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(unmetered.session(), domainRequest, null, requestStartNanos));
+            inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(inFlight, unmetered.session(), domainRequest, null, requestStartNanos));
         }
         return outcome;
     }
@@ -1315,10 +1314,11 @@ public class ChatCompletionController {
         }
     }
 
-    private void abandonedBeforeAnyCall(SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, long requestStartNanos) {
+    private void abandonedBeforeAnyCall(
+            RequestInFlight inFlight, SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, long requestStartNanos) {
         long totalMs = elapsedMillis(requestStartNanos);
         recordObservability(session, domainRequest, key, ServingModel.NONE, "BYPASS", false, null,
-                0, 0, totalMs, totalMs, NOTHING_CALLED, List.of(), CANCELLED, REQUEST_CANCELLED);
+                0, 0, totalMs, totalMs, NOTHING_CALLED, List.of(), CANCELLED, inFlight.cancelledAs());
     }
 
     /**
@@ -1347,7 +1347,7 @@ public class ChatCompletionController {
             return new QuotaOutcome.SessionRejected(key, rejection);
         }
         // Before anything is reserved: the client may leave while it is.
-        inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(session, domainRequest, key, requestStartNanos));
+        inFlight.ifAbandoned(() -> abandonedBeforeAnyCall(inFlight, session, domainRequest, key, requestStartNanos));
         QuotaHolds.Hold hold = inFlight.hold();
         long estimatedTokens = tokenEstimator.estimatePessimisticTotal(domainRequest);
         try {
@@ -1591,7 +1591,7 @@ public class ChatCompletionController {
         CanaryGuard canary = canaryFor(domainRequest);
         return domainRequest.stream()
                 ? streamingResponse(inFlight, session, domainRequest, key, allowed, estimatedTokens, cacheLookup, requestStartNanos, vault, canary)
-                : nonStreamingResponse(inFlight.hold(), session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault, canary);
+                : nonStreamingResponse(inFlight, session, domainRequest, key, allowed, cacheLookup, requestStartNanos, vault, canary);
     }
 
     /** Issue #114: a fresh marker per provider call on a route with {@code canary: flag|block}; cache hits never reach a provider. */
@@ -1758,8 +1758,9 @@ public class ChatCompletionController {
     // ---- Cache miss / bypass: normal dispatch to the provider, storing on a genuine Miss only ----
 
     private Mono<ResponseEntity<Object>> nonStreamingResponse(
-            QuotaHolds.Hold hold, SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed,
+            RequestInFlight inFlight, SessionGate.Check session, ChatCompletionRequest domainRequest, ApiKeyContext key, QuotaDecision.Allowed allowed,
             CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, CanaryGuard canary) {
+        QuotaHolds.Hold hold = inFlight.hold();
         GenAiTelemetryPort.GenAiSpan span = genAiTelemetry.start("chat", domainRequest.model());
         return WorkToTheEnd.run(virtualThreadScheduler, hold, upstream -> {
             ProviderResponse raw = upstream.call(() -> chatCompletionUseCase.complete(canary.outbound(domainRequest), span),
@@ -1775,7 +1776,8 @@ public class ChatCompletionController {
             }
             maybeStore(cacheLookup, domainRequest, screened.response());
             return toResponseEntity(session, screened.response(), allowed, domainRequest, key, cacheLookup, requestStartNanos, vault, span,
-                    screened.leaked() ? CanaryGuard.ERROR_CODE : null, upstream.isGivenUp());
+                    screened.leaked() ? CanaryGuard.ERROR_CODE : null,
+                    upstream.isGivenUp() ? Optional.of(inFlight.cancelledAs()) : Optional.empty());
         });
     }
 
@@ -1851,7 +1853,7 @@ public class ChatCompletionController {
     private ResponseEntity<Object> toResponseEntity(
             SessionGate.Check session, ProviderResponse providerResponse, QuotaDecision.Allowed allowed, ChatCompletionRequest domainRequest,
             ApiKeyContext key, CacheLookup cacheLookup, long requestStartNanos, PiiVault vault, GenAiTelemetryPort.GenAiSpan span, String canaryLeak,
-            boolean clientGone) {
+            Optional<String> cancelledAs) {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         long totalMs = elapsedMillis(requestStartNanos);
         return switch (providerResponse) {
@@ -1859,8 +1861,8 @@ public class ChatCompletionController {
                 Usage usage = completion.response().usage();
                 CostOutcome cost = recordObservability(
                         session, domainRequest, key, ServingModel.of(completion), cacheHeaderValue, false, null,
-                        usage, totalMs, totalMs, completion.upstreamAttempts(), completion.failoverChain(), clientGone ? CANCELLED : "OK",
-                        clientGone ? REQUEST_CANCELLED : canaryLeak, completion.response(),
+                        usage, totalMs, totalMs, completion.upstreamAttempts(), completion.failoverChain(), cancelledAs.isPresent() ? CANCELLED : "OK",
+                        cancelledAs.orElse(canaryLeak), completion.response(),
                         finishReasons(completion.response()), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.ok()
                         .header(CACHE_HEADER, cacheHeaderValue)
@@ -1892,8 +1894,8 @@ public class ChatCompletionController {
                         error.message(),
                         "/v1/chat/completions");
                 CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(error.usage(), error.endedBy()), cacheHeaderValue, false, null,
-                        usageOf(error), totalMs, totalMs, error.upstreamAttempts(), error.failoverChain(), clientGone ? CANCELLED : "FAILED",
-                        clientGone ? REQUEST_CANCELLED : error.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                        usageOf(error), totalMs, totalMs, error.upstreamAttempts(), error.failoverChain(), cancelledAs.isPresent() ? CANCELLED : "FAILED",
+                        cancelledAs.orElse(error.errorCode()), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
                 var builder = ResponseEntity.status(error.httpStatus())
                         .header(CACHE_HEADER, cacheHeaderValue)
                         .header(ATTEMPTS_HEADER, String.valueOf(error.upstreamAttempts()))
@@ -1969,7 +1971,7 @@ public class ChatCompletionController {
                         hold.releaseSoon();
                         if (signal == SignalType.CANCEL || inFlight.isOver()) {
                             RequestInFlight.offTheEventLoop(() -> streamAbandonedBeforeFirstChunk(
-                                    session, givenUpAttributionOf(upstream), domainRequest, key, cacheLookup, requestStartNanos, span));
+                                    inFlight, session, givenUpAttributionOf(upstream), domainRequest, key, cacheLookup, requestStartNanos, span));
                         }
                     }
                 });
@@ -1977,11 +1979,11 @@ public class ChatCompletionController {
 
     /** Its client went away before the provider had sent anything: nothing was used that anyone knows of, so nothing is charged. */
     private void streamAbandonedBeforeFirstChunk(
-            SessionGate.Check session, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
+            RequestInFlight inFlight, SessionGate.Check session, StreamAttribution attribution, ChatCompletionRequest domainRequest, ApiKeyContext key,
             CacheLookup cacheLookup, long requestStartNanos, GenAiTelemetryPort.GenAiSpan span) {
         long totalMs = elapsedMillis(requestStartNanos);
         recordObservability(session, domainRequest, key, ServingModel.NONE, cacheLookup.decision().headerValue(), false, null,
-                NO_USAGE, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), CANCELLED, REQUEST_CANCELLED, null,
+                NO_USAGE, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), CANCELLED, inFlight.cancelledAs(), null,
                 List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
     }
 
@@ -2034,7 +2036,7 @@ public class ChatCompletionController {
         String cacheHeaderValue = cacheLookup.decision().headerValue();
         CostOutcome cost = recordObservability(session, domainRequest, key, chargedBy(failure.usage(), attribution.endedBy()), cacheHeaderValue, false, null,
                 usage, totalMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), clientGone ? CANCELLED : "FAILED",
-                clientGone ? REQUEST_CANCELLED : failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
+                clientGone ? inFlight.cancelledAs() : failure.errorCode(), null, List.of(), span, cacheLookup.tier(), cacheLookup.entryId());
         var body = new ErrorEnvelopeDto(
                 "https://aether.dev/problems/" + failure.errorCode(),
                 failure.errorCode(),
@@ -2081,7 +2083,7 @@ public class ChatCompletionController {
             long ttfbMs = ttfbNanos.get() < 0 ? totalMs : (ttfbNanos.get() - requestStartNanos) / 1_000_000;
             return recordObservability(session, domainRequest, key, ServingModel.of(attribution), cacheLookup.decision().headerValue(), false, null,
                     tokens.get().usage(), ttfbMs, totalMs, attribution.upstreamAttempts(), attribution.failoverChain(), status,
-                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : CANCELLED.equals(status) ? REQUEST_CANCELLED : null, null,
+                    canaryLeaked.get() ? CanaryGuard.ERROR_CODE : CANCELLED.equals(status) ? inFlight.cancelledAs() : null, null,
                     Optional.ofNullable(finishReason.get()).map(List::of).orElse(List.of()), span, cacheLookup.tier(), cacheLookup.entryId());
         };
 

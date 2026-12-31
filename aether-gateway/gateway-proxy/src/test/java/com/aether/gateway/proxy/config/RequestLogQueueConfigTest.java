@@ -55,7 +55,7 @@ class RequestLogQueueConfigTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"queue-capacity, 0", "batch-size, 0", "batch-size, 2001", "flush-interval, -1s", "flush-interval, 2m",
+    @CsvSource({"queue-capacity, 0", "queue-capacity, 99999999999", "queue-capacity, many", "batch-size, 99999999999", "batch-size, 0", "batch-size, 2001", "flush-interval, -1s", "flush-interval, 2m",
             "shutdown-wait, 0s", "shutdown-wait, -5s"})
     void aSettingThatCannotWorkIsRefusedAtStartup(String setting, String value) {
         gateway().withPropertyValues("aether.request-log." + setting + "=" + value)
@@ -66,6 +66,13 @@ class RequestLogQueueConfigTest {
     @ValueSource(strings = {"1ms", "200000000d"})
     void anyLongerShutdownWaitIsAccepted(String wait) {
         gateway().withPropertyValues("aether.request-log.shutdown-wait=" + wait).run(context -> assertThat(context).hasNotFailed());
+    }
+
+    /** Milliseconds, as Spring reads a bare number, would be a wait that writes nothing. */
+    @Test
+    void aShutdownWaitWithoutAUnitIsInSeconds() {
+        gateway().withPropertyValues("aether.request-log.shutdown-wait=7")
+                .run(context -> assertThat(context.getBean(RequestLogQueueSettings.class).shutdownWait()).isEqualTo(Duration.ofSeconds(7)));
     }
 
     @Test

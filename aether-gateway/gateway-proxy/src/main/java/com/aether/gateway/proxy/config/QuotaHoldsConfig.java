@@ -2,9 +2,7 @@ package com.aether.gateway.proxy.config;
 
 import com.aether.gateway.core.port.MetricsPort;
 import com.aether.gateway.core.port.QuotaPort;
-import com.aether.gateway.proxy.web.ExchangeEnd;
 import com.aether.gateway.proxy.web.QuotaHolds;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.SmartLifecycle;
@@ -26,14 +24,33 @@ public class QuotaHoldsConfig {
     }
 
     @Bean
-    SmartLifecycle quotaHoldsAtShutdown(
-            QuotaHolds quotaHolds, ObjectProvider<ExchangeEnd.Filter> exchanges, @Value("${aether.quota.shutdown-wait}") Duration shutdownWait) {
+    SmartLifecycle quotaHoldsAtShutdown(QuotaHolds quotaHolds, @Value("${aether.quota.shutdown-wait}") Duration shutdownWait) {
         if (!shutdownWait.isPositive()) {
             throw new IllegalArgumentException("aether.quota.shutdown-wait must be longer than zero, was " + shutdownWait);
         }
-        return new ShutdownStep(PHASE, () -> {
-            exchanges.ifAvailable(ExchangeEnd.Filter::endAll);
-            quotaHolds.giveBackAll(shutdownWait);
-        });
+        return new SmartLifecycle() {
+            private volatile boolean running;
+
+            @Override
+            public void start() {
+                running = true;
+            }
+
+            @Override
+            public void stop() {
+                running = false;
+                quotaHolds.giveBackAll(shutdownWait);
+            }
+
+            @Override
+            public boolean isRunning() {
+                return running;
+            }
+
+            @Override
+            public int getPhase() {
+                return PHASE;
+            }
+        };
     }
 }

@@ -208,16 +208,16 @@ public class SqliteRequestLog implements RequestLogBatchStore, RequestLogPort, R
     }
 
     private static void bind(PreparedStatement s, RequestLogEntry e) throws SQLException {
-        s.setString(1, e.id().toString());
-        s.setString(2, text(e.apiKeyId()));
-        s.setString(3, e.traceId());
-        s.setString(4, e.routeAlias());
-        s.setString(5, e.provider());
-        s.setString(6, e.model());
-        s.setString(7, text(e.promptId()));
+        setText(s, 1, e.id().toString());
+        setText(s, 2, text(e.apiKeyId()));
+        setText(s, 3, e.traceId());
+        setText(s, 4, e.routeAlias());
+        setText(s, 5, e.provider());
+        setText(s, 6, e.model());
+        setText(s, 7, text(e.promptId()));
         setInt(s, 8, e.promptVersion());
         s.setInt(9, e.streamed() ? 1 : 0);
-        s.setString(10, e.cacheOutcome());
+        setText(s, 10, e.cacheOutcome());
         if (e.similarity() == null) {
             s.setNull(11, Types.REAL);
         } else {
@@ -225,26 +225,31 @@ public class SqliteRequestLog implements RequestLogBatchStore, RequestLogPort, R
         }
         setInt(s, 12, e.inputTokens());
         setInt(s, 13, e.outputTokens());
-        s.setString(14, text(e.costUsd()));
-        s.setString(15, text(e.savedUsd()));
+        setText(s, 14, text(e.costUsd()));
+        setText(s, 15, text(e.savedUsd()));
         setInt(s, 16, e.ttfbMs());
         setInt(s, 17, e.totalMs());
         setInt(s, 18, e.attemptCount());
-        s.setString(19, String.join(CHAIN_SEPARATOR, e.failoverChain()));
-        s.setString(20, e.status());
-        s.setString(21, e.errorCode());
-        s.setString(22, e.createdAt().toString());
-        s.setString(23, e.sessionId());
-        s.setString(24, String.join(CHAIN_SEPARATOR, e.toolCalls()));
-        s.setString(25, e.tier());
-        s.setString(26, e.tierClassified());
-        s.setString(27, e.abArm());
-        s.setString(28, e.customerId());
-        s.setString(29, e.featureId());
-        s.setString(30, text(e.tierSavingsUsd()));
-        s.setString(31, String.join(CHAIN_SEPARATOR, e.toolResultFlags()));
-        s.setString(32, text(e.linkedRequestId()));
+        setText(s, 19, String.join(CHAIN_SEPARATOR, e.failoverChain()));
+        setText(s, 20, e.status());
+        setText(s, 21, e.errorCode());
+        setText(s, 22, e.createdAt().toString());
+        setText(s, 23, e.sessionId());
+        setText(s, 24, String.join(CHAIN_SEPARATOR, e.toolCalls()));
+        setText(s, 25, e.tier());
+        setText(s, 26, e.tierClassified());
+        setText(s, 27, e.abArm());
+        setText(s, 28, e.customerId());
+        setText(s, 29, e.featureId());
+        setText(s, 30, text(e.tierSavingsUsd()));
+        setText(s, 31, String.join(CHAIN_SEPARATOR, e.toolResultFlags()));
+        setText(s, 32, text(e.linkedRequestId()));
         s.setLong(33, nanosOf(e.createdAt()));
+    }
+
+    /** Without the one character that Postgres does not take, so that a row reads the same from either. */
+    private static void setText(PreparedStatement s, int index, String value) throws SQLException {
+        s.setString(index, value == null ? null : value.replace("\u0000", ""));
     }
 
     private static List<RequestLogEntry> entries(PreparedStatement select) throws SQLException {

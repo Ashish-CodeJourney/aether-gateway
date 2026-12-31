@@ -29,9 +29,9 @@ class LiteShutdownWritesTheRequestLogTest extends ShutdownWritesTheRequestLogCon
     }
 
     @Override
-    protected Map<String, Integer> rowsByStatus() throws SQLException {
+    protected Map<String, Integer> rowsByEnd() throws SQLException {
         try (Connection file = file(); Statement statement = file.createStatement();
-                ResultSet rows = statement.executeQuery("SELECT status, count(*) FROM request_log GROUP BY status")) {
+                ResultSet rows = statement.executeQuery("SELECT trim(status || ' ' || coalesce(error_code, '')), count(*) FROM request_log GROUP BY 1")) {
             Map<String, Integer> counts = new HashMap<>();
             while (rows.next()) {
                 counts.put(rows.getString(1), rows.getInt(2));

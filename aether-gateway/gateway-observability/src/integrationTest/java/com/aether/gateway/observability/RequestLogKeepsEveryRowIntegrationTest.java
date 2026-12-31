@@ -157,6 +157,25 @@ class RequestLogKeepsEveryRowIntegrationTest {
         assertThat(registry.get("aether_gateway_request_log_dropped_total").tag("reason", "write_failed").counter().count()).isEqualTo(4);
     }
 
+    /** Postgres refuses the character, so neither store keeps it: a client could otherwise name a tool so that its request is not logged. */
+    @Test
+    void aNulInWhatAClientNamedIsLeftOut() {
+        JdbcRequestLogWriter writer = writer();
+        RequestLogEntry logged = new RequestLogEntry(
+                UUID.randomUUID(), ANONYMOUS_KEY, "t\u0000", "r\u0000", "p", "\u0000m\u0000", null, null, false, "MISS", null,
+                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of("p\u0000"), "FAILED", "e\u0000", Instant.now(),
+                "s\u0000", List.of("dr\u0000op", "\u0000", "fetch"), null, null, null, "c\u0000", "f\u0000");
+
+        writer.log(logged);
+        writer.shutdown();
+
+        assertThat(dropped()).isZero();
+        assertThat(observer.sql("""
+                SELECT concat_ws('|', trace_id, route_alias, model, error_code, session_id, customer_id, feature_id,
+                    array_to_string(failover_chain, ','), array_to_string(tool_calls, ',')) FROM request_log""").query(String.class).single())
+                .isEqualTo("t|r|m|e|s|c|f|p|drop,,fetch");
+    }
+
     /** As after a commit whose answer was lost: the same rows come again. */
     @Test
     void aRowThatIsThereAlreadyIsNotAFailure() {

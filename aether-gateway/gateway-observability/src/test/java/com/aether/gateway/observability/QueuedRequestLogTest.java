@@ -15,6 +15,9 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Stream;
+import java.util.stream.Collectors;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,6 +49,8 @@ class QueuedRequestLogTest {
         private volatile boolean down;
         private volatile int downOnceWritten;
         private volatile int attempts;
+        private volatile boolean confused;
+        private volatile boolean interrupts;
 
         @Override
         public void write(List<RequestLogEntry> rows) {
@@ -55,6 +60,9 @@ class QueuedRequestLogTest {
                 gate.await();
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
+            }
+            if (interrupts) {
+                Thread.currentThread().interrupt();
             }
             if (down) {
                 throw new Down();
@@ -68,6 +76,9 @@ class QueuedRequestLogTest {
 
         @Override
         public boolean isUnavailable(Throwable failure) {
+            if (confused) {
+                throw new StackOverflowError("in the store's own judgement");
+            }
             return failure instanceof Down;
         }
 
@@ -77,6 +88,9 @@ class QueuedRequestLogTest {
     }
 
     private static final class Down extends RuntimeException {
+        private Down() {
+            super("no connection");
+        }
     }
 
     @AfterEach
@@ -299,7 +313,9 @@ class QueuedRequestLogTest {
         until(() -> written() == 200);
 
         assertThat(store.rows()).containsExactlyElementsOf(ids(rows));
-        assertThat(warnings()).as("one line for the whole outage").hasSize(1);
+        assertThat(warnings()).as("one line for the whole outage").singleElement().asString()
+                .contains(Down.class.getName() + ": no connection").doesNotContain("{}");
+        assertThat(logged.list).allMatch(line -> line.getThrowableProxy() == null);
         assertThat(dropped("write_failed")).isZero();
     }
 
@@ -474,5 +490,139 @@ class QueuedRequestLogTest {
 
         assertThat(store.rows()).hasSize(5);
         assertThat(Duration.ofNanos(System.nanoTime() - start)).as("a shutdown does not sit out a long pause").isLessThan(Duration.ofSeconds(5));
+    }
+
+    /** A context that is paused, or a checkpoint that is restored, starts the same log again. */
+    @Test
+    void aLogThatIsReopenedAfterADrainWritesAgainAndDrainsAgain() throws InterruptedException {
+        QueuedRequestLog log = open(1_000, 100, Duration.ofMinutes(1), LONG);
+        List<RequestLogEntry> before = rows(3);
+        List<RequestLogEntry> after = rows(5);
+        before.forEach(log::log);
+        log.drain();
+
+        log.reopen();
+        after.forEach(log::log);
+        Thread.sleep(100);
+        assertThat(store.rows()).as("the flush interval counts again").hasSize(3);
+        log.drain();
+
+        assertThat(store.rows()).containsExactlyElementsOf(ids(Stream.concat(before.stream(), after.stream()).toList()));
+        assertThat(dropped("shutdown")).isZero();
+    }
+
+    @Test
+    void aLogThatIsReopenedAfterItGaveRowsUpWritesNewOnesAndCountsTheOldOnesOnce() throws InterruptedException {
+        QueuedRequestLog log = open(1_000, 10, Duration.ZERO, Duration.ofMillis(300));
+        holdTheStoreWith(log, row());
+        rows(4).forEach(log::log);
+        log.drain();
+        assertThat(dropped("shutdown")).isEqualTo(5);
+
+        log.reopen();
+        List<RequestLogEntry> after = rows(3);
+        after.forEach(log::log);
+        assertThat(depth()).isEqualTo(3);
+        store.gate.countDown();
+        until(() -> written() == 3);
+
+        assertThat(store.rows()).endsWith(ids(after).toArray(UUID[]::new));
+        assertThat(depth()).isZero();
+        assertThat(dropped("shutdown")).isEqualTo(5);
+    }
+
+    @Test
+    void aLogThatIsReopenedDoesNotTryAgainWhatItGaveUp() {
+        QueuedRequestLog log = open(1_000, 10, Duration.ZERO, Duration.ofMillis(100));
+        store.down = true;
+        rows(4).forEach(log::log);
+        log.drain();
+
+        log.reopen();
+        store.down = false;
+        RequestLogEntry after = row();
+        log.log(after);
+        until(() -> written() == 1);
+
+        assertThat(store.rows()).containsExactly(after.id());
+        assertThat(dropped("shutdown")).isEqualTo(4);
+    }
+
+    @Test
+    void reopeningALogThatIsClosedForGoodDoesNothing() {
+        QueuedRequestLog log = open(1_000, 10, Duration.ZERO, LONG);
+        log.close();
+
+        log.reopen();
+        log.log(row());
+
+        assertThat(dropped("shutdown")).isEqualTo(1);
+    }
+
+    @Test
+    void theWriterEndsWithTheLog() {
+        Set<Thread> others = writers();
+        QueuedRequestLog log = open(1_000, 10, Duration.ZERO, LONG);
+        Set<Thread> own = new HashSet<>(writers());
+        own.removeAll(others);
+        assertThat(own).hasSize(1);
+        log.drain();
+        assertThat(own).allMatch(Thread::isAlive);
+
+        log.close();
+
+        until(() -> own.stream().noneMatch(Thread::isAlive));
+    }
+
+    private static Set<Thread> writers() {
+        return Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.getName().equals("request-log-writer")).collect(Collectors.toSet());
+    }
+
+    /** After the last scrape the log lines are all there is. */
+    @Test
+    void theWarningsOfAShutdownAddUpToItsCount() {
+        QueuedRequestLog log = open(1_000, 10, Duration.ZERO, Duration.ofMillis(100));
+        store.down = true;
+        rows(7).forEach(log::log);
+
+        log.drain();
+        rows(20).forEach(log::log);
+        log.close();
+        assertThat(warnedOfAtShutdown()).isEqualTo(27);
+        rows(3).forEach(log::log);
+
+        assertThat(dropped("shutdown")).isEqualTo(30);
+        assertThat(warnedOfAtShutdown()).isEqualTo(30);
+    }
+
+    private int warnedOfAtShutdown() {
+        return warnings().stream().filter(line -> line.contains("shutdown")).mapToInt(line -> Integer.parseInt(line.split(" ")[0])).sum();
+    }
+
+    @Test
+    void aFaultOutsideOfAWriteCostsItsBatchAndNotTheWriter() {
+        QueuedRequestLog log = open(1_000, 10, Duration.ofMillis(200), LONG);
+        store.confused = true;
+        store.down = true;
+        rows(4).forEach(log::log);
+
+        until(() -> dropped("write_failed") == 4);
+        assertThat(depth()).isZero();
+        store.confused = false;
+        store.down = false;
+        log.log(row());
+
+        until(() -> written() == 1);
+        assertThat(warnings()).singleElement().asString().startsWith("4 request-log rows").contains("in the store's own judgement");
+    }
+
+    @Test
+    void aStoreThatLeavesTheWriterInterruptedDoesNotStopIt() {
+        QueuedRequestLog log = open(1_000, 1, Duration.ZERO, LONG);
+        store.interrupts = true;
+
+        rows(3).forEach(log::log);
+
+        until(() -> written() == 3);
     }
 }

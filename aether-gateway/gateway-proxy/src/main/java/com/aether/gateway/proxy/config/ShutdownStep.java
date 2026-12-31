@@ -6,16 +6,24 @@ import org.springframework.context.SmartLifecycle;
 final class ShutdownStep implements SmartLifecycle {
 
     private final int phase;
+    private final Runnable atStart;
     private final Runnable work;
     private volatile boolean running;
 
     ShutdownStep(int phase, Runnable work) {
+        this(phase, () -> { }, work);
+    }
+
+    /** @param atStart takes back what {@code work} did, for a gateway that is started again; runs at the first start too */
+    ShutdownStep(int phase, Runnable atStart, Runnable work) {
         this.phase = phase;
+        this.atStart = atStart;
         this.work = work;
     }
 
     @Override
     public void start() {
+        atStart.run();
         running = true;
     }
 

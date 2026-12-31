@@ -121,6 +121,24 @@ class SqliteRequestLogTest extends RequestLogContract {
         assertThat(registry.get("aether_gateway_request_log_dropped_total").counters()).allSatisfy(reason -> assertThat(reason.count()).isZero());
     }
 
+    /** Postgres refuses the character, so neither store keeps it: a client could otherwise name a tool so that its request is not logged. */
+    @Test
+    void aNulInWhatAClientNamedIsLeftOut() {
+        var log = new SqliteRequestLog(LiteSchema.open(tempDir()), 10);
+        RequestLogEntry logged = new RequestLogEntry(
+                UUID.randomUUID(), UUID.randomUUID(), "t\u0000", "r\u0000", "p", "\u0000m\u0000", null, null, false, "MISS", null,
+                1, 1, BigDecimal.ONE, BigDecimal.ZERO, 1, 1, 1, List.of("p\u0000"), "FAILED", "e\u0000", Instant.parse("2026-11-01T00:00:00Z"),
+                "s\u0000", List.of("dr\u0000op", "\u0000", "fetch"), null, null, null, "c\u0000", "f\u0000");
+
+        log.log(logged);
+
+        RequestLogEntry kept = log.recent(1).getFirst();
+        assertThat(kept.toString()).doesNotContain("\u0000");
+        assertThat(kept.model()).isEqualTo("m");
+        assertThat(kept.sessionId()).isEqualTo("s");
+        assertThat(kept.toolCalls()).containsExactly("drop", "", "fetch");
+    }
+
     private static RequestLogEntry withoutATime(RequestLogEntry e) {
         return new RequestLogEntry(e.id(), e.apiKeyId(), e.traceId(), e.routeAlias(), e.provider(), e.model(), e.promptId(), e.promptVersion(),
                 e.streamed(), e.cacheOutcome(), e.similarity(), e.inputTokens(), e.outputTokens(), e.costUsd(), e.savedUsd(), e.ttfbMs(),

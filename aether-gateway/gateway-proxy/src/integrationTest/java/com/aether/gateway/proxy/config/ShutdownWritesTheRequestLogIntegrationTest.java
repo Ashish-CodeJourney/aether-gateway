@@ -5,6 +5,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.junit.jupiter.api.BeforeEach;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -26,6 +27,13 @@ class ShutdownWritesTheRequestLogIntegrationTest extends ShutdownWritesTheReques
     @Container
     private static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:8")).withExposedPorts(6379);
 
+    @BeforeEach
+    void forgetTheRowsOfTheTestBefore() {
+        if (database().sql("SELECT to_regclass('request_log') IS NOT NULL").query(Boolean.class).single()) {
+            database().sql("TRUNCATE request_log").update();
+        }
+    }
+
     @Override
     protected ConfigurableApplicationContext start(List<String> settings) {
         return SpringApplication.run(AetherGatewayApplication.class, Stream.concat(settings.stream(), Stream.of(
@@ -38,9 +46,9 @@ class ShutdownWritesTheRequestLogIntegrationTest extends ShutdownWritesTheReques
     }
 
     @Override
-    protected Map<String, Integer> rowsByStatus() {
+    protected Map<String, Integer> rowsByEnd() {
         Map<String, Integer> counts = new HashMap<>();
-        database().sql("SELECT status, count(*) FROM request_log GROUP BY status").query((rows, n) -> counts.put(rows.getString(1), rows.getInt(2))).list();
+        database().sql("SELECT trim(status || ' ' || coalesce(error_code, '')), count(*) FROM request_log GROUP BY 1").query((rows, n) -> counts.put(rows.getString(1), rows.getInt(2))).list();
         return counts;
     }
 
