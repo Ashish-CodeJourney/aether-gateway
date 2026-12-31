@@ -21,12 +21,12 @@ import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.BudgetAlertDedupePort;
 import com.aether.gateway.quota.RedisBudgetAlertDedupe;
-import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.JdbcRequestLogQueryRepository;
 import com.aether.gateway.observability.JdbcRequestLogWriter;
 import com.aether.gateway.observability.JdbcUsageQueryRepository;
 import com.aether.gateway.observability.RequestLogPartitionMaintainer;
+import com.aether.gateway.observability.RequestLogQueueSettings;
 import com.aether.gateway.quota.JdbcApiKeyAdminRepository;
 import com.aether.gateway.quota.JdbcApiKeyRepository;
 import com.aether.gateway.quota.JdbcPiiPolicyRepository;
@@ -68,6 +68,7 @@ import java.util.Optional;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "aether.mode", havingValue = "full", matchIfMissing = true)
+@org.springframework.context.annotation.Import(QuotaLease.class)
 public class FullModeInfrastructureConfig {
 
     @Bean
@@ -124,10 +125,11 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
-    public QuotaPort quotaPort(StringRedisTemplate redisTemplate, com.aether.gateway.core.port.MetricsPort metricsPort) {
+    public QuotaPort quotaPort(
+            StringRedisTemplate redisTemplate, com.aether.gateway.core.port.MetricsPort metricsPort, QuotaLease lease) {
         return new RedisQuotaAdapter(
                 new RedisTokenBucket(redisTemplate),
-                new RedisConcurrencyCap(redisTemplate),
+                new RedisConcurrencyCap(redisTemplate, lease.duration()),
                 new RedisMonthlyBudget(redisTemplate),
                 metricsPort::recordQuotaSettleFailure);
     }
@@ -181,8 +183,8 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
-    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate) {
-        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate);
+    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate, QuotaLease lease) {
+        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate, lease.duration());
     }
 
     @Bean
@@ -244,17 +246,11 @@ public class FullModeInfrastructureConfig {
                 embeddingModel);
     }
 
-    // Phase 08 (M5): JdbcRequestLogWriter owns its own background thread
-    // so RequestLogPort.log never blocks the caller (F6.2's core
-    // correctness requirement).
-    @Bean(destroyMethod = "shutdown")
-    public JdbcRequestLogWriter jdbcRequestLogWriter(JdbcClient jdbcClient) {
-        return new JdbcRequestLogWriter(jdbcClient);
-    }
-
-    @Bean
-    public RequestLogPort requestLogPort(JdbcRequestLogWriter jdbcRequestLogWriter) {
-        return jdbcRequestLogWriter;
+    /** Its last rows are written in the {@link RequestLogQueueConfig} step of the shutdown; closing it here covers a start that failed. */
+    @Bean(destroyMethod = "close")
+    public JdbcRequestLogWriter requestLogPort(
+            JdbcClient jdbcClient, RequestLogQueueSettings settings, io.micrometer.core.instrument.MeterRegistry registry) {
+        return new JdbcRequestLogWriter(jdbcClient, settings, registry);
     }
 
     // request_log is RANGE-partitioned with no DEFAULT partition, so

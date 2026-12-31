@@ -4,10 +4,12 @@ import com.aether.gateway.core.domain.ApiKeyContext;
 import com.aether.gateway.core.domain.QuotaDecision;
 import com.aether.gateway.core.domain.SoftLimitCalculator;
 import com.aether.gateway.core.port.QuotaPort;
+import com.aether.gateway.quota.internal.SettleFailureLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 
+import java.util.Collection;
 import java.util.function.Consumer;
 
 /**
@@ -19,7 +21,9 @@ import java.util.function.Consumer;
  * a net rejection.
  *
  * <p>If Redis is unavailable, every check fails closed (reject
- * the request) rather than allowing it through unmetered.
+ * the request) rather than allowing it through unmetered. Redis may have
+ * reserved something before its answer was lost, so what the rejected
+ * request could hold is given back in the background.
  */
 public class RedisQuotaAdapter implements QuotaPort {
 
@@ -29,6 +33,8 @@ public class RedisQuotaAdapter implements QuotaPort {
     private final RedisConcurrencyCap concurrencyCap;
     private final RedisMonthlyBudget monthlyBudget;
     private final Consumer<String> onSettleFailure;
+    private final GiveBackLater later = new GiveBackLater();
+    private final SettleFailureLog failures = new SettleFailureLog(log::warn);
 
     public RedisQuotaAdapter(RedisTokenBucket tokenBucket, RedisConcurrencyCap concurrencyCap, RedisMonthlyBudget monthlyBudget) {
         this(tokenBucket, concurrencyCap, monthlyBudget, what -> { });
@@ -49,11 +55,14 @@ public class RedisQuotaAdapter implements QuotaPort {
 
     @Override
     public QuotaDecision checkAndReserve(ApiKeyContext key, String requestId, long estimatedTokens) {
+        boolean slotMayBeTaken = false;
+        boolean tokensMayBeTaken = false;
         try {
             if (key.rpsLimit() != null && !tokenBucket.tryConsume(key.keyId(), key.rpsLimit(), 1)) {
                 return new QuotaDecision.Rejected("rps_exceeded", monthlyBudget.currentUsage(key.keyId()));
             }
 
+            slotMayBeTaken = key.concurrencyLimit() != null;
             boolean concurrencyAcquired = key.concurrencyLimit() == null
                     || concurrencyCap.tryAcquire(key.keyId(), key.concurrencyLimit(), requestId);
             if (!concurrencyAcquired) {
@@ -61,11 +70,14 @@ public class RedisQuotaAdapter implements QuotaPort {
             }
 
             if (key.monthlyTokenBudget() == null) {
+                monthlyBudget.beginUnlimited(key.keyId(), requestId);
                 return new QuotaDecision.Allowed(requestId, Long.MAX_VALUE, false);
             }
 
+            tokensMayBeTaken = true;
             var reservation = monthlyBudget.checkAndReserve(key.keyId(), requestId, key.monthlyTokenBudget(), estimatedTokens);
             if (!reservation.accepted()) {
+                tokensMayBeTaken = false;
                 if (key.concurrencyLimit() != null) {
                     concurrencyCap.release(key.keyId(), requestId);
                 }
@@ -77,15 +89,11 @@ public class RedisQuotaAdapter implements QuotaPort {
             boolean nearLimit = SoftLimitCalculator.isNearMonthlyLimit(remaining, key.monthlyTokenBudget());
             return new QuotaDecision.Allowed(requestId, remaining, nearLimit);
         } catch (DataAccessException e) {
-            // ADR-005: fail closed. Best-effort cleanup of any partial
-            // acquisition; if that also fails, the TTLs on q:conc/q:rps
-            // entries are the safety net.
-            try {
-                if (key.concurrencyLimit() != null) {
-                    concurrencyCap.release(key.keyId(), requestId);
-                }
-            } catch (DataAccessException ignored) {
-                // Redis is already down; nothing more to do here.
+            if (tokensMayBeTaken) {
+                giveBackLater("tokens", key.keyId(), requestId, () -> monthlyBudget.reconcile(key.keyId(), requestId, 0));
+            }
+            if (slotMayBeTaken) {
+                giveBackLater("concurrency_slot", key.keyId(), requestId, () -> concurrencyCap.release(key.keyId(), requestId));
             }
             return new QuotaDecision.Rejected("quota_store_unavailable", 0);
         }
@@ -96,8 +104,9 @@ public class RedisQuotaAdapter implements QuotaPort {
         try {
             monthlyBudget.reconcile(keyId, requestId, actualTokens);
         } catch (DataAccessException e) {
-            // Non-fatal, but nothing makes up for it: when the reservation's
-            // own TTL ends, its estimate stays in the monthly counter.
+            // Non-fatal, but nothing makes up for it: the estimate stays in
+            // the monthly counter.
+            monthlyBudget.forget(keyId, requestId);
             settleFailed("tokens", keyId, requestId, e);
         }
     }
@@ -107,15 +116,30 @@ public class RedisQuotaAdapter implements QuotaPort {
         try {
             concurrencyCap.release(keyId, requestId);
         } catch (DataAccessException e) {
-            // Non-fatal: the concurrency set entry's own TTL is the safety net.
+            // Non-fatal: the slot ages out at its deadline.
             settleFailed("concurrency_slot", keyId, requestId, e);
         }
     }
 
-    private void settleFailed(String what, String keyId, String requestId, DataAccessException e) {
-        log.warn("Could not settle the {} that request {} of key {} had reserved. A concurrency slot is held until it expires; "
-                        + "tokens stay counted against the key's month",
-                what, requestId, keyId, e);
+    @Override
+    public void renewConcurrencySlot(String keyId, String requestId) {
+        concurrencyCap.renew(keyId, requestId);
+    }
+
+    @Override
+    public void renewConcurrencySlots(String keyId, Collection<String> requestIds) {
+        concurrencyCap.renewAll(keyId, requestIds);
+    }
+
+    private void giveBackLater(String what, String keyId, String requestId, Runnable release) {
+        later.giveBack(release, e -> {
+            monthlyBudget.forget(keyId, requestId);
+            settleFailed(what, keyId, requestId, e);
+        });
+    }
+
+    private void settleFailed(String what, String keyId, String requestId, RuntimeException e) {
+        failures.failed(what, keyId, requestId, e);
         onSettleFailure.accept(what);
     }
 }

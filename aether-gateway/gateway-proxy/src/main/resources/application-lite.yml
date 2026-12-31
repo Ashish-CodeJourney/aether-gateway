@@ -28,6 +28,10 @@ spring:
 
 aether:
   mode: lite
+  request-log:
+    # Smaller than in full mode: requests share the one connection to the
+    # SQLite file, and wait while a batch is written.
+    batch-size: ${AETHER_REQUEST_LOG_BATCH_SIZE:100}
   lite:
     # Empty: every store in memory. A directory: durable lite mode, one
     # SQLite file (aether-lite.db, WAL mode) holding keys, quota usage,

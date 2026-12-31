@@ -26,6 +26,7 @@ import java.util.function.Function;
 final class RequestInFlight {
 
     private final QuotaHolds.Hold hold;
+    private final ExchangeEnd exchange;
     private final AtomicBoolean endClaimed = new AtomicBoolean();
     private final AtomicReference<Runnable> logAbandoned = new AtomicReference<>();
     private final AtomicReference<Flux<?>> unread = new AtomicReference<>();
@@ -35,15 +36,16 @@ final class RequestInFlight {
     private volatile boolean abandoned;
     private volatile boolean over;
 
-    private RequestInFlight(QuotaHolds.Hold hold) {
+    private RequestInFlight(QuotaHolds.Hold hold, ExchangeEnd exchange) {
         this.hold = hold;
+        this.exchange = exchange;
     }
 
     /** Answers a request with {@code steps}, and sees to its end. */
     static Mono<ResponseEntity<Object>> watch(QuotaHolds holds, Function<RequestInFlight, Mono<ResponseEntity<Object>>> steps) {
         return Mono.deferContextual(context -> {
-            RequestInFlight request = new RequestInFlight(holds.open());
-            ExchangeEnd.whenOver(context, request::readerIsGone);
+            RequestInFlight request = new RequestInFlight(holds.open(), ExchangeEnd.of(context));
+            request.exchange.whenOver(request::readerIsGone);
             return steps.apply(request).doOnNext(request::answeredWith).doFinally(request::finished)
                     // Outermost, so that it is known before the steps are cancelled: one of them may fail of it, and end first.
                     .doOnCancel(() -> request.abandoned = true);
@@ -70,6 +72,11 @@ final class RequestInFlight {
     /** Whether the client is known to have gone away. */
     boolean isOver() {
         return over || abandoned;
+    }
+
+    /** The error code of this request when it {@linkplain #isOver() is over} without its answer: who ended it. */
+    String cancelledAs() {
+        return exchange.cancelledAs();
     }
 
     /**

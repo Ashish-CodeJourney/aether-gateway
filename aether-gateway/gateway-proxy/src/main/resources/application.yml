@@ -162,6 +162,10 @@ aether:
     # after spring.lifecycle.timeout-per-shutdown-phase and must fit into
     # terminationGracePeriodSeconds with it.
     shutdown-wait: ${AETHER_QUOTA_SHUTDOWN_WAIT:3s}
+    # How long the concurrency slot and the customer-budget hold of a
+    # request stay taken after a gateway died with it in flight. A running
+    # gateway renews them, so it does not limit a request. 10s to 1h.
+    lease: ${AETHER_QUOTA_LEASE:5m}
   cache:
     # Where the embedding model is kept once downloaded. Not used when
     # embedding.model-dir names a directory that already holds it, as it
@@ -198,6 +202,20 @@ aether:
     # partition maintenance would have to be broken and unnoticed for
     # half a year before that could happen.
     partition-months-ahead: ${AETHER_REQUEST_LOG_PARTITION_MONTHS_AHEAD:6}
+    # Rows are queued in memory and written in batches by one thread, so
+    # that no request waits for the database. A row that finds the queue
+    # full is dropped and counted in
+    # aether_gateway_request_log_dropped_total. The capacity is what an
+    # outage of the database can last: 50000 rows are 50 seconds at 1000
+    # requests a second, and take some tens of MB.
+    queue-capacity: ${AETHER_REQUEST_LOG_QUEUE_CAPACITY:50000}
+    batch-size: ${AETHER_REQUEST_LOG_BATCH_SIZE:500}
+    # The longest a row waits for others to be written with.
+    flush-interval: ${AETHER_REQUEST_LOG_FLUSH_INTERVAL:100ms}
+    # The longest a shutdown waits for the queue to be written. It comes
+    # after aether.quota.shutdown-wait and must fit into
+    # terminationGracePeriodSeconds with it.
+    shutdown-wait: ${AETHER_REQUEST_LOG_SHUTDOWN_WAIT:5s}
   security:
     # Whether a request with no API key - or one this gateway does not
     # recognise - is served at all. Off by default: such a request is

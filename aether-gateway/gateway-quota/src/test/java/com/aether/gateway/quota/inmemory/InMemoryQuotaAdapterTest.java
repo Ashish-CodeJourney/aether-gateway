@@ -6,8 +6,11 @@ import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.quota.QuotaContract;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,15 +64,15 @@ class InMemoryQuotaAdapterTest extends QuotaContract {
     }
 
     @Test
-    void aReservationNeverReconciledStaysChargedButIsForgottenAfterFiveMinutes() {
+    void aReservationReconciledAfterMoreThanFiveMinutesIsReplacedWithTheUsage() {
         var key = new ApiKeyContext("expiry", null, null, 100L);
-        adapter.checkAndReserve(key, "crashed", 80);
+        adapter.checkAndReserve(key, "slow", 80);
 
         clock.advance(Duration.ofMinutes(6));
-        adapter.reconcile(key.keyId(), "crashed", 10);
+        adapter.reconcile(key.keyId(), "slow", 10);
 
-        assertThat(adapter.checkAndReserve(key, "next", 11)).isEqualTo(new QuotaDecision.Rejected("budget_exceeded", 10));
-        assertThat(adapter.checkAndReserve(key, "next", 10)).isInstanceOf(QuotaDecision.Allowed.class);
+        assertThat(adapter.checkAndReserve(key, "next", 91)).isEqualTo(new QuotaDecision.Rejected("budget_exceeded", 90));
+        assertThat(adapter.checkAndReserve(key, "next", 90)).isInstanceOf(QuotaDecision.Allowed.class);
     }
 
     @Test
@@ -89,5 +92,14 @@ class InMemoryQuotaAdapterTest extends QuotaContract {
         adapter.checkAndReserve(key, "r1", 30);
 
         assertThat(adapter.checkAndReserve(key, "r2", 1)).isEqualTo(new QuotaDecision.Rejected("rps_exceeded", 70));
+    }
+
+    /** Whatever else a store needs to work with the other lite stores is not for its callers. */
+    @Test
+    void offersItsCallersTheQuotaPortAndNothingElse() {
+        assertThat(InMemoryQuotaAdapter.class.getDeclaredMethods())
+                .filteredOn(method -> Modifier.isPublic(method.getModifiers()))
+                .extracting(Method::getName)
+                .isSubsetOf(Arrays.stream(QuotaPort.class.getMethods()).map(Method::getName).toList());
     }
 }
