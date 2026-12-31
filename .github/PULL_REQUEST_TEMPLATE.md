@@ -17,3 +17,5 @@
 - [ ] `gradle test integrationTest` passes locally
 - [ ] No new module dependency violates the hexagonal boundary (`gateway-core` depends on nothing but the JDK)
 - [ ] This PR is scoped to one coherent change
+- [ ] A maintainer agreed to this change on its issue before I started (see "Before you start" in CONTRIBUTING.md)
+- [ ] I have read every line of this change myself and can explain it; I state below which parts an AI tool wrote, if any
