@@ -2162,8 +2162,7 @@ public class ChatCompletionController {
                 // (cancelled by the client, F1.5, or failed mid-way), or
                 // whose provider reports no usage, falls back to the
                 // pre-request estimate. Either way the reservation is
-                // settled now rather than left to its 5-minute TTL, and
-                // the concurrency slot is always freed.
+                // settled now, and the concurrency slot is always freed.
                 .doFinally(signal -> {
                     boolean unrecorded = ended.compareAndSet(false, true);
                     if (unrecorded) {

@@ -13,7 +13,7 @@ providers with a batch API (Anthropic, Gemini, Vertex, Bedrock), whose
 formats are not OpenAI's and most of which have no file API. It also
 needed a budget check before a batch runs and billing that does not
 depend on a client downloading anything. Two constraints shape the
-design. A quota reservation lives for five minutes (ADR-006), but a batch
+design. A quota reservation lived for five minutes (ADR-006), but a batch
 runs for up to 24 hours. And the translation between OpenAI requests and
 each provider's format already exists in the provider adapters.
 

@@ -68,6 +68,7 @@ import java.util.Optional;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "aether.mode", havingValue = "full", matchIfMissing = true)
+@org.springframework.context.annotation.Import(QuotaLease.class)
 public class FullModeInfrastructureConfig {
 
     @Bean
@@ -124,10 +125,11 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
-    public QuotaPort quotaPort(StringRedisTemplate redisTemplate, com.aether.gateway.core.port.MetricsPort metricsPort) {
+    public QuotaPort quotaPort(
+            StringRedisTemplate redisTemplate, com.aether.gateway.core.port.MetricsPort metricsPort, QuotaLease lease) {
         return new RedisQuotaAdapter(
                 new RedisTokenBucket(redisTemplate),
-                new RedisConcurrencyCap(redisTemplate),
+                new RedisConcurrencyCap(redisTemplate, lease.duration()),
                 new RedisMonthlyBudget(redisTemplate),
                 metricsPort::recordQuotaSettleFailure);
     }
@@ -181,8 +183,8 @@ public class FullModeInfrastructureConfig {
     }
 
     @Bean
-    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate) {
-        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate);
+    public com.aether.gateway.core.port.CustomerSpendPort customerSpendPort(StringRedisTemplate redisTemplate, QuotaLease lease) {
+        return new com.aether.gateway.quota.RedisCustomerSpend(redisTemplate, lease.duration());
     }
 
     @Bean
