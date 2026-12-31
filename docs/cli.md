@@ -14,7 +14,7 @@ It talks to the gateway over HTTP only and has no dependency on the server modul
 
 ### From a release
 
-Each release attaches `aether-cli-<version>.tar.gz` (the launcher in `bin/`, the jar in `lib/`) and a `.sha256` checksum file to its [GitHub release](https://github.com/Ashish-CodeJourney/aether-gateway/releases). It needs Java 25 on your `PATH` or in `JAVA_HOME`.
+Each release attaches `aether-cli-<version>.tar.gz` (the launcher in `bin/`, the jar in `lib/`) and a `.sha256` checksum file to its [GitHub release](https://github.com/Ashish-CodeJourney/aether-gateway/releases). It needs Java 25 (25.0.3 or newer) on your `PATH` or in `JAVA_HOME`.
 
 ```bash
 VERSION=X.Y.Z
@@ -36,7 +36,7 @@ docker exec -e AETHER_ADMIN_TOKEN=<admin key> <container> aether keys list
 
 ### From source
 
-Build the self-contained jar and use the launcher script (Java 25 required):
+Build the self-contained jar and use the launcher script (Java 25.0.3 or newer required):
 
 ```bash
 cd aether-gateway

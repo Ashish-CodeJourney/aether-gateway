@@ -60,6 +60,10 @@ services:
       context: .
       dockerfile: aether-gateway/gateway-proxy/Dockerfile
     image: aether-gateway-proxy:local
+    # Time to answer open requests, give back their quota and write the
+    # request log, as in the Helm chart. Without it Docker kills the
+    # gateway after 10 seconds.
+    stop_grace_period: 60s
     ports:
       - "8080:8080"
     environment:

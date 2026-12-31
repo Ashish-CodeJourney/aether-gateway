@@ -255,10 +255,11 @@ resources:
 # readiness fails first, preStop waits for the endpoint to be removed,
 # then the gateway has 30s (its shutdown phase timeout) to finish streams.
 # After that it gives back the quota of requests that were cut, in at most
-# 3s (AETHER_QUOTA_SHUTDOWN_WAIT), and closes its stores.
-# terminationGracePeriodSeconds must cover preStop + 30s + 3s with a margin:
-# 10 + 30 + 3 leaves 7 of the 50.
-terminationGracePeriodSeconds: 50
+# 3s (AETHER_QUOTA_SHUTDOWN_WAIT), writes the request-log rows it still
+# holds, in at most 5s (AETHER_REQUEST_LOG_SHUTDOWN_WAIT), and closes its
+# stores. terminationGracePeriodSeconds must cover preStop + 30s + 3s + 5s
+# with a margin: 10 + 30 + 3 + 5 leaves 12 of the 60.
+terminationGracePeriodSeconds: 60
 preStopSleepSeconds: 10
 
 # readiness and liveness are suspended until the startup probe succeeds.

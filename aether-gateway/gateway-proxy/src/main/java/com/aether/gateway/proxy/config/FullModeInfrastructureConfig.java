@@ -21,12 +21,12 @@ import com.aether.gateway.core.port.PromptRegistryPort;
 import com.aether.gateway.core.port.QuotaPort;
 import com.aether.gateway.core.port.BudgetAlertDedupePort;
 import com.aether.gateway.quota.RedisBudgetAlertDedupe;
-import com.aether.gateway.core.port.RequestLogPort;
 import com.aether.gateway.core.port.UsageQueryPort;
 import com.aether.gateway.observability.JdbcRequestLogQueryRepository;
 import com.aether.gateway.observability.JdbcRequestLogWriter;
 import com.aether.gateway.observability.JdbcUsageQueryRepository;
 import com.aether.gateway.observability.RequestLogPartitionMaintainer;
+import com.aether.gateway.observability.RequestLogQueueSettings;
 import com.aether.gateway.quota.JdbcApiKeyAdminRepository;
 import com.aether.gateway.quota.JdbcApiKeyRepository;
 import com.aether.gateway.quota.JdbcPiiPolicyRepository;
@@ -246,17 +246,11 @@ public class FullModeInfrastructureConfig {
                 embeddingModel);
     }
 
-    // Phase 08 (M5): JdbcRequestLogWriter owns its own background thread
-    // so RequestLogPort.log never blocks the caller (F6.2's core
-    // correctness requirement).
-    @Bean(destroyMethod = "shutdown")
-    public JdbcRequestLogWriter jdbcRequestLogWriter(JdbcClient jdbcClient) {
-        return new JdbcRequestLogWriter(jdbcClient);
-    }
-
-    @Bean
-    public RequestLogPort requestLogPort(JdbcRequestLogWriter jdbcRequestLogWriter) {
-        return jdbcRequestLogWriter;
+    /** Its last rows are written in the {@link RequestLogQueueConfig} step of the shutdown; closing it here covers a start that failed. */
+    @Bean(destroyMethod = "close")
+    public JdbcRequestLogWriter requestLogPort(
+            JdbcClient jdbcClient, RequestLogQueueSettings settings, io.micrometer.core.instrument.MeterRegistry registry) {
+        return new JdbcRequestLogWriter(jdbcClient, settings, registry);
     }
 
     // request_log is RANGE-partitioned with no DEFAULT partition, so
