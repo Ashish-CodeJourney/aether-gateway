@@ -48,6 +48,7 @@ jobs:
   validate:
     name: Lint and validate (Helm ${{ matrix.helm }})
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +61,7 @@ jobs:
           version: ${{ matrix.helm }}
 
       - name: Install kubeconform and yq (pinned, checksum-verified)
+        timeout-minutes: 2
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           curl -fsSL --retry 5 --retry-connrefused -o "$RUNNER_TEMP/dl/kubeconform.tar.gz" \
@@ -89,6 +91,7 @@ jobs:
     name: Install on kind (lite mode)
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -99,6 +102,7 @@ jobs:
       # is bumped before the release tag is pushed). Reuses the layer
       # cache the CI workflow's image build writes.
       - name: Build the lite image
+        timeout-minutes: 10
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -113,6 +117,7 @@ jobs:
           version: v4.3.3
 
       - uses: helm/kind-action@v1
+        timeout-minutes: 5
         with:
           cluster_name: chart
 

@@ -34,6 +34,7 @@ jobs:
   unit-tests:
     name: Unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: aether-gateway
@@ -82,6 +83,7 @@ jobs:
   integration-tests:
     name: Integration tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: aether-gateway
@@ -96,6 +98,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - uses: ./.github/actions/model-cache
+        timeout-minutes: 10
         with:
           name: integration
           path: |
@@ -119,6 +122,7 @@ jobs:
   acceptance-tests:
     name: Acceptance tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: aether-gateway
@@ -133,6 +137,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - uses: ./.github/actions/model-cache
+        timeout-minutes: 10
         with:
           name: acceptance
           path: /tmp/aether-onnx-cache
@@ -159,6 +164,7 @@ jobs:
   acceptance-tests-lite:
     name: Acceptance tests (lite mode)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: aether-gateway
@@ -192,6 +198,7 @@ jobs:
     name: Build and scan Docker images
     needs: [unit-tests, integration-tests, acceptance-tests, acceptance-tests-lite]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         include:
@@ -213,6 +220,7 @@ jobs:
       # reuse them instead of re-running the Gradle build, which re-downloads
       # all dependencies and has been rate-limited (HTTP 429) by Maven Central.
       - name: Build image
+        timeout-minutes: 15
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -224,6 +232,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}${{ matrix.suffix }}
 
       - name: Trivy scan
+        timeout-minutes: 5
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: aether-${{ matrix.service }}:${{ github.sha }}${{ matrix.suffix }}
@@ -236,6 +245,7 @@ jobs:
     name: Docker Compose smoke test
     needs: docker-build-and-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -251,6 +261,7 @@ jobs:
       # letting `compose up --build` run the Gradle build again from an
       # empty cache and re-download every dependency from Maven Central.
       - name: Build the gateway image
+        timeout-minutes: 10
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -260,6 +271,7 @@ jobs:
           cache-from: type=gha,scope=gateway-proxy
 
       - name: Build the mock provider image
+        timeout-minutes: 10
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -270,6 +282,7 @@ jobs:
 
       # Compose does not retry a failed pull by itself.
       - name: Pull the service images
+        timeout-minutes: 5
         run: aether-gateway/gradle/retry-transport.sh docker compose pull --ignore-buildable
 
       - name: Start the stack
@@ -335,12 +348,14 @@ jobs:
     name: Lite image smoke test
     needs: docker-build-and-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Build the lite image
+        timeout-minutes: 10
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -399,6 +414,7 @@ jobs:
           cache-dependency-path: examples/integrations/python/requirements.txt
 
       - name: Integration examples (Vercel AI SDK, LangChain, LlamaIndex, Anthropic SDK)
+        timeout-minutes: 5
         env:
           AETHER_BASE_URL: http://localhost:8080
           AETHER_API_KEY: aeth_ci_smoke_key
@@ -425,6 +441,7 @@ jobs:
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/trunk' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         include:
@@ -467,6 +484,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/build-push-action@v6
+        timeout-minutes: 10
         with:
           context: .
           file: aether-gateway/${{ matrix.service }}/Dockerfile
@@ -488,6 +506,7 @@ jobs:
     needs: [compose-smoke-test, lite-smoke-test]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: aether-gateway
@@ -534,6 +553,7 @@ jobs:
     needs: [compose-smoke-test, lite-smoke-test]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
