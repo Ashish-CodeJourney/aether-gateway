@@ -8,10 +8,14 @@ import com.aether.gateway.core.domain.RequestAttribution;
 import com.aether.gateway.quota.inmemory.InMemoryCustomerBudgetStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
+import java.net.ConnectException;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
@@ -493,6 +497,60 @@ class QuotaHoldsTest {
         });
 
         assertThat(new HashSet<>(quota.renewed)).hasSizeGreaterThan(150);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aRoundThatFailsSaysHowManyAndWhyInOneLine(CapturedOutput output) {
+        reserve(holds.open(), "r1");
+        quota.beforeRenewing = () -> {
+            throw new IllegalStateException("Unable to connect to Redis", new ConnectException("Connection refused"));
+        };
+
+        holds.renewAll(Duration.ZERO);
+
+        assertThat(output.getAll().lines().filter(line -> line.contains("Could not renew"))).singleElement().asString()
+                .contains("Could not renew 1 ", "Unable to connect to Redis", "ConnectException: Connection refused").doesNotContain("{}");
+        assertThat(output).doesNotContain("\tat ");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aCustomerBudgetStoreThatIsDownDoesNotFillTheLog(CapturedOutput output) {
+        spend.beforeReleasing = () -> {
+            throw new IllegalStateException("Unable to connect to Redis", new ConnectException("Connection refused"));
+        };
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 100, null);
+
+        IntStream.range(0, 50).forEach(i -> {
+            QuotaHolds.Hold hold = holds.open();
+            hold.reserve(key, "r" + i, 1, budgetOf("1000"));
+            hold.settle(1);
+        });
+
+        assertThat(failures).as("each is counted").hasSize(50).containsOnly("customer_budget");
+        assertThat(output.getAll().lines().filter(line -> line.contains("customer_budget"))).hasSizeBetween(1, 5).first().asString()
+                .contains("r0", "ConnectException: Connection refused");
+        assertThat(output).doesNotContain("\tat ");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aSlowStoreDoesNotFillTheLogEither(CapturedOutput output) {
+        CountDownLatch storeAnswers = new CountDownLatch(1);
+        ApiKeyContext key = new ApiKeyContext(KEY.keyId(), null, 100, null);
+        List<QuotaHolds.Hold> many = IntStream.range(0, 50).mapToObj(i -> {
+            QuotaHolds.Hold hold = holds.open();
+            hold.reserve(key, "r" + i, 1, QuotaHolds.CustomerCharge.NONE);
+            return hold;
+        }).toList();
+        quota.beforeSettling = () -> await(storeAnswers);
+
+        List<Thread> settling = many.stream().map(hold -> Thread.ofVirtual().start(() -> hold.settle(1))).toList();
+        settling.forEach(QuotaHoldsTest::join);
+        storeAnswers.countDown();
+
+        assertThat(output.getAll().lines().filter(line -> line.contains("takes longer"))).hasSizeBetween(1, 3);
     }
 
     @Test

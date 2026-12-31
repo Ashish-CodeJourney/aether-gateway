@@ -101,4 +101,26 @@ class QuotaHoldsConfigTest {
             assertThat(gauge.value()).isBetween(0.05, 30.0);
         });
     }
+
+    /** Else the slots of long requests would run out for as long as the gateway lives, and nobody would hear of it. */
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void aRoundOfRenewalsThatBreaksOffIsCountedAndFollowedByTheNext(org.springframework.boot.test.system.CapturedOutput output) {
+        var holds = mock(com.aether.gateway.proxy.web.QuotaHolds.class);
+        var metrics = mock(MetricsPort.class);
+        org.mockito.Mockito.doThrow(new OutOfMemoryError("unable to create native thread")).doNothing().when(holds)
+                .renewAll(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.doThrow(new IllegalStateException("no metrics either")).when(metrics).recordQuotaSettleFailure("renewal");
+
+        var lifecycle = new QuotaHoldsConfig().quotaHoldsAtShutdown(holds, java.time.Duration.ofSeconds(1), new QuotaLease("10s"), metrics);
+        lifecycle.start();
+        try {
+            org.mockito.Mockito.verify(holds, org.mockito.Mockito.timeout(15_000).atLeast(2)).renewAll(java.time.Duration.ofMillis(2_500));
+        } finally {
+            lifecycle.stop();
+        }
+
+        org.mockito.Mockito.verify(metrics).recordQuotaSettleFailure("renewal");
+        assertThat(output).contains("OutOfMemoryError: unable to create native thread");
+    }
 }

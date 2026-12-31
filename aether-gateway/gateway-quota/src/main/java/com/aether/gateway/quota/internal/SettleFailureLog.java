@@ -1,4 +1,4 @@
-package com.aether.gateway.quota;
+package com.aether.gateway.quota.internal;
 
 import java.time.Duration;
 import java.util.Map;
@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
  * follow within an interval in one line at its end, so that an outage that
  * thousands of requests run into does not fill the log.
  */
-final class SettleFailureLog {
+public final class SettleFailureLog {
 
     private static final String CONSEQUENCE =
             "A concurrency slot is held until its deadline; tokens stay counted against the key's month";
@@ -19,15 +19,15 @@ final class SettleFailureLog {
     private final Consumer<String> lines;
     private final Duration interval;
     private final Map<String, Long> notYetLogged = new TreeMap<>();
-    private RuntimeException last;
+    private Throwable last;
     private boolean intervalRunning;
 
-    SettleFailureLog(Consumer<String> lines, Duration interval) {
+    public SettleFailureLog(Consumer<String> lines, Duration interval) {
         this.lines = lines;
         this.interval = interval;
     }
 
-    synchronized void failed(String what, String keyId, String requestId, RuntimeException why) {
+    public synchronized void failed(String what, String keyId, String requestId, Throwable why) {
         if (intervalRunning) {
             notYetLogged.merge(what, 1L, Long::sum);
             last = why;

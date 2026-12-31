@@ -1,8 +1,9 @@
-package com.aether.gateway.quota;
+package com.aether.gateway.quota.internal;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.net.ConnectException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -23,6 +24,33 @@ class SettleFailureLogTest {
 
         assertThat(lines).singleElement().asString()
                 .contains("tokens", "key-1", "request-1", "connection refused");
+    }
+
+    /** The outermost exception only says that Redis could not be reached, not where or why. */
+    @Test
+    void theFirstLineAndTheSummaryNameTheCauses() {
+        var refused = new ConnectException("Connection refused");
+        var notReached = new IllegalStateException("Unable to connect to 10.0.0.7:6380", refused);
+        var outermost = new IllegalStateException("Unable to connect to Redis", notReached);
+        var log = new SettleFailureLog(lines::add, Duration.ofMillis(100));
+
+        log.failed("tokens", "k", "first", outermost);
+        log.failed("tokens", "k", "second", outermost);
+        waitForLines(2);
+
+        assertThat(lines).allSatisfy(line -> assertThat(line)
+                .contains("Unable to connect to Redis", "10.0.0.7:6380", "ConnectException: Connection refused")
+                .doesNotContain("\n"));
+    }
+
+    @Test
+    void causesThatGoInCirclesEnd() {
+        var one = new IllegalStateException("one\nof two lines");
+        one.initCause(new IllegalStateException("two", one));
+
+        new SettleFailureLog(lines::add, Duration.ofMinutes(1)).failed("tokens", "k", "r", one);
+
+        assertThat(lines).singleElement().asString().contains("one of two lines", "two").hasSizeLessThan(1_000);
     }
 
     @Test
