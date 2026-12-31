@@ -324,7 +324,7 @@ const COMPARE_ROWS: {label: string; cells: string[]}[] = [
     <meta name="twitter:description" content={DESCRIPTION} />
     <meta name="twitter:image" content={`${SITE}/img/social-card.jpg`} />
     <meta name="twitter:image:alt" content={CARD_ALT} />
-    <script type="application/ld+json" set:html={JSON.stringify(STRUCTURED_DATA)} />
+    <script is:inline type="application/ld+json" set:html={JSON.stringify(STRUCTURED_DATA)} />
     <script is:inline>
       document.documentElement.classList.replace('no-js', 'js');
     </script>
