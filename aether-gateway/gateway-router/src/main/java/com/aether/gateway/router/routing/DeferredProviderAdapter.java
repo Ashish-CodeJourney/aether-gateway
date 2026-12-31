@@ -6,21 +6,29 @@ import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.RequestParameter;
 import com.aether.gateway.core.domain.UpstreamFailure;
+import com.aether.gateway.core.domain.context.CallerContext;
 import com.aether.gateway.core.domain.provider.ProviderProblem;
 import com.aether.gateway.core.port.BatchCapability;
 import com.aether.gateway.core.port.ProviderAdapter;
 import reactor.adapter.JdkFlowAdapter;
 import reactor.core.publisher.Flux;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.Future;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -34,9 +42,15 @@ import java.util.function.Supplier;
  * build runs the same checks it ran at load, so a token endpoint that
  * turns out to be on a forbidden address is still refused.
  *
- * <p>One caller at a time tries the build. A call that comes meanwhile
- * waits for it, held to its own limit, and takes what it finds out. A
- * question that has no limit in time does not wait for it.
+ * <p>A build runs on a thread of its own, so it does not end with the
+ * request that started it. Every call waits for what it finds out, held
+ * to its own limit. A question that has no limit in time waits only for a
+ * build that it started itself.
+ *
+ * <p>A build that takes longer than {@code RETRY_AFTER} may be a slow one
+ * or may never end. So it goes on, and the next call starts one more
+ * beside it. Only that second one is ever given up on for a newer one, and
+ * each newer one is given twice the time.
  *
  * <p>Only a call builds the provider, because only a call has a limit in
  * time. Before it is built, nobody can say which parameters it ignores,
@@ -45,15 +59,37 @@ import java.util.function.Supplier;
  */
 final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstCall {
 
+    /** An executor for the reason given at {@code UpstreamCalls.CALL_THREADS}. */
+    private static final ExecutorService BUILD_THREADS =
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-provider-build-", 1).factory());
+
+    /** Set on the thread of a build: a call that the build makes itself has no limit in time. */
+    private static final ThreadLocal<Boolean> IS_BUILDING = ThreadLocal.withInitial(() -> false);
+
     private final String providerName;
     private final Supplier<ProviderAdapter> build;
     private final InstantSource clock;
     private final Consumer<String> warnings;
-    private final ReentrantLock building = new ReentrantLock();
+    private final ReentrantLock lock = new ReentrantLock();
+    /** The builds under way, two at most and the oldest first. Guarded by the lock. */
+    private final Deque<Build> underWay = new ArrayDeque<>();
+    /** Opened by the next build that ends, for everybody who waits. Guarded by the lock. */
+    private CountDownLatch answer = new CountDownLatch(1);
     private volatile ProviderAdapter built;
     private volatile Pending pending;
 
     private record Pending(ProviderProblem.Kind kind, String detail, Instant nextAttempt) {
+    }
+
+    private static final class Build {
+        private final Duration patience;
+        private final Instant overdueAt;
+        private Future<?> task;
+
+        private Build(Duration patience, Instant now) {
+            this.patience = patience;
+            this.overdueAt = now.plus(patience);
+        }
     }
 
     DeferredProviderAdapter(String providerName, Supplier<ProviderAdapter> build, InstantSource clock, Consumer<String> warnings,
@@ -72,59 +108,117 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
                 : Optional.of(new ProviderProblem(providerName, pending.kind(), pending.detail()));
     }
 
-    /** For a call, which has a limit in time: waits while another caller builds. */
+    /** For a call, which has a limit in time: waits for the build, whoever started it. */
     private Optional<ProviderAdapter> adapter() {
-        return adapter(this::waitForMyTurn);
+        if (IS_BUILDING.get()) {
+            return adapterWithoutWaiting();
+        }
+        if (!isOver(buildToWaitFor(true))) {
+            throw new CancellationException("the caller stopped waiting for provider '" + providerName + "' to be built");
+        }
+        return Optional.ofNullable(built);
     }
 
     /** For a question without a limit in time: never waits for another caller's build. */
     private Optional<ProviderAdapter> adapterWithoutWaiting() {
-        return adapter(building::tryLock);
+        isOver(buildToWaitFor(false));
+        return Optional.ofNullable(built);
     }
 
-    private Optional<ProviderAdapter> adapter(BooleanSupplier turn) {
-        if (built != null) {
-            return Optional.of(built);
-        }
-        Pending known = pending;
-        if (clock.instant().isBefore(known.nextAttempt()) || !turn.getAsBoolean()) {
+    private boolean mayBuildNow() {
+        return built == null && !clock.instant().isBefore(pending.nextAttempt());
+    }
+
+    private Optional<CountDownLatch> buildToWaitFor(boolean hasALimit) {
+        if (!mayBuildNow()) {
             return Optional.empty();
         }
+        lock.lock();
         try {
-            // A build that failed during the wait has answered this caller too.
-            if (built == null && pending == known) {
-                tryToBuild(clock.instant());
+            // Another build may have ended since.
+            if (!mayBuildNow()) {
+                return Optional.empty();
             }
-            return Optional.ofNullable(built);
+            boolean starts = underWay.isEmpty() || hasALimit && !clock.instant().isBefore(underWay.getLast().overdueAt);
+            if (starts) {
+                startABuild();
+            }
+            return starts || hasALimit ? Optional.of(answer) : Optional.empty();
         } finally {
-            building.unlock();
+            lock.unlock();
         }
     }
 
-    private boolean waitForMyTurn() {
+    /** False when the caller was interrupted before it was; the caller stays interrupted. */
+    private static boolean isOver(Optional<CountDownLatch> build) {
         try {
-            building.lockInterruptibly();
+            if (build.isPresent()) {
+                build.get().await();
+            }
             return true;
         } catch (InterruptedException callerGone) {
             Thread.currentThread().interrupt();
-            throw new CancellationException("the caller stopped waiting for provider '" + providerName + "' to be built");
+            return false;
         }
     }
 
-    private void tryToBuild(Instant now) {
-        Instant nextAttempt = now.plus(ProviderAddressGuard.RETRY_AFTER);
+    private void startABuild() {
+        Duration patience = underWay.isEmpty() ? ProviderAddressGuard.RETRY_AFTER : underWay.getLast().patience.multipliedBy(2);
+        if (underWay.size() == 2) {
+            underWay.removeLast().task.cancel(true);
+        }
+        Build next = new Build(patience, clock.instant());
+        CallerContext caller = CallerContext.capture();
+        next.task = BUILD_THREADS.submit(() -> run(next, caller));
+        underWay.addLast(next);
+    }
+
+    /** Whatever the build throws is its result: an error that was not passed on would leave everybody waiting. */
+    private void run(Build build, CallerContext caller) {
+        IS_BUILDING.set(true);
+        ProviderAdapter adapter;
         try {
-            built = build.get();
-        } catch (RuntimeException e) {
-            // The build of a call that was given up on says nothing about
-            // the provider, so the next call may try at once.
-            if (!Thread.currentThread().isInterrupted()) {
-                stillNotBuilt(e, nextAttempt);
+            adapter = Objects.requireNonNull(caller.get(this.build), "no adapter");
+        } catch (Throwable failure) {
+            failed(build, failure);
+            return;
+        }
+        succeeded(build, adapter);
+    }
+
+    private void succeeded(Build build, ProviderAdapter adapter) {
+        lock.lock();
+        try {
+            if (built == null) {
+                built = adapter;
             }
+            underWay.remove(build);
+            underWay.forEach(other -> other.task.cancel(true));
+            underWay.clear();
+            answer.countDown();
+        } finally {
+            lock.unlock();
         }
     }
 
-    private void stillNotBuilt(RuntimeException failure, Instant nextAttempt) {
+    private void failed(Build build, Throwable failure) {
+        lock.lock();
+        try {
+            // One that was given up on says nothing about the provider.
+            if (underWay.remove(build)) {
+                try {
+                    stillNotBuilt(failure, clock.instant().plus(ProviderAddressGuard.RETRY_AFTER));
+                } finally {
+                    answer.countDown();
+                    answer = new CountDownLatch(1);
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void stillNotBuilt(Throwable failure, Instant nextAttempt) {
         switch (failure) {
             case UnresolvableProviderHostException e ->
                     pending = new Pending(ProviderProblem.Kind.ADDRESS_UNVERIFIED, e.getMessage(), nextAttempt);
@@ -135,11 +229,12 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
     }
 
     private void stillNotBuilt(ProviderProblem.Kind kind, String detail, Instant nextAttempt) {
-        if (!detail.equals(pending.detail())) {
+        boolean isNews = !detail.equals(pending.detail());
+        pending = new Pending(kind, detail, nextAttempt);
+        if (isNews) {
             warnings.accept(detail + ". The provider is not called: requests routed to it fail with provider_unreachable"
                     + " and move to the next provider in the chain.");
         }
-        pending = new Pending(kind, detail, nextAttempt);
     }
 
     private UpstreamFailure unreachable() {
@@ -153,18 +248,14 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
 
     @Override
     public ProviderResponse invoke(ChatCompletionRequest request) {
-        return adapterFor(request).map(adapter -> adapter.invoke(request)).orElseGet(() -> unreachable().asProviderError());
+        return callable(request, adapter()).map(adapter -> adapter.invoke(request)).orElseGet(() -> unreachable().asProviderError());
     }
 
     @Override
     public Flow.Publisher<ProviderResponse.StreamChunk> invokeStreaming(ChatCompletionRequest request) {
         return mayBuildNow()
-                ? PreparedStream.after(() -> adapterFor(request), adapter -> stream(request, adapter))
-                : stream(request, adapterFor(request));
-    }
-
-    private boolean mayBuildNow() {
-        return built == null && !clock.instant().isBefore(pending.nextAttempt());
+                ? PreparedStream.after(() -> callable(request, adapter()), adapter -> stream(request, adapter))
+                : stream(request, callable(request, Optional.ofNullable(built)));
     }
 
     private Flow.Publisher<ProviderResponse.StreamChunk> stream(ChatCompletionRequest request, Optional<ProviderAdapter> callable) {
@@ -183,9 +274,8 @@ final class DeferredProviderAdapter implements ProviderAdapter, BuiltByItsFirstC
         return built == null;
     }
 
-    /** The adapter to make this call with, if there is one by now. */
-    private Optional<ProviderAdapter> adapterFor(ChatCompletionRequest request) {
-        Optional<ProviderAdapter> adapter = adapter();
+    /** The adapter, if there is one by now, unless this call may not be made with it. */
+    private Optional<ProviderAdapter> callable(ChatCompletionRequest request, Optional<ProviderAdapter> adapter) {
         if (request.options().strict() && adapter.filter(found -> !ignoresNothing(found, request)).isPresent()) {
             throw new WouldIgnoreParameterException(providerName);
         }

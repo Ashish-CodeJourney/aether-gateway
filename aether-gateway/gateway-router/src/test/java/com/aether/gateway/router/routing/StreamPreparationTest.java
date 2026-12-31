@@ -6,6 +6,8 @@ import com.aether.gateway.core.domain.ChatCompletionChoice;
 import com.aether.gateway.core.domain.ChatCompletionRequest;
 import com.aether.gateway.core.domain.ChatCompletionResponse;
 import com.aether.gateway.core.domain.ChatMessage;
+import com.aether.gateway.core.domain.EmbeddingOutcome;
+import com.aether.gateway.core.domain.EmbeddingRequest;
 import com.aether.gateway.core.domain.GenerationOptions;
 import com.aether.gateway.core.domain.ProviderResponse;
 import com.aether.gateway.core.domain.ProviderStreamException;
@@ -41,9 +43,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -145,6 +150,8 @@ class StreamPreparationTest {
         private final AtomicReference<Boolean> loaded = new AtomicReference<>(false);
         private final BulkheadRegistry bulkheads = BulkheadRegistry.ofDefaults();
         private final RoutingPolicyRepository routing;
+        /** What a build does before it has its provider. */
+        private volatile Runnable building = this::waitToGoOn;
 
         private Fixture(Waits waits, Set<RequestParameter> ignoredByThePrimary) throws IOException {
             this.primary = new Upstream("primary", ignoredByThePrimary);
@@ -157,7 +164,7 @@ class StreamPreparationTest {
                             if (!loaded.get()) {
                                 throw new UnresolvableProviderHostException("token host could not be resolved", new UnknownHostException("login"));
                             }
-                            waitToGoOn();
+                            building.run();
                         }
                         return primary;
                     },
@@ -187,6 +194,21 @@ class StreamPreparationTest {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+
+        /** As a client that does network I/O does, this fails when it is interrupted. */
+        private void waitToGoOnUnlessInterrupted() {
+            waits.incrementAndGet();
+            waiting.countDown();
+            try {
+                goOn.await(60, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("cut off", e);
+            }
+        }
+
+        private void pass(Duration time) {
+            now.updateAndGet(instant -> instant.plus(time));
         }
 
         private ProviderAdapter adapter() {
@@ -383,30 +405,6 @@ class StreamPreparationTest {
         assertThat(outcomes.getFirst().reachedAProvider()).isFalse();
     }
 
-    @Test
-    void aBuildThatFailedBecauseItsCallWasGivenUpOnSaysNothingAboutTheProvider() {
-        AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
-        AtomicInteger builds = new AtomicInteger();
-        List<String> warnings = new CopyOnWriteArrayList<>();
-        Upstream upstream = new Upstream("p", Set.of());
-        ProviderAdapter deferred = new DeferredProviderAdapter("p", () -> {
-            if (builds.incrementAndGet() == 1) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("closed by the interrupt");
-            }
-            return upstream;
-        }, now::get, warnings::add, "not resolved");
-        now.set(Instant.EPOCH.plus(Duration.ofMinutes(1)));
-
-        ProviderResponse first = deferred.invoke(chat("m", false));
-        assertThat(Thread.interrupted()).isTrue();
-        ProviderResponse second = deferred.invoke(chat("m", false));
-
-        assertThat(first).isInstanceOf(ProviderResponse.ProviderError.class);
-        assertThat(second).as("the next call builds it at once").isInstanceOf(ProviderResponse.Completion.class);
-        assertThat(warnings).isEmpty();
-    }
-
     // ---- requests that arrive while another one builds the provider ----
 
     @ParameterizedTest
@@ -515,10 +513,12 @@ class StreamPreparationTest {
             requests.submit(() -> fixture.adapter().invoke(chat("m", false)));
             try {
                 assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+                fixture.pass(Duration.ofHours(1));
                 assertThat(requests.submit(fixture.routing::providerProblems).get(20, TimeUnit.SECONDS)).isNotEmpty();
                 assertThat(requests.submit(() -> fixture.adapter().countInputTokens(chat("m", false))).get(20, TimeUnit.SECONDS)).isEmpty();
                 assertThat(requests.submit(() -> fixture.adapter().batches()).get(20, TimeUnit.SECONDS)).isEmpty();
                 assertThat(requests.submit(() -> fixture.adapter().batches("key")).get(20, TimeUnit.SECONDS)).isEmpty();
+                assertThat(fixture.waits).as("nor do they start a build beside one that takes long").hasValue(1);
             } finally {
                 fixture.goOn.countDown();
             }
@@ -544,6 +544,248 @@ class StreamPreparationTest {
         goOn.countDown();
 
         assertThat(served.await(10, TimeUnit.SECONDS)).as("%s of %s streams were not served", served.getCount(), streams).isTrue();
+    }
+
+    // ---- a build and the requests that start it, wait for it and are cut off ----
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void aBuildThatTakesLongerThanEveryRequestMayWaitServesTheRequestsAfterIt(StreamedOrNot call) throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        ResilientRouter router = fixture.router(0);
+        fixture.building = fixture::waitToGoOnUnlessInterrupted;
+        for (int request = 0; request < 3; request++) {
+            assertThat(call.servedBy(router, chat("smart", call == StreamedOrNot.STREAMED))).isEqualTo("fallback");
+        }
+
+        fixture.goOn.countDown();
+
+        until(() -> call.servedBy(router, chat("smart", call == StreamedOrNot.STREAMED)).equals("primary"));
+        assertThat(fixture.waits).as("the requests that were cut off did not end it").hasValue(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void aBurstWhoseFirstRequestIsCancelledIsServedFromTheBuildItStarted(StreamedOrNot call) throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        ResilientRouter router = fixture.router(0, LONG_ENOUGH);
+        fixture.building = fixture::waitToGoOnUnlessInterrupted;
+        Callable<String> request = () -> call.servedBy(router, chat("smart", call == StreamedOrNot.STREAMED));
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> first = requests.submit(request);
+            assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+            List<Future<String>> others = Stream.generate(() -> requests.submit(request)).limit(10).toList();
+            until(() -> fixture.callsInFlight() == 11);
+
+            first.cancel(true);
+            until(() -> fixture.callsInFlight() == 10);
+            fixture.goOn.countDown();
+
+            for (Future<String> other : others) {
+                assertThat(other.get(20, TimeUnit.SECONDS)).isEqualTo("primary");
+            }
+        } finally {
+            fixture.goOn.countDown();
+        }
+        assertThat(fixture.waits).hasValue(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void aBuildThatEndsWithAnErrorFailsForAllWhoWaitedAndTheyFailOver(StreamedOrNot call) throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        ResilientRouter router = fixture.router(0, LONG_ENOUGH);
+        fixture.building = () -> {
+            fixture.waitToGoOn();
+            throw new NoClassDefFoundError("missing");
+        };
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<String>> burst = Stream.generate(() -> requests.submit(
+                    () -> call.servedBy(router, chat("smart", call == StreamedOrNot.STREAMED)))).limit(20).toList();
+            try {
+                until(() -> fixture.callsInFlight() == 20);
+            } finally {
+                fixture.goOn.countDown();
+            }
+            for (Future<String> request : burst) {
+                assertThat(request.get(20, TimeUnit.SECONDS)).isEqualTo("fallback");
+            }
+        }
+        assertThat(fixture.waits).hasValue(1);
+        assertThat(fixture.routing.providerProblems()).asString().contains("NoClassDefFoundError");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamedOrNot.class)
+    void thePauseBeforeTheNextBuildBeginsWhenOneHasFailed(StreamedOrNot call) throws IOException {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        AtomicInteger builds = new AtomicInteger();
+        fixture.building = () -> {
+            builds.incrementAndGet();
+            fixture.pass(ProviderAddressGuard.RETRY_AFTER.plusSeconds(1));
+            throw new IllegalStateException("token host");
+        };
+        ResilientRouter router = fixture.router(0, LONG_ENOUGH);
+        ChatCompletionRequest request = chat("smart", call == StreamedOrNot.STREAMED);
+
+        assertThat(call.servedBy(router, request)).isEqualTo("fallback");
+        fixture.pass(ProviderAddressGuard.RETRY_AFTER.minusMillis(1));
+        assertThat(call.servedBy(router, request)).isEqualTo("fallback");
+        assertThat(builds).as("answered at once").hasValue(1);
+
+        fixture.pass(Duration.ofMillis(1));
+        assertThat(call.servedBy(router, request)).isEqualTo("fallback");
+        assertThat(builds).hasValue(2);
+    }
+
+    @Test
+    void besideABuildThatDoesNotEndOneMoreRunsAndOnlyThatOneIsGivenUpOn() throws Exception {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
+        List<CountDownLatch> interrupted = Stream.generate(() -> new CountDownLatch(1)).limit(3).toList();
+        CountDownLatch goOn = new CountDownLatch(1);
+        AtomicInteger builds = new AtomicInteger();
+        Upstream upstream = new Upstream("p", Set.of());
+        ProviderAdapter deferred = new DeferredProviderAdapter("p", () -> {
+            int build = builds.getAndIncrement();
+            try {
+                (build == 2 ? goOn : new CountDownLatch(1)).await(60, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                interrupted.get(build).countDown();
+                throw new IllegalStateException("cut off", e);
+            }
+            return upstream;
+        }, now::get, warning -> { }, "not resolved");
+        Duration retryAfter = ProviderAddressGuard.RETRY_AFTER;
+        now.set(Instant.EPOCH.plus(Duration.ofMinutes(1)));
+        List<Future<ProviderResponse>> answers = new ArrayList<>();
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            Callable<ProviderResponse> request = () -> deferred.invoke(chat("m", false));
+            try {
+                answers.add(waiting(requests, request));
+                now.updateAndGet(instant -> instant.plus(retryAfter).minusMillis(1));
+                answers.add(waiting(requests, request));
+                until(() -> builds.get() == 1);
+                now.updateAndGet(instant -> instant.plusMillis(1));
+                answers.add(waiting(requests, request));
+                until(() -> builds.get() == 2);
+                now.updateAndGet(instant -> instant.plus(retryAfter.multipliedBy(2)).minusMillis(1));
+                answers.add(waiting(requests, request));
+                assertThat(builds).as("the second has twice the time").hasValue(2);
+                now.updateAndGet(instant -> instant.plusMillis(1));
+                answers.add(waiting(requests, request));
+                assertThat(interrupted.get(1).await(20, TimeUnit.SECONDS)).as("the second is given up on").isTrue();
+                until(() -> builds.get() == 3);
+                assertThat(interrupted.get(0).getCount()).as("the first goes on").isEqualTo(1);
+            } finally {
+                goOn.countDown();
+            }
+
+            for (Future<ProviderResponse> answer : answers) {
+                assertThat(answer.get(20, TimeUnit.SECONDS)).isInstanceOf(ProviderResponse.Completion.class);
+            }
+        }
+        assertThat(interrupted.get(0).await(20, TimeUnit.SECONDS)).as("nobody needs it any more").isTrue();
+        assertThat(answers).hasSize(5);
+    }
+
+    @Test
+    void twoBuildsThatCallEachOthersProviderBothEnd() throws Exception {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
+        AtomicReference<ProviderAdapter> second = new AtomicReference<>();
+        ProviderAdapter first = new DeferredProviderAdapter("p0", () -> {
+            second.get().invoke(chat("m", false));
+            return new Upstream("p0", Set.of());
+        }, now::get, warning -> { }, "not resolved");
+        second.set(new DeferredProviderAdapter("p1", () -> {
+            first.invoke(chat("m", false));
+            return new Upstream("p1", Set.of());
+        }, now::get, warning -> { }, "not resolved"));
+        now.set(Instant.EPOCH.plus(Duration.ofMinutes(1)));
+
+        // Not closed: closing would wait for a request that hangs.
+        Future<ProviderResponse> answer = Executors.newVirtualThreadPerTaskExecutor().submit(() -> first.invoke(chat("m", false)));
+
+        assertThat(answer.get(20, TimeUnit.SECONDS)).isInstanceOf(ProviderResponse.Completion.class);
+    }
+
+    @Test
+    void aBuildKnowsWhatTheRequestThatStartedItKnows() throws IOException {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        List<String> notes = new CopyOnWriteArrayList<>();
+        fixture.building = () -> notes.add(NoteOnTheThread.current());
+        NoteOnTheThread.write("request-1");
+
+        fixture.adapter().invoke(chat("m", false));
+
+        assertThat(notes).containsExactly("request-1");
+    }
+
+    @Test
+    void aStreamThatIsNotToWaitWhenItIsAskedForDoesNotWaitAlthoughThePauseEndsMeanwhile() {
+        AtomicInteger readings = new AtomicInteger();
+        AtomicInteger builds = new AtomicInteger();
+        ProviderAdapter deferred = new DeferredProviderAdapter("p", () -> {
+            builds.incrementAndGet();
+            return new Upstream("p", Set.of());
+        }, () -> readings.incrementAndGet() <= 2 ? Instant.EPOCH : Instant.EPOCH.plus(Duration.ofMinutes(1)), warning -> { }, "not resolved");
+
+        Flow.Publisher<ProviderResponse.StreamChunk> stream = deferred.invokeStreaming(chat("m", true));
+
+        assertThat(builds).as("built on the thread that asks").hasValue(0);
+        assertThat(read(stream).error()).isInstanceOf(ProviderStreamException.class);
+    }
+
+    @Test
+    void embeddingsWaitForTheBuildToo() throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            Callable<EmbeddingOutcome> request = () -> fixture.adapter().embed(new EmbeddingRequest("m", List.of("x"), null));
+            Future<EmbeddingOutcome> builds = requests.submit(request);
+            Future<EmbeddingOutcome> waits;
+            try {
+                assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+                waits = waiting(requests, request);
+            } finally {
+                fixture.goOn.countDown();
+            }
+
+            assertThat(waits.get(20, TimeUnit.SECONDS)).as("the provider's own answer").isEqualTo(EmbeddingOutcome.unsupportedBy("primary"));
+            assertThat(builds.get(20, TimeUnit.SECONDS)).isEqualTo(EmbeddingOutcome.unsupportedBy("primary"));
+        }
+    }
+
+    @Test
+    void aRequestThatIsInterruptedWhileItWaitsStaysInterrupted() throws Exception {
+        Fixture fixture = new Fixture(Waits.FOR_THE_BUILD, Set.of());
+        CompletableFuture<Boolean> staysInterrupted = new CompletableFuture<>();
+        Thread request = Thread.ofVirtual().start(() -> {
+            try {
+                fixture.adapter().invoke(chat("m", false));
+                staysInterrupted.completeExceptionally(new AssertionError("it was answered"));
+            } catch (CancellationException givenUp) {
+                staysInterrupted.complete(Thread.currentThread().isInterrupted());
+            }
+        });
+        try {
+            assertThat(fixture.waiting.await(20, TimeUnit.SECONDS)).isTrue();
+
+            request.interrupt();
+
+            assertThat(staysInterrupted.get(20, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            fixture.goOn.countDown();
+        }
+    }
+
+    /** Sends the request and comes back when it waits, or is over. */
+    private static <T> Future<T> waiting(ExecutorService requests, Callable<T> request) throws InterruptedException {
+        AtomicReference<Thread> thread = new AtomicReference<>();
+        Future<T> answer = requests.submit(() -> {
+            thread.set(Thread.currentThread());
+            return request.call();
+        });
+        until(() -> answer.isDone() || thread.get() != null && thread.get().getState() == Thread.State.WAITING);
+        return answer;
     }
 
     private static void until(BooleanSupplier reached) throws InterruptedException {

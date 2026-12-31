@@ -322,7 +322,7 @@ class EveryAttemptEndsTest {
             throw new NoClassDefFoundError("sdk");
         })), breakers, bulkheads, NO_HINTS), streamed);
 
-        assertThat(observed.answer()).contains("NoClassDefFoundError");
+        assertThat(observed.answer()).as("a build that failed, as any other").contains("no_healthy_provider");
         observed.hasOneEndForEveryStart();
         assertThat(bulkheads.bulkhead("p1").getMetrics().getAvailableConcurrentCalls()).isEqualTo(1);
         assertThat(breakers.circuitBreaker("p1:m").getMetrics().getNumberOfFailedCalls()).isEqualTo(1);
