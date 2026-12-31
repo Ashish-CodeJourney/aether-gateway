@@ -10,6 +10,48 @@ For anything more than a trivial fix, open an issue first describing what
 you want to change and why. It saves everyone time if a PR's direction gets
 agreed on before the work is done.
 
+**Taking an issue.** Comment on the issue with what you plan to do, then
+wait for a maintainer to answer before you start. A comment that claims an
+issue is a request, not an assignment: until a maintainer has agreed, the
+issue is open to anyone, the maintainers included, and a pull request for
+it may be closed without review.
+
+**One thing at a time.** Until you have had a few pull requests merged
+here, keep to one open pull request, and take the next issue when that one
+is merged or closed. Every pull request is read and run by a person, and a
+queue of them does not get that attention any faster.
+
+**Ask first for these, always.** Changes to `.github/` (workflows,
+templates), to the release and publishing set-up (`RELEASING.md`, the
+publishing parts of the Gradle build, Dockerfiles, the Helm chart's
+templates), to dependencies and their versions, and to authentication,
+credential handling, quota and billing code need a maintainer's agreement
+on the issue before any code. A pull request that touches them unasked is
+closed.
+
+## Contributions made with AI tools
+
+You may use AI tools to write a contribution. The rules are about who
+answers for it:
+
+- **A person is the author.** Someone has read every line of the change,
+  understands it, has run the tests it claims to have run, and can explain
+  any part of it in review. That person, not a tool, writes the replies in
+  the review. Accounts that open pull requests or claim issues without a
+  person doing this are blocked.
+- **Say so.** State in the pull request which parts a tool wrote. Commits
+  carry no tool attribution (`Co-Authored-By` trailers and the like):
+  maintainers squash with their own message.
+- **The same bar applies.** A change is judged on what it does. "The tool
+  wrote it" explains nothing in a review, and a description that claims
+  more than the code does (a test that was not run, a measurement that was
+  not taken) is a reason to close the pull request and the ones after it.
+- **Volume is not a contribution.** Several pull requests at once, or
+  claims on many issues, from one account are treated as one request for
+  attention, and the maintainers choose which, if any, to look at.
+
+Maintainers may close any pull request without a detailed review.
+
 ## Development setup
 
 ```bash
